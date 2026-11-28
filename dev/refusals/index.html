@@ -1455,6 +1455,26 @@ event, every tool call is refused, and the agent can fix nothing. The message en
 "ask the operator to reinstall phiward or to run <code>(cd ~ &amp;&amp; phiward install claude --user --write)</code>
 in their own terminal". When the config cannot be used, or the hook could not decide, the
 message ends with "the operator runs <code>phiward doctor</code> in their own terminal".</p>
+<p><strong>A folder the agent can write comes before bwrap (Linux).</strong> Claude Code's sandbox runs the
+first <code>bwrap</code> and <code>socat</code> on its PATH. The hook counts no Bash call as confined while one of
+these comes before them:</p>
+<ul>
+<li>a project folder, or a link in the project that leads elsewhere;</li>
+<li>an empty or relative entry;</li>
+<li>a folder the sandbox may write, or a link through one;</li>
+<li>an entry phiward cannot look at.</li>
+</ul>
+<p>The message names the entry. For a PATH from the shell, the step is to start Claude Code again
+from a shell that leaves the entry out (a project's environment: deactivate it first). For a
+settings <code>env.PATH</code>, the step is to remove the entry there. The same holds for
+<code>LD_LIBRARY_PATH</code>, <code>LD_PRELOAD</code> and <code>LD_AUDIT</code> when they name a place the agent can change,
+because bwrap would load a library from it.</p>
+<p>A <code>bwrap</code> with a second name, in a folder another account owns, or with a <code>lib/</code> the agent can
+change ends with "installs bwrap again in a folder only they can write". One that every account
+may write ends with a <code>chmod -R go-w</code> step. A folder a group may write is a doctor warning, not a
+refusal. A file tool may not write that bwrap's <code>bin/</code> and <code>lib/</code> folders, nor a <code>bwrap</code> or
+<code>socat</code> into any PATH folder. A planted bwrap also overrides the text check that
+<code>excludedCommands</code> and a no-PHI folder would give: no Bash call counts as confined.</p>
 <p><strong>The guard files.</strong> A file tool's write to the phiward config, Claude Code's settings or
 <code>.mcp.json</code> is refused. The operator changes these in their own editor or terminal.</p>
 <p><strong>Loader variables.</strong> A project whose Claude Code settings set <code>env.LD_*</code> (or another loader key)

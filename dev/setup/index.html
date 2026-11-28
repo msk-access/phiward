@@ -1907,7 +1907,13 @@ exists (<a href="#the-guided-first-run">below</a>).</p>
   for <code>@</code> mentions off (<code>doctor</code> warns below it). On Linux, Claude
   Code's own sandbox (Mode A) also needs bubblewrap and <code>socat</code>; <code>install</code> sets
   <code>failIfUnavailable</code>, so without them Claude Code stops at start instead of running commands
-  unsandboxed. <code>doctor</code> checks both.</li>
+  unsandboxed. <code>doctor</code> checks both. Claude Code's sandbox runs the first <code>bwrap</code> and <code>socat</code>
+  on its PATH, found again for each command. So no folder the agent can write may come before
+  them: deactivate a project's environment (<code>.venv</code>, conda) before you start Claude Code, or the
+  hook refuses every Bash call. The same goes for <code>LD_LIBRARY_PATH</code>, <code>LD_PRELOAD</code> and
+  <code>LD_AUDIT</code>. A <code>bwrap</code>
+  of your own must sit in a folder only you can write; a folder a group may write gets a
+  <code>doctor</code> warning with the <code>chmod</code> step.</li>
 </ul>
 <p>Without a working confinement backend, the broker refuses to run anything. It fails closed.</p>
 <h2 id="2-install">2. Install<a class="headerlink" href="#2-install" title="Permanent link">&para;</a></h2>
