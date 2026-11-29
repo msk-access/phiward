@@ -132,7 +132,9 @@ def _alive(spool: str) -> bool:
 
 NO_BROKER = ("{name} refused: no phiward broker is running. The operator starts one with "
              "`phiward broker` in a terminal outside the agent (or its login service: "
-             "`(cd ~ && phiward broker --service --write)`).\n")
+             "`(cd ~ && phiward broker --service --write)`). If the gateway cannot run on "
+             "this host, reach this host from a machine that can: "
+             "`phiward run --remote HOST -- CMD`.\n")
 OTHER_SPOOL = ("{name} refused: the broker runs with the spool {other}, and this shell uses "
                "{spool} (an older phiward used {other}). Ask the operator to restart the broker "
                "(`phiward broker`, or its login service).\n")
@@ -520,6 +522,19 @@ def restart_hint() -> str:
             "`phiward broker` and start it again")
 
 
+# the broker's refusal at claim when the gateway cannot run here (confine.landlock_problem):
+# fixed words only, written before the request is read
+GATEWAY_REASONS = {
+    "none": "Landlock is not available to the broker",
+    "off": "Landlock is turned off at boot (the kernel's `lsm=` setting leaves it out)",
+    "old": "the kernel has Landlock ABI 1, and the gateway needs ABI 2",
+}
+GATEWAY_REFUSED = ("refused: the gateway cannot run on this host: %s. Reach this host from a "
+                   "machine that can run the gateway (a Mac, or Linux with the system's "
+                   "bubblewrap and Landlock ABI 2, Linux 5.19 or newer): "
+                   "`phiward run --remote HOST -- CMD`, or `phiward copy` there.")
+
+
 class Broker:
     def __init__(self, spool: Spool, log: TextIO, max_jobs: int = 4):
         self.spool, self.log = spool, log
@@ -537,6 +552,9 @@ class Broker:
         # once; a fixed config is a changed config, so the restart checks again
         from phiward import phicheck
         self.masking = phicheck.check(config.load("/"), "/")
+        # whether the gateway can run here: the broker's own syscall, held in its memory
+        from phiward import confine
+        self.gateway = confine.landlock_problem()
         # claimed jobs wait here for one of `max_jobs` workers; the main loop never blocks, so
         # the heartbeat goes on while every worker is busy
         self.jobs: queue.Queue[Any] = queue.Queue()
@@ -558,14 +576,7 @@ class Broker:
         status = write_status()
         for _ in range(self.max_jobs):
             threading.Thread(target=self.worker, daemon=True).start()
-        if self.unapproved:
-            self.say(f"ready, but {len(self.unapproved)} listed program(s) are not approved: "
-                     "every request is refused until `phiward pin` and a restart")
-        elif self.masking.failed:
-            self.say("ready, but the masking check failed: every request is refused until the "
-                     "config is fixed (`phiward doctor`) and the broker restarted")
-        else:
-            self.say("ready; requests are read from the spool folder")
+        self.say(self.ready_line())
         while not self.stop.is_set():
             if not self.spool.still_here():
                 self.say("the spool folder was moved or replaced; stopping")
@@ -586,6 +597,21 @@ class Broker:
             self.stop.wait(0.05)
         return 0
 
+    def ready_line(self) -> str:
+        """The start line: why requests are refused, in the order they are checked (the gateway
+        at claim, then the programs and the masking check in `execute`)."""
+        if self.gateway:
+            return (f"ready, but the gateway cannot run on this host "
+                    f"({GATEWAY_REASONS[self.gateway]}): every `run` and `copy` is refused; "
+                    "reach this host from a machine that can: `phiward run --remote HOST -- CMD`")
+        if self.unapproved:
+            return (f"ready, but {len(self.unapproved)} listed program(s) are not approved: "
+                    "every request is refused until `phiward pin` and a restart")
+        if self.masking.failed:
+            return ("ready, but the masking check failed: every request is refused until the "
+                    "config is fixed (`phiward doctor`) and the broker restarted")
+        return "ready; requests are read from the spool folder"
+
     def claim(self, rid: str, name: str) -> None:
         """Take a request and queue it. Nothing here reads the request's content or touches its
         folder, so the main loop (and the heartbeat) never waits on it; every
@@ -603,6 +629,16 @@ class Broker:
         except OSError:
             self.say(f"request {rid[:8]} refused: its output file already exists")
             self.finish(rid, 3)
+            return
+        if self.gateway:
+            self.say(f"request {rid[:8]} refused: the gateway cannot run on this host")
+            try:
+                with os.fdopen(outfd, "w", encoding="utf-8") as out:
+                    out.write(GATEWAY_REFUSED % GATEWAY_REASONS[self.gateway] + "\n")
+            except OSError:
+                self.say(f"request {rid[:8]}: the refusal could not be written")
+            finally:
+                self.finish(rid, 3)
             return
         if self.jobs.qsize() >= self.max_jobs * QUEUE_PER_JOB:
             self.say(f"request {rid[:8]} refused: busy")

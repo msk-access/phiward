@@ -88,6 +88,9 @@ Other refusals you can meet:
 - "--write-to names a folder that is not granted" or "--net is not granted": the user config
   does not grant it. Do not try another folder or spelling. Ask the operator.
 - "the broker is busy": too many requests wait. Try again later, one at a time.
+- "the gateway cannot run on this host": this Linux host has no usable Landlock. Nothing runs
+  here. Tell the operator; they reach this host from a machine that can run the gateway:
+  `phiward run --remote HOST -- CMD`.
 
 ## Worked examples
 
