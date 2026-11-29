@@ -147,8 +147,10 @@ On Linux, setup's first screen says what works here before it asks anything:
   runs.
 
 Each "no" or "unknown" names the next step, for example "ask for bubblewrap 0.5 or newer on
-this node, or run the agent on your laptop and use `phiward run --remote`". `doctor` shows the
-Mode A row too, and the session note says it once at the start when a session would fail.
+this node, or run the agent on your laptop and use `phiward run --remote`". Once protected
+paths are set up, `doctor` shows the Mode A row too. The session note shows it when Claude
+Code's settings hide a socket that exists here and Mode A is not "yes", at each session start
+(also after a resume, a clear or a compact).
 
 ### The guided first run
 

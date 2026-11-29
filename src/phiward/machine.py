@@ -3,14 +3,14 @@
 Mode A's row comes from the judgement of the bwrap Claude Code's sandbox runs (PR 3) and, for a
 judged bwrap only, from one probe: does it hide the sockets the sandbox's lists hold? The probe
 runs that bwrap by its real path with a minimal environment and one deadline, and writes
-nothing: it binds over the listed socket inside bwrap's own mount namespace. The gateway's row
-is `confine.self_test()`. The answers only pick a message: no guard, list or wiring reads this
-module (a test checks it).
+nothing: it binds over the listed socket inside bwrap's own mount namespace. No other bwrap is
+run (no `--version`). The gateway's row is `confine.self_test()`. The answers only pick a
+message: only doctor, setup and the session note import this module (a test checks it).
 """
 
 import os
 import platform
-import shutil
+
 import stat
 import subprocess
 import sys
@@ -27,18 +27,15 @@ GATEWAY = "The gateway (run, copy)"
 ENV = {"PATH": "/usr/bin:/bin"}
 DEADLINE = 2.0
 REMOTE = "run the agent on your laptop and use `phiward run --remote` to reach this machine"
-NO_STEP = ("ask for bubblewrap 0.5 or newer on this node, or run the agent on your laptop and "
-           "use `phiward run --remote`")
+NO_STEP = ("ask for bubblewrap 0.5 or newer on this node (or install one without admin rights "
+           "from conda-forge), or run the agent on your laptop and use `phiward run --remote`")
 NETNS_STEP = ("ask the admins to allow user network namespaces, or use `phiward run --remote` "
               "from your laptop")
-NEEDS_STEP = ("install bubblewrap with the system's package manager, or without admin rights in "
+NO_BWRAP = "Claude Code's sandbox needs bubblewrap, and there is none on its PATH"
+NEEDS_STEP = ("the operator installs bubblewrap with the system's package manager, or without admin rights in "
               "a conda environment (`bubblewrap` and `socat` from conda-forge), and put its bin "
               "folder on the PATH before you start Claude Code")
-OLD_BWRAP = ("bubblewrap here is older than 0.5, which cannot hide a socket by path: the Docker "
-             "and Kerberos KCM sockets are not in the sandbox's lists, and only Claude Code's "
-             "seccomp filter keeps a shell command from them. Check it once: ask the agent to "
-             "run `python3 -c 'import socket; socket.socket(socket.AF_UNIX)'` in Bash; it must "
-             "fail with \"Operation not permitted\". If it works, do not use Mode A on this node")
+CANNOT_RUN = "bwrap --unshare-net cannot run"  # confine.net_namespace_problem's own words
 
 _clock = time.monotonic
 
@@ -86,7 +83,8 @@ def socket_probe(bwrap: str, sock: str, run=None, deadline: float = DEADLINE,
 
     problem = confine.net_namespace_problem(real, sysctl=sysctl, run=timed)
     if problem:
-        return ("unknown", f"bubblewrap cannot start a sandbox here ({problem})", NETNS_STEP)
+        return ("unknown", f"bubblewrap cannot start a sandbox here ({problem})",
+                config.DOCTOR_STEP if problem.startswith(CANNOT_RUN) else NETNS_STEP)
     if not _is_socket(sock):
         return "unknown", f"{sock} is not a socket now", config.DOCTOR_STEP
     for form in (["--ro-bind", "/dev/null", sock], ["--ro-bind", sock, sock]):
@@ -104,13 +102,31 @@ def socket_probe(bwrap: str, sock: str, run=None, deadline: float = DEADLINE,
     return "yes", "", ""
 
 
+def _first(name: str, path: str) -> str:
+    """The `name` on `path` as `_sandbox_program` finds it (an executable file, in order)."""
+    for d in path.split(":"):
+        f = os.path.join(d, name)
+        if os.path.isfile(f) and os.access(f, os.X_OK):
+            return f
+    return ""
+
+
 def mode_a(project: str, home: str, run=None, sysctl: str = "") -> Optional[Row]:
     """Mode A's row on Linux (None elsewhere): a judgement refusal or a group-write warning is
     unknown and runs nothing; no bwrap is no; else the control run, and the probe of the first
-    listed socket."""
+    listed socket. `project` is the one the hook judges ("" for none: setup). Anything it cannot
+    look at is unknown."""
     if not sys.platform.startswith("linux"):
         return None
-    from phiward import claude_settings, hidden
+    try:
+        return _mode_a(project, home, run, sysctl)
+    except Exception as exc:  # noqa: BLE001 - a message: setup and doctor must not stop here
+        return Row(MODE_A, "unknown", f"phiward could not check it ({type(exc).__name__})",
+                   config.DOCTOR_STEP)
+
+
+def _mode_a(project: str, home: str, run, sysctl: str) -> Row:
+    from phiward import claude_settings
     r = claude_settings.sandbox_programs_reason(project, home)
     if r is not None:
         return Row(MODE_A, "unknown", r.text, r.step)
@@ -120,10 +136,9 @@ def mode_a(project: str, home: str, run=None, sysctl: str = "") -> Optional[Row]
                                                                     home, src)
     if r is not None:
         return Row(MODE_A, "unknown", r.text, r.step)
-    found = shutil.which("bwrap", path=path)
+    found = _first("bwrap", path)
     if not found:
-        return Row(MODE_A, "no", "Claude Code's sandbox needs bubblewrap, and there is none on "
-                   "its PATH", NEEDS_STEP)
+        return Row(MODE_A, "no", NO_BWRAP, NEEDS_STEP)
     if warnings:
         return Row(MODE_A, "unknown", warnings[0] + " (until then phiward does not run it)",
                    f"the operator runs `chmod -R go-w {prefix}` in their own terminal")
@@ -136,9 +151,8 @@ def mode_a(project: str, home: str, run=None, sysctl: str = "") -> Optional[Row]
                 cmd, **dict(k, timeout=DEADLINE, env=dict(ENV))))
         if problem:
             return Row(MODE_A, "unknown", f"bubblewrap cannot start a sandbox here ({problem})",
-                       NETNS_STEP)
-        text = "nothing in the sandbox's lists is a socket here"
-        return Row(MODE_A, "yes", OLD_BWRAP if hidden.sockets_left_out() else text, "")
+                       config.DOCTOR_STEP if problem.startswith(CANNOT_RUN) else NETNS_STEP)
+        return Row(MODE_A, "yes", "nothing in the sandbox's lists is a socket here", "")
     answer, reason, step = socket_probe(found, socks[0], run=run, sysctl=sysctl)
     return Row(MODE_A, answer, reason or "it hides the sockets the sandbox's lists hold", step)
 
@@ -175,16 +189,22 @@ def render(rows: List[Optional[Row]]) -> List[str]:
     return out
 
 
+def session_project(cwd: str) -> str:
+    """The project the hook judges (adapters.decide): CLAUDE_PROJECT_DIR, else the call's cwd."""
+    return os.environ.get("CLAUDE_PROJECT_DIR") or cwd
+
+
 def note_line(project: str, home: str, run=None, sysctl: str = "") -> str:
     """The session note's line: only on Linux, only when Claude Code's settings hide a socket
-    that exists here, not inside launch, and only when Mode A is not yes."""
+    that exists here, not inside launch, and only when Mode A is not yes. `project` must be the
+    one the hook judges (`session_project`)."""
     if not sys.platform.startswith("linux") or not listed_sockets(project, home):
         return ""
     from phiward import wholetool
     if wholetool.already_confined(dict(os.environ)):
         return ""
     row = mode_a(project, home, run=run, sysctl=sysctl)
-    if row is None or row.answer == "yes":
+    # no bwrap at all: doctor's sandbox check says it to the operator, not the agent
+    if row is None or row.answer == "yes" or row.text == NO_BWRAP:
         return ""
-    return ("phiward: Claude Code's sandbox may fail each Bash command here. " + line(row)
-            + ".")
+    return "phiward, on this machine: " + line(row) + "."

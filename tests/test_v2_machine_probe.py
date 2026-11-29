@@ -213,12 +213,26 @@ def test_with_no_socket_in_the_lists_only_the_control_runs(tree, lin, sysctl):
     assert len(run.calls) == 1 and "--unshare-net" in run.calls[0][0]
 
 
-def test_on_an_old_bubblewrap_the_seccomp_note_is_the_yes_rows_text(tree, lin, sysctl,
-                                                                     monkeypatch):
-    monkeypatch.setattr(hidden, "sockets_left_out", lambda: True)
-    row = _mode_a(tree, runner(0), sysctl)
-    assert row.answer == "yes"
-    assert "seccomp" in row.text and "older than 0.5" in row.text
+def test_no_other_bwrap_is_run_for_its_version(tree, lin, sysctl, monkeypatch):
+    # `bwrap --version` (hidden._bwrap_version) finds its bwrap another way, unjudged
+    monkeypatch.setattr(hidden, "_bwrap_version", lambda: never(["bwrap", "--version"]))
+    monkeypatch.setattr(hidden, "sockets_left_out", lambda: never(["bwrap", "--version"]))
+    assert _mode_a(tree, runner(0), sysctl).answer == "yes"
+
+
+def test_a_control_run_that_cannot_finish_is_unknown_with_the_doctor_step(tree, sock, sysctl):
+    bw = _prog(tree / "bin", "bwrap")
+    answer, _reason, step = machine.socket_probe(str(bw), sock, run=runner(OSError("FAKE")),
+                                                 sysctl=sysctl)
+    assert answer == "unknown" and step == DOCTOR_STEP  # not the admins' namespaces step
+
+
+def test_what_cannot_be_looked_at_is_unknown_not_a_crash(tree, lin, sysctl, monkeypatch):
+    def bad(*a, **k):
+        raise ValueError("embedded null byte")
+    monkeypatch.setattr(claude_settings, "sandbox_programs_reason", bad)
+    row = _mode_a(tree, never, sysctl)
+    assert row.answer == "unknown" and row.step == DOCTOR_STEP
 
 
 def test_no_bwrap_on_the_path_is_no_with_the_install_step(tree, lin, sysctl, monkeypatch):
@@ -228,6 +242,9 @@ def test_no_bwrap_on_the_path_is_no_with_the_install_step(tree, lin, sysctl, mon
     row = _mode_a(tree, never, sysctl)
     assert row.answer == "no"
     assert "conda" in row.step  # sandbox_needs' own words: no admin needed
+    assert row.step.startswith("the operator")  # the note never tells the agent to install
+    _list(tree, "/FAKE/x")
+    assert machine.note_line(str(tree / "repo"), str(tree / "home"), run=never) == ""
 
 
 def test_a_listed_socket_is_probed_and_the_answer_is_the_rows(tree, lin, sysctl, sock):
@@ -248,20 +265,37 @@ def test_listed_sockets_are_the_settings_entries_that_are_sockets_here(tree, lin
 
 # --- the answer only picks a message ----------------------------------------------------------
 
-def test_no_decision_reads_the_probe():
-    """No guard, adapter, wiring or settings code imports `machine`: its answer can change a
-    message only, never a decision."""
-    deciders = [*SRC.glob("guards/*.py"), *SRC.glob("adapters/*.py")] + [
-        SRC / n for n in ("install.py", "claude_settings.py", "config.py", "core.py",
-                          "fasthook.py", "entry.py", "confine.py", "hidden.py")]
-    for f in deciders:
-        for node in ast.walk(ast.parse(f.read_text())):
-            names = []
-            if isinstance(node, ast.Import):
-                names = [a.name for a in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                names = [f"{node.module}.{a.name}" for a in node.names] + [node.module or ""]
-            assert not any(n.split(".")[-1] == "machine" or ".machine" in n for n in names), f
+def _imports(f):
+    out = set()
+    for node in ast.walk(ast.parse(f.read_text())):
+        if isinstance(node, ast.Import):
+            out |= {a.name.split(".")[-1] for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            out |= {a.name for a in node.names} | {(node.module or "").split(".")[-1]}
+    return out
+
+
+def test_no_decision_reads_the_probe(tree):
+    """Only doctor, setup and the session note import `machine` (each inside a function), and the
+    hook's decisions never load it: its answer can change a message only, never a decision."""
+    mods = {f.stem: _imports(f) for f in SRC.rglob("*.py") if "__pycache__" not in f.parts}
+    assert {m for m, i in mods.items() if "machine" in i} == {"doctor", "setup_cmd",
+                                                              "session_note"}
+    out = tree / "loaded.txt"
+    code = ("import atexit, runpy, sys\n"
+            f"atexit.register(lambda: open({str(out)!r}, 'w').write("
+            "str('phiward.machine' in sys.modules)))\n"
+            "sys.argv = ['phiward', 'hook', 'claude']\n"
+            "runpy.run_module('phiward', run_name='__main__', alter_sys=True)\n")
+    for tool, inp in (("Bash", {"command": "ls -la src"}),
+                      ("Read", {"file_path": str(tree / "repo" / "a.py")})):
+        payload = json.dumps({"hook_event_name": "PreToolUse", "cwd": str(tree / "repo"),
+                              "permission_mode": "default", "tool_name": tool,
+                              "tool_input": inp})
+        subprocess.run([sys.executable, "-c", code], cwd=str(tree / "repo"), input=payload,
+                       text=True, capture_output=True, timeout=120,
+                       env=dict(os.environ, PYTHONPATH=str(SRC.parent)))
+        assert out.read_text() == "False", tool
 
 
 # --- where the answer is said ------------------------------------------------------------------
@@ -319,21 +353,34 @@ def test_the_notes_line_joins_the_no_phi_message(tree, monkeypatch, capsys):
     assert session_note.NO_PHI_RELAXED in out["systemMessage"]
 
 
-def test_doctor_says_mode_a_once_in_place_of_the_old_note(tree, lin, monkeypatch):
+@pytest.mark.parametrize("answer", ["yes", "no", "unknown"])
+def test_doctor_says_mode_a_once_and_keeps_the_old_bubblewrap_note(tree, lin, monkeypatch, answer):
     monkeypatch.setattr(hidden, "sockets_left_out", lambda: True)
     monkeypatch.setattr(machine, "mode_a", lambda project, home, **k: machine.Row(
-        "Mode A, the shell sandbox", "yes", "FAKE-TEXT", ""))
+        "Mode A, the shell sandbox", answer, "FAKE-TEXT", "FAKE-STEP"))
     project = str(tree / "repo")
     lines = doctor.mode_report(project, str(tree / "home"), config.load(project))
     rows = [ln for ln in lines if "Mode A, the shell sandbox" in ln]
     assert len(rows) == 1 and "FAKE-TEXT" in rows[0]
-    assert not any("older than 0.5, which cannot hide" in ln for ln in lines)
+    assert sum("older than 0.5, which cannot hide" in ln for ln in lines) == 1
+
+
+def test_doctor_leaves_a_missing_bwrap_to_its_sandbox_check(tree, lin, monkeypatch):
+    monkeypatch.setattr(machine, "mode_a", lambda project, home, **k: machine.Row(
+        "Mode A, the shell sandbox", "no", machine.NO_BWRAP, machine.NEEDS_STEP))
+    project = str(tree / "repo")
+    lines = doctor.mode_report(project, str(tree / "home"), config.load(project))
+    assert not any("Mode A, the shell sandbox" in ln for ln in lines)
 
 
 def test_setup_shows_what_works_here_before_any_question(tree, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(machine, "mode_a", lambda project, home, **k: machine.Row(
-        "Mode A, the shell sandbox", "no", "FAKE-NO", machine.NO_STEP))
+    asked = []
+
+    def mode_a(project, home, **k):
+        asked.append(project)
+        return machine.Row("Mode A, the shell sandbox", "no", "FAKE-NO", machine.NO_STEP)
+    monkeypatch.setattr(machine, "mode_a", mode_a)
     monkeypatch.setattr(machine, "gateway", lambda **k: machine.Row(
         "The gateway (run, copy)", "yes", "", ""))
     out = io.StringIO()
@@ -347,6 +394,8 @@ def test_setup_shows_what_works_here_before_any_question(tree, monkeypatch):
     assert screen < first_question
     assert "FAKE-NO" in text[screen:first_question]
     assert machine.NO_STEP in text[screen:first_question]
+    # setup has no project: the folder it runs in (often the home folder) is not the agent's
+    assert asked == [""]
 
 
 # --- the real bubblewrap ------------------------------------------------------------------------
@@ -358,3 +407,21 @@ def test_the_real_bubblewrap_is_not_called_unable(sock):
     # unknown is a right answer where AppArmor or a sysctl stops the control run
     assert answer in ("yes", "unknown"), (reason, step)
     assert os.path.exists(sock)
+
+
+def test_the_note_judges_the_project_the_hook_judges(tree, lin, sock, monkeypatch, capsys):
+    """After a `cd` into a subfolder, a SessionStart (resume, clear, compact) has `cwd` there; the
+    hook judges CLAUDE_PROJECT_DIR, so the note does too: the project's .venv/bin stays the
+    agent's, and its bwrap is never run (review of 776d9b2, item 1)."""
+    from phiward import wholetool
+    venv = tree / "repo" / ".venv" / "bin"
+    _prog(venv, "bwrap", MARKER_STUB)
+    (tree / "repo" / "sub").mkdir()
+    monkeypatch.setenv("PATH", f"{venv}:{lin / 'bin'}")
+    monkeypatch.setenv("HOME", str(tree / "home"))
+    _list(tree, sock)
+    monkeypatch.setattr(wholetool, "already_confined", lambda env: False)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": str(tree / "repo" / "sub")})))
+    assert session_note.main([]) == 0
+    capsys.readouterr()
+    assert not (tree / "repo" / "FAKE-ran-marker").exists()

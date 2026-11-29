@@ -197,7 +197,7 @@ def main(argv: List[str]) -> int:
         # not start into a wall of bwrap errors either
         from phiward import machine, pathid
         try:
-            machine_line = machine.note_line(project, pathid.home())
+            machine_line = machine.note_line(machine.session_project(project), pathid.home())
         except Exception:  # noqa: BLE001 - a note must never stop a session
             machine_line = ""
         if cfg.problem or not cfg.has_protected_paths:

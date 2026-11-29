@@ -438,7 +438,7 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     if sys.platform.startswith("linux"):
         from phiward import machine
         ask.say("")
-        for ln in machine.render([machine.mode_a(os.getcwd(), home), machine.gateway()]):
+        for ln in machine.render([machine.mode_a("", home), machine.gateway()]):
             ask.say(ln)
     if team:
         ask.say("")
