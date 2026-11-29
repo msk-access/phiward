@@ -193,24 +193,37 @@ def main(argv: List[str]) -> int:
         cwd = payload.get("cwd") if isinstance(payload, dict) else None
         project = cwd if isinstance(cwd, str) and cwd else os.getcwd()
         cfg = config.load(project)
+        # what this machine can do, before the early return: a session with no roots yet must
+        # not start into a wall of bwrap errors either
+        from phiward import machine, pathid
+        try:
+            machine_line = machine.note_line(project, pathid.home())
+        except Exception:  # noqa: BLE001 - a note must never stop a session
+            machine_line = ""
         if cfg.problem or not cfg.has_protected_paths:
+            if machine_line:
+                sys.stdout.write(json.dumps({"systemMessage": machine_line, "hookSpecificOutput": {
+                    "hookEventName": "SessionStart", "additionalContext": machine_line}}))
             return 0
         found = _scan_found(cfg, project)
         # the hook's own test (adapters.decide): the named project is a listed folder
-        from phiward import claude_settings, pathid
+        from phiward import claude_settings
         home = pathid.home()
         entry, why = claude_settings.no_phi_relaxed(
             cfg, os.environ.get("CLAUDE_PROJECT_DIR", ""), home,
             claude_settings.confining_folders(project, home)) \
             if claude_settings.named_project_holds(project) else ("", None)
         out: dict = {"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                            "additionalContext": note(
-                                                cfg, project, bool(entry) and why is None,
-                                                found)}}
+                                            "additionalContext": "\n".join(filter(None, [
+                                                note(cfg, project, bool(entry) and why is None,
+                                                     found), machine_line]))}}
+        said = [machine_line] if machine_line else []
         if entry:
-            out["systemMessage"] = (no_phi_refused(why.text, why.step) if why else
-                                    NO_PHI_UNSCANNED if found == SCAN_FAILED else
-                                    NO_PHI_FOUND.format(found=found) if found else NO_PHI_RELAXED)
+            said.insert(0, no_phi_refused(why.text, why.step) if why else
+                        NO_PHI_UNSCANNED if found == SCAN_FAILED else
+                        NO_PHI_FOUND.format(found=found) if found else NO_PHI_RELAXED)
+        if said:
+            out["systemMessage"] = "\n".join(said)
         sys.stdout.write(json.dumps(out))
     except Exception:  # noqa: BLE001 - a note must never stop a session
         return 0

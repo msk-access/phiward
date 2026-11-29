@@ -435,6 +435,11 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     ask.say(f"User config: {path}")
     ask.say("Answer each question. Nothing is written until you say yes at the end.")
     ask.say("This terminal is yours: what you type here does not reach the agent.")
+    if sys.platform.startswith("linux"):
+        from phiward import machine
+        ask.say("")
+        for ln in machine.render([machine.mode_a(os.getcwd(), home), machine.gateway()]):
+            ask.say(ln)
     if team:
         ask.say("")
         ask.say(f"Team template {team_name} sets:")

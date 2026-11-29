@@ -1097,7 +1097,10 @@ verified** or **from reading the code** means it was not shown by a probe.
     `LD_AUDIT` from Claude Code's start (read from `/proc`, not measured) and from settings `env`. What it
     reads is the PATH it inherits from Claude Code (read in Claude Code's code, not measured).
     Per call it looks at the prefix, its `bin/` and `lib/` folders and the program, not each
-    library file (`doctor` walks those). A
+    library file (`doctor` walks those). To say whether that `bwrap` can hide the sockets in
+    the sandbox's lists, `setup`, `doctor` (its MCP tool too) and the session note run it, only
+    after it passes the same judgement, by its real path with a minimal environment, for at most
+    2 seconds; the answer changes a message only, never a decision. A
     `denyWrite` pattern cannot keep a planted `bwrap` out on Linux: Claude Code's sandbox skips
     write patterns there (measured, sandbox-runtime 0.0.82). A remote copy's
     `rsync` reads `~/.popt` on Linux (confirmed in Docker); an operator `ssh_config` may `Include`
