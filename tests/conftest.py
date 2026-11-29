@@ -232,6 +232,7 @@ def broker(tree, monkeypatch):
     import subprocess
     import tempfile
     import time
+    import warnings
 
     spool = tempfile.mkdtemp(prefix="ags-", dir="/tmp")
     os.rmdir(spool)  # the broker makes it, mode 0700
@@ -241,10 +242,29 @@ def broker(tree, monkeypatch):
     monkeypatch.setenv("PHIWARD_DIALOG", "/nonexistent/phiward-test-dialog")
     procs = []
 
+    def stop(p):
+        """Terminate, wait, then kill. The broker acts on SIGTERM within a tenth of a second
+        (measured), so a broker still running after 60 s is news: its output is kept."""
+        p.terminate()
+        try:
+            p.wait(timeout=60)
+            return
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        out = b""
+        if p.stdout:
+            os.set_blocking(p.stdout.fileno(), False)  # a job it left may hold the pipe open
+            try:
+                out = p.stdout.read() or b""
+            except OSError:
+                pass
+        warnings.warn("the broker did not stop within 60 s of SIGTERM and was killed; its "
+                      "output:\n" + out.decode(errors="replace"), stacklevel=2)
+
     def start(args=(), stdin=subprocess.DEVNULL):
         for p in procs:
-            p.terminate()
-            p.wait(timeout=10)
+            stop(p)
         procs.clear()
         env = dict(os.environ, PYTHONPATH=str(SRC))
         p = subprocess.Popen([sys.executable, "-m", "phiward", "broker"] + list(args),
@@ -263,11 +283,7 @@ def broker(tree, monkeypatch):
     start()
     yield start
     for p in procs:
-        p.terminate()
-        try:
-            p.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            p.kill()
+        stop(p)
     shutil.rmtree(spool, ignore_errors=True)
 
 
