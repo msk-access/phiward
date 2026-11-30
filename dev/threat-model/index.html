@@ -2803,7 +2803,10 @@ verified</strong> or <strong>from reading the code</strong> means it was not sho
     <code>LD_AUDIT</code> from Claude Code's start (read from <code>/proc</code>, not measured) and from settings <code>env</code>. What it
     reads is the PATH it inherits from Claude Code (read in Claude Code's code, not measured).
     Per call it looks at the prefix, its <code>bin/</code> and <code>lib/</code> folders and the program, not each
-    library file (<code>doctor</code> walks those). A
+    library file (<code>doctor</code> walks those). To say whether that <code>bwrap</code> can hide the sockets in
+    the sandbox's lists, <code>setup</code>, <code>doctor</code> (its MCP tool too) and the session note run it, only
+    after it passes the same judgement, by its real path with a minimal environment, for at most
+    2 seconds; the answer changes a message only, never a decision. A
     <code>denyWrite</code> pattern cannot keep a planted <code>bwrap</code> out on Linux: Claude Code's sandbox skips
     write patterns there (measured, sandbox-runtime 0.0.82). A remote copy's
     <code>rsync</code> reads <code>~/.popt</code> on Linux (confirmed in Docker); an operator <code>ssh_config</code> may <code>Include</code>

@@ -1922,7 +1922,7 @@ anything: the broker's log has the reason.</p>
 <tr>
 <td><code>run refused: no phiward broker is running</code></td>
 <td>No broker, or its heartbeat is older than 10 s.</td>
-<td>The operator starts the broker: <code>phiward broker</code> in a terminal, or the login service (<a href="../setup/#5-start-the-broker">setup.md §5</a>).</td>
+<td>The operator starts the broker: <code>phiward broker</code> in a terminal, or the login service (<a href="../setup/#5-start-the-broker">setup.md §5</a>). If the gateway cannot run on this host, reach it from a machine that can: <code>phiward run --remote HOST -- CMD</code>.</td>
 </tr>
 <tr>
 <td><code>run refused: the request could not be written to the broker's spool folder</code></td>
@@ -1998,6 +1998,11 @@ anything: the broker's log has the reason.</p>
 <td><code>refused: the broker is busy</code></td>
 <td>Too many requests wait.</td>
 <td>Try again later.</td>
+</tr>
+<tr>
+<td><code>refused: the gateway cannot run on this host: ...</code></td>
+<td>This Linux host has no usable Landlock ABI 2, so the gateway cannot run here (<a href="../refusals/">refusals.md</a>).</td>
+<td>From a machine that can run the gateway: <code>phiward run --remote HOST -- CMD</code>.</td>
 </tr>
 <tr>
 <td><code>refused: the masking check failed when the broker started</code></td>

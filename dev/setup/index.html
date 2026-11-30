@@ -693,6 +693,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#what-works-on-this-machine-linux" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What works on this machine (Linux)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-guided-first-run" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1563,6 +1574,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#what-works-on-this-machine-linux" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What works on this machine (Linux)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-guided-first-run" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1978,6 +2000,21 @@ refuses it as an agent command. These two checks are a convenience, not a bounda
 fake a terminal. What stops an agent is that Claude Code's sandbox (or <code>launch</code>) denies writes
 to the config, <code>~/.phiward</code> and the service file. If an agent shows you <code>phiward setup</code> as a command to approve,
 refuse it.</p>
+<h3 id="what-works-on-this-machine-linux">What works on this machine (Linux)<a class="headerlink" href="#what-works-on-this-machine-linux" title="Permanent link">&para;</a></h3>
+<p>On Linux, setup's first screen says what works here before it asks anything:</p>
+<ul>
+<li><strong>Mode A, the shell sandbox:</strong> yes, no or unknown. phiward runs the <code>bwrap</code> Claude Code's
+  sandbox would run (only after it passes the hook's check of that <code>bwrap</code>), and tests whether
+  it can hide the sockets in the sandbox's lists. "No" means Claude Code's sandbox would fail
+  each Bash command here.</li>
+<li><strong>The gateway (<code>run</code>, <code>copy</code>):</strong> yes or no, from the same test <code>doctor</code>'s confinement line
+  runs.</li>
+</ul>
+<p>Each "no" or "unknown" names the next step, for example "ask for bubblewrap 0.5 or newer on
+this node, or run the agent on your laptop and use <code>phiward run --remote</code>". Once protected
+paths are set up, <code>doctor</code> shows the Mode A row too. The session note shows it when Claude
+Code's settings hide a socket that exists here and Mode A is not "yes", at each session start
+(also after a resume, a clear or a compact).</p>
 <h3 id="the-guided-first-run">The guided first run<a class="headerlink" href="#the-guided-first-run" title="Permanent link">&para;</a></h3>
 <p><strong>We recommend that you run <code>phiward setup</code> yourself</strong>, as above. The guided setup
 (<code>/phiward:setup</code>) recommends it too, and gives you the commands.</p>
@@ -2410,6 +2447,8 @@ pins; <code>pin</code> ends by printing the command: <code>(cd ~ &amp;&amp; phiw
 <ul>
 <li>the config files in use, and the counts of roots, patterns and derived folders;</li>
 <li>whether the confinement backend works here;</li>
+<li>on Linux, Mode A: whether the <code>bwrap</code> Claude Code's sandbox runs can hide the sockets in its
+  lists (yes, no or unknown, with the next step);</li>
 <li>whether the sanitizer starts;</li>
 <li>the grants: the number of write places (and the ones skipped, with why), network yes or no,
   the number of copy remotes;</li>
