@@ -4,7 +4,8 @@ Mode A's row comes from the judgement of the bwrap Claude Code's sandbox runs (P
 judged bwrap only, from one probe: does it hide the sockets the sandbox's lists hold? The probe
 runs that bwrap by its real path with a minimal environment and one deadline, and writes
 nothing: it binds over the listed socket inside bwrap's own mount namespace. No other bwrap is
-run (no `--version`). The gateway's row is `confine.self_test()`. Mode B's row is what
+run (no `--version`). socat's row: is there a socat on the PATH Mode A's row reads. The
+gateway's row is `confine.self_test()`. Mode B's row is what
 `phiward launch` refuses on this machine, whatever the project; the launchers row is launch's
 self-check of phiward's own files. The answers pick a message, and setup skips the gateway's
 questions when its answer is "no" (never "unknown"); a skipped question is never looser than
@@ -28,6 +29,7 @@ from phiward import config
 Row = namedtuple("Row", "part answer text step")
 
 MODE_A = "Mode A, the shell sandbox"
+SOCAT = "socat"
 GATEWAY = "The gateway (run, copy)"
 MODE_B = "Mode B (launch)"
 LAUNCHERS = "Your launchers"
@@ -43,6 +45,15 @@ NO_BWRAP = "Claude Code's sandbox needs bubblewrap, and there is none on its PAT
 NEEDS_STEP = ("the operator runs `phiward setup` in their own terminal: it offers to make "
               "~/claude-env with bubblewrap and socat from conda-forge, without admin rights. Or "
               "they install bubblewrap with the system's package manager")
+NO_SOCAT = ("Claude Code's sandbox needs socat, and there is none on its PATH: with "
+            "sandbox.failIfUnavailable (which install sets) Claude Code stops at its start")
+SOCAT_STEP = ("the operator runs `phiward setup` in their own terminal: it offers to make "
+              "~/claude-env with socat from conda-forge, without admin rights. Or they install "
+              "socat with the system's package manager")
+SOCAT_FIX_STEP = "fix Mode A first (above): the ~/claude-env setup makes for it holds socat too"
+SOCAT_SELF_STEP = ("the operator installs socat with the system's package manager, or from "
+                   "conda-forge in a folder below their home (docs/hpc.md), and puts its folder "
+                   "first on PATH before they start Claude Code")
 CANNOT_RUN = "bwrap --unshare-net cannot run"  # confine.net_namespace_problem's own words
 
 _clock = time.monotonic
@@ -165,6 +176,45 @@ def _mode_a(project: str, home: str, run, sysctl: str) -> Row:
         return Row(MODE_A, "yes", "nothing in the sandbox's lists is a socket here", "")
     answer, reason, step = socket_probe(found, socks[0], run=run, sysctl=sysctl)
     return Row(MODE_A, answer, reason or "it hides the sockets the sandbox's lists hold", step)
+
+
+def socat(project: str, home: str, mode_a_answer: Optional[str]) -> Optional[Row]:
+    """socat's row on Linux (None elsewhere): is there a socat on the PATH Mode A's row reads
+    (absolute entries only: Claude Code does not look in setup's own folder)? Presence only:
+    whether it is safe to run is the hook's judgement, which Mode A's row reports. The step of a
+    "no" follows Mode A's answer, as setup's offers do. When the managed settings name a socat
+    (`sandbox.socatPath`), or one of them cannot be read, the answer is unknown: phiward does
+    not check that file."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        return _socat(project, home, mode_a_answer)
+    except Exception as exc:  # noqa: BLE001 - a message: setup must not stop here
+        return Row(SOCAT, "unknown", f"phiward could not check it ({type(exc).__name__})",
+                   config.DOCTOR_STEP)
+
+
+def _socat(project: str, home: str, mode_a_answer: Optional[str]) -> Row:
+    from phiward import claude_settings
+    for lvl, p, data in claude_settings.levels(project, home):
+        if lvl != "managed":
+            continue
+        if data is None and os.path.lexists(p):  # it may name a socat: no answer
+            return Row(SOCAT, "unknown", f"phiward cannot read the managed settings {p}",
+                       "ask the admins whether they set sandbox.socatPath")
+        named = claude_settings._at(data, ("sandbox", "socatPath"))
+        if named is not None:
+            return Row(SOCAT, "unknown", f"the managed settings set sandbox.socatPath ({named}), "
+                       "which phiward does not check",
+                       "ask the admins whether that socat is there and runs")
+    paths = claude_settings.sandbox_paths(project, home)
+    path, _src = paths[0] if paths else (os.environ.get("PATH", ""), "")
+    dirs = [d for d in path.split(":") if d.startswith("/")]
+    found = _first("socat", ":".join(dirs)) if dirs else ""  # "" would be the current folder
+    if found:
+        return Row(SOCAT, "yes", f"Claude Code's sandbox runs {found}", "")
+    step = {"yes": SOCAT_STEP, "no": SOCAT_FIX_STEP}.get(mode_a_answer or "", SOCAT_SELF_STEP)
+    return Row(SOCAT, "no", NO_SOCAT, step)
 
 
 def gateway() -> Row:

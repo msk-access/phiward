@@ -32,11 +32,12 @@ Options:
 never through an agent tool. It refuses to run without a terminal on stdin and stdout, and
 the hook refuses it as an agent command.
 
-On Linux it first says what works on this machine: Mode A, the gateway, Mode B (launch) and
-your launchers. When Claude Code's sandbox cannot work here (a bubblewrap older than 0.5, or
+On Linux it first says what works on this machine: Mode A, socat, the gateway, Mode B (launch)
+and your launchers. When Claude Code's sandbox cannot work here (a bubblewrap older than 0.5, or
 none), it offers to make ~/claude-env with newer ones from conda-forge, without admin rights
-(docs/setup.md). When the gateway cannot work here, it skips the gateway's questions and says
-so; your config keeps what it has.
+(docs/setup.md); when only socat is missing, it offers ~/claude-env with socat alone. When the
+gateway cannot work here, it skips the gateway's questions and says so; your config keeps what
+it has.
 
 It then asks how you will use phiward: real patient data (a results folder inside your first
 protected folder, the @genomics program list plus your own scripts folder, no network), made-up
@@ -431,7 +432,7 @@ def _offer_fix(ask: Ask, row: Any, env: Dict[str, str]) -> None:
     """After the first screen: when Mode A is no because the bubblewrap here cannot hide a
     socket or there is none, offer to make ~/claude-env (claude_env), then the PATH line. When it is unknown only because a group may write the
     operator's own bubblewrap folder, offer the `chmod`."""
-    from phiward import claude_env, machine
+    from phiward import machine
     if row is None:
         return
     if not (row.answer == "no" and row.step in (machine.NO_STEP, machine.NEEDS_STEP)):
@@ -442,10 +443,28 @@ def _offer_fix(ask: Ask, row: Any, env: Dict[str, str]) -> None:
             "and socat, from conda-forge, without "
             "admin rights (about 7 MB to download, under a minute). It checks each file against the "
             "sha256 phiward pins.")
-    if not ask.yes("Fix it now?", True):
+    if ask.yes("Fix it now?", True):
+        _make_env(ask, env)
+
+
+def _offer_socat(ask: Ask, mode_a: Any, socat: Any, env: Dict[str, str]) -> None:
+    """When Mode A is yes and there is no socat on its PATH, offer `~/claude-env` with socat
+    only. Mode A no: `_offer_fix`'s env holds socat already. unknown: nothing to offer."""
+    if mode_a is None or socat is None or mode_a.answer != "yes" or socat.answer != "no":
         return
+    ask.say("")
+    ask.say("setup can fix this: it makes ~/claude-env with socat from conda-forge, without admin "
+            "rights (about 7 MB to download, under a minute). It checks each file against the "
+            "sha256 phiward pins. Your bubblewrap stays the one Claude Code runs.")
+    if ask.yes("Add socat now?", True):
+        _make_env(ask, env, only_socat=True)
+
+
+def _make_env(ask: Ask, env: Dict[str, str], only_socat: bool = False) -> None:
+    """Make ~/claude-env (claude_env.make), then offer the PATH line."""
+    from phiward import claude_env
     home = claude_env.account_home()
-    r = claude_env.make(home)
+    r = claude_env.make(home, only_socat=only_socat)
     ask.say(r.text)
     if not r.ok:
         return
@@ -521,11 +540,13 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     if sys.platform.startswith("linux"):
         from phiward import machine, selfcheck
         row = machine.mode_a("", home)
+        so = machine.socat("", home, row.answer if row else None)
         gw, la = machine.gateway(), machine.launchers()
         ask.say("")
-        for ln in machine.render([row, gw, machine.mode_b(gw, la), la]):
+        for ln in machine.render([row, so, gw, machine.mode_b(gw, la), la]):
             ask.say(ln)
         _offer_fix(ask, row, env)
+        _offer_socat(ask, row, so, env)
         own_modes = la.answer == "no" and la.step == selfcheck.INSTALL_FIXES
         if own_modes:
             ask.say("")

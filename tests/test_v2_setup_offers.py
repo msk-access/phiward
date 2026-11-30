@@ -80,6 +80,9 @@ def lin(tree, home, monkeypatch):
     monkeypatch.setattr(claude_env, "PACKAGES", tuple((u, "0" * 32, ARCHIVE_SHA) for u in URLS))
     monkeypatch.setattr(claude_env, "_probe", lambda bwrap, sock: ("yes", "", ""))
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tree / "repo"))
+    # socat is there (PR 6d): its row and offer are tested in test_v2_setup_socat
+    monkeypatch.setattr(machine, "socat", lambda p, h, a: machine.Row(machine.SOCAT, "yes", "",
+                                                                      ""))
     return home
 
 

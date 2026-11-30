@@ -18,8 +18,8 @@ The plan can change. What is built is in the CHANGELOG. What is not protected is
 ## Next: 0.2.0, trust and evidence
 
 - **Easy to adopt:**
-  - setup and `phiward doctor` say first what this machine can run (Mode A, the gateway,
-    Mode B), and give one step for each part that cannot;
+  - setup and `phiward doctor` say first what this machine can run (Mode A, socat, the
+    gateway, Mode B), and give one step for each part that cannot;
   - setup keeps only the programs it finds, and offers to make the folders of `uv`, `claude`
     and phiward writable by you alone;
   - with the plugin and no config, a session says to type `/phiward:setup`;

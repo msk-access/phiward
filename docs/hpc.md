@@ -285,8 +285,9 @@ What the node needs:
   with bubblewrap below 0.5 and nodes with 0.5 or newer, the shell works on one kind only, so
   use Claude Code on one kind of node. Before 0.2.0b2, on such a node every Bash call failed
   with "bwrap: Can't create file at /run/.heim_org.h5l.kcm-socket".
-- **socat on the PATH.** Without admin rights, make a conda environment for it in your own
-  space, for example `mamba create -p /scratch/$USER/claude-env -c conda-forge socat`, and put its
+- **socat on the PATH.** Without admin rights, `phiward setup` offers to make `~/claude-env`
+  with socat when Mode A works and socat is missing ([setup.md](setup.md)). By hand, make a
+  conda environment for it in your own space, for example `mamba create -p /scratch/$USER/claude-env -c conda-forge socat`, and put its
   `bin` folder first on the PATH before you start Claude Code. (`sandbox.socatPath` would name
   it too, but Claude Code reads it only from managed settings.) For the release check below,
   the folder must pass phiward's rule for a PATH folder (no other account can write it or a
