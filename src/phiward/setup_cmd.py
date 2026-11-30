@@ -529,14 +529,16 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         own_modes = la.answer == "no" and la.step == selfcheck.INSTALL_FIXES
         if own_modes:
             ask.say("")
-            ask.say("Your launchers: setup's last question, the wiring, fixes this (it makes "
-                    "phiward's own files writable by you alone).")
+            ask.say("Your launchers: the wiring near the end of setup (Wire Claude Code...?) "
+                    "fixes this when it succeeds: it makes phiward's own files writable by you "
+                    "alone.")
         # a part that cannot work here: its questions are skipped, never on "unknown"
         no_gateway = gw.answer == "no"
         if no_gateway:
             ask.say("")
-            ask.say("Skipped the gateway's questions (write places, programs, its network, copy "
-                    "remotes, HPC): the gateway cannot run here. Your config keeps what it has.")
+            ask.say("Skipped the gateway's questions (write places, programs and their approval, "
+                    "its network, copy remotes, HPC): the gateway cannot run here. Your config "
+                    "keeps what it has.")
     if team:
         ask.say("")
         ask.say(f"Team template {team_name} sets:")
@@ -919,6 +921,11 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             os.environ["PHIWARD_CONFIG"] = path  # only a non-default place
         # the yes above is the one answer; wired only when install wrote it
         wired = wire(_FIXED[0] if _FIXED else "")
+    if own_modes and wired:  # the wiring's fix of phiward's own files: checked again
+        from phiward import machine
+        la = machine.launchers()
+        if la.answer != "yes":
+            ask.say(f"Your launchers still fail: {la.text}. Next: {la.step}")
     ask.say("")
     started = ask.yes("Start the broker at every login now, or restart it so it uses this "
                       "config? (This runs " + ("launchctl" if sys.platform == "darwin" else

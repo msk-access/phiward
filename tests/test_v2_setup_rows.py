@@ -28,7 +28,6 @@ def never(*a, **k):
 @pytest.fixture
 def lin(tree, home, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(claude_env, "socat_missing", lambda: False)
     monkeypatch.setattr(setup_cmd, "wire", lambda b="": True)  # never the real install
     return home
 
@@ -212,7 +211,7 @@ def test_a_gateway_that_cannot_run_skips_its_questions_and_says_so(lin, monkeypa
 def test_a_skip_keeps_what_the_config_has(lin, monkeypatch):
     _rows(monkeypatch, gateway="no")
     old = ("[protected_paths]\nroots = [\"%s\"]\n[broker]\ncommands = [\"FAKE-tool\"]\n"
-           "write_to = [\"%s\"]\n[copy]\nremotes = [\"FAKE-hpc:/FAKE/work\"]\n"
+           "write_to = [\"%s\"]\nnet = true\n[copy]\nremotes = [\"FAKE-hpc:/FAKE/work\"]\n"
            % (lin.parent / "phi", lin.parent / "phi" / "sub"))
     _code, text, path = _dialogue(lin, ["3", "n", "", "n", "", "1", "y"], cfg_text=old)
     assert "Written:" in text, text
@@ -220,7 +219,7 @@ def test_a_skip_keeps_what_the_config_has(lin, monkeypatch):
         assert p not in text, (p, text)
     data = path.read_text()
     assert "FAKE-tool" in data and "FAKE-hpc:/FAKE/work" in data and "/sub" in data, data
-    assert "net = true" not in data, data
+    assert "net = true" in data, data  # kept, as Enter keeps it
 
 
 @pytest.mark.parametrize("answer", ["unknown", "yes"])
@@ -233,6 +232,7 @@ def test_a_gateway_that_is_not_no_skips_nothing(lin, monkeypatch, answer):
 def test_mode_a_no_skips_no_question(lin, monkeypatch):
     # [network] costs nothing where Mode A cannot run, and Enter's answer stays the closed one
     _rows(monkeypatch, mode_a="no")
+    monkeypatch.setattr(claude_env, "make", never)  # never the real fix, whatever the answers
     _code, text, _p = _dialogue(lin, ["n", "1", str(lin.parent / "phi"), "", "", "", ""])
     assert "Limit the network of shell commands?" in text and "Skipped the gateway" not in text, text
 
@@ -241,7 +241,7 @@ def test_own_modes_are_fixed_by_the_wiring_and_setup_says_so(lin, monkeypatch):
     _rows(monkeypatch, launchers="no", launchers_step=selfcheck.INSTALL_FIXES)
     _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "", "", "n", "1", "n",
                                      "y", "y", "y", "n"])
-    assert "the wiring, fixes this" in text, text
+    assert "the wiring near the end of setup" in text, text
     assert "cannot undo a change a group member already made" in text, text
 
 
@@ -253,3 +253,47 @@ def test_a_skipped_gateway_approves_no_program(lin, monkeypatch):
     monkeypatch.setattr(pin, "write_pins", lambda cfg, env=None, approve=True: seen.append(approve))
     _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "n", "1", "y", "n"])
     assert "Approve these" not in text and seen == [False], text
+
+
+def test_a_skip_on_a_fresh_profile_3_config_lists_no_program(lin, monkeypatch):
+    _rows(monkeypatch, gateway="no")
+    _code, text, path = _dialogue(lin, ["3", str(lin.parent / "phi"), "", "", "n", "1", "y"])
+    assert "Written:" in text, text
+    data = path.read_text()
+    assert "commands" not in data and "write_to" not in data, data  # Enter's answer
+
+
+def test_a_skip_on_profile_2_makes_no_results_folder(lin, monkeypatch):
+    _rows(monkeypatch, gateway="no")
+    _code, text, path = _dialogue(lin, ["2", str(lin.parent / "phi"), "", "1", "y"])
+    assert "Written:" in text and "Results folder" not in text, text
+    assert not (lin.parent / "phi" / "phiward-results").exists()
+    assert "write_to" not in path.read_text()
+
+
+def test_a_gateway_test_that_raises_is_unknown(monkeypatch):
+    def boom():
+        raise RuntimeError("FAKE")
+    monkeypatch.setattr(confine, "self_test", boom)
+    row = machine.gateway()
+    assert row.answer == "unknown" and row.step == config.DOCTOR_STEP, row
+
+
+def test_mode_b_names_the_launchers_before_a_missing_bwrap(mb, monkeypatch):
+    # launch checks phiward's own files first (wholetool.build)
+    monkeypatch.setattr(confine, "system_bwrap", lambda: None)
+    row = machine.mode_b(GW_YES, machine.Row(machine.LAUNCHERS, "no", "FAKE", "FAKE-step"))
+    assert row.answer == "no" and machine.LAUNCHERS in row.step, row
+
+
+def test_no_wiring_line_for_a_fault_the_wiring_does_not_fix(lin, monkeypatch):
+    _rows(monkeypatch, launchers="no", launchers_step="FAKE-chmod outside the home folder")
+    _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi")])
+    assert "the wiring near the end of setup" not in text, text
+
+
+def test_after_the_wiring_setup_says_what_is_left(lin, monkeypatch):
+    _rows(monkeypatch, launchers="no", launchers_step=selfcheck.INSTALL_FIXES)
+    _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "", "", "n", "1", "n",
+                                      "y", "y", "y", "n"])
+    assert "Your launchers still fail: FAKE-launchers" in text, text

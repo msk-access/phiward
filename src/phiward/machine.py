@@ -6,8 +6,9 @@ runs that bwrap by its real path with a minimal environment and one deadline, an
 nothing: it binds over the listed socket inside bwrap's own mount namespace. No other bwrap is
 run (no `--version`). The gateway's row is `confine.self_test()`. Mode B's row is what
 `phiward launch` refuses on this machine, whatever the project; the launchers row is launch's
-self-check of phiward's own files. The answers pick a message, and setup skips the questions of a
-part whose answer is "no" (never "unknown"); a skipped question is never looser than its Enter.
+self-check of phiward's own files. The answers pick a message, and setup skips the gateway's
+questions when its answer is "no" (never "unknown"); a skipped question is never looser than
+its Enter.
 No guard, hook decision, wiring or launch reads them: only doctor, setup and the session note
 import this module (a test checks it).
 """
@@ -169,7 +170,11 @@ def _mode_a(project: str, home: str, run, sysctl: str) -> Row:
 def gateway() -> Row:
     """The gateway's row: `confine.self_test()`, as doctor's confinement line says it."""
     from phiward import confine
-    why = confine.self_test()
+    try:
+        why = confine.self_test()
+    except Exception as exc:  # noqa: BLE001 - a message: setup must not stop here
+        return Row(GATEWAY, "unknown", f"phiward could not check it ({type(exc).__name__})",
+                   config.DOCTOR_STEP)
     if why is None:
         return Row(GATEWAY, "yes", "", "")
     if why.startswith(confine.BACKEND_FAILED):  # the test did not finish: no answer
@@ -190,8 +195,7 @@ def launchers() -> Row:
         if not problems:
             return Row(LAUNCHERS, "yes", "phiward's own files pass its self-check", "")
         step = selfcheck.fix_text(problems, selfcheck._running_package())
-        answer = "unknown" if selfcheck.refusal(problems).startswith(
-            "phiward's self-check gave no answer") else "no"
+        answer = "unknown" if selfcheck._kind(problems[0]) == selfcheck.K_NO_ANSWER else "no"
         return Row(LAUNCHERS, answer, selfcheck.refusal(problems), step)
     except Exception as exc:  # noqa: BLE001 - a message: setup must not stop here
         return Row(LAUNCHERS, "unknown", f"phiward could not check it ({type(exc).__name__})",
@@ -200,9 +204,9 @@ def launchers() -> Row:
 
 def mode_b(gateway_row: Row, launchers_row: Row) -> Optional[Row]:
     """Mode B's row on Linux (None elsewhere): the start checks of `phiward launch` that do not
-    depend on the project (`wholetool.build`), in its order: the architecture's seccomp filter,
-    a system bwrap, network namespaces (the sysctl, as launch reads it), phiward's own files
-    (`launchers_row`). launch runs no bwrap before its start, so whether that bwrap starts is
+    depend on the project (`wholetool.build`), in its order: phiward's own files
+    (`launchers_row`), a system bwrap, network namespaces (the sysctl, as launch reads it), the
+    architecture's seccomp filter. launch runs no bwrap before its start, so whether that bwrap starts is
     taken from the gateway's test of the same bwrap (`gateway_row`): not yes is unknown."""
     if not sys.platform.startswith("linux"):
         return None
@@ -215,27 +219,28 @@ def mode_b(gateway_row: Row, launchers_row: Row) -> Optional[Row]:
 
 def _mode_b(gateway_row: Row, launchers_row: Row) -> Row:
     from phiward import confine, wholetool
-    arch = confine._machine()
-    if arch not in confine._AUDIT_ARCH:
-        return Row(MODE_B, "no", f"launch has no seccomp filter for the {arch} architecture",
-                   REMOTE)
+    if launchers_row.answer != "yes":
+        return Row(MODE_B, launchers_row.answer, "launch checks phiward's own files first",
+                   f"see {LAUNCHERS} below")
     bwrap = confine.system_bwrap()
     if not bwrap:
         return Row(MODE_B, "no", confine.NO_BACKEND, REMOTE)
     why = confine.net_namespace_problem(bwrap, probe=False)
     if why:
         return Row(MODE_B, "no", f"a session needs a network of its own, and {why}", NETNS_STEP)
-    if launchers_row.answer != "yes":
-        return Row(MODE_B, launchers_row.answer, "launch checks phiward's own files first",
-                   f"see {LAUNCHERS} below")
+    arch = confine._machine()
+    if arch not in confine._AUDIT_ARCH:
+        return Row(MODE_B, "no", f"launch has no seccomp filter for the {arch} architecture",
+                   REMOTE)
     if gateway_row.answer != "yes":
         return Row(MODE_B, "unknown", "the gateway's test of the same bubblewrap did not pass, "
                    "so launch may fail at its start", gateway_row.step or config.DOCTOR_STEP)
     abi = wholetool.landlock_abi()
     if abi < wholetool.UNIX_ABI:
         return Row(MODE_B, "yes", f"in the inner mode (Landlock ABI {abi}, below "
-                   f"{wholetool.UNIX_ABI}): at its start launch checks that Claude Code's own "
-                   "sandbox blocks unix sockets, and refuses when it does not", "")
+                   f"{wholetool.UNIX_ABI}): for Claude Code, launch relies on Claude Code's own "
+                   "sandbox to block unix sockets and refuses at its start when it does not; "
+                   "other tools get no unix sockets", "")
     return Row(MODE_B, "yes", f"Landlock ABI {abi}", "")
 
 
