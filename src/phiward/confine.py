@@ -13,6 +13,7 @@ gateway refuses to run. No backend (Windows, or bubblewrap missing or blocked) r
 ConfineError. Callers fail closed.
 """
 
+import errno
 import os
 import platform
 import re
@@ -427,6 +428,36 @@ def seccomp_program(machine: Optional[str] = None, unix: bool = False) -> bytes:
                  (ret, 0, 0, eperm)]
     prog += [(ret, 0, 0, allow)]
     return b"".join(struct.pack("<HBBI", *ins) for ins in prog)
+
+
+def _landlock_code(ret: int, err: int) -> str:
+    """Why the gateway cannot run, from landlock_create_ruleset(NULL, 0, VERSION): "none"
+    (ENOSYS: no Landlock here, or a seccomp filter hides it), "off" (EOPNOTSUPP: turned off at
+    boot, `lsm=`), "old" (ABI 1; the helper needs 2), or "" (ABI 2 or later, or a result it
+    cannot read: it claims nothing, and the helper still decides)."""
+    if ret == 1:
+        return "old"
+    if ret < 0 and err == errno.ENOSYS:
+        return "none"
+    if ret < 0 and err == errno.EOPNOTSUPP:
+        return "off"
+    return ""
+
+
+def landlock_problem() -> str:
+    """The broker's own Landlock code (`_landlock_code`); "" off Linux, where the gateway is
+    Seatbelt (platform.system(), never sys.platform, which tests change), and "" where 444 may
+    be another call (the gateway's seccomp filter knows no such architecture, so it refuses)."""
+    if platform.system() != "Linux" or _machine() not in _AUDIT_ARCH:
+        return ""
+    import ctypes
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+    except OSError:
+        return ""
+    libc.syscall.restype = ctypes.c_long
+    ret = libc.syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint32(1))
+    return _landlock_code(ret, ctypes.get_errno())
 
 
 # the helper's refusal below Landlock ABI 2 (%s: the kernel's ABI, or "none"), with its step

@@ -211,6 +211,13 @@ the destination is not inside a protected path of the user config; results leave
 
 **Linux below Landlock ABI 2.** The gateway uses Landlock as a second layer for its writes and
 runs nothing without it. It needs Linux 5.19 or newer with Landlock turned on
-([setup.md](setup.md#1-requirements)).
+([setup.md](setup.md#1-requirements)). The broker checks this when it starts, and its start line
+says so. Then it refuses every request at once, with exit 3, before any gateway starts:
+`refused: the gateway cannot run on this host: REASON`. REASON says that Landlock is not
+available to the broker, that it is turned off at boot (`lsm=`), or that the kernel has only ABI
+1. Every request gets this line, dry runs and requests with wrong arguments too. The line names
+the safe way: reach this host from a machine that can run the gateway (a Mac, or Linux with the
+system's bubblewrap and Landlock ABI 2): `phiward run --remote HOST -- CMD`, or `phiward copy`
+there.
 
 More messages of `run` and `copy`: [daily-use.md](daily-use.md#when-a-command-is-refused).
