@@ -27,14 +27,15 @@ GATEWAY = "The gateway (run, copy)"
 ENV = {"PATH": "/usr/bin:/bin"}
 DEADLINE = 2.0
 REMOTE = "run the agent on your laptop and use `phiward run --remote` to reach this machine"
-NO_STEP = ("ask for bubblewrap 0.5 or newer on this node (or install one without admin rights "
-           "from conda-forge), or run the agent on your laptop and use `phiward run --remote`")
+NO_STEP = ("the operator runs `phiward setup` in their own terminal: it offers to make "
+           "~/claude-env with a bubblewrap from conda-forge (0.5 or newer hides a socket), "
+           "without admin rights. Or run the agent on your laptop and use `phiward run --remote`")
 NETNS_STEP = ("ask the admins to allow user network namespaces, or use `phiward run --remote` "
               "from your laptop")
 NO_BWRAP = "Claude Code's sandbox needs bubblewrap, and there is none on its PATH"
-NEEDS_STEP = ("the operator installs bubblewrap with the system's package manager, or without admin rights in "
-              "a conda environment (`bubblewrap` and `socat` from conda-forge), and put its bin "
-              "folder on the PATH before you start Claude Code")
+NEEDS_STEP = ("the operator runs `phiward setup` in their own terminal: it offers to make "
+              "~/claude-env with bubblewrap and socat from conda-forge, without admin rights. Or "
+              "they install bubblewrap with the system's package manager")
 CANNOT_RUN = "bwrap --unshare-net cannot run"  # confine.net_namespace_problem's own words
 
 _clock = time.monotonic
@@ -132,16 +133,18 @@ def _mode_a(project: str, home: str, run, sysctl: str) -> Row:
         return Row(MODE_A, "unknown", r.text, r.step)
     paths = claude_settings.sandbox_paths(project, home)
     path, src = paths[0] if paths else (os.environ.get("PATH", ""), "")
-    r, warnings, prefix, _bindir = claude_settings._sandbox_program("bwrap", path, project,
-                                                                    home, src)
+    r, warnings, prefix, bindir = claude_settings._sandbox_program("bwrap", path, project,
+                                                                   home, src)
     if r is not None:
         return Row(MODE_A, "unknown", r.text, r.step)
     found = _first("bwrap", path)
     if not found:
         return Row(MODE_A, "no", NO_BWRAP, NEEDS_STEP)
+    # a folder of copies (sandbox-bin) loads from ../lib: the chmod covers the folder above
+    fix = os.path.dirname(bindir) if prefix == bindir else prefix
     if warnings:
         return Row(MODE_A, "unknown", warnings[0] + " (until then phiward does not run it)",
-                   f"the operator runs `chmod -R go-w {prefix}` in their own terminal")
+                   f"the operator runs `chmod -R go-w {fix}` in their own terminal")
     socks = listed_sockets(project, home)
     if not socks:
         from phiward import confine

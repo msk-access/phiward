@@ -72,6 +72,21 @@ def write_new(path: str, text: str, mode: int = 0o600) -> None:
         raise
 
 
+def append_line(path: str, text: str) -> None:
+    """Add `text` at the end of the operator's own file `path` (a shell start file): never
+    through a link in its last part, and only to a regular file with one name."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise UnsafeFile("it is not a regular file with one name")
+        data = text.encode("utf-8")
+        while data:
+            data = data[os.write(fd, data):]
+    finally:
+        os.close(fd)
+
+
 def remove_tree(path: str) -> bool:
     """Remove `path` (a folder of any depth, or a file), never through a link: carryover's remover,
     which goes down by descriptor without recursion (shutil.rmtree recurses before Python 3.12,

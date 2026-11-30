@@ -203,7 +203,9 @@ protection. A request that starts just as the config changes may still use the n
 add|accept|reset` refuse to run without a terminal, but a program can fake one. What stops an
 agent from changing them is that Claude Code's sandbox (Mode A) or the kernel profile (Mode B)
 denies writes to the config, `~/.phiward` and the service file, and hides
-`~/.phiward/backups` (the pseudonymize keys) from every session and gateway command. A plugin-only session, with no sandbox, has only the hook.
+`~/.phiward/backups` (the pseudonymize keys) from every session and gateway command. The hook
+also refuses a file tool's write into `~/.phiward` (setup's micromamba and its work folder are
+there). A plugin-only session, with no sandbox, has only the hook.
 
 **To make the gateway itself as tight as it can be, set `write_to` empty, `net` false, `remotes`
 empty.** Then the only way out of the gateway is its sanitized output, and the only leak through it
@@ -788,7 +790,11 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   direct network. Claude Code needs `bwrap` and `socat` there (`doctor` checks them). The release
   check's Mode A, with the real Claude Code, passed on a RHEL 8 compute node (2026-11-25); there
   the Docker and Kerberos KCM sockets rest on Claude Code's filter for new unix sockets
-  ([hpc.md](hpc.md#claude-code-on-the-login-node)).
+  ([hpc.md](hpc.md#claude-code-on-the-login-node)). Where the system's bubblewrap is older
+  than 0.5, setup can make `~/claude-env` ([setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
+  Then you trust conda-forge's build of the packages phiward pins by sha256, and your own
+  account: the agent can write neither `~/.phiward`, nor the record in `~/.config/phiward`, nor
+  a shell start file (bash, zsh and tcsh).
 - <a id="known-unconfined-shell"></a>**A shell that no kernel confines** (Claude Code's sandbox off or not there): the hook refuses its
   commands, except a phiward command written whole (the gateway, `doctor`, `check`). This covers
   GitHub Copilot, which runs the hook without a sandbox. With `[shell] best_effort` (user config

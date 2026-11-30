@@ -276,11 +276,12 @@ def _imports(f):
 
 
 def test_no_decision_reads_the_probe(tree):
-    """Only doctor, setup and the session note import `machine` (each inside a function), and the
-    hook's decisions never load it: its answer can change a message only, never a decision."""
+    """Only doctor, setup and the session note import `machine` (each inside a function), and
+    setup's claude_env, which only setup imports (test_v2_setup_offers checks it); the hook's
+    decisions never load it: its answer can change a message only, never a decision."""
     mods = {f.stem: _imports(f) for f in SRC.rglob("*.py") if "__pycache__" not in f.parts}
     assert {m for m, i in mods.items() if "machine" in i} == {"doctor", "setup_cmd",
-                                                              "session_note"}
+                                                              "session_note", "claude_env"}
     out = tree / "loaded.txt"
     code = ("import atexit, runpy, sys\n"
             f"atexit.register(lambda: open({str(out)!r}, 'w').write("
@@ -389,7 +390,8 @@ def test_setup_shows_what_works_here_before_any_question(tree, monkeypatch):
         setup_cmd.dialogue(ask, str(tree / "home" / "FAKE-config.toml"), str(tree / "home"),
                            {})
     text = out.getvalue()
-    first_question = text.index("How will you use phiward?")
+    first_question = min(text.index(h) for h in ("[y/N]", "[Y/n]", "How will you use phiward?")
+                         if h in text)  # with Mode A no, the fix offer comes first (PR 6a)
     screen = text.index("What works on this machine")
     assert screen < first_question
     assert "FAKE-NO" in text[screen:first_question]

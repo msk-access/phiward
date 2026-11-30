@@ -146,11 +146,39 @@ On Linux, setup's first screen says what works here before it asks anything:
 - **The gateway (`run`, `copy`):** yes or no, from the same test `doctor`'s confinement line
   runs.
 
-Each "no" or "unknown" names the next step, for example "ask for bubblewrap 0.5 or newer on
-this node, or run the agent on your laptop and use `phiward run --remote`". Once protected
-paths are set up, `doctor` shows the Mode A row too. The session note shows it when Claude
+Each "no" or "unknown" names the next step. Once protected paths are set up, `doctor` shows
+the Mode A row too. The session note shows it when Claude
 Code's settings hide a socket that exists here and Mode A is not "yes", at each session start
 (also after a resume, a clear or a compact).
+
+### Setup can fix Mode A (Linux, no admin rights)
+
+When Mode A is "no" because the bubblewrap here cannot hide a socket (RHEL 8 has 0.4), or
+there is no `bwrap`, setup asks "Fix it now?". The env it makes holds socat too. (When only
+`socat` is missing, `doctor` names the step.) After your yes:
+
+1. It makes `~/claude-env` with bubblewrap 0.13.1 and socat 1.8.1.3 from conda-forge: about 7 MB to
+   download, under a minute (29 s on a RHEL 8 compute node). Their bin folder for Claude Code is `~/claude-env/sandbox-bin`:
+   it holds only `bwrap` and `socat`.
+2. It asks to add one line to your shell's start file (`.bashrc`, `.zshrc`, or `.tcshrc` /
+   `.cshrc`) that puts `~/claude-env/sandbox-bin` first on PATH. It never creates a start file,
+   and never writes one that is a link: then it prints the line for you.
+3. Open a new shell before you start Claude Code.
+
+It runs micromamba from `~/.phiward/tools/micromamba`. When that is missing, setup prints the
+three commands that fetch it (`mkdir`, `curl`, `chmod`), and you run setup again. phiward pins
+micromamba's sha256 and each package's sha256. micromamba first only downloads the packages;
+setup checks each one, and only then makes the env from them, offline, with no install
+scripts. Run setup from a shell whose `HOME` is your own home folder: otherwise it makes
+nothing. If the
+network or the proxy fails, setup names the error and the other way: run the agent on your
+laptop and use `phiward run --remote`.
+
+setup writes a record of every file it made (`~/.config/phiward/claude-env.sha256`). It never
+writes over a `~/claude-env` it did not make, or one that changed since: it asks you to move
+it aside (`mv ~/claude-env ~/claude-env.old`). When a group may write your own bubblewrap
+folder, setup offers the `chmod -R go-w` instead. `chmod` cannot undo a change a group member
+already made; making the env again with setup is the clean way.
 
 ### The guided first run
 
