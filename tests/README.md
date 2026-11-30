@@ -69,6 +69,7 @@ says what it holds. By feature:
 | setup's fix: ~/claude-env from a pinned micromamba and pinned packages, its record, the PATH line, never over what setup did not make; the guards on ~/.phiward and tcsh's start files | test_v2_setup_offers |
 | setup's first screen: the Mode B and launchers rows; the gateway's questions skipped when it is "no", never looser than Enter | test_v2_setup_rows |
 | setup's socat row (the PATH Mode A reads, managed socatPath unknown) and its socat-only ~/claude-env offer when Mode A is yes | test_v2_setup_socat |
+| setup's fix-only path (an existing config kept as it is, no config write), the check again after each fix, no wiring while Mode A is "no" | test_v2_setup_fix_only |
 | Kept transcripts under `launch` (`--resume`, `-c`, `[launch] keep_transcripts`: the folder name, out at the end and in at the start, the merge, the cap, links and left-out names) | test_v2_launch_resume |
 | Unix sockets under `launch` on Linux (Landlock ABI 9; below it Claude Code's seccomp filter for `--tool claude`, and no unix sockets for other tools). `conftest.py` plants a made-up native Claude Code that runs as Python (`helpers.tool_py`) | test_v2_launch_sockets, test_v2_nested_launch |
 | Files that other tools run later (read-only under `launch` for the tool and a wrapped server, at any depth, with link targets; Mode A's nested `.vscode` and `.idea` on macOS; the network limit's exact host list; renv under `launch`, Linux with R) | test_v2_runs_later |

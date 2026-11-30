@@ -209,6 +209,37 @@ it aside (`mv ~/claude-env ~/claude-env.old`). When a group may write your own b
 folder, setup offers the `chmod -R go-w` instead. `chmod` cannot undo a change a group member
 already made; making the env again with setup is the clean way.
 
+After each fix that ran, setup checks Mode A and socat again (with `~/claude-env/sandbox-bin`
+first on PATH, once the line is in your start file) and shows the two rows. A second problem is
+then offered in the same run: for example the `chmod` after the env, or socat after the
+`chmod`. Each offer comes at most once; a no, or a fix that fails, ends the offers.
+
+### When Mode A is still "no", setup does not wire
+
+When you say no to every fix (or a fix fails) and Mode A is still "no", setup does not wire
+Claude Code: wired, every shell command of a Claude Code session would stop. A wiring from
+before stays as it is, with the same problem. Setup says so once, with the choices left: the
+row's step (the fix, or a newer bubblewrap), or run the agent on another machine and use
+`phiward run --remote` to reach this one. When the env is there but its PATH line is not, the
+step is to put `~/claude-env/sandbox-bin` first on PATH, open a new shell and run setup again.
+Once Mode A works, run setup again. "Unknown" wires as before.
+
+### Run setup again: only fix this machine (Linux)
+
+When a user config exists, setup asks once, right after the first screen and its offers:
+**"Keep your config as it is; only fix this machine and wire Claude Code?"** (default Yes).
+
+- **Yes:** setup asks no config question and writes no file of its own: no config, no `.bak`,
+  no ssh file, no pins, no approval of programs. It wires Claude Code (unless Mode A is "no",
+  above) and prints the next steps. It does not ask about the broker: your config did not
+  change.
+- **No:** every question, as on a first run (it starts from your current file).
+
+Setup asks only when the config loads with no problem, when you gave no `--from` template, and
+when no old key has to be dropped from the file; otherwise you get every question. This is the
+short way after an upgrade: on a node with an old bubblewrap it is three questions ("Fix it
+now?", the PATH line, and this one).
+
 ### The guided first run
 
 **We recommend that you run `phiward setup` yourself**, as above. The guided setup
@@ -774,7 +805,8 @@ They print only sanitized names, line numbers and placeholder words. A human can
 
 ## Change the setup
 
-Run `(cd ~ && phiward setup)` again. It starts from the current file: for each list it shows what is
+Run `(cd ~ && phiward setup)` again and answer no to "Keep your config as it is" (Linux; see
+[Run setup again](#run-setup-again-only-fix-this-machine-linux)). It starts from the current file: for each list it shows what is
 there and asks whether to start that list again. Or edit the file by hand and run
 `phiward doctor`. A bad file makes every guarded action refuse until you fix it.
 

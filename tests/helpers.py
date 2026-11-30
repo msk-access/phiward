@@ -45,6 +45,22 @@ CONFINE_WHY = _self_test()
 SETUP_LAUNCH = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
                 "import phiward.machine as m; m.socat = lambda *a, **k: None; "
                 "from phiward.cli import main; sys.exit(main())")
+# setup's fix-only question (PR 6e), asked on Linux when a user config exists: the pty drivers
+# answer "n" to it (they drive the whole dialogue); it is tested in-process
+# (test_v2_setup_fix_only)
+FIX_ONLY_Q = b"only fix this machine and wire Claude Code?"
+
+
+def answer(seen: bytes, left: list, fix_only_asked: int) -> "tuple":
+    """The pty drivers' next answer for what setup printed so far: "n" to a new fix-only
+    question, else the next of `left` at a prompt. (answer or None, fix-only questions seen)."""
+    if not seen.rstrip().endswith((b"]", b">")):
+        return None, fix_only_asked
+    if seen.count(FIX_ONLY_Q) > fix_only_asked:
+        return "n", fix_only_asked + 1
+    return (left.pop(0) if left else None), fix_only_asked
+
+
 if CONFINE_WHY and os.environ.get("PHIWARD_REQUIRE_CONFINE") == "1":
     raise RuntimeError(f"confinement is required here but does not work: {CONFINE_WHY}")
 needs_confine = pytest.mark.skipif(CONFINE_WHY is not None,

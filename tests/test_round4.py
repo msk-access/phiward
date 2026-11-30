@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from phiward import config, confine
-from helpers import SETUP_LAUNCH, confinement, needs_confine
+from helpers import SETUP_LAUNCH, answer, confinement, needs_confine
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 PY = sys.executable
@@ -338,6 +338,7 @@ def _drive(tree, answers, cfg_path, timeout=30):
     os.close(slave)
     seen = b""
     left = list(answers)
+    asked = 0
     end = time.time() + timeout
     while time.time() < end:
         r, _, _ = select.select([master], [], [], 0.2)
@@ -349,8 +350,9 @@ def _drive(tree, answers, cfg_path, timeout=30):
             if not chunk:
                 break
             seen += chunk
-            if left and seen.rstrip().endswith((b"]", b">")):
-                os.write(master, left.pop(0).encode() + b"\n")
+            a, asked = answer(seen, left, asked)
+            if a is not None:
+                os.write(master, a.encode() + b"\n")
         elif p.poll() is not None:
             break
     p.wait(timeout=10)
