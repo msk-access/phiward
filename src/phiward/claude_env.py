@@ -198,7 +198,7 @@ def state(home: str) -> str:
 def fetch_step(home: str) -> str:
     return ("run these in your own terminal, then `phiward setup` again (setup checks that it "
             f"is micromamba {MICROMAMBA_VERSION}, sha256 {MICROMAMBA_SHA256}):\n"
-            "  mkdir -p -m 700 ~/.phiward/tools\n"
+            "  (umask 077 && mkdir -p ~/.phiward/tools)\n"
             f"  curl -fsSL -o ~/.phiward/tools/micromamba {MICROMAMBA_URL}\n"
             "  chmod 700 ~/.phiward/tools/micromamba")
 
@@ -271,11 +271,15 @@ def make(home: str, only_socat: bool = False) -> Result:
         return Result(False, f"the micromamba setup runs ({tool}) {what}. Next: "
                              + fetch_step(home))
     parent = new_parent(home)
-    os.makedirs(parent, mode=0o700, exist_ok=True)
+    for d in (os.path.dirname(parent), parent):  # 700 whatever the umask (`mkdir -p` is not)
+        if not os.path.lexists(d):
+            os.mkdir(d, 0o700)
+            os.chmod(d, 0o700)
     why = selfcheck.safe_path(parent)
     if why or os.path.islink(parent):
-        return Result(False, f"setup does not use {parent}: {why or 'it is a link'}. Next: "
-                             + config.DOCTOR_STEP)
+        return Result(False, f"setup does not use {parent}: {why or 'it is a link'}. Next: run "
+                             "`chmod go-w ~/.phiward ~/.phiward/claude-env-new` in your own "
+                             "terminal (or move a link aside), then `phiward setup` again")
     if not _same_fs(parent, home):
         return Result(False, f"{parent} and {home} are on different file systems, so setup "
                              f"cannot move the env into place in one step. Next: {REMOTE_STEP}")

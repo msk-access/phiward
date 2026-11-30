@@ -144,7 +144,8 @@ def test_a_micromamba_that_is_not_the_pinned_one_is_never_run(lin, how):
         mm.unlink()
     r = claude_env.make(str(lin))
     assert not r.ok and not _calls(lin)
-    assert "mkdir -p -m 700" in r.text and claude_env.MICROMAMBA_VERSION in r.text, r.text
+    assert "(umask 077 && mkdir -p ~/.phiward/tools)" in r.text, r.text  # parents too: 700
+    assert claude_env.MICROMAMBA_VERSION in r.text, r.text
     assert not (lin / "claude-env").exists()
 
 
@@ -506,3 +507,21 @@ def test_mode_as_chmod_step_covers_the_lib_beside_sandbox_bin(lin, tree, monkeyp
     monkeypatch.setattr(claude_settings, "sandbox_programs_reason", lambda p, h: None)
     row = machine.mode_a("", str(lin))
     assert row.answer == "unknown" and f"`chmod -R go-w {env}`" in row.step, row
+
+
+def test_the_work_folders_are_made_private_whatever_the_umask(lin):
+    # measured: with umask 002 a `mkdir -p` leaves ~/.phiward group-writable, and setup refused
+    import shutil
+    shutil.rmtree(lin / ".phiward" / "claude-env-new", ignore_errors=True)
+    old = os.umask(0o002)
+    try:
+        assert claude_env.make(str(lin)).ok
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE((lin / ".phiward" / "claude-env-new").stat().st_mode) == 0o700
+
+
+def test_a_group_writable_phiward_folder_is_refused_with_its_chmod(lin):
+    (lin / ".phiward").chmod(0o775)
+    r = claude_env.make(str(lin))
+    assert not r.ok and "chmod go-w ~/.phiward" in r.text and not _calls(lin), r.text
