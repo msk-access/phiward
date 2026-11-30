@@ -183,7 +183,8 @@ def socat(project: str, home: str, mode_a_answer: Optional[str]) -> Optional[Row
     (absolute entries only: Claude Code does not look in setup's own folder)? Presence only:
     whether it is safe to run is the hook's judgement, which Mode A's row reports. The step of a
     "no" follows Mode A's answer, as setup's offers do. When the managed settings name a socat
-    (`sandbox.socatPath`), the answer is unknown: phiward does not check that file."""
+    (`sandbox.socatPath`), or one of them cannot be read, the answer is unknown: phiward does
+    not check that file."""
     if not sys.platform.startswith("linux"):
         return None
     try:
@@ -195,9 +196,14 @@ def socat(project: str, home: str, mode_a_answer: Optional[str]) -> Optional[Row
 
 def _socat(project: str, home: str, mode_a_answer: Optional[str]) -> Row:
     from phiward import claude_settings
-    for lvl, _p, data in claude_settings.levels(project, home):
+    for lvl, p, data in claude_settings.levels(project, home):
+        if lvl != "managed":
+            continue
+        if data is None and os.path.lexists(p):  # it may name a socat: no answer
+            return Row(SOCAT, "unknown", f"phiward cannot read the managed settings {p}",
+                       "ask the admins whether they set sandbox.socatPath")
         named = claude_settings._at(data, ("sandbox", "socatPath"))
-        if lvl == "managed" and named is not None:
+        if named is not None:
             return Row(SOCAT, "unknown", f"the managed settings set sandbox.socatPath ({named}), "
                        "which phiward does not check",
                        "ask the admins whether that socat is there and runs")

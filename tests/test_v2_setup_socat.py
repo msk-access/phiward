@@ -173,3 +173,12 @@ def test_no_socat_offer_otherwise(lin, monkeypatch, mode_a, socat):
     _rows(monkeypatch, mode_a=mode_a, socat=socat)
     monkeypatch.setattr(claude_env, "make", never)
     assert "Add socat now?" not in _dialogue(lin, [])
+
+
+def test_a_managed_file_that_cannot_be_read_is_unknown(lin, tree, monkeypatch):
+    m = tree / "FAKE-etc" / "managed.json"
+    m.parent.mkdir()
+    m.write_text("{bad")  # it may name a socat: phiward cannot tell
+    monkeypatch.setenv("PATH", str(tree / "FAKE-empty"))
+    row = machine.socat("", str(lin), "yes")
+    assert row.answer == "unknown" and str(m) in row.text, row

@@ -383,6 +383,7 @@ def test_setup_shows_what_works_here_before_any_question(tree, monkeypatch):
         asked.append(project)
         return machine.Row("Mode A, the shell sandbox", "no", "FAKE-NO", machine.NO_STEP)
     monkeypatch.setattr(machine, "mode_a", mode_a)
+    monkeypatch.setattr(machine, "socat", lambda p, h, a: None)  # PR 6d: not this test's row
     monkeypatch.setattr(machine, "gateway", lambda **k: machine.Row(
         "The gateway (run, copy)", "yes", "", ""))
     out = io.StringIO()

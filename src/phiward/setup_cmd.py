@@ -35,8 +35,9 @@ the hook refuses it as an agent command.
 On Linux it first says what works on this machine: Mode A, socat, the gateway, Mode B (launch)
 and your launchers. When Claude Code's sandbox cannot work here (a bubblewrap older than 0.5, or
 none), it offers to make ~/claude-env with newer ones from conda-forge, without admin rights
-(docs/setup.md); when only socat is missing, it offers ~/claude-env with socat alone. When the gateway cannot work here, it skips the gateway's questions and says
-so; your config keeps what it has.
+(docs/setup.md); when only socat is missing, it offers ~/claude-env with socat alone. When the
+gateway cannot work here, it skips the gateway's questions and says so; your config keeps what
+it has.
 
 It then asks how you will use phiward: real patient data (a results folder inside your first
 protected folder, the @genomics program list plus your own scripts folder, no network), made-up
