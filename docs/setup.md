@@ -157,7 +157,7 @@ When Mode A is "no" because the bubblewrap here cannot hide a socket (RHEL 8 has
 there is no `bwrap` or no `socat`, setup asks "Fix it now?". After your yes:
 
 1. It makes `~/claude-env` with bubblewrap 0.13.1 and socat 1.8.1.3 from conda-forge: about 7 MB to
-   download, under a minute (16 s on an HPC node). Their bin folder for Claude Code is `~/claude-env/sandbox-bin`:
+   download, under a minute (29 s on a RHEL 8 compute node). Their bin folder for Claude Code is `~/claude-env/sandbox-bin`:
    it holds only `bwrap` and `socat`.
 2. It asks to add one line to your shell's start file (`.bashrc`, `.zshrc`, or `.tcshrc` /
    `.cshrc`) that puts `~/claude-env/sandbox-bin` first on PATH. It never creates a start file,

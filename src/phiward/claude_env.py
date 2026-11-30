@@ -254,8 +254,9 @@ def make(home: str, only_socat: bool = False) -> Result:
                              "`phiward setup` from a shell whose HOME is your own")
     why = _home_problem(home)
     if why:
-        return Result(False, f"setup does not make ~/claude-env here: {why}. Next: "
-                             + config.DOCTOR_STEP)
+        step = ("run `chmod g-w ~` in your own terminal, then `phiward setup` again"
+                if why == selfcheck.HOME_PROBLEM else config.DOCTOR_STEP)
+        return Result(False, f"setup does not make ~/claude-env here: {why}. Next: {step}")
     now = state(home)
     if now == "ours":
         if not only_socat and not os.path.lexists(os.path.join(sandbox_bin(home), "bwrap")):

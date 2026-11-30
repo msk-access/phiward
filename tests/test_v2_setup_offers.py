@@ -525,3 +525,11 @@ def test_a_group_writable_phiward_folder_is_refused_with_its_chmod(lin):
     (lin / ".phiward").chmod(0o775)
     r = claude_env.make(str(lin))
     assert not r.ok and "chmod go-w ~/.phiward" in r.text and not _calls(lin), r.text
+
+
+def test_a_group_writable_home_names_its_chmod(lin, monkeypatch):
+    # measured on HPC: the refusal said only "run doctor"; the step is the chmod
+    from phiward import selfcheck
+    monkeypatch.setattr(claude_env, "_home_problem", lambda h: selfcheck.HOME_PROBLEM)
+    r = claude_env.make(str(lin))
+    assert not r.ok and "`chmod g-w ~`" in r.text and not _calls(lin), r.text
