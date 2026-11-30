@@ -15,6 +15,13 @@ did not see; it is not a formality.
 6. **Report:** what changed, what was checked and how, what is left, and every existing test whose
    expectation changed (what it asserted, why that is now wrong).
 
+A change to how a launch inside a session decides on macOS (`already_confined`, the canary,
+`PHIWARD_RUN`) gets the macOS sandbox check before it merges, not only before a release. CI's
+tests do not show this: they run with `HOME` set to the account's home, and the check runs with a
+home of its own. The operator runs `sh scripts/sandbox-check/check.sh`; an agent never does. Say
+in the PR that the check is still to run. In Mode B the nested launch is INCONCLUSIVE; every
+other line must pass (docs/releasing.md).
+
 A new check may only add refusals: it never changes what kind of action a tool is, and never
 turns a refusal into an ask.
 

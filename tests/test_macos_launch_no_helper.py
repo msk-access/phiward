@@ -275,6 +275,19 @@ def test_a_home_that_points_elsewhere_does_not_count(facts, tree):
     assert wholetool.already_confined(_env(HOME=str(other), PHIWARD_RUN=str(run))) is False
 
 
+def test_the_sandbox_checks_own_home_is_not_a_session(facts, tree):
+    """The sandbox check runs with a home of its own as HOME. The account's canary is denied there
+    (the profile is on) and the check's own run folder is writable, yet the launch looks under
+    the account's home, never HOME, so a wrapped server's launch builds its own profile (the
+    known limit in docs/releasing.md). Written down so a change to the decision shows it."""
+    facts.deny_canary()
+    own = Path(os.path.realpath(str(tree / "pub"))) / "made-up-check-home"
+    facts.deny_canary(own)
+    run = facts.run_folder(own)
+    assert wholetool._can_make_a_file_in(str(run))
+    assert wholetool.already_confined(_env(HOME=str(own), PHIWARD_RUN=str(run))) is False
+
+
 @pytest.mark.parametrize("shape", ["elsewhere", "no-adapter", "bad-id", "dotdot", "deeper"])
 def test_a_run_folder_of_another_shape_does_not_count(facts, tree, shape):
     facts.deny_canary()
