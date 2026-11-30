@@ -41,9 +41,9 @@ setup does not wire Claude Code (every shell command would stop) and says which 
 When the gateway cannot work here, it skips the gateway's questions and says so; your config
 keeps what it has.
 
-When a user config exists (Linux), setup then asks once: keep your config as it is, and only fix
-this machine and wire Claude Code? Yes asks no config question and writes no config; no asks
-every question.
+When a user config with a program list exists (Linux), setup then asks once: keep your config as
+it is, and only fix this machine and wire Claude Code? Yes asks no config question and writes no
+config; no asks every question (and a config that does not load gets every question).
 
 It then asks how you will use phiward: real patient data (a results folder inside your first
 protected folder, the @genomics program list plus your own scripts folder, no network), made-up
@@ -610,7 +610,7 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         row, gw, la = _machine(ask, home, env)
         own_modes = la.answer == "no" and la.step == selfcheck.INSTALL_FIXES
         if not team and not dropped and os.path.isfile(path):
-            kept = _keep_config(ask, path, env)
+            kept = _keep_config(ask, path, env, row is not None and row.answer == "no")
             if kept:
                 return _finish(ask, path, env, row, own_modes, [], kept)
         if own_modes:
@@ -998,18 +998,22 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     return _finish(ask, path, env, row, own_modes, hpc_lines, None)
 
 
-def _keep_config(ask: Ask, path: str, env: Dict[str, str]) -> Optional[config.Config]:
-    """The fix-only question, when the user config loads with no problem (else, or when the
-    load fails, the whole dialogue). The loaded config after a yes, else None."""
+def _keep_config(ask: Ask, path: str, env: Dict[str, str],
+                 blocked: bool) -> Optional[config.Config]:
+    """The fix-only question, when the user config loads with no problem and lists programs
+    (`[broker] commands`). Else, or when the load fails, the whole dialogue: a config with no
+    program list is the one "run setup again and choose 1" leads to. The loaded config after a
+    yes, else None. `blocked`: Mode A is no, so setup will not wire."""
     try:
         cfg = config.load(os.getcwd(), env=dict(env, PHIWARD_CONFIG=path))
     except Exception:  # noqa: BLE001 - it cannot tell: the whole dialogue
         return None
-    if cfg.problem:
+    if cfg.problem or not cfg.command_lists:
         return None
     ask.say("")
-    if not ask.yes("Keep your config as it is; only fix this machine and wire Claude Code? "
-                   "(No asks every config question again.)", True):
+    if not ask.yes("Keep your config as it is; only fix this machine" +
+                   ("" if blocked else " and wire Claude Code") +
+                   "? (No asks every config question again.)", True):
         return None
     if not cfg.roots and not cfg.patterns:
         ask.say("Note: no protected paths. The guards will do nothing until you add some.")
@@ -1018,9 +1022,10 @@ def _keep_config(ask: Ask, path: str, env: Dict[str, str]) -> Optional[config.Co
 
 def _not_wired(ask: Ask, row: Any, own_modes: bool) -> None:
     """Mode A is no after the offers: wired, every shell command of a session would stop."""
-    if _READY and not _FIXED:  # the env is there; the PATH line is the operator's
-        step = ("put ~/claude-env/sandbox-bin first on PATH (the line above), open a new shell, "
-                "and run `phiward setup` again")
+    if _READY:  # the env is there: Mode A reads a PATH without it first
+        step = ("put ~/claude-env/sandbox-bin first on the PATH Claude Code runs with (your "
+                "shell's start file, and `env.PATH` in Claude Code's settings if they set one), "
+                "open a new shell, and run `phiward setup` again")
     else:
         step = row.step or config.DOCTOR_STEP
     ask.say(f"Not wired: Mode A cannot work on this machine ({row.text}). Wired, every shell "
@@ -1060,7 +1065,7 @@ def _finish(ask: Ask, path: str, env: Dict[str, str], row: Any, own_modes: bool,
         la = machine.launchers()
         if la.answer != "yes":
             ask.say(f"Your launchers still fail: {la.text}. Next: {la.step}")
-    started = True  # the fix-only path: the config is as it was, nothing to restart for
+    started = False  # the fix-only path: no question (the config is as it was); a next step
     if kept is None:
         ask.say("")
         started = ask.yes("Start the broker at every login now, or restart it so it uses this "
@@ -1151,8 +1156,7 @@ def first_run(argv: List[str], fout: TextIO) -> int:
                f"{len(remotes)} copy remote(s); no write places, no network. From now on only "
                "you change it, with `(cd ~ && phiward setup)` in your own terminal.\n"
                "Next, before real patient data: run `(cd ~ && phiward setup)` in your own terminal and "
-               "answer n to \"Keep your config as it is\", then choose 1, which adds the list of "
-               "programs gateway commands may run.\n")
+               "choose 1, which adds the list of programs gateway commands may run.\n")
     return 0
 
 

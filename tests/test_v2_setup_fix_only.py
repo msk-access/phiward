@@ -75,7 +75,7 @@ def _stub_make(monkeypatch, made, ok=True):
     monkeypatch.setattr(claude_env, "add_path_line", lambda h, sh, env=None: (True, "FAKE-line"))
 
 
-GOOD = '[protected_paths]\nroots = ["%s"]\n'
+GOOD = '[protected_paths]\nroots = ["%s"]\n[broker]\ncommands = ["@genomics"]\n'
 
 
 def _dialogue(home, answers, cfg_text="", team=None):
@@ -94,7 +94,7 @@ def _dialogue(home, answers, cfg_text="", team=None):
     return code, out.getvalue(), path
 
 
-FIX_ONLY = "only fix this machine and wire Claude Code?"
+FIX_ONLY = "Keep your config as it is; only fix this machine"
 FULL = "How will you use phiward?"
 WIRE_Q = "Wire Claude Code for every session"
 
@@ -114,7 +114,9 @@ def test_a_yes_keeps_the_config_and_wires(lin, tree, wired, monkeypatch):
     assert path.read_text() == cfg and path.stat().st_mtime == 1_000_000
     assert sorted(os.listdir(path.parent)) == ["config.toml"]  # no .bak, no ssh file
     assert wired == [""], wired
-    assert WIRE_Q not in text and "Start the broker" not in text, text
+    assert "only fix this machine and wire Claude Code?" in text, text
+    assert WIRE_Q not in text and "Start the broker at every login" not in text, text
+    assert "phiward broker --service --write" in text.split("Next steps:")[1], text  # a step
     assert "phiward doctor" in text, text
 
 
@@ -141,8 +143,15 @@ def test_a_config_with_a_problem_gets_the_whole_dialogue(lin):
     assert FIX_ONLY not in text and FULL in text, text
 
 
+def test_a_config_with_no_program_list_gets_the_whole_dialogue(lin, tree):
+    # as `setup --first-run` writes it: "run setup again and choose 1" adds the list
+    _code, text, _p = _dialogue(lin, [], cfg_text='[protected_paths]\nroots = ["%s"]\n'
+                                % (tree / "phi"))
+    assert FIX_ONLY not in text and FULL in text, text
+
+
 def test_a_config_with_a_removed_key_gets_the_whole_dialogue(lin, tree):
-    cfg = GOOD % (tree / "phi") + "[broker]\nconfirm = true\n"
+    cfg = GOOD % (tree / "phi") + "confirm = true\n"  # in [broker]
     _code, text, _p = _dialogue(lin, [], cfg_text=cfg)
     assert "dropped from the new file" in text and FIX_ONLY not in text, text
 
@@ -217,6 +226,7 @@ def test_fix_only_with_mode_a_no_does_not_wire(lin, monkeypatch, wired, tree):
     monkeypatch.setattr(claude_env, "make", never)
     code, text, _p = _dialogue(lin, ["n", "y"], cfg_text=GOOD % (tree / "phi"))
     assert code == 0 and wired == [], text
+    assert FIX_ONLY + "?" in text, text  # no "and wire": it will not wire
     assert text.count("Not wired") == 1 and machine.NO_STEP in text, text
     assert "phiward run --remote" in text, text
     assert "phiward install claude --user --write)" not in text.split("Next steps:")[1], text
@@ -245,3 +255,34 @@ def test_mode_a_not_no_wires_as_before(lin, monkeypatch, wired, tree, answer):
     _code, text, _p = _dialogue(lin, ["1", str(tree / "phi"), "", "", "", "n", "1", "n",
                                       "y", "y", "y", "n"])
     assert WIRE_Q in text and wired == [""] and "Not wired" not in text, text
+
+
+def test_fix_only_with_mode_a_unknown_wires(lin, monkeypatch, wired, tree):
+    _rows(monkeypatch, mode_a=("unknown",))
+    code, text, _p = _dialogue(lin, ["y"], cfg_text=GOOD % (tree / "phi"))
+    assert code == 0 and wired == [""] and "Not wired" not in text, text
+
+
+def test_after_a_made_env_mode_a_still_no_names_the_path_claude_code_reads(lin, monkeypatch,
+                                                                            wired, tree):
+    _rows(monkeypatch, mode_a=("no",))  # e.g. Claude Code's settings set env.PATH
+    made = []
+    _stub_make(monkeypatch, made)
+    _code, text, _p = _dialogue(lin, ["y", "y", "y"], cfg_text=GOOD % (tree / "phi"))
+    assert made == [False] and wired == [] and "Checked again" in text, text
+    assert "`env.PATH` in Claude Code's settings" in text, text
+    assert machine.NO_STEP not in text.split("Not wired")[1], text
+
+
+def test_macos_runs_to_the_end_as_before(lin, tree, monkeypatch, wired):
+    from phiward import service
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(machine, "mode_a", never)
+    started = []
+    monkeypatch.setattr(service, "main", lambda argv: started.append(argv) or 0)
+    code, text, _p = _dialogue(lin, ["1", "", "", "", "", "n", "1", "n", "y", "y", "y", "y"],
+                               cfg_text=GOOD % (tree / "phi"))
+    assert code == 0 and FIX_ONLY not in text, text
+    assert "Written:" in text and WIRE_Q in text and wired == [""], text
+    assert "launchctl" in text and started == [["--write"]], text
+    assert "Not wired" not in text and "Checked again" not in text, text
