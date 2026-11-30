@@ -37,6 +37,14 @@ def _self_test():
 
 
 CONFINE_WHY = _self_test()
+
+# `phiward setup` in a child process (the pty drivers): with no socat row, as on macOS. CI and
+# the Linux container have bubblewrap but no socat, so the socat offer (PR 6d) would add a
+# question there; it is tested in-process (test_v2_setup_socat). setup_cmd imports `machine`
+# inside its function, so the change is seen at call time.
+SETUP_LAUNCH = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
+                "import phiward.machine as m; m.socat = lambda *a, **k: None; "
+                "from phiward.cli import main; sys.exit(main())")
 if CONFINE_WHY and os.environ.get("PHIWARD_REQUIRE_CONFINE") == "1":
     raise RuntimeError(f"confinement is required here but does not work: {CONFINE_WHY}")
 needs_confine = pytest.mark.skipif(CONFINE_WHY is not None,

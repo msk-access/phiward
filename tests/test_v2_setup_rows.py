@@ -49,6 +49,8 @@ def _rows(monkeypatch, mode_a="yes", gateway="yes", mode_b="yes", launchers="yes
                                                               "FAKE-mode-b"))
     monkeypatch.setattr(machine, "launchers", lambda: _row(machine.LAUNCHERS, launchers,
                                                            "FAKE-launchers", launchers_step))
+    # socat is there (PR 6d): its offer is tested in test_v2_setup_socat
+    monkeypatch.setattr(machine, "socat", lambda p, h, a: _row(machine.SOCAT, "yes"))
 
 
 def _dialogue(home, answers, cfg_text=""):

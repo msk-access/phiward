@@ -1047,8 +1047,7 @@ def _drive_setup(tree, answers, cfg_path, extra=(), timeout=40):
     import subprocess
     import sys
     import time
-    launch = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
-              "from phiward.cli import main; sys.exit(main())")
+    from helpers import SETUP_LAUNCH as launch
     src = str(Path(__file__).resolve().parents[1] / "src")
     master, slave = pty.openpty()
     env = dict(os.environ, PYTHONPATH=src, PHIWARD_CONFIG=str(cfg_path))

@@ -143,6 +143,12 @@ On Linux, setup's first screen says what works here before it asks anything:
   sandbox would run (only after it passes the hook's check of that `bwrap`), and tests whether
   it can hide the sockets in the sandbox's lists. "No" means Claude Code's sandbox would fail
   each Bash command here.
+- **socat:** yes or no: is there a `socat` on the PATH Mode A's row reads (the `env.PATH` of
+  Claude Code's settings, else setup's own; absolute folders only)? Claude Code's sandbox needs
+  it, and with `failIfUnavailable` it does not start without it. "Unknown" when the managed
+  settings name one (`sandbox.socatPath`): phiward does not check that file. Its "no" step
+  follows Mode A's answer. (`doctor`'s socat warning looks on its own PATH instead, in the
+  folders the agent cannot write.)
 - **The gateway (`run`, `copy`):** yes or no, from the same test `doctor`'s confinement line
   runs. "Unknown" when that test did not finish (a timeout, an error).
 - **Mode B (`launch`):** what `phiward launch` refuses on this machine, in any project: an
@@ -172,12 +178,13 @@ when Claude Code's settings hide a socket that exists here and Mode A is not "ye
 ### Setup can fix Mode A (Linux, no admin rights)
 
 When Mode A is "no" because the bubblewrap here cannot hide a socket (RHEL 8 has 0.4), or
-there is no `bwrap`, setup asks "Fix it now?". The env it makes holds socat too. (When only
-`socat` is missing, `doctor` names the step.) After your yes:
+there is no `bwrap`, setup asks "Fix it now?". The env it makes holds socat too. When Mode A
+is "yes" and only `socat` is missing, setup asks "Add socat now?" instead: the same steps, but
+the env holds only `socat`, and your bubblewrap stays the one Claude Code runs. After your yes:
 
 1. It makes `~/claude-env` with bubblewrap 0.13.1 and socat 1.8.1.3 from conda-forge: about 7 MB to
    download, under a minute (29 s on a RHEL 8 compute node). Their bin folder for Claude Code is `~/claude-env/sandbox-bin`:
-   it holds only `bwrap` and `socat`.
+   it holds only `bwrap` and `socat` (only `socat` after "Add socat now?").
 2. It asks to add one line to your shell's start file (`.bashrc`, `.zshrc`, or `.tcshrc` /
    `.cshrc`) that puts `~/claude-env/sandbox-bin` first on PATH. It never creates a start file,
    and never writes one that is a link: then it prints the line for you.
@@ -191,6 +198,10 @@ scripts. Run setup from a shell whose `HOME` is your own home folder: otherwise 
 nothing. If the
 network or the proxy fails, setup names the error and the other way: run the agent on your
 laptop and use `phiward run --remote`.
+
+A socat-only env does not become a full one: when Mode A later needs the newer bubblewrap (a
+home folder shared with a node whose bubblewrap is older than 0.5), setup asks you to move it
+aside first (`mv ~/claude-env ~/claude-env.old`).
 
 setup writes a record of every file it made (`~/.config/phiward/claude-env.sha256`). It never
 writes over a `~/claude-env` it did not make, or one that changed since: it asks you to move

@@ -384,6 +384,9 @@ def _rows(monkeypatch, answer):
         machine.MODE_A, answer, "FAKE-cannot hide" if answer == "no" else "",
         machine.NO_STEP if answer == "no" else ""))
     monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
+    # socat is there (PR 6d): its offer is tested in test_v2_setup_socat
+    monkeypatch.setattr(machine, "socat", lambda p, h, a: machine.Row(machine.SOCAT, "yes", "",
+                                                                      ""))
 
 
 def test_setup_offers_the_fix_when_mode_a_is_no(lin, monkeypatch):

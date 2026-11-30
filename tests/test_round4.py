@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from phiward import config, confine
-from helpers import confinement, needs_confine
+from helpers import SETUP_LAUNCH, confinement, needs_confine
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 PY = sys.executable
@@ -333,7 +333,7 @@ def _drive(tree, answers, cfg_path, timeout=30):
     import select
     master, slave = pty.openpty()
     env = dict(os.environ, PYTHONPATH=SRC, PHIWARD_CONFIG=str(cfg_path))
-    p = subprocess.Popen([PY, "-c", LAUNCH, "setup"], cwd=str(tree / "repo"), stdin=slave,
+    p = subprocess.Popen([PY, "-c", SETUP_LAUNCH, "setup"], cwd=str(tree / "repo"), stdin=slave,
                          stdout=slave, stderr=slave, env=env)
     os.close(slave)
     seen = b""
