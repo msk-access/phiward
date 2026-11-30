@@ -135,6 +135,23 @@ fake a terminal. What stops an agent is that Claude Code's sandbox (or `launch`)
 to the config, `~/.phiward` and the service file. If an agent shows you `phiward setup` as a command to approve,
 refuse it.
 
+### What works on this machine (Linux)
+
+On Linux, setup's first screen says what works here before it asks anything:
+
+- **Mode A, the shell sandbox:** yes, no or unknown. phiward runs the `bwrap` Claude Code's
+  sandbox would run (only after it passes the hook's check of that `bwrap`), and tests whether
+  it can hide the sockets in the sandbox's lists. "No" means Claude Code's sandbox would fail
+  each Bash command here.
+- **The gateway (`run`, `copy`):** yes or no, from the same test `doctor`'s confinement line
+  runs.
+
+Each "no" or "unknown" names the next step, for example "ask for bubblewrap 0.5 or newer on
+this node, or run the agent on your laptop and use `phiward run --remote`". Once protected
+paths are set up, `doctor` shows the Mode A row too. The session note shows it when Claude
+Code's settings hide a socket that exists here and Mode A is not "yes", at each session start
+(also after a resume, a clear or a compact).
+
 ### The guided first run
 
 **We recommend that you run `phiward setup` yourself**, as above. The guided setup
@@ -616,6 +633,8 @@ It prints, among others:
 
 - the config files in use, and the counts of roots, patterns and derived folders;
 - whether the confinement backend works here;
+- on Linux, Mode A: whether the `bwrap` Claude Code's sandbox runs can hide the sockets in its
+  lists (yes, no or unknown, with the next step);
 - whether the sanitizer starts;
 - the grants: the number of write places (and the ones skipped, with why), network yes or no,
   the number of copy remotes;

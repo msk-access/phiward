@@ -698,6 +698,12 @@ def mode_report(project: str, home: str, cfg: "config.Config") -> List[str]:
                      "ask the agent to run `python3 -c 'import socket; "
                      "socket.socket(socket.AF_UNIX)'` in Bash; it must fail with \"Operation not "
                      "permitted\". If it works, do not use Mode A on this node.")
+    # Mode A on this machine: the judged bwrap, and whether it hides the listed sockets (no
+    # bwrap at all: sandbox_needs says it, with its own step)
+    from phiward import machine
+    row = machine.mode_a(project, home)
+    if row is not None and row.text != machine.NO_BWRAP:
+        lines.append(("  " if row.answer == "yes" else "  WARNING: ") + machine.line(row) + ".")
     rules = set(_merged_rules(project, home))
     want = install.permission_rules(sandboxed, home)
     have = sum(1 for r in want if r in rules)

@@ -65,6 +65,7 @@ says what it holds. By feature:
 | phiward's own bubblewrap is the system one: a bwrap on PATH is never the backend, and the gateway runs /usr/bin/bwrap or /bin/bwrap | test_v2_system_bwrap |
 | On Linux without usable Landlock ABI 2 the broker refuses each request at claim, naming `phiward run --remote`, and the gateway never starts | test_v2_gateway_early_refusal |
 | the bwrap and socat Claude Code's sandbox finds on PATH: a folder the agent can write before them is refused; a group-writable prefix is a warning | test_v2_sandbox_bwrap_judgement |
+| what this machine can do: the probe of the judged bwrap (does it hide the listed sockets), setup's first screen, doctor's Mode A row and the session note's line; no decision reads it | test_v2_machine_probe |
 | Kept transcripts under `launch` (`--resume`, `-c`, `[launch] keep_transcripts`: the folder name, out at the end and in at the start, the merge, the cap, links and left-out names) | test_v2_launch_resume |
 | Unix sockets under `launch` on Linux (Landlock ABI 9; below it Claude Code's seccomp filter for `--tool claude`, and no unix sockets for other tools). `conftest.py` plants a made-up native Claude Code that runs as Python (`helpers.tool_py`) | test_v2_launch_sockets, test_v2_nested_launch |
 | Files that other tools run later (read-only under `launch` for the tool and a wrapped server, at any depth, with link targets; Mode A's nested `.vscode` and `.idea` on macOS; the network limit's exact host list; renv under `launch`, Linux with R) | test_v2_runs_later |
