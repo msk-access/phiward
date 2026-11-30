@@ -2029,6 +2029,12 @@ refuse it.</p>
   sandbox would run (only after it passes the hook's check of that <code>bwrap</code>), and tests whether
   it can hide the sockets in the sandbox's lists. "No" means Claude Code's sandbox would fail
   each Bash command here.</li>
+<li><strong>socat:</strong> yes or no: is there a <code>socat</code> on the PATH Mode A's row reads (the <code>env.PATH</code> of
+  Claude Code's settings, else setup's own; absolute folders only)? Claude Code's sandbox needs
+  it, and with <code>failIfUnavailable</code> it does not start without it. "Unknown" when the managed
+  settings name one (<code>sandbox.socatPath</code>): phiward does not check that file. Its "no" step
+  follows Mode A's answer. (<code>doctor</code>'s socat warning looks on its own PATH instead, in the
+  folders the agent cannot write.)</li>
 <li><strong>The gateway (<code>run</code>, <code>copy</code>):</strong> yes or no, from the same test <code>doctor</code>'s confinement line
   runs. "Unknown" when that test did not finish (a timeout, an error).</li>
 <li><strong>Mode B (<code>launch</code>):</strong> what <code>phiward launch</code> refuses on this machine, in any project: an
@@ -2054,12 +2060,13 @@ when Claude Code's settings hide a socket that exists here and Mode A is not "ye
 (also after a resume, a clear or a compact).</p>
 <h3 id="setup-can-fix-mode-a-linux-no-admin-rights">Setup can fix Mode A (Linux, no admin rights)<a class="headerlink" href="#setup-can-fix-mode-a-linux-no-admin-rights" title="Permanent link">&para;</a></h3>
 <p>When Mode A is "no" because the bubblewrap here cannot hide a socket (RHEL 8 has 0.4), or
-there is no <code>bwrap</code>, setup asks "Fix it now?". The env it makes holds socat too. (When only
-<code>socat</code> is missing, <code>doctor</code> names the step.) After your yes:</p>
+there is no <code>bwrap</code>, setup asks "Fix it now?". The env it makes holds socat too. When Mode A
+is "yes" and only <code>socat</code> is missing, setup asks "Add socat now?" instead: the same steps, but
+the env holds only <code>socat</code>, and your bubblewrap stays the one Claude Code runs. After your yes:</p>
 <ol>
 <li>It makes <code>~/claude-env</code> with bubblewrap 0.13.1 and socat 1.8.1.3 from conda-forge: about 7 MB to
    download, under a minute (29 s on a RHEL 8 compute node). Their bin folder for Claude Code is <code>~/claude-env/sandbox-bin</code>:
-   it holds only <code>bwrap</code> and <code>socat</code>.</li>
+   it holds only <code>bwrap</code> and <code>socat</code> (only <code>socat</code> after "Add socat now?").</li>
 <li>It asks to add one line to your shell's start file (<code>.bashrc</code>, <code>.zshrc</code>, or <code>.tcshrc</code> /
    <code>.cshrc</code>) that puts <code>~/claude-env/sandbox-bin</code> first on PATH. It never creates a start file,
    and never writes one that is a link: then it prints the line for you.</li>
@@ -2073,6 +2080,9 @@ scripts. Run setup from a shell whose <code>HOME</code> is your own home folder:
 nothing. If the
 network or the proxy fails, setup names the error and the other way: run the agent on your
 laptop and use <code>phiward run --remote</code>.</p>
+<p>A socat-only env does not become a full one: when Mode A later needs the newer bubblewrap (a
+home folder shared with a node whose bubblewrap is older than 0.5), setup asks you to move it
+aside first (<code>mv ~/claude-env ~/claude-env.old</code>).</p>
 <p>setup writes a record of every file it made (<code>~/.config/phiward/claude-env.sha256</code>). It never
 writes over a <code>~/claude-env</code> it did not make, or one that changed since: it asks you to move
 it aside (<code>mv ~/claude-env ~/claude-env.old</code>). When a group may write your own bubblewrap
