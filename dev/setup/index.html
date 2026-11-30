@@ -704,6 +704,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#setup-can-fix-mode-a-linux-no-admin-rights" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setup can fix Mode A (Linux, no admin rights)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-guided-first-run" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1585,6 +1596,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#setup-can-fix-mode-a-linux-no-admin-rights" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setup can fix Mode A (Linux, no admin rights)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-guided-first-run" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2010,11 +2032,36 @@ refuse it.</p>
 <li><strong>The gateway (<code>run</code>, <code>copy</code>):</strong> yes or no, from the same test <code>doctor</code>'s confinement line
   runs.</li>
 </ul>
-<p>Each "no" or "unknown" names the next step, for example "ask for bubblewrap 0.5 or newer on
-this node, or run the agent on your laptop and use <code>phiward run --remote</code>". Once protected
-paths are set up, <code>doctor</code> shows the Mode A row too. The session note shows it when Claude
+<p>Each "no" or "unknown" names the next step. Once protected paths are set up, <code>doctor</code> shows
+the Mode A row too. The session note shows it when Claude
 Code's settings hide a socket that exists here and Mode A is not "yes", at each session start
 (also after a resume, a clear or a compact).</p>
+<h3 id="setup-can-fix-mode-a-linux-no-admin-rights">Setup can fix Mode A (Linux, no admin rights)<a class="headerlink" href="#setup-can-fix-mode-a-linux-no-admin-rights" title="Permanent link">&para;</a></h3>
+<p>When Mode A is "no" because the bubblewrap here cannot hide a socket (RHEL 8 has 0.4), or
+there is no <code>bwrap</code>, setup asks "Fix it now?". The env it makes holds socat too. (When only
+<code>socat</code> is missing, <code>doctor</code> names the step.) After your yes:</p>
+<ol>
+<li>It makes <code>~/claude-env</code> with bubblewrap 0.13.1 and socat 1.8.1.3 from conda-forge: about 7 MB to
+   download, under a minute (29 s on a RHEL 8 compute node). Their bin folder for Claude Code is <code>~/claude-env/sandbox-bin</code>:
+   it holds only <code>bwrap</code> and <code>socat</code>.</li>
+<li>It asks to add one line to your shell's start file (<code>.bashrc</code>, <code>.zshrc</code>, or <code>.tcshrc</code> /
+   <code>.cshrc</code>) that puts <code>~/claude-env/sandbox-bin</code> first on PATH. It never creates a start file,
+   and never writes one that is a link: then it prints the line for you.</li>
+<li>Open a new shell before you start Claude Code.</li>
+</ol>
+<p>It runs micromamba from <code>~/.phiward/tools/micromamba</code>. When that is missing, setup prints the
+three commands that fetch it (<code>mkdir</code>, <code>curl</code>, <code>chmod</code>), and you run setup again. phiward pins
+micromamba's sha256 and each package's sha256. micromamba first only downloads the packages;
+setup checks each one, and only then makes the env from them, offline, with no install
+scripts. Run setup from a shell whose <code>HOME</code> is your own home folder: otherwise it makes
+nothing. If the
+network or the proxy fails, setup names the error and the other way: run the agent on your
+laptop and use <code>phiward run --remote</code>.</p>
+<p>setup writes a record of every file it made (<code>~/.config/phiward/claude-env.sha256</code>). It never
+writes over a <code>~/claude-env</code> it did not make, or one that changed since: it asks you to move
+it aside (<code>mv ~/claude-env ~/claude-env.old</code>). When a group may write your own bubblewrap
+folder, setup offers the <code>chmod -R go-w</code> instead. <code>chmod</code> cannot undo a change a group member
+already made; making the env again with setup is the clean way.</p>
 <h3 id="the-guided-first-run">The guided first run<a class="headerlink" href="#the-guided-first-run" title="Permanent link">&para;</a></h3>
 <p><strong>We recommend that you run <code>phiward setup</code> yourself</strong>, as above. The guided setup
 (<code>/phiward:setup</code>) recommends it too, and gives you the commands.</p>

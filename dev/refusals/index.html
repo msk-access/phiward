@@ -1472,8 +1472,10 @@ because bwrap would load a library from it.</p>
 <p>A <code>bwrap</code> with a second name, in a folder another account owns, or with a <code>lib/</code> the agent can
 change ends with "installs bwrap again in a folder only they can write". One that every account
 may write ends with a <code>chmod -R go-w</code> step. A folder a group may write is a doctor warning, not a
-refusal. A file tool may not write that bwrap's <code>bin/</code> and <code>lib/</code> folders, nor a <code>bwrap</code> or
-<code>socat</code> into any PATH folder. A planted bwrap also overrides the text check that
+refusal. For a bin folder with another name (setup's <code>~/claude-env/sandbox-bin</code>), the <code>lib/</code>
+beside it is judged too. A file tool may not write that bwrap's <code>bin/</code> and <code>lib/</code> folders, nor a
+<code>bwrap</code> or <code>socat</code> into any PATH folder, nor anything in <code>~/.phiward</code>, nor a bash, zsh or tcsh
+start file. A planted bwrap also overrides the text check that
 <code>excludedCommands</code> and a no-PHI folder would give: no Bash call counts as confined.</p>
 <p><strong>The guard files.</strong> A file tool's write to the phiward config, Claude Code's settings or
 <code>.mcp.json</code> is refused. The operator changes these in their own editor or terminal.</p>

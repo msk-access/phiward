@@ -1908,7 +1908,9 @@ protection. A request that starts just as the config changes may still use the n
 add|accept|reset</code> refuse to run without a terminal, but a program can fake one. What stops an
 agent from changing them is that Claude Code's sandbox (Mode A) or the kernel profile (Mode B)
 denies writes to the config, <code>~/.phiward</code> and the service file, and hides
-<code>~/.phiward/backups</code> (the pseudonymize keys) from every session and gateway command. A plugin-only session, with no sandbox, has only the hook.</p>
+<code>~/.phiward/backups</code> (the pseudonymize keys) from every session and gateway command. The hook
+also refuses a file tool's write into <code>~/.phiward</code> (setup's micromamba and its work folder are
+there). A plugin-only session, with no sandbox, has only the hook.</p>
 <p><strong>To make the gateway itself as tight as it can be, set <code>write_to</code> empty, <code>net</code> false, <code>remotes</code>
 empty.</strong> Then the only way out of the gateway is its sanitized output, and the only leak through it
 is a command written to encode data on purpose. This does not make the hook alone safe against a
@@ -2495,7 +2497,11 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
   direct network. Claude Code needs <code>bwrap</code> and <code>socat</code> there (<code>doctor</code> checks them). The release
   check's Mode A, with the real Claude Code, passed on a RHEL 8 compute node (2026-11-25); there
   the Docker and Kerberos KCM sockets rest on Claude Code's filter for new unix sockets
-  (<a href="../hpc/#claude-code-on-the-login-node">hpc.md</a>).</li>
+  (<a href="../hpc/#claude-code-on-the-login-node">hpc.md</a>). Where the system's bubblewrap is older
+  than 0.5, setup can make <code>~/claude-env</code> (<a href="../setup/#setup-can-fix-mode-a-linux-no-admin-rights">setup.md</a>).
+  Then you trust conda-forge's build of the packages phiward pins by sha256, and your own
+  account: the agent can write neither <code>~/.phiward</code>, nor the record in <code>~/.config/phiward</code>, nor
+  a shell start file (bash, zsh and tcsh).</li>
 <li><a id="known-unconfined-shell"></a><strong>A shell that no kernel confines</strong> (Claude Code's sandbox off or not there): the hook refuses its
   commands, except a phiward command written whole (the gateway, <code>doctor</code>, <code>check</code>). This covers
   GitHub Copilot, which runs the hook without a sandbox. With <code>[shell] best_effort</code> (user config
