@@ -33,7 +33,7 @@ never through an agent tool. It refuses to run without a terminal on stdin and s
 the hook refuses it as an agent command.
 
 On Linux it first says what works on this machine. When Claude Code's sandbox cannot work
-here (a bubblewrap older than 0.5, or no bwrap or socat), it offers to make ~/claude-env with
+here (a bubblewrap older than 0.5, or none), it offers to make ~/claude-env with
 newer ones from conda-forge, without admin rights (docs/setup.md).
 
 It then asks how you will use phiward: real patient data (a results folder inside your first
@@ -427,28 +427,23 @@ _MADE: List[bool] = []  # this run of setup made ~/claude-env
 
 def _offer_fix(ask: Ask, row: Any, env: Dict[str, str]) -> None:
     """After the first screen: when Mode A is no because the bubblewrap here cannot hide a
-    socket or there is none, or it is yes but there is no socat, offer to make ~/claude-env
-    (claude_env), then the PATH line. When it is unknown only because a group may write the
+    socket or there is none, offer to make ~/claude-env (claude_env), then the PATH line. When it is unknown only because a group may write the
     operator's own bubblewrap folder, offer the `chmod`."""
     from phiward import claude_env, machine
     if row is None:
         return
-    if row.answer == "no" and row.step in (machine.NO_STEP, machine.NEEDS_STEP):
-        only_socat = False
-    elif row.answer == "yes" and claude_env.socat_missing():
-        only_socat = True
-    else:
+    if not (row.answer == "no" and row.step in (machine.NO_STEP, machine.NEEDS_STEP)):
         _offer_chmod(ask, row)
         return
-    what = "socat" if only_socat else "a bubblewrap that can hide a socket, and socat"
     ask.say("")
-    ask.say(f"setup can fix this: it makes ~/claude-env with {what}, from conda-forge, without "
+    ask.say("setup can fix this: it makes ~/claude-env with a bubblewrap that can hide a socket, "
+            "and socat, from conda-forge, without "
             "admin rights (about 7 MB to download, under a minute). It checks each file against the "
             "sha256 phiward pins.")
     if not ask.yes("Fix it now?", True):
         return
     home = claude_env.account_home()
-    r = claude_env.make(home, only_socat=only_socat)
+    r = claude_env.make(home)
     ask.say(r.text)
     if not r.ok:
         return

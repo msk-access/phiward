@@ -1,6 +1,6 @@
 """setup makes ~/claude-env (PR 6a).
 
-On a Linux node whose bubblewrap cannot hide a socket (or that has no bwrap or socat), setup
+On a Linux node whose bubblewrap cannot hide a socket (or that has no bwrap), setup
 offers, after a yes, to make `~/claude-env` with a newer bubblewrap and socat from conda-forge.
 It runs a micromamba pinned by sha256, from a copy in a fresh folder under `~/.phiward`, with a
 fresh package cache, an explicit file of pinned packages, and checks each archive's pinned
@@ -15,7 +15,6 @@ stub probes only. The Linux tests patch `sys.platform`, so they run on a Mac too
 import ast
 import hashlib
 import io
-import json
 import os
 import stat
 import sys
@@ -32,16 +31,18 @@ ARCHIVE_SHA = hashlib.sha256(b"FAKE-archive\n").hexdigest()
 URLS = ("https://conda.anaconda.org/conda-forge/linux-64/bubblewrap-9.9-FAKE_0.conda",
         "https://conda.anaconda.org/conda-forge/noarch/FAKE-dep-1.0-x_0.conda")
 
-# the stub micromamba: it records its argv and environment, then makes what a create makes:
-# the archives in the package cache, and an env whose files a umask 002 left group-writable
+# the stub micromamba: it records its argv, environment and explicit file (plain sh: its PATH is
+# /usr/bin:/bin, where a container may have no python3), then makes what a create makes: the
+# archives in the package cache, and an env whose files a umask 002 left group-writable
 STUB = r"""#!/bin/sh
-out="$(dirname "$0")/../../FAKE-calls.jsonl"
-python3 -c 'import json, os, sys; a = sys.argv[1:]; f = a[a.index("--file") + 1] if "--file" in a else ""
-print(json.dumps({"argv": a, "env": dict(os.environ), "explicit": open(f).read() if f else ""}))' "$@" >> "$out"
+d="$(dirname "$0")/../../FAKE-calls"; mkdir -p "$d"
+c="$d/$(ls "$d" | wc -l | tr -d ' ')"; mkdir "$c"
+for a in "$@"; do printf '%s\n' "$a"; done > "$c/argv"; env > "$c/env"
+prev=""; for a in "$@"; do [ "$prev" = --file ] && cp "$a" "$c/explicit"; prev="$a"; done
 [ -e "$(dirname "$0")/../../FAKE-fail" ] && { echo "error    libmamba could not reach the channel" >&2; exit 1; }
 p=""; dl=""; while [ $# -gt 0 ]; do [ "$1" = --prefix ] && p="$2"; [ "$1" = --download-only ] && dl=1; shift; done
 if [ -n "$dl" ]; then
-  for u in %(urls)s; do f="$CONDA_PKGS_DIRS/https/${u#https://}"; mkdir -p "$(dirname "$f")"; printf 'FAKE-archive\n' > "$f"; done
+  for u in @URLS@; do f="$CONDA_PKGS_DIRS/https/${u#https://}"; mkdir -p "$(dirname "$f")"; printf 'FAKE-archive\n' > "$f"; done
   exit 0
 fi
 mkdir -p "$p/bin" "$p/lib"
@@ -50,7 +51,7 @@ printf 'x' > "$p/lib/libcap.so.2.78"; ln -s libcap.so.2.78 "$p/lib/libcap.so.2"
 printf 'x' > "$p/bin/openssl"
 chmod 775 "$p" "$p/bin" "$p/lib" "$p/bin/bwrap" "$p/bin/socat" "$p/bin/openssl"
 exit 0
-""" % {"urls": " ".join(URLS)}
+""".replace("@URLS@", " ".join(URLS))
 
 
 def _sha(path):
@@ -83,8 +84,14 @@ def lin(tree, home, monkeypatch):
 
 
 def _calls(home):
-    p = home / ".phiward" / "FAKE-calls.jsonl"
-    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+    d = home / ".phiward" / "FAKE-calls"
+    out = []
+    for c in sorted(d.iterdir(), key=lambda x: int(x.name)) if d.exists() else []:
+        env = dict(x.split("=", 1) for x in (c / "env").read_text().splitlines() if "=" in x)
+        ex = c / "explicit"
+        out.append({"argv": (c / "argv").read_text().splitlines(), "env": env,
+                    "explicit": ex.read_text() if ex.exists() else ""})
+    return out
 
 
 def _no_group_write(root):
@@ -391,7 +398,6 @@ def test_setup_offers_the_fix_when_mode_a_is_no(lin, monkeypatch):
 
 def test_setup_does_not_offer_the_fix_when_mode_a_is_yes(lin, monkeypatch):
     _rows(monkeypatch, "yes")
-    monkeypatch.setattr(claude_env, "socat_missing", lambda: False)
     assert "Fix it now?" not in _dialogue(lin, [])
 
 

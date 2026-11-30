@@ -154,7 +154,8 @@ Code's settings hide a socket that exists here and Mode A is not "yes", at each 
 ### Setup can fix Mode A (Linux, no admin rights)
 
 When Mode A is "no" because the bubblewrap here cannot hide a socket (RHEL 8 has 0.4), or
-there is no `bwrap` or no `socat`, setup asks "Fix it now?". After your yes:
+there is no `bwrap`, setup asks "Fix it now?". The env it makes holds socat too. (When only
+`socat` is missing, `doctor` names the step.) After your yes:
 
 1. It makes `~/claude-env` with bubblewrap 0.13.1 and socat 1.8.1.3 from conda-forge: about 7 MB to
    download, under a minute (29 s on a RHEL 8 compute node). Their bin folder for Claude Code is `~/claude-env/sandbox-bin`:

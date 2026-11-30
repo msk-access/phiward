@@ -2,7 +2,7 @@
 
 Only `phiward setup` uses this module (a test checks it), and only after the operator's yes in
 their own terminal. On a Linux node whose bubblewrap cannot hide a socket (or that has no
-bubblewrap or socat), it makes `~/claude-env` from conda-forge:
+bubblewrap), it makes `~/claude-env` from conda-forge:
 
 1. it runs a micromamba whose sha256 phiward pins, from a copy in a fresh folder under
    `~/.phiward/claude-env-new/`, with a fresh package cache there and a clean environment
@@ -124,10 +124,6 @@ def _same_fs(a: str, b: str) -> bool:
 
 def _probe(bwrap: str, sock: str) -> Tuple[str, str, str]:
     return machine.socket_probe(bwrap, sock)
-
-
-def socat_missing() -> bool:
-    return not machine._first("socat", os.environ.get("PATH", ""))
 
 
 def _sha256(path: str) -> str:
