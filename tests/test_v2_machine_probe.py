@@ -278,7 +278,8 @@ def _imports(f):
 def test_no_decision_reads_the_probe(tree):
     """Only doctor, setup and the session note import `machine` (each inside a function), and
     setup's claude_env, which only setup imports (test_v2_setup_offers checks it); the hook's
-    decisions never load it: its answer can change a message only, never a decision."""
+    decisions never load it: its answer can change a message, or skip one of setup's
+    questions (PR 6c, never looser than Enter), never a decision."""
     mods = {f.stem: _imports(f) for f in SRC.rglob("*.py") if "__pycache__" not in f.parts}
     assert {m for m, i in mods.items() if "machine" in i} == {"doctor", "setup_cmd",
                                                               "session_note", "claude_env"}

@@ -851,6 +851,10 @@ def _seatbelt_failure(code: int, why: List[str]) -> str:
     return f"the profile does not compile or cannot be applied here (exit {code}{last})"
 
 
+# self_test's words when the check itself did not finish (a timeout, an error): no answer
+BACKEND_FAILED = "the confinement backend failed"
+
+
 def self_test() -> Optional[str]:
     """Why the gateway's confinement does not work here, or None. It runs `true` in the
     gateway profile (on macOS by its full path: no program is found on PATH)."""
@@ -874,5 +878,5 @@ def self_test() -> Optional[str]:
     except ConfineError as exc:
         return str(exc)
     except (OSError, subprocess.SubprocessError) as exc:
-        return f"the confinement backend failed ({type(exc).__name__})"
+        return f"{BACKEND_FAILED} ({type(exc).__name__})"
     return None

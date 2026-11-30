@@ -32,9 +32,11 @@ Options:
 never through an agent tool. It refuses to run without a terminal on stdin and stdout, and
 the hook refuses it as an agent command.
 
-On Linux it first says what works on this machine. When Claude Code's sandbox cannot work
-here (a bubblewrap older than 0.5, or none), it offers to make ~/claude-env with
-newer ones from conda-forge, without admin rights (docs/setup.md).
+On Linux it first says what works on this machine: Mode A, the gateway, Mode B (launch) and
+your launchers. When Claude Code's sandbox cannot work here (a bubblewrap older than 0.5, or
+none), it offers to make ~/claude-env with newer ones from conda-forge, without admin rights
+(docs/setup.md). When the gateway cannot work here, it skips the gateway's questions and says
+so; your config keeps what it has.
 
 It then asks how you will use phiward: real patient data (a results folder inside your first
 protected folder, the @genomics program list plus your own scripts folder, no network), made-up
@@ -515,13 +517,28 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     ask.say("This terminal is yours: what you type here does not reach the agent.")
     _FIXED.clear()
     _MADE.clear()
+    no_gateway = own_modes = False
     if sys.platform.startswith("linux"):
-        from phiward import machine
+        from phiward import machine, selfcheck
         row = machine.mode_a("", home)
+        gw, la = machine.gateway(), machine.launchers()
         ask.say("")
-        for ln in machine.render([row, machine.gateway()]):
+        for ln in machine.render([row, gw, machine.mode_b(gw, la), la]):
             ask.say(ln)
         _offer_fix(ask, row, env)
+        own_modes = la.answer == "no" and la.step == selfcheck.INSTALL_FIXES
+        if own_modes:
+            ask.say("")
+            ask.say("Your launchers: the wiring near the end of setup (Wire Claude Code...?) "
+                    "fixes this when it succeeds: it makes phiward's own files writable by you "
+                    "alone.")
+        # a part that cannot work here: its questions are skipped, never on "unknown"
+        no_gateway = gw.answer == "no"
+        if no_gateway:
+            ask.say("")
+            ask.say("Skipped the gateway's questions (write places, programs and their approval, "
+                    "its network, copy remotes, HPC): the gateway cannot run here. Your config "
+                    "keeps what it has.")
     if team:
         ask.say("")
         ask.say(f"Team template {team_name} sets:")
@@ -594,7 +611,9 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             return "it holds a .claude folder (choose a results folder, not a project folder)"
         return config.grant_problem(full, probe, env)
 
-    if profile == 3:
+    if no_gateway:
+        pass  # no write place: a skip never adds a grant
+    elif profile == 3:
         br["write_to"] = ask.many(
             "3. Write places for gateway commands ([broker] write_to)",
             "  Folders where gateway commands may write results; with one, it is the default\n"
@@ -637,7 +656,9 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             return ""
         return "" if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*", a) else "it must be a program name"
 
-    if profile == 1:
+    if profile == 1 and no_gateway:
+        br["commands"] = list(br.get("commands", [])) or ["@genomics"]  # Enter's closed list
+    elif profile == 1:
         cmds = list(br.get("commands", [])) or ["@genomics"]
         ask.say("")
         ask.say("Programs. Gateway commands may run only listed programs, so code the agent")
@@ -661,7 +682,7 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                 cmds.append(entry)
             break
         br["commands"] = cmds
-    elif profile == 3:
+    elif profile == 3 and not no_gateway:
         br["commands"] = ask.many(
             "4. Programs gateway commands may run ([broker] commands)",
             "  Empty: any program (code the agent writes can run on protected data). For real\n"
@@ -670,7 +691,7 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             "  code: list your scripts instead.",
             list(br.get("commands", [])), check_command)
 
-    if profile == 3:
+    if profile == 3 and not no_gateway:
         ask.say("")
         ask.say("5. Network for gateway commands ([broker] net)")
         ask.say("  With yes, `phiward run --net` gets the network. Code that reads protected\n"
@@ -726,7 +747,8 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
 
     _ask_subjects(ask, data.setdefault("sanitize", {}), profile)
 
-    if profile != 2 and ask.yes("\nDo you work with an HPC cluster (copies, jobs)?", False):
+    if profile != 2 and not no_gateway and \
+            ask.yes("\nDo you work with an HPC cluster (copies, jobs)?", False):
         ask.say("  phiward reaches it only through your own shared SSH connection (you log in;")
         ask.say("  no request can read your key or ticket).")
         rm0 = data.get("remote", {}) or {}
@@ -856,7 +878,9 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             pe = dict(env, PHIWARD_CONFIG=path)
             lines = pin.describe(pinned_cfg, pe)
             fresh = [x for x in lines if x.endswith(("(new)", "(changed)"))]
-            if fresh:
+            if fresh and no_gateway:
+                approve = False  # the gateway's question: skipped, nothing new approved
+            elif fresh:
                 before = bool(pin.read_approved(pe))
                 shown, default, found, missing = approval(lines, home_of(env), before)
                 ask.say("")
@@ -886,6 +910,10 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                         "them.")
 
     ask.say("")
+    if own_modes:
+        ask.say("The wiring also makes phiward's own files writable by you alone. `chmod` cannot "
+                "undo a change a group member already made; reinstalling phiward is the clean "
+                "way.")
     wired = ask.yes("Wire Claude Code for every session (your user settings) now? It shows the "
                     "change it makes.", True)
     if wired:
@@ -893,6 +921,11 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             os.environ["PHIWARD_CONFIG"] = path  # only a non-default place
         # the yes above is the one answer; wired only when install wrote it
         wired = wire(_FIXED[0] if _FIXED else "")
+    if own_modes and wired:  # the wiring's fix of phiward's own files: checked again
+        from phiward import machine
+        la = machine.launchers()
+        if la.answer != "yes":
+            ask.say(f"Your launchers still fail: {la.text}. Next: {la.step}")
     ask.say("")
     started = ask.yes("Start the broker at every login now, or restart it so it uses this "
                       "config? (This runs " + ("launchctl" if sys.platform == "darwin" else

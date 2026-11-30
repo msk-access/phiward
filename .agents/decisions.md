@@ -6,6 +6,15 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 ## Decided
 
+- **setup skips the questions of a part whose row is "no"** (PR 6c, 2026-11-30). The rows of
+  the first screen (`machine`) still never reach a guard, the hook, the wiring or launch. They
+  may now remove questions from setup: only the gateway's, only on "no", never on "unknown".
+  A skipped question is never looser than its Enter: the config keeps what it has, a new
+  real-data config still gets `@genomics`, no write place is added and no program approved.
+  Mode A "no" skips nothing: the [network] answer costs nothing where the sandbox cannot run.
+  The launchers row has no offer of its own: the wiring at the end of setup already fixes
+  phiward's own modes (`install.fix_own_modes`); setup says so before it asks.
+
 - **`[no_phi] folders`: the operator's opt-out for folders with no PHI, Mode A only.** User
   config only, exact absolute folders (not their subfolders). Where the session's project is a
   listed folder that passes its check, the hook acts as with `[shell] best_effort` for Bash

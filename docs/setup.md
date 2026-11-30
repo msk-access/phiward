@@ -144,11 +144,29 @@ On Linux, setup's first screen says what works here before it asks anything:
   it can hide the sockets in the sandbox's lists. "No" means Claude Code's sandbox would fail
   each Bash command here.
 - **The gateway (`run`, `copy`):** yes or no, from the same test `doctor`'s confinement line
-  runs.
+  runs. "Unknown" when that test did not finish (a timeout, an error).
+- **Mode B (`launch`):** what `phiward launch` refuses on this machine, in any project: an
+  architecture with no seccomp filter (only x86_64 and aarch64 have one), no system `bwrap`,
+  user network namespaces turned off. It is "unknown" when the gateway's test of the same
+  `bwrap` did not pass (launch runs no `bwrap` before its start). Below Landlock ABI 9 it says
+  launch runs in the inner mode: for Claude Code, launch relies on Claude Code's own sandbox to
+  block unix sockets and refuses at its start when it does not; other tools get no unix sockets.
+- **Your launchers:** phiward's own files, checked as `launch` and every wrapped MCP server
+  check them at their start (the self-check). When a group may write them inside your home
+  folder, the wiring near the end of setup fixes it when it succeeds, and setup says so
+  before it asks. After the wiring, setup checks again and names what is left. `chmod`
+  cannot undo a change a group member already made; reinstalling phiward is the clean way.
 
-Each "no" or "unknown" names the next step. Once protected paths are set up, `doctor` shows
-the Mode A row too. The session note shows it when Claude
-Code's settings hide a socket that exists here and Mode A is not "yes", at each session start
+Each "no" or "unknown" names the next step.
+
+When the gateway is "no", setup skips its questions and says so in one line: the results
+folder and write places, the programs, the gateway's network, the copy remotes, the HPC
+questions, and the approval of new programs. Your config keeps what it has; a new real-data
+config still gets the `@genomics` list. A skip never adds a grant. "Unknown" never skips a
+question.
+
+Once protected paths are set up, `doctor` shows the Mode A row too. The session note shows it
+when Claude Code's settings hide a socket that exists here and Mode A is not "yes", at each session start
 (also after a resume, a clear or a compact).
 
 ### Setup can fix Mode A (Linux, no admin rights)
