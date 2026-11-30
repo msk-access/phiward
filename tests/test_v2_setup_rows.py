@@ -1,0 +1,255 @@
+"""setup's first screen: the Mode B and launchers rows, and the questions of a part that cannot
+work here (PR 6c).
+
+The first screen says what works on this machine before any question. Mode B's row comes from
+the start checks `phiward launch` runs that depend on the machine (a bwrap, a network namespace,
+the Landlock ABI and the architecture, an installed phiward). The launchers row judges the files
+phiward is started from by the self-check's rule. setup then skips the questions of a part whose
+row is "no", says so in one line, and a skipped question never opens anything. "unknown" never
+skips. The rows only pick messages: no decision reads them.
+
+Made-up trees and stub rows only. The Linux tests patch `sys.platform`, so they run on a Mac too.
+"""
+
+import io
+import os
+import sys
+
+import pytest
+
+from phiward import claude_env, config, confine, machine, selfcheck, setup_cmd
+from phiward import wholetool
+
+
+def never(*a, **k):
+    raise AssertionError(f"ran {a}")
+
+
+@pytest.fixture
+def lin(tree, home, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(claude_env, "socat_missing", lambda: False)
+    monkeypatch.setattr(setup_cmd, "wire", lambda b="": True)  # never the real install
+    return home
+
+
+def _row(part, answer, text="", step=""):
+    return machine.Row(part, answer, text, step)
+
+
+YES = {"gateway": "yes", "launchers": "yes"}
+
+
+def _rows(monkeypatch, mode_a="yes", gateway="yes", mode_b="yes", launchers="yes",
+          launchers_step=""):
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: _row(
+        machine.MODE_A, mode_a, "FAKE-mode-a", machine.NO_STEP if mode_a == "no" else ""))
+    monkeypatch.setattr(machine, "gateway", lambda: _row(
+        machine.GATEWAY, gateway, "FAKE-gateway", machine.REMOTE if gateway == "no" else ""))
+    monkeypatch.setattr(machine, "mode_b", lambda g, la: _row(machine.MODE_B, mode_b,
+                                                              "FAKE-mode-b"))
+    monkeypatch.setattr(machine, "launchers", lambda: _row(machine.LAUNCHERS, launchers,
+                                                           "FAKE-launchers", launchers_step))
+
+
+def _dialogue(home, answers, cfg_text=""):
+    path = home / ".config" / "phiward" / "config.toml"
+    if cfg_text:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(cfg_text)
+    out = io.StringIO()
+    ask = setup_cmd.Ask(io.StringIO("\n".join(answers) + "\n"), out)
+    code = None
+    try:
+        code = setup_cmd.dialogue(ask, str(path), str(home), dict(os.environ))
+    except EOFError:
+        pass
+    return code, out.getvalue(), path
+
+
+# --- the Mode B row ----------------------------------------------------------------------------
+
+GW_YES = machine.Row(machine.GATEWAY, "yes", "", "")
+LA_YES = machine.Row(machine.LAUNCHERS, "yes", "", "")
+
+
+@pytest.fixture
+def mb(tree, monkeypatch):
+    """Linux x86_64, a made-up system bwrap, user namespaces on, Landlock ABI 9; each test
+    changes one of them. Nothing may run (launch runs no bwrap before its start either)."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(confine, "system_bwrap", lambda: str(tree / "FAKE-bwrap"))
+    sysctl = tree / "FAKE-max_net_namespaces"
+    sysctl.write_text("15000\n")
+    monkeypatch.setattr(confine, "NETNS_SYSCTL", str(sysctl))
+    monkeypatch.setattr(confine, "_machine", lambda: "x86_64")
+    monkeypatch.setattr(wholetool, "landlock_abi", lambda: 9)
+    monkeypatch.setattr("subprocess.run", never)
+    return sysctl
+
+
+def test_mode_b_is_yes_on_a_machine_launch_starts_on(mb):
+    row = machine.mode_b(GW_YES, LA_YES)
+    assert row.part == machine.MODE_B and row.answer == "yes", row
+
+
+def test_mode_b_is_no_without_a_system_bwrap(mb, monkeypatch):
+    monkeypatch.setattr(confine, "system_bwrap", lambda: None)
+    row = machine.mode_b(GW_YES, LA_YES)
+    assert row.answer == "no" and row.text == confine.NO_BACKEND and row.step, row
+
+
+def test_mode_b_is_no_when_user_network_namespaces_are_off(mb):
+    mb.write_text("0\n")
+    row = machine.mode_b(GW_YES, LA_YES)
+    assert row.answer == "no" and "max_net_namespaces is 0" in row.text, row
+    assert row.step == machine.NETNS_STEP, row
+
+
+@pytest.mark.parametrize("abi", [3, 9])
+def test_mode_b_is_no_on_an_arch_with_no_filter_at_any_abi(mb, monkeypatch, abi):
+    monkeypatch.setattr(wholetool, "landlock_abi", lambda: abi)
+    monkeypatch.setattr(confine, "_machine", lambda: "FAKE-arch")
+    row = machine.mode_b(GW_YES, LA_YES)
+    assert row.answer == "no" and "FAKE-arch" in row.text, row
+
+
+def test_mode_b_below_abi_9_says_the_inner_mode_and_its_start_check(mb, monkeypatch):
+    monkeypatch.setattr(wholetool, "landlock_abi", lambda: 3)
+    row = machine.mode_b(GW_YES, LA_YES)
+    assert row.answer == "yes" and "inner mode" in row.text and "refuses" in row.text, row
+
+
+@pytest.mark.parametrize("answer", ["no", "unknown"])
+def test_mode_b_follows_the_launchers_row(mb, answer):
+    row = machine.mode_b(GW_YES, machine.Row(machine.LAUNCHERS, answer, "FAKE", "FAKE-step"))
+    assert row.answer == answer and machine.LAUNCHERS in row.step, row
+
+
+@pytest.mark.parametrize("answer", ["no", "unknown"])
+def test_mode_b_is_unknown_when_the_gateways_test_of_its_bwrap_did_not_pass(mb, answer):
+    row = machine.mode_b(machine.Row(machine.GATEWAY, answer, "FAKE", "FAKE-step"), LA_YES)
+    assert row.answer == "unknown" and row.step == "FAKE-step", row
+
+
+def test_mode_b_is_unknown_when_a_check_fails(mb, monkeypatch):
+    def boom():
+        raise OSError("FAKE")
+    monkeypatch.setattr(wholetool, "landlock_abi", boom)
+    row = machine.mode_b(GW_YES, LA_YES)
+    assert row.answer == "unknown" and row.step == config.DOCTOR_STEP, row
+
+
+def test_mode_b_has_no_row_off_linux(mb, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert machine.mode_b(GW_YES, LA_YES) is None
+
+
+# --- the gateway row: a test that did not finish is unknown -------------------------------------
+
+def test_a_gateway_test_that_did_not_finish_is_unknown(monkeypatch):
+    monkeypatch.setattr(confine, "self_test", lambda: f"{confine.BACKEND_FAILED} (TimeoutExpired)")
+    assert machine.gateway().answer == "unknown"
+    monkeypatch.setattr(confine, "self_test", lambda: confine.NO_BACKEND)
+    assert machine.gateway().answer == "no"
+
+
+# --- the launchers row: launch's own self-check --------------------------------------------------
+
+def test_the_launchers_row_is_yes_when_the_self_check_passes(monkeypatch):
+    monkeypatch.setattr(selfcheck, "check_isolated", lambda: (True, []))
+    row = machine.launchers()
+    assert row.part == machine.LAUNCHERS and row.answer == "yes", row
+
+
+def test_the_launchers_row_gives_launchs_refusal_and_step(monkeypatch, home):
+    bad = [f"{home}/.local/share/uv/tools/phiward/: {selfcheck.WRITABLE}"]
+    monkeypatch.setattr(selfcheck, "check_isolated", lambda: (True, bad))
+    row = machine.launchers()
+    assert row.answer == "no" and row.text == selfcheck.refusal(bad), row
+    assert row.step == selfcheck.fix_text(bad, selfcheck._running_package()), row
+
+
+def test_a_self_check_with_no_answer_is_unknown(monkeypatch):
+    monkeypatch.setattr(selfcheck, "check_isolated", lambda: (True, [selfcheck.CHECK_SLOW]))
+    assert machine.launchers().answer == "unknown"
+
+
+def test_a_source_checkout_is_no_unless_phiward_dev(monkeypatch):
+    monkeypatch.setattr(selfcheck, "check_isolated", lambda: (False, []))
+    monkeypatch.delenv("PHIWARD_DEV", raising=False)
+    row = machine.launchers()
+    assert row.answer == "no" and "uv tool or pipx" in row.step, row
+    monkeypatch.setenv("PHIWARD_DEV", "1")  # launch starts from a checkout then
+    assert machine.launchers().answer == "unknown"
+
+
+# --- the first screen and the skips --------------------------------------------------------------
+
+def test_the_first_screen_has_four_rows(lin, monkeypatch):
+    _rows(monkeypatch)
+    _code, text, _p = _dialogue(lin, [])
+    for part in (machine.MODE_A, machine.GATEWAY, machine.MODE_B, machine.LAUNCHERS):
+        assert part in text, text
+
+
+# profile 1: roots, then (with the gateway) results folder, scripts folder; then network, the
+# subjects question, HPC, write
+P1_GATEWAY_PROMPTS = ("Results folder", "Your scripts folder", "HPC cluster")
+
+
+def test_a_gateway_that_cannot_run_skips_its_questions_and_says_so(lin, monkeypatch):
+    _rows(monkeypatch, gateway="no")
+    _code, text, path = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "n", "1", "y"])
+    assert "Written:" in text, text
+    for p in P1_GATEWAY_PROMPTS:
+        assert p not in text, (p, text)
+    assert "Skipped the gateway's questions" in text, text
+    data = path.read_text()
+    assert '"@genomics"' in data and "write_to" not in data, data  # closed, no new grant
+
+
+def test_a_skip_keeps_what_the_config_has(lin, monkeypatch):
+    _rows(monkeypatch, gateway="no")
+    old = ("[protected_paths]\nroots = [\"%s\"]\n[broker]\ncommands = [\"FAKE-tool\"]\n"
+           "write_to = [\"%s\"]\n[copy]\nremotes = [\"FAKE-hpc:/FAKE/work\"]\n"
+           % (lin.parent / "phi", lin.parent / "phi" / "sub"))
+    _code, text, path = _dialogue(lin, ["3", "n", "", "n", "", "1", "y"], cfg_text=old)
+    assert "Written:" in text, text
+    for p in ("3. Write places", "4. Programs", "5. Network for gateway", "6. Copy remotes"):
+        assert p not in text, (p, text)
+    data = path.read_text()
+    assert "FAKE-tool" in data and "FAKE-hpc:/FAKE/work" in data and "/sub" in data, data
+    assert "net = true" not in data, data
+
+
+@pytest.mark.parametrize("answer", ["unknown", "yes"])
+def test_a_gateway_that_is_not_no_skips_nothing(lin, monkeypatch, answer):
+    _rows(monkeypatch, gateway=answer)
+    _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", ""])
+    assert "Results folder" in text and "Skipped the gateway" not in text, text
+
+
+def test_mode_a_no_skips_no_question(lin, monkeypatch):
+    # [network] costs nothing where Mode A cannot run, and Enter's answer stays the closed one
+    _rows(monkeypatch, mode_a="no")
+    _code, text, _p = _dialogue(lin, ["n", "1", str(lin.parent / "phi"), "", "", "", ""])
+    assert "Limit the network of shell commands?" in text and "Skipped the gateway" not in text, text
+
+
+def test_own_modes_are_fixed_by_the_wiring_and_setup_says_so(lin, monkeypatch):
+    _rows(monkeypatch, launchers="no", launchers_step=selfcheck.INSTALL_FIXES)
+    _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "", "", "n", "1", "n",
+                                     "y", "y", "y", "n"])
+    assert "the wiring, fixes this" in text, text
+    assert "cannot undo a change a group member already made" in text, text
+
+
+def test_a_skipped_gateway_approves_no_program(lin, monkeypatch):
+    from phiward import pin
+    _rows(monkeypatch, gateway="no")
+    monkeypatch.setattr(pin, "describe", lambda cfg, env: ["FAKE-tool (new)"])
+    seen = []
+    monkeypatch.setattr(pin, "write_pins", lambda cfg, env=None, approve=True: seen.append(approve))
+    _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "n", "1", "y", "n"])
+    assert "Approve these" not in text and seen == [False], text

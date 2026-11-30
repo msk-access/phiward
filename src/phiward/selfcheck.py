@@ -1030,8 +1030,7 @@ def fix_text(problems: List[str], package_dir: str) -> str:
         return (f"start again; if it says this again, reinstall phiward {_reinstall(package_dir)}")
     if kind == K_REINSTALL:
         return f"reinstall phiward {_reinstall(package_dir)}, then start again"
-    return ("run `(cd ~ && phiward install claude --user --write)` (it makes phiward's own files "
-            "writable by you alone), then start again")
+    return INSTALL_FIXES
 
 
 def _owner_or_mode_faults(path: str) -> List[Tuple[str, str]]:
@@ -1140,6 +1139,11 @@ def _listed(problems: List[str]) -> str:
     if len(of) > 3:
         return text + f"; and {len(of) - 3} more"
     return text
+
+
+# fix_text's step for modes `install` fixes (`fix_modes`): setup's wiring runs it too
+INSTALL_FIXES = ("run `(cd ~ && phiward install claude --user --write)` (it makes phiward's own "
+                 "files writable by you alone), then start again")
 
 
 def refusal(problems: List[str]) -> str:
