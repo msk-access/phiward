@@ -1,0 +1,429 @@
+"""`~/claude-env`: a bubblewrap and a socat for Claude Code's sandbox, made without admin rights.
+
+Only `phiward setup` uses this module (a test checks it), and only after the operator's yes in
+their own terminal. On a Linux node whose bubblewrap cannot hide a socket (or that has no
+bubblewrap or socat), it makes `~/claude-env` from conda-forge:
+
+1. it runs a micromamba whose sha256 phiward pins, from a copy in a fresh folder under
+   `~/.phiward/claude-env-new/`, with a fresh package cache there and a clean environment
+   (a planted cache or rc file is never read);
+2. the packages come from an explicit file of pinned URLs with their md5 (micromamba checks
+   it). micromamba first only downloads them; phiward checks each archive's pinned sha256, and
+   only then does micromamba make the env from that cache, offline, with no link scripts;
+3. it copies bwrap and socat into `sandbox-bin/` (only these two go on PATH), removes group
+   and other write, takes a manifest of every file, judges and probes the new bubblewrap,
+   moves the env into place and writes the manifest as its record.
+
+It never writes over or deletes what it did not make: an env with no record, or one whose
+record does not match, is refused with the step that moves it aside.
+"""
+
+import hashlib
+import os
+import platform
+import pwd
+import shutil
+import socket
+import stat
+import subprocess
+import tempfile
+import time
+from typing import List, NamedTuple, Tuple
+
+from phiward import claude_settings, config, machine, pathid, safeio, selfcheck
+
+MICROMAMBA_VERSION = "2.10.0-0"
+MICROMAMBA_SHA256 = "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd"
+MICROMAMBA_URL = ("https://github.com/mamba-org/micromamba-releases/releases/download/"
+                  f"{MICROMAMBA_VERSION}/micromamba-linux-64")
+_CF = "https://conda.anaconda.org/conda-forge/"
+# (url, md5 that micromamba checks, sha256 that phiward checks): bubblewrap 0.13.1, socat
+# 1.8.1.3 and what they need, resolved for linux-64 on 2026-11-30
+PACKAGES = (
+    (_CF + "linux-64/libgomp-16.2.0-he0feb66_7.conda", "d904c7ddd95e026254b4b80808ee9e12",
+     "92a0bb350c7be6a4eedcb4e111c60aefd176018e6b1c009a6e025dbe9bbcd758"),
+    (_CF + "linux-64/_openmp_mutex-4.5-20_gnu.conda", "a9f577daf3de00bca7c3c76c0ecbd1de",
+     "1dd3fffd892081df9726d7eb7e0dea6198962ba775bd88842135a4ddb4deb3c9"),
+    (_CF + "linux-64/libgcc-16.2.0-ha9f2e26_7.conda", "735629b400b70eeab21a2ba8f5b1c2ce",
+     "e031634c3a928f9594eba868bc46ef5230d6571a364a0c63215b06c4563bfcea"),
+    (_CF + "linux-64/libcap-2.78-h084b8d7_1.conda", "5db514adf5f843126ff846d1510f22a4",
+     "8cb25174d6b6fac95d31e86cfe41faffc8ee9dacbf2bfd22e6c23377e8f338c1"),
+    (_CF + "linux-64/bubblewrap-0.13.1-haf0a511_0.conda", "b854aca287c5e6c6418b9002bf1e1b51",
+     "32ceb8953a90ef961d6111a097ef23b5c9fda051c2e03e2735f40ced2fde7357"),
+    (_CF + "noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda",
+     "05f63e1cbcb57e737619f989a2b8c8b3",
+     "8c104262bf331b14478e36c6cedd63b558d4b7ff96f218742a91878353edeed1"),
+    (_CF + "linux-64/ncurses-6.6-hdb14827_1.conda", "ee6c0cd80a60961a1f48aa3e0b91f986",
+     "5d46557214ed184381dafe835b7c94a474a1c3b307a08a250b1ea4779b44ffb3"),
+    (_CF + "linux-64/openssl-3.6.5-h781a0a9_0.conda", "5a51a2ea653f120240b1a9bf76e0aae9",
+     "9c1533f1cf784f0e250919c0c9762d0b0e6bc727a79290ffb7cea1ceca1d038c"),
+    (_CF + "linux-64/readline-8.3-hd6e31c0_1.conda", "69c01c781e7c8190bbdaf79e3848c5ca",
+     "01b3fe073a66e321970d09e04b388708f8cbdca5cdfbfcb7c9eeb470ad10383d"),
+    (_CF + "linux-64/socat-1.8.1.3-h20ad521_0.conda", "0ff78033fe424cf868d82139436935ed",
+     "52e77b43ac25699bd3f581f3f0fa8d769b1d297c80b069ae6004333ce4cf6ea5"),
+)
+# what micromamba may read from the operator's environment: the way out, and the CA list of a
+# proxy that opens TLS (safe: phiward checks each archive's sha256 itself)
+PASS_VARS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY",
+             "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")
+CREATE_TIMEOUT = 1800
+MARK = "# phiward: claude-env (Claude Code's sandbox finds bwrap and socat here)"
+REMOTE_STEP = ("run the agent on your laptop and use `phiward run --remote` to reach this "
+               "machine")
+MOVE_STEP = ("run `mv ~/claude-env ~/claude-env.old` in your own terminal (setup never writes "
+             "over a folder it did not make), then `phiward setup` again")
+
+
+class Result(NamedTuple):
+    ok: bool
+    text: str
+
+
+def account_home() -> str:
+    """The account's home folder from the password database, never `$HOME`: the record must be
+    where the next setup and doctor look, whatever the environment says."""
+    return pwd.getpwuid(os.getuid()).pw_dir
+
+
+def env_dir(home: str) -> str:
+    return os.path.join(home, "claude-env")
+
+
+def sandbox_bin(home: str) -> str:
+    return os.path.join(env_dir(home), "sandbox-bin")
+
+
+def tool_path(home: str) -> str:
+    return os.path.join(home, ".phiward", "tools", "micromamba")
+
+
+def new_parent(home: str) -> str:
+    return os.path.join(home, ".phiward", "claude-env-new")
+
+
+def record_path(home: str) -> str:
+    """Inside `~/.config/phiward`, which the guards keep the agent from writing."""
+    return os.path.join(home, ".config", "phiward", "claude-env.sha256")
+
+
+def _arch() -> str:
+    return platform.machine()
+
+
+def _home_problem(home: str) -> str:
+    return selfcheck.safe_path(home) or ""
+
+
+def _env_home() -> str:
+    return pathid.home()
+
+
+def _same_fs(a: str, b: str) -> bool:
+    return os.stat(a).st_dev == os.stat(b).st_dev
+
+
+def _probe(bwrap: str, sock: str) -> Tuple[str, str, str]:
+    return machine.socket_probe(bwrap, sock)
+
+
+def socat_missing() -> bool:
+    return not machine._first("socat", os.environ.get("PATH", ""))
+
+
+def _sha256(path: str) -> str:
+    h = hashlib.sha256()
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def manifest(root: str) -> str:
+    """Every entry under `root`, sorted: its kind, mode, and sha256 or link target. ValueError
+    for what the record cannot vouch for: a file with a second name (another folder can change
+    it), a link that is absolute or leads out of `root`, or an entry that is not a folder, a
+    file or a link."""
+    root = os.path.abspath(root)
+    real_root = os.path.realpath(root)
+    top = os.lstat(root)
+    if not stat.S_ISDIR(top.st_mode):
+        raise ValueError("the env is not a folder (a link, or a file)")
+    out: List[Tuple[str, str]] = [(".", f"d {stat.S_IMODE(top.st_mode):o} -")]
+    todo = [""]
+    while todo:
+        rel = todo.pop()
+        for name in sorted(os.listdir(os.path.join(root, rel))):
+            if any(ord(c) < 32 or c == "\x7f" for c in name):
+                raise ValueError(f"{os.path.join(rel, name)!r} has a control character")
+            r = os.path.join(rel, name)
+            p = os.path.join(root, r)
+            st = os.lstat(p)
+            mode = f"{stat.S_IMODE(st.st_mode):o}"
+            if stat.S_ISLNK(st.st_mode):
+                target = os.readlink(p)
+                dest = os.path.realpath(p)
+                if target.startswith("/") or not (dest + "/").startswith(real_root + "/"):
+                    raise ValueError(f"{r} is a link out of the env ({target})")
+                out.append((r, f"l - {target}"))
+            elif stat.S_ISDIR(st.st_mode):
+                out.append((r, f"d {mode} -"))
+                todo.append(r)
+            elif stat.S_ISREG(st.st_mode):
+                if st.st_nlink != 1:
+                    raise ValueError(f"{r} has a second name")
+                out.append((r, f"f {mode} {_sha256(p)}"))
+            else:
+                raise ValueError(f"{r} is not a folder, a file or a link")
+    return "".join(f"{what} {r}\n" for r, what in sorted(out))
+
+
+def state(home: str) -> str:
+    """none (no ~/claude-env), ours (its record matches), foreign (no record: not setup's), or
+    changed (the record does not match, or it cannot be read)."""
+    env = env_dir(home)
+    if not os.path.lexists(env):
+        return "none"
+    rec = record_path(home)
+    if os.path.islink(env):
+        return "changed" if os.path.lexists(rec) else "foreign"
+    if not os.path.lexists(rec):
+        return "foreign"
+    try:
+        return "ours" if safeio.read_text(rec) == manifest(env) else "changed"
+    except (OSError, ValueError, UnicodeDecodeError):
+        return "changed"
+
+
+def fetch_step(home: str) -> str:
+    return ("run these in your own terminal, then `phiward setup` again (setup checks that it "
+            f"is micromamba {MICROMAMBA_VERSION}, sha256 {MICROMAMBA_SHA256}):\n"
+            "  mkdir -p -m 700 ~/.phiward/tools\n"
+            f"  curl -fsSL -o ~/.phiward/tools/micromamba {MICROMAMBA_URL}\n"
+            "  chmod 700 ~/.phiward/tools/micromamba")
+
+
+def _pinned_tool(path: str) -> bool:
+    try:
+        st = os.lstat(path)
+        return (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+                and _sha256(path) == MICROMAMBA_SHA256)
+    except OSError:
+        return False
+
+
+def remove_group_write(root: str) -> List[str]:
+    """`chmod -R go-w root`, never through a link. What it could not change or look at (a file
+    another account owns, a folder it cannot read): [] when all is done."""
+    left: List[str] = []
+    for d, _dirs, files in os.walk(root, onerror=lambda e: left.append(str(e.filename))):
+        for p in [d] + [os.path.join(d, f) for f in files]:
+            try:
+                st = os.lstat(p)
+                if not stat.S_ISLNK(st.st_mode) and st.st_mode & 0o022:
+                    os.chmod(p, stat.S_IMODE(st.st_mode) & ~0o022)
+            except OSError:
+                left.append(p)
+    return left
+
+
+def _clean_env(home: str, work: str) -> dict:
+    env = {"PATH": "/usr/bin:/bin", "HOME": os.path.join(work, "home"),
+           "MAMBA_ROOT_PREFIX": os.path.join(work, "root"),
+           "CONDA_PKGS_DIRS": os.path.join(work, "pkgs")}
+    env.update({k: os.environ[k] for k in PASS_VARS if os.environ.get(k)})
+    return env
+
+
+def _last_line(text: str) -> str:
+    lines = [x.strip() for x in (text or "").splitlines() if x.strip()]
+    errors = [x for x in lines if x.lower().startswith(("error", "critical"))]
+    return (errors or lines or ["no output"])[-1]
+
+
+def make(home: str, only_socat: bool = False) -> Result:
+    """Make `~/claude-env` (module docstring). (ok, what to tell the operator, with the step
+    when not ok). Its work folder is removed on every way out, an interrupt included."""
+    start = time.monotonic()
+    if _arch() != "x86_64":
+        return Result(False, f"setup makes ~/claude-env only on x86_64 Linux (this is "
+                             f"{_arch()}). Next: {REMOTE_STEP}")
+    if os.path.realpath(_env_home()) != os.path.realpath(home):
+        return Result(False, f"HOME ({_env_home()}) is not your account's home folder ({home}), "
+                             "where setup makes ~/claude-env and the guards look. Next: run "
+                             "`phiward setup` from a shell whose HOME is your own")
+    why = _home_problem(home)
+    if why:
+        return Result(False, f"setup does not make ~/claude-env here: {why}. Next: "
+                             + config.DOCTOR_STEP)
+    now = state(home)
+    if now == "ours":
+        if not only_socat and not os.path.lexists(os.path.join(sandbox_bin(home), "bwrap")):
+            return Result(False, "~/claude-env was made for socat only, and now bubblewrap is "
+                                 f"needed too. Next: {MOVE_STEP}")
+        return Result(True, "~/claude-env is there already (setup made it).")
+    if now != "none":
+        what = "has no record" if now == "foreign" else "changed since setup made it"
+        return Result(False, f"~/claude-env is there and {what}. Next: {MOVE_STEP}")
+    tool = tool_path(home)
+    if not _pinned_tool(tool):
+        what = "is not there" if not os.path.lexists(tool) else "is not the pinned one"
+        return Result(False, f"the micromamba setup runs ({tool}) {what}. Next: "
+                             + fetch_step(home))
+    parent = new_parent(home)
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    why = selfcheck.safe_path(parent)
+    if why or os.path.islink(parent):
+        return Result(False, f"setup does not use {parent}: {why or 'it is a link'}. Next: "
+                             + config.DOCTOR_STEP)
+    if not _same_fs(parent, home):
+        return Result(False, f"{parent} and {home} are on different file systems, so setup "
+                             f"cannot move the env into place in one step. Next: {REMOTE_STEP}")
+    work = tempfile.mkdtemp(dir=parent)
+    sock_dir = ""
+    try:
+        mm = os.path.join(work, "micromamba")
+        shutil.copyfile(tool, mm)
+        os.chmod(mm, 0o700)
+        if _sha256(mm) != MICROMAMBA_SHA256:
+            return Result(False, f"{tool} changed while setup copied it. Next: "
+                                 + fetch_step(home))
+        explicit = os.path.join(work, "explicit.txt")
+        with open(explicit, "w", encoding="utf-8") as fh:
+            fh.write("@EXPLICIT\n" + "".join(f"{u}#{md5}\n" for u, md5, _s in PACKAGES))
+        new = os.path.join(work, "env")
+        os.mkdir(os.path.join(work, "home"), 0o700)
+        base = [mm, "create", "--no-rc", "--always-copy", "--yes", "--skip-run-link-scripts",
+                "--prefix", new, "--file", explicit]
+        r = subprocess.run(base + ["--download-only"], env=_clean_env(home, work),
+                           capture_output=True, text=True, timeout=CREATE_TIMEOUT)
+        if r.returncode != 0:
+            return Result(False, "micromamba could not download the packages ("
+                          + _last_line((r.stdout or "") + "\n" + (r.stderr or ""))
+                          + "). Next: check the network or the proxy, or " + REMOTE_STEP)
+        for url, _md5, sha in PACKAGES:
+            got = os.path.join(work, "pkgs", "https", url.split("://", 1)[1])
+            try:
+                ok = _sha256(got) == sha
+            except OSError:
+                ok = False
+            if not ok:
+                return Result(False, f"the archive {os.path.basename(url)} is not the one "
+                                     f"phiward pins; nothing was made. Next: {REMOTE_STEP}")
+        r = subprocess.run(base + ["--offline"], env=_clean_env(home, work),
+                           capture_output=True, text=True, timeout=CREATE_TIMEOUT)
+        if r.returncode != 0 or not os.path.isdir(new):
+            return Result(False, "micromamba could not make the env from the checked packages ("
+                          + _last_line((r.stdout or "") + "\n" + (r.stderr or ""))
+                          + "). Next: " + REMOTE_STEP)
+        names = ("socat",) if only_socat else ("bwrap", "socat")
+        sb = os.path.join(new, "sandbox-bin")
+        os.mkdir(sb)
+        for name in names:
+            shutil.copyfile(os.path.join(new, "bin", name), os.path.join(sb, name))
+            os.chmod(os.path.join(sb, name), 0o755)
+        remove_group_write(new)
+        try:
+            first = manifest(new)
+        except ValueError as exc:
+            return Result(False, f"the new env cannot be recorded ({exc}). Next: {REMOTE_STEP}")
+        for name in names:
+            bad = claude_settings.sandbox_program_problem(name, sb, "", home)
+            if bad is not None:
+                return Result(False, f"the new {name} is refused: {bad.text}. Next: {bad.step}")
+        if not only_socat:
+            sock_dir = work if len(work) < 80 else tempfile.mkdtemp(prefix="phiward-")
+            sock = os.path.join(sock_dir, "FAKE.sock")
+            s = socket.socket(socket.AF_UNIX)
+            try:
+                s.bind(sock)
+                answer, reason, _step = _probe(os.path.join(sb, "bwrap"), sock)
+            finally:
+                s.close()
+            if answer != "yes":
+                return Result(False, "the new bubblewrap did not pass the check ("
+                              + (reason or answer) + "); nothing was made. Next: " + REMOTE_STEP)
+        target = env_dir(home)
+        if os.path.lexists(target):
+            return Result(False, f"~/claude-env appeared while setup made it. Next: {MOVE_STEP}")
+        os.rename(new, target)
+        try:
+            again = manifest(target)
+        except ValueError:
+            again = ""
+        if again != first:
+            return Result(False, "~/claude-env changed while setup moved it into place; setup "
+                                 f"wrote no record. Next: {MOVE_STEP}")
+        rec = record_path(home)
+        os.makedirs(os.path.dirname(rec), mode=0o700, exist_ok=True)
+        safeio.write_new(rec, first)
+        what = "socat" if only_socat else "bubblewrap 0.13.1 and socat 1.8.1.3"
+        return Result(True, f"Made ~/claude-env in {time.monotonic() - start:.0f} s: {what} in "
+                             "~/claude-env/sandbox-bin.")
+    except (OSError, subprocess.SubprocessError) as exc:
+        return Result(False, f"setup could not make ~/claude-env ({type(exc).__name__}: {exc}). "
+                             f"Next: {REMOTE_STEP}")
+    finally:
+        safeio.remove_tree(work)
+        if sock_dir and sock_dir != work:
+            safeio.remove_tree(sock_dir)
+
+
+# --- the PATH line -------------------------------------------------------------------------------
+
+def _shell(shell: str) -> str:
+    name = os.path.basename(shell or "")
+    return "csh" if name in ("tcsh", "csh") else ("zsh" if name == "zsh" else "sh")
+
+
+def path_line(shell: str) -> str:
+    if _shell(shell) == "csh":
+        return ('if ( ":${PATH}:" !~ *":${HOME}/claude-env/sandbox-bin:"* ) '
+                'setenv PATH "${HOME}/claude-env/sandbox-bin:${PATH}"')
+    return ('case ":$PATH:" in *":$HOME/claude-env/sandbox-bin:"*) ;; '
+            '*) PATH="$HOME/claude-env/sandbox-bin:$PATH"; export PATH;; esac')
+
+
+def start_file(home: str, shell: str, env=None) -> str:
+    """The start file the PATH line goes into, or "" when there is none (setup never makes
+    one): bash's .bashrc, else its login files; zsh's .zshrc (under $ZDOTDIR when set); tcsh's
+    .tcshrc, else .cshrc; another sh's .profile."""
+    env = os.environ if env is None else env
+    kind, name = _shell(shell), os.path.basename(shell or "")
+    if kind == "csh":
+        names = [os.path.join(home, n) for n in (".tcshrc", ".cshrc")]
+    elif kind == "zsh":
+        zdot = env.get("ZDOTDIR", "")
+        names = [os.path.join(zdot if zdot.startswith("/") else home, ".zshrc")]
+    elif name in ("bash", ""):
+        names = [os.path.join(home, n) for n in (".bashrc", ".bash_profile", ".bash_login",
+                                                  ".profile")]
+    else:
+        names = [os.path.join(home, ".profile")]
+    for p in names:
+        if os.path.lexists(p):
+            return p
+    return ""
+
+
+def add_path_line(home: str, shell: str, env=None) -> Tuple[bool, str]:
+    """(added or there already, what to tell the operator). The line is printed instead when
+    there is no start file, or it is a link, has a second name, is not the operator's, or sits
+    in a folder another account can change."""
+    line = path_line(shell)
+    show = ("Add these two lines to your shell's start file, then open a new shell:\n"
+            f"  {MARK}\n  {line}")
+    f = start_file(home, shell, env)
+    if not f:
+        return False, show
+    try:
+        st = os.lstat(f)
+        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid()
+                or selfcheck.safe_path(os.path.dirname(f))):
+            return False, show
+        if MARK in safeio.read_text(f):
+            return True, f"{f} has the PATH line already. Open a new shell."
+        safeio.append_line(f, f"\n{MARK}\n{line}\n")
+    except (OSError, UnicodeDecodeError):
+        return False, show
+    return True, f"Added the PATH line to {f}. Open a new shell."

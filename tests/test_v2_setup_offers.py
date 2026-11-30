@@ -1,0 +1,508 @@
+"""setup makes ~/claude-env (PR 6a).
+
+On a Linux node whose bubblewrap cannot hide a socket (or that has no bwrap or socat), setup
+offers, after a yes, to make `~/claude-env` with a newer bubblewrap and socat from conda-forge.
+It runs a micromamba pinned by sha256, from a copy in a fresh folder under `~/.phiward`, with a
+fresh package cache, an explicit file of pinned packages, and checks each archive's pinned
+sha256. Then it copies bwrap and socat into `sandbox-bin/`, removes group write, judges and
+probes the result, moves it into place, and writes a record of what it made. It never writes
+over or deletes what it did not make.
+
+Made-up trees, a stub micromamba (it writes a made-up tree and never reaches the network), and
+stub probes only. The Linux tests patch `sys.platform`, so they run on a Mac too.
+"""
+
+import ast
+import hashlib
+import io
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from phiward import adapters, claude_env, claude_settings, machine, setup_cmd
+from phiward.core import DENY, FILE_WRITE, Action
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "phiward"
+REAL_SYSTEM = claude_settings.SYSTEM_PREFIXES
+ARCHIVE_SHA = hashlib.sha256(b"FAKE-archive\n").hexdigest()
+URLS = ("https://conda.anaconda.org/conda-forge/linux-64/bubblewrap-9.9-FAKE_0.conda",
+        "https://conda.anaconda.org/conda-forge/noarch/FAKE-dep-1.0-x_0.conda")
+
+# the stub micromamba: it records its argv and environment, then makes what a create makes:
+# the archives in the package cache, and an env whose files a umask 002 left group-writable
+STUB = r"""#!/bin/sh
+out="$(dirname "$0")/../../FAKE-calls.jsonl"
+python3 -c 'import json, os, sys; a = sys.argv[1:]; f = a[a.index("--file") + 1] if "--file" in a else ""
+print(json.dumps({"argv": a, "env": dict(os.environ), "explicit": open(f).read() if f else ""}))' "$@" >> "$out"
+[ -e "$(dirname "$0")/../../FAKE-fail" ] && { echo "error    libmamba could not reach the channel" >&2; exit 1; }
+p=""; dl=""; while [ $# -gt 0 ]; do [ "$1" = --prefix ] && p="$2"; [ "$1" = --download-only ] && dl=1; shift; done
+if [ -n "$dl" ]; then
+  for u in %(urls)s; do f="$CONDA_PKGS_DIRS/https/${u#https://}"; mkdir -p "$(dirname "$f")"; printf 'FAKE-archive\n' > "$f"; done
+  exit 0
+fi
+mkdir -p "$p/bin" "$p/lib"
+printf '#!/bin/sh\nexit 0\n' > "$p/bin/bwrap"; printf '#!/bin/sh\nexit 0\n' > "$p/bin/socat"
+printf 'x' > "$p/lib/libcap.so.2.78"; ln -s libcap.so.2.78 "$p/lib/libcap.so.2"
+printf 'x' > "$p/bin/openssl"
+chmod 775 "$p" "$p/bin" "$p/lib" "$p/bin/bwrap" "$p/bin/socat" "$p/bin/openssl"
+exit 0
+""" % {"urls": " ".join(URLS)}
+
+
+def _sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+@pytest.fixture
+def lin(tree, home, monkeypatch):
+    """Linux x86_64, made-up system and temp folders, the account's home = the tree's home, a
+    pinned stub micromamba in `~/.phiward/tools`, made-up pins, and a probe that says yes."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    (tree / "tmp").mkdir(exist_ok=True)
+    monkeypatch.setattr(claude_settings, "_temp_roots", lambda: [str(tree / "tmp")])
+    monkeypatch.setattr(claude_settings, "SYSTEM_PREFIXES",
+                        tuple(str(tree) + s for s in REAL_SYSTEM), raising=False)
+    monkeypatch.setattr(claude_settings, "_launch_env", dict)
+    monkeypatch.setattr(claude_env, "account_home", lambda: str(home))
+    monkeypatch.setattr(claude_env, "_env_home", lambda: str(home))
+    monkeypatch.setattr(claude_env, "_arch", lambda: "x86_64")
+    tools = home / ".phiward" / "tools"
+    tools.mkdir(parents=True)
+    mm = tools / "micromamba"
+    mm.write_text(STUB)
+    mm.chmod(0o755)
+    monkeypatch.setattr(claude_env, "MICROMAMBA_SHA256", _sha(mm))
+    monkeypatch.setattr(claude_env, "PACKAGES", tuple((u, "0" * 32, ARCHIVE_SHA) for u in URLS))
+    monkeypatch.setattr(claude_env, "_probe", lambda bwrap, sock: ("yes", "", ""))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tree / "repo"))
+    return home
+
+
+def _calls(home):
+    p = home / ".phiward" / "FAKE-calls.jsonl"
+    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+
+
+def _no_group_write(root):
+    for d, _dirs, files in os.walk(root):
+        for n in [d] + [os.path.join(d, f) for f in files]:
+            st = os.lstat(n)
+            if not stat.S_ISLNK(st.st_mode):
+                assert not st.st_mode & 0o022, n
+
+
+# --- the fix -----------------------------------------------------------------------------------
+
+def test_the_fix_makes_the_env_and_its_record(lin):
+    r = claude_env.make(str(lin))
+    assert r.ok, r.text
+    env = lin / "claude-env"
+    assert sorted(os.listdir(env / "sandbox-bin")) == ["bwrap", "socat"]
+    _no_group_write(env)
+    assert claude_env.state(str(lin)) == "ours"
+    assert not os.listdir(lin / ".phiward" / "claude-env-new")  # the work folder is gone
+
+
+def test_micromamba_runs_from_a_copy_with_a_fresh_cache_and_pinned_packages(lin, monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://FAKE-proxy:3128")
+    monkeypatch.setenv("SSL_CERT_FILE", str(lin / "FAKE-ca.pem"))
+    monkeypatch.setenv("CONDA_PKGS_DIRS", str(lin / ".mamba" / "pkgs"))
+    monkeypatch.setenv("MAMBA_ROOT_PREFIX", str(lin / "micromamba"))
+    assert claude_env.make(str(lin)).ok
+    first, second = _calls(lin)  # download only; then, after the sha256 check, offline
+    assert "--download-only" in first["argv"] and "--offline" in second["argv"], (first, second)
+    argv, env, text = first["argv"], first["env"], first["explicit"]
+    for a in (first["argv"], second["argv"]):
+        assert a[:1] == ["create"] and "--no-rc" in a and "--skip-run-link-scripts" in a, a
+    assert "--always-copy" in argv, argv
+    assert "--no-env" not in argv, argv  # it would drop CONDA_PKGS_DIRS (X3)
+    explicit = Path(argv[argv.index("--file") + 1])
+    work = explicit.parent
+    assert work.parent == lin / ".phiward" / "claude-env-new", explicit
+    assert text.startswith("@EXPLICIT\n"), text
+    lines = [x for x in text.splitlines() if x.startswith("https://")]
+    assert lines == [f"{u}#{'0' * 32}" for u in URLS], lines
+    assert env["MAMBA_ROOT_PREFIX"].startswith(str(work)), env
+    assert env["CONDA_PKGS_DIRS"].startswith(str(work)), env
+    assert env["PATH"] == "/usr/bin:/bin" and env["HTTPS_PROXY"] == "http://FAKE-proxy:3128"
+    assert env["HOME"].startswith(str(work)), env  # micromamba writes nothing in the real home
+    assert env["SSL_CERT_FILE"] == str(lin / "FAKE-ca.pem")  # safe: phiward checks the sha256s
+    assert not {k for k in env if k.startswith(("CONDA_", "MAMBA_"))} - {
+        "CONDA_PKGS_DIRS", "MAMBA_ROOT_PREFIX"}, env
+
+
+@pytest.mark.parametrize("how", ["changed", "missing"])
+def test_a_micromamba_that_is_not_the_pinned_one_is_never_run(lin, how):
+    mm = lin / ".phiward" / "tools" / "micromamba"
+    if how == "changed":
+        mm.write_text(STUB + "# FAKE-change\n")
+    else:
+        mm.unlink()
+    r = claude_env.make(str(lin))
+    assert not r.ok and not _calls(lin)
+    assert "mkdir -p -m 700" in r.text and claude_env.MICROMAMBA_VERSION in r.text, r.text
+    assert not (lin / "claude-env").exists()
+
+
+def test_an_archive_that_is_not_the_pinned_one_makes_nothing(lin, monkeypatch):
+    monkeypatch.setattr(claude_env, "PACKAGES", tuple((u, "0" * 32, "f" * 64) for u in URLS))
+    r = claude_env.make(str(lin))
+    assert not r.ok and not (lin / "claude-env").exists()
+    assert "FAKE-dep" in r.text or "bubblewrap-9.9" in r.text, r.text  # the archive is named
+    assert [c for c in _calls(lin) if "--download-only" not in c["argv"]] == []  # never made
+
+
+def test_a_failed_create_names_run_remote(lin):
+    (lin / ".phiward" / "FAKE-fail").write_text("")
+    r = claude_env.make(str(lin))
+    assert not r.ok and "run --remote" in r.text and "could not reach" in r.text, r.text
+    assert not (lin / "claude-env").exists()
+
+
+def test_a_probe_that_does_not_say_yes_makes_nothing(lin, monkeypatch):
+    monkeypatch.setattr(claude_env, "_probe", lambda b, s: ("no", "FAKE-reason", "x"))
+    r = claude_env.make(str(lin))
+    assert not r.ok and "FAKE-reason" in r.text and not (lin / "claude-env").exists()
+
+
+def test_a_change_after_the_move_writes_no_record(lin, monkeypatch):
+    real = claude_env.manifest
+    n = []
+
+    def manifest(root):
+        n.append(root)
+        return real(root) if len(n) == 1 else "FAKE-other"
+    monkeypatch.setattr(claude_env, "manifest", manifest)
+    r = claude_env.make(str(lin))
+    assert not r.ok and "mv ~/claude-env ~/claude-env.old" in r.text, r.text
+    assert not Path(claude_env.record_path(str(lin))).exists()
+
+
+def test_an_interrupt_during_the_create_leaves_no_env(lin, monkeypatch):
+    def stop(*a, **k):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(claude_env.subprocess, "run", stop)
+    with pytest.raises(KeyboardInterrupt):
+        claude_env.make(str(lin))
+    assert not (lin / "claude-env").exists()
+    assert not os.listdir(lin / ".phiward" / "claude-env-new")  # the work folder is gone
+    assert claude_env.state(str(lin)) == "none"
+
+
+def test_an_env_with_no_record_is_never_written_over(lin):
+    env = lin / "claude-env" / "bin"
+    env.mkdir(parents=True)
+    (env / "bwrap").write_text("FAKE-mine")
+    before = (env / "bwrap").stat()
+    assert claude_env.state(str(lin)) == "foreign"
+    r = claude_env.make(str(lin))
+    assert not r.ok and "mv ~/claude-env ~/claude-env.old" in r.text, r.text
+    assert not _calls(lin)
+    after = (env / "bwrap").stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+
+
+def test_an_env_whose_record_does_not_match_is_changed(lin):
+    assert claude_env.make(str(lin)).ok
+    lib = lin / "claude-env" / "lib" / "libcap.so.2.78"
+    lib.chmod(0o644)
+    lib.write_text("FAKE-swap")
+    lib.chmod(0o444)
+    assert claude_env.state(str(lin)) == "changed"
+
+
+def test_the_record_is_found_from_the_account_not_the_environment(lin, monkeypatch, tree):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tree / "FAKE-xdg"))
+    monkeypatch.setenv("PHIWARD_CONFIG", str(tree / "FAKE-xdg" / "c.toml"))
+    monkeypatch.setenv("HOME", str(tree / "FAKE-other-home"))
+    assert claude_env.record_path(str(lin)) == str(
+        lin / ".config" / "phiward" / "claude-env.sha256")
+
+
+@pytest.mark.parametrize("why", ["arch", "home", "fs"])
+def test_each_refusal_before_the_create_names_its_step(lin, monkeypatch, why):
+    if why == "arch":
+        monkeypatch.setattr(claude_env, "_arch", lambda: "aarch64")
+        word = "run --remote"
+    elif why == "home":
+        monkeypatch.setattr(claude_env, "_home_problem", lambda h: "FAKE-group-writable home")
+        word = "FAKE-group-writable home"
+    else:
+        monkeypatch.setattr(claude_env, "_same_fs", lambda a, b: False)
+        word = "run --remote"
+    r = claude_env.make(str(lin))
+    assert not r.ok and word in r.text and not _calls(lin), r.text
+
+
+def test_only_socat_is_added_when_the_system_bwrap_is_good(lin):
+    assert claude_env.make(str(lin), only_socat=True).ok
+    assert os.listdir(lin / "claude-env" / "sandbox-bin") == ["socat"]
+
+
+def test_a_file_with_a_second_name_is_refused_by_the_manifest(lin, tmp_path):
+    root = tmp_path / "FAKE-env"
+    (root / "bin").mkdir(parents=True)
+    (root / "bin" / "bwrap").write_text("x")
+    os.link(root / "bin" / "bwrap", tmp_path / "FAKE-second")
+    with pytest.raises(ValueError):
+        claude_env.manifest(str(root))
+
+
+@pytest.mark.parametrize("target", ["../../FAKE-out", "/FAKE-abs"])
+def test_a_link_out_of_the_env_is_refused_by_the_manifest(lin, tmp_path, target):
+    root = tmp_path / "FAKE-env"
+    (root / "lib").mkdir(parents=True)
+    os.symlink(target, root / "lib" / "x")
+    with pytest.raises(ValueError):
+        claude_env.manifest(str(root))
+
+
+# --- the PATH line -------------------------------------------------------------------------------
+
+def test_the_path_line_goes_into_bashrc_once(lin):
+    (lin / ".bashrc").write_text("# FAKE\n")
+    (lin / ".bash_profile").write_text("# FAKE\n")
+    for _ in range(2):
+        claude_env.add_path_line(str(lin), "/bin/bash")
+    text = (lin / ".bashrc").read_text()
+    assert text.count(claude_env.MARK) == 1 and "sandbox-bin" in text, text
+    assert (lin / ".bash_profile").read_text() == "# FAKE\n"
+
+
+def test_no_start_file_is_created(lin):
+    done, text = claude_env.add_path_line(str(lin), "/bin/bash")
+    assert not done and "sandbox-bin" in text and not (lin / ".bashrc").exists()
+
+
+@pytest.mark.parametrize("how", ["link", "second-name"])
+def test_a_start_file_that_is_a_link_or_has_a_second_name_is_not_written(lin, tmp_path, how):
+    other = tmp_path / "FAKE-dotfiles-bashrc"
+    other.write_text("# FAKE\n")
+    if how == "link":
+        os.symlink(other, lin / ".bashrc")
+    else:
+        os.link(other, lin / ".bashrc")
+    done, text = claude_env.add_path_line(str(lin), "/bin/bash")
+    assert not done and "sandbox-bin" in text and other.read_text() == "# FAKE\n"
+
+
+def test_tcsh_gets_setenv_and_falls_back_to_cshrc(lin):
+    (lin / ".cshrc").write_text("# FAKE\n")
+    assert claude_env.add_path_line(str(lin), "/bin/tcsh")[0]
+    assert "setenv PATH" in (lin / ".cshrc").read_text()
+
+
+# --- the guards (tighter) ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("rel", [".phiward/tools/micromamba", ".phiward/claude-env-new/x/env",
+                                 ".tcshrc", ".cshrc", ".login"])
+def test_a_file_tool_may_not_write_phiwards_folder_or_a_tcsh_start_file(lin, tree, rel):
+    d = adapters.decide(Action(FILE_WRITE, str(tree / "repo"), paths=(str(lin / rel),),
+                               tool="Write"))
+    assert d.verdict == DENY, d
+
+
+def _tool(folder, name):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text("#!/bin/sh\n")
+    (folder / name).chmod(0o755)
+
+
+def test_the_lib_beside_sandbox_bin_is_judged(lin, tree):
+    # sandbox-bin's bwrap loads from $ORIGIN/../lib: group write there is a warning (as for
+    # bin/ until PR 7), and one that another account may write is refused
+    env = lin / "claude-env"
+    _tool(env / "sandbox-bin", "bwrap")
+    (env / "lib").mkdir()
+    (env / "lib").chmod(0o775)
+    r, warnings, _p, _b = claude_settings._sandbox_program(
+        "bwrap", str(env / "sandbox-bin"), str(tree / "repo"), str(lin))
+    assert r is None and any(str(env / "lib") in w for w in warnings), (r, warnings)
+    (env / "lib").chmod(0o777)
+    r = claude_settings.sandbox_program_problem("bwrap", str(env / "sandbox-bin"),
+                                                str(tree / "repo"), str(lin))
+    assert r is not None and str(env / "lib") in r.text, r
+
+
+def test_a_group_writable_parent_of_a_folder_with_another_name_stays_refused(lin, tree):
+    grp = lin / "FAKE-grp-tools"
+    _tool(grp / "tools", "bwrap")
+    grp.chmod(0o775)
+    r = claude_settings.sandbox_program_problem("bwrap", str(grp / "tools"),
+                                                str(tree / "repo"), str(lin))
+    assert r is not None, r
+
+
+# --- where it is offered -------------------------------------------------------------------------
+
+def _imports(f):
+    out = set()
+    for node in ast.walk(ast.parse(f.read_text())):
+        if isinstance(node, ast.ImportFrom):
+            out.update(a.name for a in node.names)
+            out.add(node.module or "")
+        elif isinstance(node, ast.Import):
+            out.update(a.name for a in node.names)
+    return {n.rsplit(".", 1)[-1] for n in out}
+
+
+def test_only_setup_imports_the_fix():
+    mods = {f.stem: _imports(f) for f in SRC.rglob("*.py") if "__pycache__" not in f.parts}
+    assert {m for m, i in mods.items() if "claude_env" in i} == {"setup_cmd"}
+
+
+def test_machines_steps_name_setup_first():
+    for step in (machine.NO_STEP, machine.NEEDS_STEP):  # for the operator, never the agent
+        assert step.startswith("the operator runs `phiward setup`"), step
+
+
+def _dialogue(home, answers):
+    out = io.StringIO()
+    ask = setup_cmd.Ask(io.StringIO("\n".join(answers) + "\n"), out)
+    try:
+        setup_cmd.dialogue(ask, str(home / ".config" / "phiward" / "config.toml"), str(home),
+                           dict(os.environ))
+    except EOFError:
+        pass
+    return out.getvalue()
+
+
+def _rows(monkeypatch, answer):
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, answer, "FAKE-cannot hide" if answer == "no" else "",
+        machine.NO_STEP if answer == "no" else ""))
+    monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
+
+
+def test_setup_offers_the_fix_when_mode_a_is_no(lin, monkeypatch):
+    _rows(monkeypatch, "no")
+    made = []
+    monkeypatch.setattr(claude_env, "make", lambda h, only_socat=False: made.append(h) or
+                        claude_env.Result(True, "FAKE-done"))
+    monkeypatch.setattr(claude_env, "add_path_line", lambda h, sh, env=None: (True, "FAKE-line"))
+    text = _dialogue(lin, ["y", "y"])
+    assert "Fix it now?" in text and made == [str(lin)], text
+
+
+def test_setup_does_not_offer_the_fix_when_mode_a_is_yes(lin, monkeypatch):
+    _rows(monkeypatch, "yes")
+    monkeypatch.setattr(claude_env, "socat_missing", lambda: False)
+    assert "Fix it now?" not in _dialogue(lin, [])
+
+
+def test_the_wiring_after_the_fix_finds_the_new_bubblewrap_first(lin, monkeypatch):
+    from phiward import install
+    seen = []
+    monkeypatch.setattr(install, "main", lambda argv: seen.append(os.environ["PATH"]) or 0)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    setup_cmd.wire(str(lin / "claude-env" / "sandbox-bin"))
+    assert seen == [str(lin / "claude-env" / "sandbox-bin") + ":/usr/bin:/bin"], seen
+    assert os.environ["PATH"].startswith(str(lin / "claude-env" / "sandbox-bin"))
+
+
+def test_setup_offers_chmod_for_the_operators_own_group_writable_bubblewrap(lin, monkeypatch):
+    prefix = lin / "FAKE-conda"
+    (prefix / "bin").mkdir(parents=True)
+    (prefix / "bin" / "bwrap").write_text("x")
+    (prefix / "bin").chmod(0o775)
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, "unknown", "FAKE-group may write",
+        f"the operator runs `chmod -R go-w {prefix}` in their own terminal"))
+    monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
+    text = _dialogue(lin, ["y"])
+    assert "cannot undo a change a group member already made" in text, text
+    assert not (prefix / "bin").stat().st_mode & 0o022
+
+
+def test_an_interrupt_after_the_fix_says_what_was_made(monkeypatch):
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+
+    def dialogue(*a, **k):
+        setup_cmd._MADE.append(True)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(setup_cmd, "dialogue", dialogue)
+    monkeypatch.setattr(setup_cmd, "_MADE", [])
+    out = Tty()
+    assert setup_cmd.main([], Tty(""), out) == 1
+    assert "after it made ~/claude-env" in out.getvalue(), out.getvalue()
+
+
+# --- review round on 6a --------------------------------------------------------------------------
+
+def test_a_home_that_is_not_the_accounts_makes_nothing(lin, monkeypatch, tree):
+    # the guards deny ~/.phiward by $HOME: setup works only where they look
+    monkeypatch.setattr(claude_env, "_env_home", lambda: str(tree / "FAKE-other-home"))
+    r = claude_env.make(str(lin))
+    assert not r.ok and "HOME" in r.text and not _calls(lin), r.text
+
+
+def test_an_env_that_is_a_link_is_not_ours(lin, tmp_path):
+    assert claude_env.make(str(lin)).ok
+    copy = tmp_path / "FAKE-copy"
+    os.rename(lin / "claude-env", copy)
+    os.symlink(copy, lin / "claude-env")
+    assert claude_env.state(str(lin)) == "changed"
+
+
+def test_a_socat_only_env_is_not_enough_when_bwrap_is_needed(lin):
+    assert claude_env.make(str(lin), only_socat=True).ok
+    r = claude_env.make(str(lin))
+    assert not r.ok and "mv ~/claude-env" in r.text, r.text
+
+
+def test_a_name_with_a_newline_is_refused_by_the_manifest(tmp_path):
+    root = tmp_path / "FAKE-env"
+    root.mkdir()
+    (root / "a\nb").write_text("x")
+    with pytest.raises(ValueError):
+        claude_env.manifest(str(root))
+
+
+def test_setup_offers_the_fix_when_there_is_no_bwrap(lin, monkeypatch):
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, "no", machine.NO_BWRAP, machine.NEEDS_STEP))
+    monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
+    monkeypatch.setattr(claude_env, "make", lambda h, only_socat=False: claude_env.Result(
+        False, "FAKE-refused"))
+    text = _dialogue(lin, ["y"])
+    assert "Fix it now?" in text and "FAKE-refused" in text, text
+    assert "first on PATH" not in text and not setup_cmd._FIXED, text  # no PATH offer
+
+
+def test_the_wiring_keeps_path_when_the_line_was_not_added(lin, monkeypatch):
+    _rows(monkeypatch, "no")
+    monkeypatch.setattr(claude_env, "make", lambda h, only_socat=False: claude_env.Result(
+        True, "FAKE-done"))
+    text = _dialogue(lin, ["y", "n"])
+    assert "Before you start Claude Code" in text and not setup_cmd._FIXED, text
+
+
+def test_the_chmod_offer_says_what_it_could_not_change(lin, monkeypatch):
+    prefix = lin / "FAKE-conda"
+    (prefix / "bin").mkdir(parents=True)
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, "unknown", "FAKE-group may write",
+        f"the operator runs `chmod -R go-w {prefix}` in their own terminal"))
+    monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
+    monkeypatch.setattr(claude_env, "remove_group_write", lambda p: [str(prefix / "bin" / "x")])
+    text = _dialogue(lin, ["y"])
+    assert "could not" in text and str(prefix / "bin" / "x") in text, text
+    assert "Done" not in text, text
+
+
+def test_mode_as_chmod_step_covers_the_lib_beside_sandbox_bin(lin, tree, monkeypatch):
+    env = lin / "claude-env"
+    _tool(env / "sandbox-bin", "bwrap")
+    (env / "lib").mkdir()
+    (env / "lib").chmod(0o775)
+    monkeypatch.setenv("PATH", str(env / "sandbox-bin"))
+    monkeypatch.setattr(claude_settings, "sandbox_paths", lambda p, h: [])
+    monkeypatch.setattr(claude_settings, "sandbox_programs_reason", lambda p, h: None)
+    row = machine.mode_a("", str(lin))
+    assert row.answer == "unknown" and f"`chmod -R go-w {env}`" in row.step, row

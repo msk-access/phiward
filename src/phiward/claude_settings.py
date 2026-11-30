@@ -102,16 +102,18 @@ def user_dir(home: str, env: Optional[Mapping[str, str]] = None) -> str:
     return env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
 
 
-# what bash and zsh read when they start (Claude Code makes its shell snapshot from them);
-# `.bashrc.d` is the folder whose files the RHEL and Fedora skeleton `.bashrc` sources
+# what bash, zsh and tcsh read when they start (Claude Code makes its shell snapshot from bash's
+# and zsh's; tcsh's set the PATH of a login an HPC user starts Claude Code from, and setup's
+# PATH line goes into one); `.bashrc.d` is the folder whose files the RHEL and Fedora skeleton
+# `.bashrc` sources
 SHELL_STARTUP = (".bashrc", ".bash_profile", ".bash_login", ".profile", ".bash_aliases",
                  ".bash_logout", ".bashrc.d", ".zshrc", ".zshenv", ".zprofile", ".zlogin",
-                 ".zlogout")
+                 ".zlogout", ".tcshrc", ".cshrc", ".login")
 _ZSH_STARTUP = (".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout")
 
 
 def shell_code_paths(home: str, env: Optional[Mapping[str, str]] = None) -> List[str]:
-    """What a shell runs before an agent's command: the bash and zsh startup files (also under
+    """What a shell runs before an agent's command: the bash, zsh and tcsh startup files (also under
     `$ZDOTDIR`), the files `$BASH_ENV` and `$ENV` name, Claude Code's shell snapshots (it
     sources one before each Bash command), and its `session-env` folder (the files its hooks
     write through `$CLAUDE_ENV_FILE`, which it also sources before each Bash command). A `phiward` function or alias planted there would
@@ -1540,7 +1542,8 @@ def _sandbox_program(name: str, path: str, project: str, home: str, src: str = "
     shell walks it. Refused, for each entry before or at the one that holds `name`: an empty or
     relative one; one whose way the agent can change (`_agent_can_change`: also one that does
     not exist yet, and a link inside the project); one that cannot be looked at (fail closed).
-    For the found file: a way the agent can change, also to the prefix's `lib/`. Outside
+    For the found file: a way the agent can change, also to the prefix's `lib/` (and, for a
+    bin folder with another name, such as `~/claude-env/sandbox-bin`, to `../lib`). Outside
     SYSTEM_PREFIXES also: a second name of the file, and a prefix (above its `bin/`), `bin/`,
     `lib/` or file that another account owns or every account may write. Group write is only a
     warning (until PR 7). Nothing found: no refusal (Claude Code's sandbox then fails on its
@@ -1593,24 +1596,28 @@ def _sandbox_program(name: str, path: str, project: str, home: str, src: str = "
         return (Reason(f"phiward cannot look at {real} ({e.strerror})", config.DOCTOR_STEP),
                 [], "", "")
     prefix = os.path.dirname(bindir) if os.path.basename(bindir) == "bin" else bindir
-    lib = os.path.join(prefix, "lib")
-    try:
-        w = _agent_can_change(lib, roots)
-    except OSError as e:
-        return (Reason(f"phiward cannot look at the way to {lib} ({e.strerror})",
-                       _reinstall_step(name)), [], prefix, bindir)
-    if w:
-        return (Reason(f"the agent can change {w}, on the way to {lib}, from which the {name} on "
-                       "Claude Code's PATH may load libraries", _reinstall_step(name)),
-                [], prefix, bindir)
+    libs = [os.path.join(prefix, "lib")]
+    if prefix == bindir:  # a folder of copies (~/claude-env/sandbox-bin) loads from ../lib
+        libs.append(os.path.join(os.path.dirname(bindir), "lib"))
+    for lib in libs:
+        try:
+            w = _agent_can_change(lib, roots)
+        except OSError as e:
+            return (Reason(f"phiward cannot look at the way to {lib} ({e.strerror})",
+                           _reinstall_step(name)), [], prefix, bindir)
+        if w:
+            return (Reason(f"the agent can change {w}, on the way to {lib}, from which the {name} "
+                           "on Claude Code's PATH may load libraries", _reinstall_step(name)),
+                    [], prefix, bindir)
     from phiward import selfcheck
     above = selfcheck.safe_path(os.path.dirname(prefix))
     if above:
         return (Reason(f"the way to {prefix}, which holds the {name} on Claude Code's PATH: "
                        f"{above}", _reinstall_step(name)), [], prefix, bindir)
     warnings: List[str] = []
-    for p in (prefix, bindir, lib, real):
-        r = _owned_safe(p, name, prefix)
+    fix = os.path.dirname(bindir) if prefix == bindir else prefix  # what `chmod` must cover
+    for p in [prefix, bindir] + libs + [real]:
+        r = _owned_safe(p, name, fix)
         if isinstance(r, Reason):
             return r, warnings, prefix, bindir
         if r:

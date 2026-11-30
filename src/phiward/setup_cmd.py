@@ -32,7 +32,11 @@ Options:
 never through an agent tool. It refuses to run without a terminal on stdin and stdout, and
 the hook refuses it as an agent command.
 
-It first asks how you will use phiward: real patient data (a results folder inside your first
+On Linux it first says what works on this machine. When Claude Code's sandbox cannot work
+here (a bubblewrap older than 0.5, or no bwrap or socat), it offers to make ~/claude-env with
+newer ones from conda-forge, without admin rights (docs/setup.md).
+
+It then asks how you will use phiward: real patient data (a results folder inside your first
 protected folder, the @genomics program list plus your own scripts folder, no network), made-up
 data (open defaults), or every setting (the protected roots, patterns, write places, programs,
 network and copy remotes, one by one). For real data and every setting, it also asks whether
@@ -416,6 +420,85 @@ def _ask_subjects(ask: Ask, san: Dict[str, Any], profile: int) -> None:
         san["packs"] = packs
 
 
+# ~/claude-env/sandbox-bin, once this run of setup has it ready and on PATH in the start file
+_FIXED: List[str] = []
+_MADE: List[bool] = []  # this run of setup made ~/claude-env
+
+
+def _offer_fix(ask: Ask, row: Any, env: Dict[str, str]) -> None:
+    """After the first screen: when Mode A is no because the bubblewrap here cannot hide a
+    socket or there is none, or it is yes but there is no socat, offer to make ~/claude-env
+    (claude_env), then the PATH line. When it is unknown only because a group may write the
+    operator's own bubblewrap folder, offer the `chmod`."""
+    from phiward import claude_env, machine
+    if row is None:
+        return
+    if row.answer == "no" and row.step in (machine.NO_STEP, machine.NEEDS_STEP):
+        only_socat = False
+    elif row.answer == "yes" and claude_env.socat_missing():
+        only_socat = True
+    else:
+        _offer_chmod(ask, row)
+        return
+    what = "socat" if only_socat else "a bubblewrap that can hide a socket, and socat"
+    ask.say("")
+    ask.say(f"setup can fix this: it makes ~/claude-env with {what}, from conda-forge, without "
+            "admin rights (about 7 MB to download, under a minute). It checks each file against the "
+            "sha256 phiward pins.")
+    if not ask.yes("Fix it now?", True):
+        return
+    home = claude_env.account_home()
+    r = claude_env.make(home, only_socat=only_socat)
+    ask.say(r.text)
+    if not r.ok:
+        return
+    if r.text.startswith("Made"):
+        _MADE.append(True)
+    shell = env.get("SHELL", "")
+    if ask.yes("Put ~/claude-env/sandbox-bin first on PATH in your shell's start file?", True):
+        done, text = claude_env.add_path_line(home, shell, env)
+        ask.say(text)
+        if done:  # the wiring then judges the PATH the next shell has
+            _FIXED.append(claude_env.sandbox_bin(home))
+    else:
+        ask.say("Before you start Claude Code, put ~/claude-env/sandbox-bin first on PATH, for "
+                "example with:\n  " + claude_env.path_line(shell))
+
+
+def _offer_chmod(ask: Ask, row: Any) -> None:
+    from phiward import claude_env
+    m = re.search(r"`chmod -R go-w (/[^`]+)`", row.step or "")
+    if row.answer != "unknown" or not m:
+        return
+    prefix = m.group(1)
+    try:
+        if os.stat(prefix).st_uid != os.getuid():
+            return
+    except OSError:
+        return
+    ask.say("")
+    ask.say(f"setup can remove group write from {prefix} now. `chmod` cannot undo a change a "
+            "group member already made; making the env again with setup is the clean way.")
+    if ask.yes(f"Run `chmod -R go-w {prefix}` now?", False):
+        left = claude_env.remove_group_write(prefix)
+        if left:
+            ask.say(f"setup could not change {len(left)} place(s) in {prefix}, for example "
+                    f"{left[0]} (another account's, or one it cannot read). Making the env "
+                    "again with setup is the clean way.")
+        else:
+            ask.say(f"Done: no group may write {prefix} now.")
+
+
+def wire(sandbox_bin: str = "") -> bool:
+    """`phiward install claude --user --write --yes`, after the one yes. After the fix, with
+    sandbox-bin first on PATH, as the next shell has it (the PATH line): install then judges the
+    bwrap and socat Claude Code will run."""
+    from phiward import install
+    if sandbox_bin:
+        os.environ["PATH"] = sandbox_bin + os.pathsep + os.environ.get("PATH", "")
+    return install.main(["claude", "--user", "--write", "--yes"]) == 0
+
+
 def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
              team: Optional[Dict[str, Dict[str, Any]]] = None, team_name: str = "") -> int:
     try:
@@ -435,11 +518,15 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     ask.say(f"User config: {path}")
     ask.say("Answer each question. Nothing is written until you say yes at the end.")
     ask.say("This terminal is yours: what you type here does not reach the agent.")
+    _FIXED.clear()
+    _MADE.clear()
     if sys.platform.startswith("linux"):
         from phiward import machine
+        row = machine.mode_a("", home)
         ask.say("")
-        for ln in machine.render([machine.mode_a("", home), machine.gateway()]):
+        for ln in machine.render([row, machine.gateway()]):
             ask.say(ln)
+        _offer_fix(ask, row, env)
     if team:
         ask.say("")
         ask.say(f"Team template {team_name} sets:")
@@ -807,11 +894,10 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     wired = ask.yes("Wire Claude Code for every session (your user settings) now? It shows the "
                     "change it makes.", True)
     if wired:
-        from phiward import install
         if path != config.user_config_path(dict(env, PHIWARD_CONFIG="")):
             os.environ["PHIWARD_CONFIG"] = path  # only a non-default place
         # the yes above is the one answer; wired only when install wrote it
-        wired = install.main(["claude", "--user", "--write", "--yes"]) == 0
+        wired = wire(_FIXED[0] if _FIXED else "")
     ask.say("")
     started = ask.yes("Start the broker at every login now, or restart it so it uses this "
                       "config? (This runs " + ("launchctl" if sys.platform == "darwin" else
@@ -840,6 +926,9 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         ask.say(f"  {step}. Your MCP server(s) {', '.join(bare)} run with your full rights, outside "
                 "Claude Code's sandbox. Wrap them in phiward's kernel profile:  "
                 "phiward mcp wrap --all")
+        step += 1
+    if _FIXED:
+        ask.say(f"  {step}. Open a new shell, so ~/claude-env/sandbox-bin comes first on PATH")
         step += 1
     ask.say(f"  {step}. In a project folder:  phiward doctor; then open a new Claude Code session")
     ask.say(f"  {step + 1}. In each project with protected work:  phiward init (docs/quickstart.md)")
@@ -965,5 +1054,6 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     try:
         return dialogue(Ask(fin, fout), config.user_config_path(env), home, env, team, team_name)
     except (EOFError, KeyboardInterrupt):
-        fout.write("\nsetup stopped; nothing more was written.\n")
+        fout.write("\nsetup stopped after it made ~/claude-env; nothing more was written.\n"
+                   if _MADE else "\nsetup stopped; nothing more was written.\n")
         return 1

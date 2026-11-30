@@ -287,7 +287,7 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                   "SessionStart": [{"hooks": [note]}],
                   "UserPromptSubmit": [{"hooks": [prompt]}]},
         "permissions": {"deny": _once(roots_rules + permission_rules(secret_sb, home)
-                                      + edit_rules(guard, home))},
+                                      + edit_rules(guard + config.sandbox_denied(), home))},
         "sandbox": {
             "enabled": True,
             # without it, Claude Code runs commands unsandboxed when the sandbox cannot start
@@ -633,6 +633,7 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
         "permissions": {"deny": permission_rules(roots + hidden.for_sandbox(machine), home)},
         "sandbox": {"filesystem": {"denyRead": sp(roots) + sp(hidden.for_sandbox(machine)) + globs,
                                    "denyWrite": _once(sp(roots) + sp(guard) + sp(hidden.for_sandbox(machine))
+                                                      + sp(config.sandbox_denied())
                                                       + sp(claude_settings.shell_code_paths(home))),
                                    "allowWrite": allow}},
     }
