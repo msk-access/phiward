@@ -1266,6 +1266,9 @@ def _view_ops(split: Dict[str, str], hidden: Dict[str, str], whole: Set[str],
               fold: Callable[[str], str]) -> List[Tuple[str, ...]]:
     """The mount operations of `hidden_view`, with the folders in `whole` shown whole."""
     ops: List[Tuple[str, ...]] = []
+    kids: Dict[str, List[Tuple[str, str]]] = {}  # folded folder -> its split entries, sorted
+    for f, x in sorted(split.items()):
+        kids.setdefault(os.path.dirname(f), []).append((f, x))
 
     def emit(d: str, inside_whole: bool = False) -> None:
         try:
@@ -1278,10 +1281,10 @@ def _view_ops(split: Dict[str, str], hidden: Dict[str, str], whole: Set[str],
             # only what is known, and mask the hidden entries that exist
             if not inside_whole:
                 ops.append(("bind", d))
-            for f, x in sorted(split.items()):
+            for f, x in kids.get(fold(d), []):
                 # a hidden folder that is also split (a pattern walks it) is masked below,
                 # not rebuilt: nothing of it shows
-                if x != d and os.path.dirname(f) == fold(d) and f not in hidden:
+                if x != d and f not in hidden:
                     emit(os.path.join(d, os.path.basename(x)), True)
             # every entry whose folded name is hidden, by the name it has on disk (a case or
             # Unicode form other than the one written): as hidden as in a rebuilt folder

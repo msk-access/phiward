@@ -7,7 +7,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -171,9 +170,22 @@ def test_many_small_folders_shrink_the_view_quickly(tree):
     for i in range(1200):
         (runs / f"r{i:04d}" / "panel").mkdir(parents=True)
         (runs / f"r{i:04d}" / "public").mkdir()
-    start = time.monotonic()
-    ops, _split, whole = wholetool.hidden_view([], [str(runs) + "/*/panel"], (), limit=5000)
-    assert time.monotonic() - start < 20
+    # quickly: a count of steps, not the clock (a loaded runner is slow, not wrong). Each folder
+    # costs a few path steps; a scan of every split folder for each one shown whole cost
+    # hundreds per folder here (2400 folders)
+    steps = [0]
+    dirname = os.path.dirname
+
+    def counted(p):
+        steps[0] += 1
+        return dirname(p)
+    os.path.dirname = counted
+    try:
+        ops, _split, whole = wholetool.hidden_view([], [str(runs) + "/*/panel"], (), limit=5000)
+    finally:
+        os.path.dirname = dirname
+    folders = 2 * 1200
+    assert steps[0] < 20 * folders, steps[0]
     assert sum(wholetool._OP_ARGS[o[0]] for o in ops) <= 5000
     assert whole
 

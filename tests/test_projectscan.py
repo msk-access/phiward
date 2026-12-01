@@ -570,7 +570,7 @@ def test_where_the_time_goes(tree):
           f"{per_line(lambda: [s.kinds(x) for x in lines]):.2f}")
 
 
-def test_a_large_made_up_project_keeps_the_launch_budget(tree):
+def test_a_large_made_up_project_keeps_the_launch_budget(tree, monkeypatch):
     scan_cfg()
     repo = tree / "repo"
     for i in range(5000):
@@ -583,9 +583,17 @@ def test_a_large_made_up_project_keeps_the_launch_budget(tree):
     for i in range(10):
         (data / f"table{i}.csv").write_text(row * (2 * 1024 * 1024 // len(row)))
     cfg = config.load(str(repo))
+    read = []  # (rank, size) of each file whose content the full scan reads, in its order
+    content = projectscan._Scan.content
+
+    def recorded(self, path, rel, rank):
+        read.append((rank, os.path.getsize(path)))
+        return content(self, path, rel, rank)
+    monkeypatch.setattr(projectscan._Scan, "content", recorded)
     start = time.monotonic()
     full = projectscan.scan(cfg, str(repo))
     took_full = time.monotonic() - start
+    monkeypatch.setattr(projectscan._Scan, "content", content)
     start = time.monotonic()
     r = projectscan.scan(cfg, str(repo), projectscan.deadline())
     took = time.monotonic() - start
@@ -594,11 +602,9 @@ def test_a_large_made_up_project_keeps_the_launch_budget(tree):
     assert full.complete and full.hits == [] and full.files == 5000 + 10 + 2, full.files
     assert took <= projectscan.BUDGET + 0.5, took
     assert r.complete or r.files < full.files
-    # the small files come first: most of the project is read within the budget. How much fits
-    # depends on the machine: this tree is read whole on a laptop. GitHub's macOS runners vary:
-    # the same code read 62 to 77% of it when the full scan took 4.4 to 5.1 s, and 32 to 47%
-    # when it took 6.0 to 8.0 s. So CI scales by the machine: the share of the files read is at
-    # least the share of the full scan's time that the budget allows (1.3 to 1.7 times it in
-    # those runs)
-    share = min(0.9, projectscan.BUDGET / took_full) if os.environ.get("CI") else 0.9
-    assert r.files >= share * full.files, (r.files, full.files, took_full)
+    # the small files come first (after the instruction files), so most of the project is read
+    # within the budget. How much fits depends on the machine and its load, not on the code (a
+    # laptop reads this tree whole; under load it read half), so the test checks the order: a
+    # budget that stops the scan anywhere has read the smallest files
+    assert len(read) == full.files and read == sorted(read), read[:5]
+    assert [size for _rank, size in read[-10:]] == [(data / "table0.csv").stat().st_size] * 10
