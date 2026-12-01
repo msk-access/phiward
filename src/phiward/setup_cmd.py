@@ -41,9 +41,10 @@ setup does not wire Claude Code (every shell command would stop) and says which 
 When the gateway cannot work here, it skips the gateway's questions and says so; your config
 keeps what it has.
 
-When a user config with a program list exists (Linux), setup then asks once: keep your config as
-it is, and only fix this machine and wire Claude Code? Yes asks no config question and writes no
-config; no asks every question (and a config that does not load gets every question).
+When a user config with a program list exists (Linux) and a fix ran in this run, or Claude
+Code's user wiring is out of date for the config, setup then asks once: keep your config as it
+is, and only fix this machine and wire Claude Code? Yes asks no config question and writes no
+config; no asks every question. Otherwise (and when a check fails) it asks every question.
 
 It then asks how you will use phiward: real patient data (a results folder inside your first
 protected folder, the @genomics program list plus your own scripts folder, no network), made-up
@@ -545,11 +546,11 @@ def _offer_one(ask: Ask, row: Any, so: Any, env: Dict[str, str], offered: List[s
     return False
 
 
-def _machine(ask: Ask, home: str, env: Dict[str, str]) -> Tuple[Any, Any, Any]:
+def _machine(ask: Ask, home: str, env: Dict[str, str]) -> Tuple[Any, Any, Any, bool]:
     """setup's first screen (Linux) and its offers. After each fix that ran, Mode A and socat
     are checked again, so a second problem is offered in the same run. Each offer is made at
     most once; a no or a failure ends the offers. Returns the last Mode A row, the gateway's
-    and the launchers'."""
+    and the launchers', and whether a fix ran."""
     from phiward import machine
     row = machine.mode_a("", home)
     so = machine.socat("", home, row.answer if row else None)
@@ -558,15 +559,17 @@ def _machine(ask: Ask, home: str, env: Dict[str, str]) -> Tuple[Any, Any, Any]:
     for ln in machine.render([row, so, gw, machine.mode_b(gw, la), la]):
         ask.say(ln)
     offered: List[str] = []
+    fixed = False
     for _round in range(3):
         if not _offer_one(ask, row, so, env, offered):
             break
+        fixed = True
         row, so = _check_again(home)
         ask.say("")
         ask.say("Checked again after the fix:")
         for ln in machine.render([row, so])[1:]:
             ask.say(ln)
-    return row, gw, la
+    return row, gw, la, fixed
 
 
 def wire(sandbox_bin: str = "") -> bool:
@@ -607,10 +610,11 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     row = None
     if sys.platform.startswith("linux"):
         from phiward import selfcheck
-        row, gw, la = _machine(ask, home, env)
+        row, gw, la, fixed = _machine(ask, home, env)
         own_modes = la.answer == "no" and la.step == selfcheck.INSTALL_FIXES
         if not team and not dropped and os.path.isfile(path):
-            kept = _keep_config(ask, path, env, row is not None and row.answer == "no")
+            kept = _keep_config(ask, path, env, home, fixed,
+                                row is not None and row.answer == "no")
             if kept:
                 return _finish(ask, path, env, row, own_modes, [], kept)
         if own_modes:
@@ -998,17 +1002,23 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     return _finish(ask, path, env, row, own_modes, hpc_lines, None)
 
 
-def _keep_config(ask: Ask, path: str, env: Dict[str, str],
+def _keep_config(ask: Ask, path: str, env: Dict[str, str], home: str, fixed: bool,
                  blocked: bool) -> Optional[config.Config]:
-    """The fix-only question, when the user config loads with no problem and lists programs
-    (`[broker] commands`). Else, or when the load fails, the whole dialogue: a config with no
-    program list is the one "run setup again and choose 1" leads to. The loaded config after a
-    yes, else None. `blocked`: Mode A is no, so setup will not wire."""
+    """The fix-only question, when the user config loads with no problem (as install loads it)
+    and lists programs (`[broker] commands`), and either a fix ran in this run or Claude Code's
+    user wiring is out of date for it (`install.user_wiring_current`). Else, or when a check
+    fails, the whole dialogue: a re-run to change the config never meets a default yes that
+    keeps it, and a config with no program list is the one "run setup again and choose 1" leads
+    to. The loaded config after a yes, else None. `blocked`: Mode A is no, so setup will not
+    wire."""
+    from phiward import install
     try:
-        cfg = config.load(os.getcwd(), env=dict(env, PHIWARD_CONFIG=path))
+        cfg = config.load("/", env=dict(env, PHIWARD_CONFIG=path))
+        if cfg.problem or not cfg.command_lists:
+            return None
+        if not fixed and install.user_wiring_current(cfg, home):
+            return None
     except Exception:  # noqa: BLE001 - it cannot tell: the whole dialogue
-        return None
-    if cfg.problem or not cfg.command_lists:
         return None
     ask.say("")
     if not ask.yes("Keep your config as it is; only fix this machine" +

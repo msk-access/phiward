@@ -2,7 +2,10 @@
 (PR 6e).
 
 On Linux, when a user config exists, setup asks once, after the machine rows and their offers,
-whether to keep the config as it is and only fix this machine and wire Claude Code. A yes skips
+whether to keep the config as it is and only fix this machine and wire Claude Code: only when a
+fix ran in this run, or when Claude Code's user wiring is out of date for the config (what
+install would write differs from what the settings hold). Else every question, as before: a
+re-run to change the config never meets a default yes that keeps it. A yes skips
 every config question and writes no config, no backup, no ssh file and no approval. After each
 fix that ran, setup checks Mode A and socat again, so a second problem is offered in the same
 run. While Mode A is still "no", setup does not wire Claude Code (every shell command of a
@@ -12,12 +15,13 @@ Made-up trees and stub rows only. The Linux tests patch `sys.platform`, so they 
 """
 
 import io
+import json
 import os
 import sys
 
 import pytest
 
-from phiward import claude_env, machine, pin, setup_cmd
+from phiward import claude_env, config, install, machine, pin, setup_cmd
 
 
 def never(*a, **k):
@@ -35,6 +39,9 @@ def wired(monkeypatch):
 def lin(tree, home, monkeypatch, wired):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(claude_env, "account_home", lambda: str(home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    # the wiring is out of date, so the question comes without a fix; the tests of B change it
+    monkeypatch.setattr(install, "user_wiring_current", lambda cfg, home: False, raising=False)
     _rows(monkeypatch)
     return home
 
@@ -286,3 +293,53 @@ def test_macos_runs_to_the_end_as_before(lin, tree, monkeypatch, wired):
     assert "Written:" in text and WIRE_Q in text and wired == [""], text
     assert "launchctl" in text and started == [["--write"]], text
     assert "Not wired" not in text and "Checked again" not in text, text
+
+
+# --- when the question comes (the operator's option B) ------------------------------------------
+
+def test_a_current_wiring_and_no_fix_gets_the_whole_dialogue(lin, tree, monkeypatch):
+    monkeypatch.setattr(install, "user_wiring_current", lambda cfg, home: True, raising=False)
+    _code, text, _p = _dialogue(lin, [], cfg_text=GOOD % (tree / "phi"))
+    assert FIX_ONLY not in text and FULL in text, text
+
+
+def test_a_fix_in_this_run_asks_even_with_a_current_wiring(lin, tree, monkeypatch):
+    monkeypatch.setattr(install, "user_wiring_current", lambda cfg, home: True, raising=False)
+    _rows(monkeypatch, mode_a=("no", "yes"))
+    made = []
+    _stub_make(monkeypatch, made)
+    _code, text, _p = _dialogue(lin, ["y", "y"], cfg_text=GOOD % (tree / "phi"))
+    assert made == [False] and FIX_ONLY in text, text
+
+
+def test_a_declined_fix_and_a_current_wiring_get_the_whole_dialogue(lin, tree, monkeypatch):
+    monkeypatch.setattr(install, "user_wiring_current", lambda cfg, home: True, raising=False)
+    _rows(monkeypatch, mode_a=("no",))
+    monkeypatch.setattr(claude_env, "make", never)
+    _code, text, _p = _dialogue(lin, ["n"], cfg_text=GOOD % (tree / "phi"))
+    assert FIX_ONLY not in text and FULL in text, text
+
+
+def test_a_wiring_check_that_fails_gets_the_whole_dialogue(lin, tree, monkeypatch):
+    def boom(cfg, home):
+        raise OSError("FAKE")
+    monkeypatch.setattr(install, "user_wiring_current", boom, raising=False)
+    _code, text, _p = _dialogue(lin, [], cfg_text=GOOD % (tree / "phi"))
+    assert FIX_ONLY not in text and FULL in text, text
+
+
+def test_the_wiring_is_current_once_install_merged_it(tree, home, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    path = tree / "FAKE-cfg.toml"
+    path.write_text(GOOD % (tree / "phi"))
+    cfg = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
+    assert not cfg.problem, cfg.problem
+    assert install.user_wiring_current(cfg, str(home)) is False  # no settings file
+    settings = home / ".claude" / "settings.json"
+    settings.parent.mkdir(exist_ok=True)
+    settings.write_text(json.dumps(install.merge({}, install.wiring(cfg))))
+    assert install.user_wiring_current(cfg, str(home)) is True
+    path.write_text('[protected_paths]\nroots = ["%s", "%s"]\n[broker]\ncommands = ["@genomics"]\n'
+                    % (tree / "phi", tree / "runs"))
+    cfg = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
+    assert install.user_wiring_current(cfg, str(home)) is False  # a new root: out of date
