@@ -270,11 +270,11 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
     # not write what git then runs. macOS only: elsewhere the sandbox has no wildcard denyWrite
     git_write = list(claude_settings.GIT_CONTROL_GLOBS) if (
         wild and sys.platform == "darwin") else []
-    # what the sandbox mounts over: the sockets left out on bubblewrap before 0.5
-    # (hidden.for_sandbox). The permission rules too: Claude Code merges the Read and Edit deny
+    # what the sandbox mounts over: every hidden path, the sockets left out only where
+    # `[shell] old_bubblewrap` counts (hidden.for_sandbox). The permission rules too: Claude Code merges the Read and Edit deny
     # rules into its sandbox (code.claude.com/docs/en/sandboxing); the hook still refuses a file
     # tool that names one (guards.protected_paths reads the whole hidden list)
-    secret_sb = hidden.for_sandbox(secret)
+    secret_sb = hidden.for_sandbox(secret, cfg)
     entry: Dict[str, Any] = {"type": "command", **hook_cmd}
     note: Dict[str, Any] = {"type": "command", **note_cmd}
     entry.update({"timeout": 10, "onFailure": "block"})
@@ -646,9 +646,9 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     allow = [] if os.path.normpath(spool) == config.default_spool(home) else sp([spool])
     return {
         "hooks": {"PreToolUse": []},
-        "permissions": {"deny": permission_rules(roots + hidden.for_sandbox(machine), home)},
-        "sandbox": {"filesystem": {"denyRead": sp(roots) + sp(hidden.for_sandbox(machine)) + globs,
-                                   "denyWrite": _once(sp(roots) + sp(guard) + sp(hidden.for_sandbox(machine))
+        "permissions": {"deny": permission_rules(roots + hidden.for_sandbox(machine, cfg), home)},
+        "sandbox": {"filesystem": {"denyRead": sp(roots) + sp(hidden.for_sandbox(machine, cfg)) + globs,
+                                   "denyWrite": _once(sp(roots) + sp(guard) + sp(hidden.for_sandbox(machine, cfg))
                                                       + sp(config.sandbox_denied())
                                                       + sp(claude_settings.shell_code_paths(home))),
                                    "allowWrite": allow}},
@@ -846,7 +846,46 @@ Without --write it prints the wiring and changes nothing; printing (and --json) 
 your own terminal, because the wiring names every protected path. It adds entries and turns on what
 the guard needs. It removes only old entries that phiward itself wrote. Without a terminal, --write refuses when PHIWARD_CONFIG, PHIWARD_SPOOL,
 XDG_CONFIG_HOME or XDG_CACHE_HOME is set.
+
+On Linux, --write first checks this machine: can the bubblewrap Claude Code's sandbox runs hide
+a socket? When it cannot, every shell command of a session would fail, so install writes
+nothing and names `phiward setup` (it offers ~/claude-env, about a minute). With `[shell]
+old_bubblewrap` in your user config it writes anyway. When the check cannot tell, it writes and
+says what to do.
 """
+
+# install's refusal where the bubblewrap cannot hide a socket; and where ~/claude-env is made but
+# this shell's PATH does not have it yet
+SETUP_STEP = ("run `phiward setup` in your own terminal: it offers ~/claude-env with a "
+              "bubblewrap that hides a socket (about a minute)")
+NEW_SHELL_STEP = ("~/claude-env is made, but this shell's PATH does not have "
+                  "~/claude-env/sandbox-bin: run `exec $SHELL -l`, then this install again")
+
+
+def machine_check(cfg: config.Config, project: str, home: str) -> int:
+    """Linux, before `--write`: 2 (said why, with its step) when Mode A's probe says the
+    bubblewrap here cannot hide a socket and `[shell] old_bubblewrap` does not count; else 0,
+    with a note when the probe has no yes. The answer decides only this refusal: no list reads
+    it (`wiring` is the same whatever it says)."""
+    from phiward import hidden, machine
+    row = machine.mode_a(project, home)
+    if row is None or row.answer == "yes":
+        return 0
+    if row.answer == "no" and row.step == machine.NO_STEP:
+        if hidden.old_bubblewrap(cfg):
+            print("Note: the bubblewrap here cannot hide a socket; [shell] old_bubblewrap is on, "
+                  "so the sockets are not in the sandbox's lists (phiward doctor says what that "
+                  "means)", file=sys.stderr)
+            return 0
+        sb = os.path.join(home, "claude-env", "sandbox-bin")
+        on_path = [os.path.normpath(d) for d in os.environ.get("PATH", "").split(":") if d]
+        step = NEW_SHELL_STEP if (os.path.isfile(os.path.join(sb, "bwrap"))
+                                  and os.path.normpath(sb) not in on_path) else SETUP_STEP
+        print(f"install refused: {row.text}: wired, every shell command of a Claude Code session "
+              f"would fail. Next: {step}. Nothing was written.", file=sys.stderr)
+        return 2
+    print(f"Note: {machine.line(row)}.", file=sys.stderr)
+    return 0
 
 
 def main(argv: List[str]) -> int:
@@ -962,6 +1001,10 @@ def main(argv: List[str]) -> int:
         if why:
             print(f"install refused: {why}", file=sys.stderr)
             return 2
+    if "--write" in argv and sys.platform.startswith("linux"):
+        code = machine_check(cfg, cwd if project else "", home)
+        if code:
+            return code
     targets = [(target, want)]
     if project:
         # this machine's entries go to the personal file, which is not committed

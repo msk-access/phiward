@@ -10,7 +10,9 @@ not run, it says that and names `phiward doctor`. It names the typical
 limits of a session (credentials for git, `@file` mentions, package caches) with the way around
 each, so the agent does not retry them. In a folder the operator lists in `[no_phi] folders`, a
 `systemMessage` tells the person whether it is relaxed, why not, or that the scan found data
-there or could not run. It never fails a session: on any error it prints nothing.
+there or could not run. On Linux a `systemMessage` also says, from the settings alone, when
+Claude Code's settings leave out an IPC socket that exists here (run `phiward setup`), and while
+`[shell] old_bubblewrap` is on. It never fails a session: on any error it prints nothing.
 """
 # Without this note, a test session called `phiward run` "a way around the protection".
 
@@ -85,6 +87,34 @@ NO_PHI_FOUND = ("phiward: WARNING: this folder is listed as holding no PHI, but 
                 "folders.")
 NO_PHI_UNSCANNED = ("phiward: WARNING: this folder is listed as holding no PHI, but the project "
                     "scan could not run; run phiward doctor in your own terminal.")
+
+
+# said to the person at every session start, from the settings and the config alone
+OLD_BUBBLEWRAP = ("phiward: [shell] old_bubblewrap is on: the sandbox's file lists do not keep "
+                  "shell commands from the Docker and Kerberos sockets here; only Claude Code's "
+                  "filter for new Unix sockets does (phiward doctor says more).")
+CHANGED = ("phiward changed: before you work here, run `phiward setup` in your own terminal "
+           "(about a minute): quit Claude Code, run `phiward setup`, then `exec $SHELL -l` and "
+           "`claude --continue`. `! phiward setup` inside Claude Code is refused (it needs your "
+           "terminal).")
+
+
+def _settings_lines(cfg: config.Config, project: str) -> List[str]:
+    """The lines a settings read gives, with nothing run (Linux, where Claude Code's sandbox
+    refuses new Unix sockets): OLD_BUBBLEWRAP while it counts; else CHANGED when an IPC socket
+    exists here and the shell is not confined with it in the lists (`shell_reason`, the hook's
+    own test): settings an earlier install wrote without the sockets."""
+    from phiward import claude_settings, hidden, pathid
+    if not sys.platform.startswith("linux") or not hidden.sockets_blocked():
+        return []
+    if hidden.old_bubblewrap(cfg):
+        return [OLD_BUBBLEWRAP]
+    home = pathid.home()
+    for p in hidden.IPC_SOCKETS:
+        if os.path.lexists(p) and claude_settings.shell_reason(project, home, [], [], [],
+                                                               hidden=[p]) is not None:
+            return [CHANGED]
+    return []
 
 
 def no_phi_refused(why: str, step: str = "") -> str:
@@ -200,6 +230,11 @@ def main(argv: List[str]) -> int:
             machine_line = machine.note_line(machine.session_project(project), pathid.home())
         except Exception:  # noqa: BLE001 - a note must never stop a session
             machine_line = ""
+        try:
+            early = _settings_lines(cfg, machine.session_project(project))
+        except Exception:  # noqa: BLE001 - a note must never stop a session
+            early = []
+        machine_line = "\n".join(early + ([machine_line] if machine_line else []))
         if cfg.problem or not cfg.has_protected_paths:
             if machine_line:
                 sys.stdout.write(json.dumps({"systemMessage": machine_line, "hookSpecificOutput": {

@@ -8,7 +8,7 @@ import os
 import platform
 import re
 import sys
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional
 
 from phiward import config, pathid
 
@@ -222,43 +222,21 @@ def sockets_blocked(plat: Optional[str] = None, machine: Optional[str] = None) -
     return plat.startswith("linux") and machine in ("x86_64", "aarch64")
 
 
-def _bwrap_version() -> Optional[Tuple[int, int]]:
-    """The version of the bubblewrap Claude Code's sandbox finds (on the PATH folders the agent
-    cannot write, as doctor looks), or None when there is none or it cannot be read."""
-    import shutil
-    import subprocess
-    from phiward import service
-    safe = ":".join(service._safe_path_entries(os.environ.get("PATH", "")))
-    found = shutil.which("bwrap", path=safe)
-    if not found:
-        return None
-    try:
-        r = subprocess.run([found, "--version"], capture_output=True, text=True, timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    m = re.search(r"(\d+)\.(\d+)", r.stdout or "")
-    return (int(m.group(1)), int(m.group(2))) if m else None
+def old_bubblewrap(cfg: Optional[config.Config]) -> bool:
+    """Whether `[shell] old_bubblewrap` counts here: the operator set it in the user config (a
+    repo config cannot), and Claude Code's sandbox has its seccomp filter for new Unix sockets
+    (`sockets_blocked`). Elsewhere it is ignored (doctor says so)."""
+    return bool(cfg is not None and cfg.shell_old_bubblewrap and sockets_blocked())
 
 
-def sockets_left_out() -> bool:
-    """Whether the sockets of the IPC list stay out of Claude Code's sandbox lists here: only
-    where bubblewrap is older than 0.5, which cannot apply a denyRead or denyWrite on a socket
-    (it makes a file there and fails, so every Bash call fails: an HPC node with bubblewrap 0.4
-    and the KCM socket), and only where the sandbox has its seccomp filter for new sockets. On
-    such a node the sockets rest on that filter alone (doctor says so). Anywhere else, or when
-    the version cannot be read, they stay in the lists."""
-    if not sockets_blocked():
-        return False
-    v = _bwrap_version()
-    return v is not None and v < (0, 5)
-
-
-def for_sandbox(hidden_paths: List[str]) -> List[str]:
+def for_sandbox(hidden_paths: List[str], cfg: Optional[config.Config]) -> List[str]:
     """The hidden paths for Claude Code's settings that reach its sandbox: denyRead, denyWrite,
     and the Read and Edit deny rules (Claude Code merges those into the sandbox too). All of
-    them, except the sockets of the IPC list where `sockets_left_out`. phiward's hook refuses a
-    file tool on every hidden path (guards.protected_paths reads `paths`)."""
-    if not sockets_left_out():
+    them, except the sockets of the IPC list where `old_bubblewrap(cfg)` counts: a bubblewrap
+    that cannot hide a socket fails every Bash call while a list names one. Decided by the
+    config and the platform only; nothing is run. `cfg=None` keeps them all. phiward's hook
+    refuses a file tool on every hidden path (guards.protected_paths reads `paths`)."""
+    if not old_bubblewrap(cfg):
         return list(hidden_paths)
     return [p for p in hidden_paths if p not in IPC_SOCKETS]
 
