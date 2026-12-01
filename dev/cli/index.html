@@ -2164,7 +2164,12 @@ change the exit status; <code>--headless</code> lists it as a reason (it scans f
 <p><code>phiward doctor --json</code> runs the same checks and prints one JSON object. Its exit status is
 doctor's. It holds counts, yes or no, release numbers and fixed words, and never a path, a
 server name, a host or another value from your data. A field doctor cannot decide says
-<code>"unknown"</code>. A new key may appear; a key that goes or changes its meaning raises <code>schema</code>.</p>
+<code>"unknown"</code>. A layer reads as on (<code>true</code>) only when doctor confirms it works. A new key may
+appear; a key that goes or changes its meaning raises <code>schema</code>.</p>
+<p>When doctor itself cannot finish, the exit status is 1. When doctor finishes but the object
+cannot be built, the exit status is doctor's. In both cases <code>config</code> and every field after it
+are <code>"unknown"</code>, and <code>steps</code> is the step to run <code>phiward doctor</code>. <code>versions</code> and <code>report</code> stay
+objects in every case: their values are <code>"unknown"</code> then (but <code>versions.phiward</code>).</p>
 <table>
 <thead>
 <tr>
@@ -2179,11 +2184,11 @@ server name, a host or another value from your data. A field doctor cannot decid
 </tr>
 <tr>
 <td><code>versions</code></td>
-<td><code>phiward</code>; <code>plugin</code> (the phiward plugin's release here, <code>null</code> when it is off); <code>claude_code</code>.</td>
+<td><code>phiward</code>; <code>plugin</code> (the phiward plugin's release here, <code>null</code> when it is off, <code>"unknown"</code> when doctor cannot tell); <code>claude_code</code>.</td>
 </tr>
 <tr>
 <td><code>config</code></td>
-<td><code>"ok"</code>, <code>"problem"</code> (every field after it is <code>"unknown"</code>) or <code>"no_protected_paths"</code>. When a Claude Code settings file cannot be read, what the settings decide (<code>mode</code>, <code>hook</code>, <code>isolated_hook</code>, <code>plugin</code>, <code>shell_sandboxed</code>, <code>file_mentions_off</code>, <code>network_limit</code>) is <code>"unknown"</code>.</td>
+<td><code>"ok"</code>, <code>"problem"</code>, <code>"no_protected_paths"</code>, or <code>"unknown"</code> (the object could not be built, above). With <code>"problem"</code>, these fields are the string <code>"unknown"</code>: <code>protected</code>, <code>mode</code>, <code>layers</code>, <code>packs</code>, <code>pinned_programs</code>, <code>network_limit</code>, <code>grants</code>, <code>weakenings</code>. When a Claude Code settings file cannot be read, what the settings decide (<code>mode</code>, <code>hook</code>, <code>isolated_hook</code>, <code>plugin</code>, <code>shell_sandboxed</code>, <code>file_mentions_off</code>, <code>network_limit</code>) is <code>"unknown"</code>.</td>
 </tr>
 <tr>
 <td><code>protected</code></td>
@@ -2191,11 +2196,11 @@ server name, a host or another value from your data. A field doctor cannot decid
 </tr>
 <tr>
 <td><code>mode</code></td>
-<td><code>"A"</code> (a Claude Code session wired by phiward), <code>"B"</code> (<code>phiward launch</code>) or <code>"none"</code>.</td>
+<td><code>"A"</code> (a Claude Code session wired by phiward), <code>"B"</code> (<code>phiward launch</code>), <code>"none"</code>, or <code>"problem"</code> (<code>hook</code> is <code>"problem"</code>).</td>
 </tr>
 <tr>
 <td><code>layers</code></td>
-<td>Which layers are on: <code>hook</code>, <code>isolated_hook</code>, <code>plugin</code>, <code>shell_sandboxed</code>, <code>file_mentions_off</code> (yes or no); <code>confinement</code> (<code>"seatbelt"</code>, <code>"bwrap"</code> or <code>"none"</code>) and <code>confinement_works</code>; <code>broker</code> (<code>"running"</code> or <code>"not_running"</code>).</td>
+<td>Which layers are on: <code>hook</code>, <code>isolated_hook</code>, <code>plugin</code>, <code>shell_sandboxed</code>, <code>file_mentions_off</code> (yes or no); <code>confinement</code> (<code>"seatbelt"</code>, <code>"bwrap"</code> or <code>"none"</code>) and <code>confinement_works</code>; <code>broker</code> (<code>"running"</code> or <code>"not_running"</code>). <code>hook</code> is <code>"problem"</code> when phiward is wired but the hook may not run or may let a tool run: doctor reports a problem with the wiring (for example <code>disableAllHooks</code>, or a project's <code>env.PATH</code> with a hook that runs <code>phiward</code> by name), the phiward plugin is enabled with no installed copy, or Claude Code is older than 2.1.295 (no <code>onFailure</code>). It is <code>"unknown"</code> when doctor cannot read Claude Code's version. <code>isolated_hook</code> and <code>plugin</code> follow <code>hook</code> when they would be on. <code>plugin</code> is yes when the plugin is enabled and installed, also when its release is <code>"unknown"</code>. <code>file_mentions_off</code> is yes only with a Claude Code that knows the setting (2.1.299 on); <code>"unknown"</code> when doctor cannot read Claude Code's version.</td>
 </tr>
 <tr>
 <td><code>packs</code></td>
@@ -2223,7 +2228,7 @@ server name, a host or another value from your data. A field doctor cannot decid
 </tr>
 <tr>
 <td><code>steps</code></td>
-<td>One step on each line, the first one first. With a warning, the last step is to run <code>phiward doctor</code> in your own terminal and follow each line.</td>
+<td>One step on each line, the first one first. With a warning or a problem, when <code>hook</code> is <code>"problem"</code>, or when a step cannot be found, the last step is to run <code>phiward doctor</code> in your own terminal and follow each line.</td>
 </tr>
 </tbody>
 </table>
