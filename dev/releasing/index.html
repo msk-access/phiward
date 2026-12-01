@@ -16,7 +16,7 @@
         <link rel="prev" href="../developer/">
       
       
-        <link rel="next" href="../release-notes/v0.2.0b2/">
+        <link rel="next" href="../release-notes/v0.2.0b3/">
       
       
         
@@ -1136,14 +1136,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../release-notes/v0.2.0b2/" class="md-nav__link">
+      <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    v0.2.0b2
+    v0.2.0b3
   
 
     
@@ -1329,11 +1329,11 @@ works from a private repository.</p>
 </ol>
 <h2 id="each-release">Each release<a class="headerlink" href="#each-release" title="Permanent link">&para;</a></h2>
 <p>The repository uses git-flow (<code>gitflow.prefix.versiontag</code> is <code>v</code>): start with
-<code>git flow release start 0.2.0b2</code> from <code>develop</code>, make the changes below on that branch, and
-<code>git flow release finish 0.2.0b2</code> merges it into <code>main</code> and <code>develop</code> and makes the tag <code>v0.2.0b2</code>.
+<code>git flow release start 0.2.0b3</code> from <code>develop</code>, make the changes below on that branch, and
+<code>git flow release finish 0.2.0b3</code> merges it into <code>main</code> and <code>develop</code> and makes the tag <code>v0.2.0b3</code>.
 Then push <code>main</code>, <code>develop</code> and the tag.</p>
 <ol>
-<li>Set the version. PyPI's form has no <code>v</code> (<code>0.2.0b2</code>); the tag has it (<code>v0.2.0b2</code>).</li>
+<li>Set the version. PyPI's form has no <code>v</code> (<code>0.2.0b3</code>); the tag has it (<code>v0.2.0b3</code>).</li>
 <li><code>__version__</code> in <code>src/phiward/__init__.py</code> (the package and <code>phiward --version</code> take it
      from there), <code>plugin/.claude-plugin/plugin.json</code> and <code>.claude-plugin/marketplace.json</code>. A
      test fails when they disagree.</li>
@@ -1353,7 +1353,7 @@ Then push <code>main</code>, <code>develop</code> and the tag.</p>
    It does not check the release notes link or the mkdocs.yml nav entry: grep for them.
 2. In <code>CHANGELOG.md</code>, replace "unreleased" with the date (UTC), and write the release notes in
    <code>docs/release-notes/</code>, linked from the CHANGELOG entry.
-3. Run the full test suite on macOS (<a href="https://github.com/msk-access/phiward/blob/v0.2.0b2/tests/README.md">tests/README.md</a> says how) and on
+3. Run the full test suite on macOS (<a href="https://github.com/msk-access/phiward/blob/v0.2.0b3/tests/README.md">tests/README.md</a> says how) and on
    Linux (<code>sh scripts/linux-check/check.sh</code>, needs Docker: Python 3.12 and 3.9, two layouts,
    on a <code>git archive</code> of HEAD), and the quickstart in clean Linux containers
    (<code>sh scripts/quickstart-check/check.sh</code>, needs Docker; its image is built fresh, and
@@ -1495,7 +1495,7 @@ Then push <code>main</code>, <code>develop</code> and the tag.</p>
    the call's text.
 4. Commit and tag: <code>git flow release finish</code> does both. Then push <code>main</code>, <code>develop</code> and the tag
    in one push (the workflow refuses a tag that is not on <code>main</code>):</p>
-<div class="highlight"><pre><span></span><code>git<span class="w"> </span>push<span class="w"> </span>origin<span class="w"> </span>main<span class="w"> </span>develop<span class="w"> </span>v0.2.0b2
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>push<span class="w"> </span>origin<span class="w"> </span>main<span class="w"> </span>develop<span class="w"> </span>v0.2.0b3
 </code></pre></div>
 <p>The first release was tagged by hand on <code>main</code> (<code>git tag -a v0.2.0b1 -m "phiward v0.2.0b1"</code>).</p>
 <ol>
@@ -1510,7 +1510,7 @@ Then push <code>main</code>, <code>develop</code> and the tag.</p>
    ready. Its actions are pinned by commit; update a pin by its release's commit, not a tag.</li>
 <li>After it is published, check the install line from a clean shell:</li>
 </ol>
-<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--python-preference<span class="w"> </span>only-managed<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b2
+<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--python-preference<span class="w"> </span>only-managed<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b3
 </code></pre></div>
 <ol>
 <li>Make the GitHub release from the tag, with the release notes.</li>
@@ -1568,13 +1568,13 @@ Then push <code>main</code>, <code>develop</code> and the tag.</p>
         
         
           
-          <a href="../release-notes/v0.2.0b2/" class="md-footer__link md-footer__link--next" aria-label="Next: v0.2.0b2">
+          <a href="../release-notes/v0.2.0b3/" class="md-footer__link md-footer__link--next" aria-label="Next: v0.2.0b3">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                v0.2.0b2
+                v0.2.0b3
               </div>
             </div>
             <div class="md-footer__button md-icon">

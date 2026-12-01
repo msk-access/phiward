@@ -1134,14 +1134,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../release-notes/v0.2.0b2/" class="md-nav__link">
+      <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    v0.2.0b2
+    v0.2.0b3
   
 
     
@@ -1306,10 +1306,12 @@ tested yet. It lists only results that passed. Each line names its source; the t
 <ul>
 <li><strong>On Linux, the full check has passed only in Docker.</strong> The maintainer's sandbox check has
   passed in Docker since 2026-11-22. On a real Linux machine, only Mode A has passed: on a RHEL 8
-  compute node on 2026-11-25 (<a href="../threat-model/#for-reviewers-the-summary">threat model</a>).</li>
+  compute node on 2026-11-25, with 0.2.0b2 and the node's bubblewrap 0.4.0
+  (<a href="../threat-model/#for-reviewers-the-summary">threat model</a>).</li>
 <li><strong>On RHEL 8 (kernel 4.18) the gateway cannot run.</strong> That kernel has no Landlock, and
-  <code>phiward run</code> refuses to run without it. The hook and Claude Code's sandbox work there: every
-  Mode A line of the release check passed on such a node (<a href="../hpc/">hpc.md</a>).</li>
+  <code>phiward run</code> refuses to run without it. Since 0.2.0b3, <code>install</code> refuses a bubblewrap that
+  cannot hide a socket, such as RHEL 8's 0.4.0, and <code>phiward setup</code> offers <code>~/claude-env</code>
+  (<a href="../hpc/">hpc.md</a>). A session with the bubblewrap of <code>~/claude-env</code> is not tested yet.</li>
 </ul>
 <h2 id="what-passed">What passed<a class="headerlink" href="#what-passed" title="Permanent link">&para;</a></h2>
 <table>
@@ -1322,11 +1324,11 @@ tested yet. It lists only results that passed. Each line names its source; the t
 <tbody>
 <tr>
 <td>macOS</td>
-<td>The maintainer's sandbox check with the real Claude Code (2026-11-25): every line passed except Mode B's wrapped MCP server, which cannot start in the check's own home folder; with the account's own home folder, in a macOS virtual machine, it started and could not read the protected file. Mode A: the real Claude Code desktop app, wired by <code>install claude</code>: reads of protected data and credentials refused, <code>ssh</code> to HPC failed, normal work unaffected. Mode A with the plugin only, in the desktop app: reads refused by the hook (no sandbox or permission rules without <code>install</code>). Mode B: the real Claude Code under <code>phiward launch</code>. A small stdio MCP server wrapped in <code>phiward launch</code>. HPC through the shared SSH connection, against a real cluster. The full test suite.</td>
+<td>The maintainer's sandbox check with the real Claude Code (2026-11-25, and again 2026-12-01): every line passed except Mode B's wrapped MCP server, which cannot start in the check's own home folder; with the account's own home folder, in a macOS virtual machine, it started and could not read the protected file. Mode A: the real Claude Code desktop app, wired by <code>install claude</code>: reads of protected data and credentials refused, <code>ssh</code> to HPC failed, normal work unaffected. Mode A with the plugin only, in the desktop app: reads refused by the hook (no sandbox or permission rules without <code>install</code>). Mode B: the real Claude Code under <code>phiward launch</code>. A small stdio MCP server wrapped in <code>phiward launch</code>. HPC through the shared SSH connection, against a real cluster. The full test suite.</td>
 </tr>
 <tr>
 <td>Linux</td>
-<td>The maintainer's sandbox check with the real Claude Code, in Docker (since 2026-11-22). Mode A of the same check on a RHEL 8 compute node (kernel 4.18, bubblewrap 0.4.0, x86_64; 2026-11-25): the protected file hidden, writes to phiward's folder and the settings refused, a session with permission prompts off refused, new unix sockets refused; the gateway refused there (no Landlock), as documented. The full test suite, with bubblewrap. The published <code>@modelcontextprotocol/server-filesystem</code> 2.3.0, wrapped in <code>phiward launch</code>: it read ordinary files and could neither read nor list a protected folder.</td>
+<td>The maintainer's sandbox check with the real Claude Code, in Docker (since 2026-11-22). Mode A of the same check on a RHEL 8 compute node (kernel 4.18, bubblewrap 0.4.0, x86_64; 2026-11-25, with 0.2.0b2; since 0.2.0b3, <code>install</code> refuses that bubblewrap, as documented): the protected file hidden, writes to phiward's folder and the settings refused, a session with permission prompts off refused, new unix sockets refused; the gateway refused there (no Landlock), as documented. The full test suite, with bubblewrap. The published <code>@modelcontextprotocol/server-filesystem</code> 2.3.0, wrapped in <code>phiward launch</code>: it read ordinary files and could neither read nor list a protected folder.</td>
 </tr>
 </tbody>
 </table>
@@ -1336,6 +1338,7 @@ tested yet. It lists only results that passed. Each line names its source; the t
 <ul>
 <li>the full check, the gateway included, on a real Linux machine with Landlock (it has passed only
   in Docker);</li>
+<li>a session on RHEL 8 with the bubblewrap of <code>~/claude-env</code>;</li>
 <li><code>phiward launch</code> driven from the app with Remote Control;</li>
 <li>a published MCP server under <code>launch</code> on macOS (on Linux it was);</li>
 <li>a protected folder on a mounted HPC volume;</li>
