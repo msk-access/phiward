@@ -1545,12 +1545,15 @@ def _sandbox_program(name: str, path: str, project: str, home: str, src: str = "
     shell walks it. Refused, for each entry before or at the one that holds `name`: an empty or
     relative one; one whose way the agent can change (`_agent_can_change`: also one that does
     not exist yet, and a link inside the project); one that cannot be looked at (fail closed).
-    For the found file: a way the agent can change, also to the prefix's `lib/` (and, for a
-    bin folder with another name, such as `~/claude-env/sandbox-bin`, to `../lib`). Outside
-    SYSTEM_PREFIXES also: a second name of the file, and a prefix (above its `bin/`), `bin/`,
-    `lib/` or file that another account owns or that a group or every account may write. Group
-    write is only a warning where `[shell] group_writable_ok` lists the folder and the group
-    (`_owned_safe`). Nothing found: no refusal (Claude Code's sandbox then fails on its own)."""
+    For the found file: a way the agent can change, also to its lib folders (`lib_dirs`).
+    Outside SYSTEM_PREFIXES also: a second name of the file; a prefix (above its `bin/`), bin
+    folder, lib folder, library in a lib folder (`_lib_entries`) or file that another account
+    owns or that a group or every account may write; and a link in a lib folder that leads out
+    of the prefix to a place `selfcheck.safe_path` refuses (or to nothing). Group write is only
+    a warning where `[shell] group_writable_ok` lists the folder and the group (`_owned_safe`).
+    The prefix and bin folder are returned with every refusal once they are known, so that
+    `sandbox_prefixes` guards them refused or not. Nothing found: no refusal (Claude Code's
+    sandbox then fails on its own)."""
     roots = agent_writable(project, home)
     found = ""
     for d in path.split(":"):
@@ -1591,17 +1594,16 @@ def _sandbox_program(name: str, path: str, project: str, home: str, src: str = "
     bindir = os.path.dirname(real)
     if bindir in SYSTEM_PREFIXES:
         return None, [], "", ""
+    prefix = os.path.dirname(bindir) if os.path.basename(bindir) == "bin" else bindir
     try:
         if os.stat(real).st_nlink != 1:
             return (Reason(f"the {name} on Claude Code's PATH ({real}) has a second name, which "
-                           "another program may change", _reinstall_step(name)), [], "", "")
+                           "another program may change", _reinstall_step(name)), [], prefix,
+                    bindir)
     except OSError as e:
         return (Reason(f"phiward cannot look at {real} ({e.strerror})", config.DOCTOR_STEP),
-                [], "", "")
-    prefix = os.path.dirname(bindir) if os.path.basename(bindir) == "bin" else bindir
-    libs = [os.path.join(prefix, "lib")]
-    if prefix == bindir:  # a folder of copies (~/claude-env/sandbox-bin) loads from ../lib
-        libs.append(os.path.join(os.path.dirname(bindir), "lib"))
+                [], prefix, bindir)
+    libs = lib_dirs(prefix, bindir)
     for lib in libs:
         try:
             w = _agent_can_change(lib, roots)
@@ -1619,24 +1621,119 @@ def _sandbox_program(name: str, path: str, project: str, home: str, src: str = "
                        f"{above}", _reinstall_step(name)), [], prefix, bindir)
     warnings: List[str] = []
     fix = os.path.dirname(bindir) if prefix == bindir else prefix  # what `chmod` must cover
+    try:
+        entries, outside = _lib_entries(libs, fix)
+        for link, way in outside:
+            w = _agent_can_change(link, roots)
+            if w:
+                return (Reason(f"{link}, in a lib folder of the {name} on Claude Code's PATH, "
+                               f"leads through {w}, which the agent can change",
+                               _reinstall_step(name)), [], prefix, bindir)
+            bad = selfcheck.safe_path(way) if way else None
+            if bad:
+                return (Reason(f"{link}, in a lib folder of the {name} on Claude Code's PATH, "
+                               f"leads to {way}: {bad}", _reinstall_step(name)), [], prefix,
+                        bindir)
+    except OSError as e:
+        return (Reason(f"phiward cannot look at {e.filename or 'a lib folder'} ({e.strerror}), "
+                       f"from which the {name} on Claude Code's PATH may load libraries",
+                       config.DOCTOR_STEP), [], prefix, bindir)
     accepted: Optional[List[str]] = None  # read only when a group may write one of them
-    items = [prefix, bindir] + libs + [real]
-    for i, p in enumerate(items):
-        r = _owned_safe(p, name, fix, accepted)
+    lib = f"a library (or a folder of them) the {name} Claude Code's sandbox runs may load"
+    items = [(p, "") for p in [prefix, bindir] + libs] + [(p, lib) for p in entries] + [(real, "")]
+    said = set()  # a warning once for each group and kind, not for each library
+    for i, (p, what) in enumerate(items):
+        r = _owned_safe(p, name, fix, accepted, what)
         if accepted is None and r is not None:
             accepted = group_writable_ok()
-            r = _owned_safe(p, name, fix, accepted)
+            r = _owned_safe(p, name, fix, accepted, what)
         if isinstance(r, Reason):
             if r.groups:  # every group of the rest that is not accepted either, for setup;
                 # none when an acceptance could not cover the rest (root's item, for one)
-                rest = [_owned_safe(q, name, fix, accepted) for q in items[i + 1:]]
+                rest = [_owned_safe(q, name, fix, accepted, w) for q, w in items[i + 1:]]
                 rest = [x for x in rest if isinstance(x, Reason)]
                 r = r._replace(groups=() if any(not x.groups for x in rest) else tuple(
                     dict.fromkeys(r.groups + tuple(g for x in rest for g in x.groups))))
             return r, warnings, prefix, bindir
-        if r:
+        if r and (not what or r.replace(p, "") not in said):
+            said.add(r.replace(p, ""))
             warnings.append(r)
     return None, warnings, prefix, bindir
+
+
+# the folders in a lib folder that the loader searches as well: glibc-hwcaps (glibc 2.33 on),
+# the hwcap and platform folders of older glibc, and the multiarch folders of Debian's layout
+LOADER_SUBDIRS = ("glibc-hwcaps", "tls", "i686", "x86_64", "haswell", "xeon_phi", "avx512_1",
+                  "aarch64", "x86_64-linux-gnu", "aarch64-linux-gnu", "i386-linux-gnu")
+
+
+def lib_dirs(prefix: str, bindir: str) -> List[str]:
+    """The lib folders the sandbox program in `bindir` may load from: the prefix's `lib/` and
+    `lib64/`; for a bin folder with another name (a folder of copies, such as
+    `~/claude-env/sandbox-bin`), also those beside it."""
+    tops = [prefix] + ([os.path.dirname(bindir)] if prefix == bindir else [])
+    return [os.path.join(t, sub) for t in tops for sub in ("lib", "lib64")]
+
+
+def _lib_entries(libs: Sequence[str], fix: str) -> Tuple[List[str], List[Tuple[str, str]]]:
+    """For `_sandbox_program`: (what `_owned_safe` judges, (link, way) for each link that leaves
+    its folder). Judged by `_owned_safe`: each entry at the top of each of `libs` (a link by
+    its target), everything in the loader's own folders there (`LOADER_SUBDIRS`), and for each
+    hop of a link that stays in `fix`, every folder from the hop's up to `fix` (the nearest
+    that is there, for a link to nothing). The caller judges each (link, way) with
+    `_agent_can_change` (the link) and `selfcheck.safe_path` (the way, unresolved, from the
+    first hop that leaves `fix`; "" when none does): that walk judges each hop and folder on
+    the way, as the kernel takes it. Folders above `fix` are the way to the prefix, judged
+    apart. Not the rest of the tree: a conda env's lib/python3.x is large, and the loader does
+    not search it. OSError when a folder cannot be listed or a link read, or for a loop."""
+    def raise_(e: OSError) -> None:
+        raise e
+    out: List[str] = []
+    links: List[str] = []
+    real_fix = os.path.realpath(fix)
+    for lib in libs:
+        try:
+            with os.scandir(lib) as it:
+                top = sorted(it, key=lambda e: e.name)
+        except FileNotFoundError:
+            continue
+        for e in top:
+            out.append(e.path)
+            if e.is_symlink():
+                links.append(e.path)
+            if e.name in LOADER_SUBDIRS and e.is_dir():
+                for root, dirs, files in os.walk(os.path.realpath(e.path), onerror=raise_):
+                    for x in sorted(dirs + files):
+                        out.append(os.path.join(root, x))
+                        if os.path.islink(out[-1]):
+                            links.append(out[-1])
+    outside: List[Tuple[str, str]] = []
+    seen = set(out)
+    for p in links:
+        if "/" not in os.readlink(p):  # a name in the same folder, judged with it (a link
+            continue  # there is judged in its own turn)
+        hop, way = p, ""
+        for _ in range(40):
+            if not os.path.islink(hop):
+                break
+            hop = os.path.join(os.path.realpath(os.path.dirname(hop)), os.readlink(hop))
+            folder = os.path.realpath(os.path.dirname(hop))
+            if not (folder == real_fix or folder.startswith(real_fix + os.sep)):
+                if not (os.path.isdir(hop) and
+                        real_fix.startswith(os.path.realpath(hop).rstrip(os.sep) + os.sep)):
+                    way = hop  # out of the prefix: the strict walk judges the rest
+                    break
+                continue  # a link to a folder on the way to the prefix (`../..`)
+            while not os.path.lexists(folder):
+                folder = os.path.dirname(folder)
+            while folder != real_fix and folder not in seen:
+                seen.add(folder)
+                out.append(folder)
+                folder = os.path.dirname(folder)
+        else:
+            raise OSError(40, "Too many levels of symbolic links", p)
+        outside.append((p, way))
+    return out, outside
 
 
 # the step of a bwrap folder a group may write: setup offers ~/claude-env, the chmod, or the
@@ -1678,13 +1775,15 @@ def _group_accepted(group: str, prefix: str, accepted: Sequence[str]) -> bool:
 
 
 def _owned_safe(p: str, name: str, prefix: str,
-                accepted: Optional[Sequence[str]] = None) -> "Optional[Any]":
+                accepted: Optional[Sequence[str]] = None, what: str = "") -> "Optional[Any]":
     """For `_sandbox_program`: a Reason when another account owns `p`, every account may write
     it, or a group may write it and `accepted` (`group_writable_ok`) does not list that group
     with the folder `prefix`; a warning (text) when it does; None when it is fine or not there.
     `accepted=None`: not read yet, so group write is refused. Only an item of the operator's
     own can be accepted: a group-writable item root owns stays refused. The Reason of a group
-    that may write `p` names it (`Reason.groups`)."""
+    that may write `p` names it (`Reason.groups`). `what` says what `p` is to the program
+    (default: the folder or file that holds it)."""
+    held = what or f"which holds the {name} Claude Code's sandbox runs"
     try:
         st = os.stat(p)
     except FileNotFoundError:
@@ -1692,22 +1791,20 @@ def _owned_safe(p: str, name: str, prefix: str,
     except OSError as e:
         return Reason(f"phiward cannot look at {p} ({e.strerror})", config.DOCTOR_STEP)
     if st.st_uid not in (os.getuid(), 0):
-        return Reason(f"{p}, which holds the {name} Claude Code's sandbox runs, belongs to "
-                      "another account", _reinstall_step(name))
+        return Reason(f"{p}, {held}, belongs to another account", _reinstall_step(name))
     if st.st_mode & 0o002:
-        return Reason(f"every account may write {p}, which holds the {name} Claude Code's "
-                      "sandbox runs", f"the operator runs `chmod -R go-w {prefix}` in their own "
-                      "terminal")
+        return Reason(f"every account may write {p}, {held}",
+                      f"the operator runs `chmod -R go-w {prefix}` in their own terminal")
     if st.st_mode & 0o020:
         group = group_name(st.st_gid)
         if st.st_uid != os.getuid():  # root's: an acceptance cannot cover it
-            return Reason(f"group {group} may write {p}, which holds the {name} Claude Code's "
-                          "sandbox runs, and root owns it", _reinstall_step(name))
+            return Reason(f"group {group} may write {p}, {held}, and root owns it",
+                          _reinstall_step(name))
         if accepted is not None and _group_accepted(group, prefix, accepted):
             return (f"a member of group {group} could change the {name} that confines your "
                     f"shell ({p}; accepted in [shell] group_writable_ok)")
-        return Reason(f"group {group} may write {p}, which holds the {name} Claude Code's "
-                      "sandbox runs", GROUP_STEP.format(fix=prefix), (group,))
+        return Reason(f"group {group} may write {p}, {held}", GROUP_STEP.format(fix=prefix),
+                      (group,))
     return None
 
 
@@ -1827,11 +1924,13 @@ def sandbox_programs_reason(project: str, home: str) -> Optional[Reason]:
 
 def sandbox_prefixes(home: str) -> List[str]:
     """For the file tools' guard list (never `config.guard_files`, which also feeds the sandbox's
-    own lists): `~/claude-env`; for each bwrap and socat on `sandbox_paths` that passes
-    `_sandbox_program` outside SYSTEM_PREFIXES, its `bin/` and `lib/` (not the whole prefix,
-    which may hold the home folder or a project); and `bwrap` and `socat` in every absolute
-    folder of each of those PATHs (one put before the found one would run instead). A file tool
-    may not write there. Linux only."""
+    own lists): `~/claude-env`; for each bwrap and socat on `sandbox_paths` outside
+    SYSTEM_PREFIXES whose prefix `_sandbox_program` names, passed or refused (a library put
+    there would load once the refusal is fixed), its bin folder and lib folders (`lib_dirs`;
+    not the whole prefix, which may hold the home folder or a project; for a refused one, none
+    that holds the home folder or the project); and `bwrap` and
+    `socat` in every absolute folder of each of those PATHs (one put before the found one
+    would run instead). A file tool may not write there. Linux only."""
     if not sys.platform.startswith("linux"):
         return []
     project = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
@@ -1839,8 +1938,13 @@ def sandbox_prefixes(home: str) -> List[str]:
     for path, src in sandbox_paths(project, home):
         for name in SANDBOX_PROGRAMS:
             r, _w, prefix, bindir = _sandbox_program(name, path, project, home, src)
-            if r is None and prefix:
-                out += [bindir, os.path.join(prefix, "lib")]
+            if prefix:
+                keep = [bindir] + lib_dirs(prefix, bindir)
+                if r is not None:  # a refused one's bin folder may be the home folder (one
+                    # that holds the project): only its bwrap and socat, below, then
+                    keep = [k for k in keep if not (inside(project, [os.path.realpath(k)])
+                                                    or inside(home, [os.path.realpath(k)]))]
+                out += keep
             out += [os.path.join(d, name) for d in path.split(":") if d.startswith("/")]
     seen: List[str] = []
     for p in out:

@@ -850,9 +850,10 @@ XDG_CONFIG_HOME or XDG_CACHE_HOME is set.
 On Linux, --write first checks this machine: can the bubblewrap Claude Code's sandbox runs hide
 a socket? When it cannot, every shell command of a session would fail, so install writes
 nothing and names the step for this machine: on x86_64, `phiward setup` (it offers
-~/claude-env, about a minute); elsewhere `phiward run --remote` from your laptop, or the admins'
-`dnf update bubblewrap`. With `[shell] old_bubblewrap` in your user config (x86_64 and aarch64)
-it writes anyway. When the check cannot tell, it writes and
+~/claude-env, about a minute); on aarch64, `phiward setup` (it offers `[shell] old_bubblewrap`),
+`phiward run --remote` from your laptop, or the admins' `dnf update bubblewrap`; elsewhere
+`phiward run --remote` or the admins' update. With `[shell] old_bubblewrap` in your user config
+(x86_64 and aarch64) it writes anyway. When the check cannot tell, it writes and
 says what to do.
 """
 
@@ -860,7 +861,8 @@ says what to do.
 # this shell's PATH does not have it yet
 SETUP_STEP = ("run `phiward setup` in your own terminal: it offers ~/claude-env with a "
               "bubblewrap that hides a socket (about a minute)")
-# where setup makes no ~/claude-env (x86_64 only): old_bubblewrap counts on aarch64 only
+# aarch64: setup makes no ~/claude-env there (x86_64 only), and old_bubblewrap counts there (it
+# counts on x86_64 and aarch64: hidden.sockets_blocked)
 ARM_STEP = ("run `phiward setup` in your own terminal: it offers [shell] old_bubblewrap, the last "
             "resort. Or run the agent on your laptop and use `phiward run --remote`, or ask the "
             "admins to run `dnf update bubblewrap`")

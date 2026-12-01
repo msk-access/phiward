@@ -424,3 +424,261 @@ def test_an_empty_loader_entry_says_where_it_is(tree, lin):
     r = claude_settings.loader_reason(str(tree / "repo"), str(tree / "home"),
                                       env={"LD_LIBRARY_PATH": "/opt/x/lib:"})
     assert r is not None and "empty" in r.text, r
+
+
+# --- a refused program's folders, and the files in its lib/ ---------------------------------
+
+def _lib(lin, rel="libFAKE-PT-0001.so.2", mode=0o644):
+    p = lin / "lib" / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("FAKE")
+    p.chmod(mode)
+    return p
+
+
+def test_a_refused_programs_bin_and_lib_are_still_guarded(tree, lin, monkeypatch):
+    # a group may write bin/ (refused until the operator accepts it or runs the chmod): a file
+    # tool may still not put a library into lib/, which bwrap would load once it is accepted
+    tools = tree / "home" / "tools"
+    _prog(tools / "bin")
+    _prog(tools / "bin", "socat")
+    (tools / "lib").mkdir()
+    (tools / "bin").chmod(0o775)
+    monkeypatch.setenv("PATH", _path(tools / "bin"))
+    assert _problem(tree, _path(tools / "bin")) is not None
+    places = claude_settings.sandbox_prefixes(str(tree / "home"))
+    assert str(tools / "bin") in places and str(tools / "lib") in places, places
+    d = adapters.decide(Action(FILE_WRITE, str(tree / "repo"),
+                               paths=(str(tools / "lib" / "libcap.so.2"),), tool="Write"))
+    assert d.verdict == DENY, d
+
+
+def test_a_folder_of_copies_guards_the_lib_beside_it(tree, lin, monkeypatch):
+    # bwrap in a bin folder with another name loads from ../lib too; that lib is guarded
+    copies = tree / "home" / "tools" / "sandbox-bin"
+    _prog(copies)
+    _prog(copies, "socat")
+    monkeypatch.setenv("PATH", _path(copies))
+    places = claude_settings.sandbox_prefixes(str(tree / "home"))
+    assert str(tree / "home" / "tools" / "lib") in places, places
+
+
+def test_a_group_writable_library_in_lib_is_refused_with_setups_step(tree, lin):
+    _lib(lin, mode=0o664)
+    r = _problem(tree, _path(lin / "bin"))
+    assert r is not None and "phiward setup" in r.step, r
+    assert "libFAKE-PT-0001.so.2" in r.text, r
+
+
+def test_a_world_writable_library_in_lib_is_refused_with_the_chmod_step(tree, lin):
+    _lib(lin, mode=0o666)
+    r = _problem(tree, _path(lin / "bin"))
+    assert r is not None and "chmod -R go-w" in r.step, r
+
+
+def test_a_safe_library_in_lib_passes(tree, lin):
+    _lib(lin)
+    os.symlink("libFAKE-PT-0001.so.2", lin / "lib" / "libFAKE-PT-0001.so")
+    assert _problem(tree, _path(lin / "bin")) is None
+
+
+def test_a_group_writable_library_in_the_loaders_own_subfolder_is_refused(tree, lin):
+    # glibc looks in lib/glibc-hwcaps/<level>/ before lib/ itself
+    _lib(lin, "glibc-hwcaps/x86-64-v3/libFAKE-PT-0001.so.2", mode=0o664)
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_a_file_deeper_in_lib_is_not_judged(tree, lin):
+    # the bound: the loader does not search lib/python3/site-packages; a conda env's lib is large
+    _lib(lin, "python3/site-packages/FAKE-PT-0001.py", mode=0o664)
+    assert _problem(tree, _path(lin / "bin")) is None
+
+
+def test_a_link_in_lib_to_a_group_writable_file_is_refused(tree, lin):
+    other = tree / "home" / "other"
+    other.mkdir()
+    f = other / "libFAKE-PT-0001.so.2"
+    f.write_text("FAKE")
+    f.chmod(0o664)
+    os.symlink(f, lin / "lib" / "libFAKE-PT-0001.so.2")
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_a_link_in_lib_into_a_group_writable_folder_is_refused(tree, lin):
+    other = tree / "home" / "other"
+    other.mkdir()
+    f = other / "libFAKE-PT-0001.so.2"
+    f.write_text("FAKE")
+    other.chmod(0o775)
+    os.symlink(f, lin / "lib" / "libFAKE-PT-0001.so.2")
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_a_link_in_lib_to_nothing_is_refused(tree, lin):
+    # whoever can make the target decides what bwrap loads (fail closed)
+    os.symlink(tree / "home" / "FAKE-gone" / "libx.so", lin / "lib" / "libFAKE-PT-0001.so.2")
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_a_lib_that_cannot_be_listed_is_refused(tree, lin, monkeypatch):
+    real = os.scandir
+    want = str(lin / "lib")
+
+    def scandir(p="."):
+        if os.fspath(p) == want:
+            raise PermissionError(13, "Permission denied")
+        return real(p)
+    monkeypatch.setattr(os, "scandir", scandir)
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_an_accepted_group_covers_a_library_in_lib(tree, lin, monkeypatch):
+    f = _lib(lin, mode=0o664)
+    g = claude_settings.group_name(os.stat(f).st_gid)
+    monkeypatch.setattr(claude_settings, "PENDING_GROUP_OK", [f"{g}:{os.path.realpath(lin)}"])
+    r, warnings, _p, _b = claude_settings._sandbox_program(
+        "bwrap", _path(lin / "bin"), str(tree / "repo"), str(tree / "home"))
+    assert r is None and any(g in w for w in warnings), (r, warnings)
+
+
+def test_a_group_writable_library_in_lib64_is_refused(tree, lin):
+    f = lin / "lib64" / "libFAKE-PT-0001.so.2"
+    f.parent.mkdir()
+    f.write_text("FAKE")
+    f.chmod(0o664)
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_a_bwrap_with_a_second_name_still_has_its_folders_guarded(tree, lin, monkeypatch):
+    tools = tree / "home" / "tools"
+    b = _prog(tools / "bin")
+    _prog(tools / "bin", "socat")
+    os.link(b, tree / "home" / "FAKE-second-name")
+    monkeypatch.setenv("PATH", _path(tools / "bin"))
+    assert _problem(tree, _path(tools / "bin")) is not None
+    places = claude_settings.sandbox_prefixes(str(tree / "home"))
+    assert str(tools / "lib") in places and str(tools / "lib64") in places, places
+
+
+def test_a_link_in_lib_to_nothing_in_the_prefix_is_judged_by_its_folder(tree, lin):
+    # a link left by a package (its target removed): the folder it would be made in is judged
+    os.symlink("libFAKE-PT-0001.so.2.0", lin / "lib" / "libFAKE-PT-0001.so.2")
+    assert _problem(tree, _path(lin / "bin")) is None
+
+
+def test_a_link_in_lib_into_a_group_writable_folder_of_the_prefix_is_refused(tree, lin):
+    other = lin / "share" / "libs"
+    other.mkdir(parents=True)
+    (other / "libFAKE-PT-0001.so.2").write_text("FAKE")
+    other.chmod(0o775)
+    os.symlink(other / "libFAKE-PT-0001.so.2", lin / "lib" / "libFAKE-PT-0001.so.2")
+    r = _problem(tree, _path(lin / "bin"))
+    assert r is not None and str(other) in r.text, r
+
+
+def test_an_accepted_group_warns_once_not_for_each_library(tree, lin, monkeypatch):
+    for i in range(5):
+        _lib(lin, f"libFAKE-PT-000{i}.so", mode=0o664)
+    g = claude_settings.group_name(os.stat(lin / "lib").st_gid)
+    monkeypatch.setattr(claude_settings, "PENDING_GROUP_OK", [f"{g}:{os.path.realpath(lin)}"])
+    r, warnings, _p, _b = claude_settings._sandbox_program(
+        "bwrap", _path(lin / "bin"), str(tree / "repo"), str(tree / "home"))
+    assert r is None and len(warnings) == 1, (r, warnings)
+
+
+# review of the change: each hop of a link in lib/ is judged, not only where it ends
+
+def _file(p, mode=0o644):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("FAKE")
+    p.chmod(mode)
+    return p
+
+
+def test_a_chain_out_of_the_prefix_through_a_group_writable_folder_is_refused(tree, lin):
+    safe = _file(tree / "home" / "safe" / "libFAKE.so")
+    other = tree / "home" / "other"
+    other.mkdir()
+    os.symlink(safe, other / "l1")
+    other.chmod(0o775)
+    os.symlink(other / "l1", lin / "lib" / "libFAKE-PT-0001.so")
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_a_chain_in_the_prefix_through_a_group_writable_folder_is_refused(tree, lin):
+    share = lin / "share"
+    share.mkdir()
+    _file(lin / "other" / "libFAKE.so")
+    os.symlink("../other/libFAKE.so", share / "l1")
+    share.chmod(0o775)
+    os.symlink("../share/l1", lin / "lib" / "libFAKE-PT-0001.so")
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_a_link_into_a_folder_below_a_group_writable_one_is_refused(tree, lin):
+    _file(lin / "share" / "x" / "libFAKE.so")
+    (lin / "share").chmod(0o775)
+    os.symlink("../share/x/libFAKE.so", lin / "lib" / "libFAKE-PT-0001.so")
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+@pytest.mark.parametrize("where", ["repo", "tmp"])
+def test_a_link_in_lib_to_a_place_the_agent_writes_is_refused(tree, lin, where):
+    f = _file(tree / where / "libFAKE.so")
+    os.symlink(f, lin / "lib" / "libFAKE-PT-0001.so")
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_a_link_through_a_folder_link_and_dotdot_is_judged_as_the_kernel_goes(tree, lin):
+    deep = tree / "home" / "o" / "a" / "b"
+    deep.mkdir(parents=True)
+    _file(tree / "home" / "o" / "a" / "libFAKE.so", 0o664)
+    os.symlink(deep, lin / "lib" / "sub")
+    os.symlink("sub/../libFAKE.so", lin / "lib" / "libFAKE-PT-0001.so")
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_a_name_link_to_a_link_that_leaves_the_prefix_is_judged(tree, lin):
+    _file(tree / "home" / "o" / "libFAKE.so", 0o664)
+    os.symlink(tree / "home" / "o" / "libFAKE.so", lin / "lib" / "libB.so")
+    os.symlink("libB.so", lin / "lib" / "libA.so")
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_a_loader_folder_that_is_a_link_out_is_judged(tree, lin):
+    o = tree / "home" / "o"
+    _file(o / "x86-64-v3" / "libFAKE.so")
+    o.chmod(0o775)
+    os.symlink(o, lin / "lib" / "glibc-hwcaps")
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_a_loop_of_links_out_of_the_prefix_is_refused(tree, lin):
+    o = tree / "home" / "o"
+    o.mkdir()
+    os.symlink(o / "b", o / "a")
+    os.symlink(o / "a", o / "b")
+    os.symlink(o / "a", lin / "lib" / "libFAKE.so")
+    assert _problem(tree, _path(lin / "bin")) is not None
+
+
+def test_a_link_in_lib_to_the_prefix_does_not_judge_the_folder_above_it(tree, lin):
+    # the folder above the prefix is the way to it, judged apart; a lab folder may be shared
+    os.symlink("../", lin / "lib" / "FAKE-up")
+    (tree / "home").chmod(0o755)
+    assert _problem(tree, _path(lin / "bin")) is None
+
+
+def test_a_refused_bwrap_in_the_home_folder_does_not_guard_the_project(tree, lin, monkeypatch):
+    home = tree / "home"
+    _prog(home)
+    _prog(home, "socat")
+    (home / "bwrap").chmod(0o775)
+    (home / "socat").chmod(0o775)
+    proj = home / "proj"
+    proj.mkdir()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(proj))
+    monkeypatch.setenv("PATH", _path(home))
+    assert _problem(tree, _path(home)) is not None
+    places = claude_settings.sandbox_prefixes(str(home))
+    assert str(home) not in places and str(home / "bwrap") in places, places
