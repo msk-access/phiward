@@ -513,11 +513,15 @@ need for it.
 **`group_writable_ok`** lists folders of your own bubblewrap (the folder `chmod -R go-w` would
 cover) that a group may write, each with that group, as `"GROUP:FOLDER"` (split at the first
 `:`; the folder is compared by its real path). By default the hook refuses a bubblewrap whose
-folder, `bin/`, `lib/` or file a group may write: a member of that group could change the
-program that confines your shell. For a listed folder with the same group it is a doctor
-warning instead. `phiward setup` writes the entry, with each group its check names, when you
-choose to accept it. Only items you own can be accepted: a folder, `bin/`, `lib/` or file that
-another account owns, root included, stays refused (its way is `~/claude-env`).
+folder, `bin/`, `lib/`, a library in `lib/` or `lib64/` or file a group may write: a member of that group
+could change the program that confines your shell. For a listed folder with the same group it
+is a doctor warning instead. `phiward setup` writes the entry, with each group its check names,
+when you choose to accept it. Only items you own can be accepted: a folder, `bin/`, `lib/`,
+library or file that another account owns, root included, stays refused (its way is
+`~/claude-env`). The example's entry covers what a group may write inside `~/claude-env`
+(`sandbox-bin/`, `lib/`, the bwrap and its libraries) only while `~/claude-env` itself is not
+group-writable: the hook judges that folder, and the way to it, with a stricter rule that
+names no group and accepts none.
 
 `[shell] strict` and `[shell] commands` (strict mode, removed before release) still load and
 do nothing: the default refusal replaces strict mode. Remove them when you next edit the file.

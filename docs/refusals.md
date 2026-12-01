@@ -181,16 +181,21 @@ settings `env.PATH`, the step is to remove the entry there. The same holds for
 `LD_LIBRARY_PATH`, `LD_PRELOAD` and `LD_AUDIT` when they name a place the agent can change,
 because bwrap would load a library from it.
 
-A `bwrap` with a second name, in a folder another account owns, or with a `lib/` the agent can
-change ends with "installs bwrap again in a folder only they can write". One that every account
-may write ends with a `chmod -R go-w` step. One a group may write is refused too, with
-`phiward setup` as the step: it offers `~/claude-env` (the default), the `chmod -R go-w`, or to
-accept that group for that folder (`[shell] group_writable_ok`; then it is a doctor warning,
-"a member of group G could change the bwrap that confines your shell"). For a bin folder with
-another name (setup's `~/claude-env/sandbox-bin`), the `lib/`
-beside it is judged too. A file tool may not write that bwrap's `bin/` and `lib/` folders, nor a
-`bwrap` or `socat` into any PATH folder, nor anything in `~/.phiward`, nor a bash, zsh or tcsh
-start file. A planted bwrap also overrides the text check that
+The same rules cover bwrap's libraries: its `lib/` and `lib64/` folders, each entry at their
+top (a link by where it leads), and the loader's own folders there (`glibc-hwcaps`, `tls` and
+the machine's own, such as `x86_64-linux-gnu`). Not the rest of the tree: the loader does not
+search `lib/python3.x`. A `bwrap` with a second name, in a folder another account owns, with a
+`lib/` the agent can change, or with a link in `lib/` that leads, at any step, out of bwrap's
+folder to a place another account or the agent can change (or to nothing) ends with "installs
+bwrap again in a folder only they can write". One that every account may write ends with a
+`chmod -R go-w` step. One a group may write is refused too, with `phiward setup` as the step: it offers `~/claude-env` (the
+default), the `chmod -R go-w`, or to accept that group for that folder (`[shell]
+group_writable_ok`; then it is a doctor warning, "a member of group G could change the bwrap
+that confines your shell"). For a bin folder with another name (setup's
+`~/claude-env/sandbox-bin`), the `lib/` beside it is judged too. A file tool may not write that
+bwrap's `bin/`, `lib/` and `lib64/` folders, also while the bwrap is refused, nor a `bwrap` or
+`socat` into any PATH folder, nor anything in `~/.phiward`, nor a bash, zsh or tcsh start
+file. A planted bwrap also overrides the text check that
 `excludedCommands` and a no-PHI folder would give: no Bash call counts as confined.
 
 **A bubblewrap that cannot hide a socket** (Linux). `install claude --write` refuses: wired,

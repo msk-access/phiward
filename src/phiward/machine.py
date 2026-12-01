@@ -9,7 +9,8 @@ the PATH Mode A's row reads. The gateway's row is `confine.self_test()`. Mode B'
 `phiward launch` refuses on this machine, whatever the project; the launchers row is launch's
 self-check of phiward's own files. The answers pick a message, setup skips the gateway's
 questions when its answer is "no" (never "unknown"; a skipped question is never looser than
-its Enter), and `install claude --write` refuses where Mode A's probe says no.
+its Enter), and `install claude --write` refuses only where the probe says no (the bubblewrap
+cannot hide a socket: `is_no_step`); for a "no" because there is no bwrap, it writes, with a note.
 No guard, hook decision, wiring or launch reads them: only doctor, setup, install's check and
 the session note import this module (a test checks it). No sandbox list reads the answer.
 """

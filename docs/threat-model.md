@@ -1104,14 +1104,18 @@ verified** or **from reading the code** means it was not shown by a probe.
     `socat` on its PATH, found again for each command (confirmed; phiward's own sandbox runs only
     the system one). The hook now judges them: a PATH folder the agent can change on the way to
     them (each link on the way included), an entry it cannot look at, a second name, a `lib/`
-    the agent can change, or a prefix another account may write refuses every Bash call; a
+    the agent can change, a library in `lib/` or `lib64/` (or a link there that leads out of
+    the prefix) another account may change, or a prefix another account may write refuses
+    every Bash call; a
     prefix a group may write is a warning (until a later release decides it). Only the
     system's own bin folders (`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`) are not judged further.
     The hook also judges each settings `env.PATH`, and `LD_LIBRARY_PATH`, `LD_PRELOAD` and
     `LD_AUDIT` from Claude Code's start (read from `/proc`, not measured) and from settings `env`. What it
     reads is the PATH it inherits from Claude Code (read in Claude Code's code, not measured).
-    Per call it looks at the prefix, its `bin/` and `lib/` folders and the program, not each
-    library file (`doctor` walks those). To say whether that `bwrap` can hide the sockets in
+    Per call it looks at the prefix, its `bin/`, `lib/` and `lib64/` folders, the entries at
+    the top of those lib folders and the loader's own folders there, and the program; not the
+    rest of the lib tree, a library outside it that a custom RUNPATH names, or one bwrap's
+    libraries load with `dlopen` (from reading the loader; `doctor` walks `bin/` and `lib/`). To say whether that `bwrap` can hide the sockets in
     the sandbox's lists, `setup`, `doctor` (its MCP tool too) and the session note run it, only
     after it passes the same judgement, by its real path with a minimal environment, for at most
     2 seconds; the answer changes a message only, never a decision. A
