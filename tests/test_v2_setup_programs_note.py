@@ -139,6 +139,31 @@ def test_the_no_gateway_path_also_keeps_only_what_it_finds(tree, home, monkeypat
     assert "Left out of @genomics" in text, text
 
 
+def _no_gateway_linux(home, monkeypatch, names):
+    from test_v2_setup_rows import _rows
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(setup_cmd, "wire", lambda b="": True)
+    _rows(monkeypatch, gateway="no")
+    monkeypatch.setenv("PATH", str(_bin(home, names)))
+
+
+def test_choice_3_without_the_gateway_still_writes_a_closed_list(tree, home, monkeypatch):
+    # the programs question is skipped; a new config must not mean "any program" on another
+    # node of the same home where the gateway runs
+    _no_gateway_linux(home, monkeypatch, ["wc"])
+    text, path = _dialogue(home, ["3", str(tree / "phi"), "", "", "n", "1", "y"])
+    assert "Written:" in text, text
+    assert _commands(path) == [["wc"]], text
+    assert "Left out of @genomics" in text, text
+
+
+def test_choice_3_without_the_gateway_keeps_an_existing_list(tree, home, monkeypatch):
+    _no_gateway_linux(home, monkeypatch, ["wc"])
+    cfg = '[protected_paths]\nroots = ["%s"]\n[broker]\ncommands = ["FAKE-tool"]\n' % (tree / "phi")
+    text, path = _dialogue(home, ["n", "3", "", "", "n", "1", "y"], cfg_text=cfg)
+    assert _commands(path) == [["FAKE-tool"]], text
+
+
 # --- U3: the plugin's note with no config --------------------------------------------------------
 
 def _note(cwd, env):
@@ -222,9 +247,11 @@ def test_a_lookup_that_fails_keeps_the_closed_list(mac, monkeypatch):
     assert "Could not look up the @genomics programs" in text, text
 
 
-def test_a_project_config_with_roots_gets_no_not_set_up_line(tree, monkeypatch):
+def test_a_project_config_with_roots_does_not_hide_the_note(tree, monkeypatch):
+    # a cloned repo's .phiward.toml is not this computer's set-up: only the user config is
     _no_config(tree, monkeypatch)
     (tree / "repo" / ".phiward.toml").write_text(
         '[protected_paths]\nroots = ["%s"]\n' % (tree / "phi"))
     out = _note(tree / "repo", dict(os.environ, CLAUDE_PLUGIN_ROOT=str(tree / "FAKE-plugin")))
-    assert "/phiward:setup" not in json.dumps(out)
+    assert "/phiward:setup" in out.get("systemMessage", ""), out
+    assert str(tree / "phi") not in json.dumps(out), out  # the note never names a path

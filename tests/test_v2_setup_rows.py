@@ -261,12 +261,14 @@ def test_a_skipped_gateway_approves_no_program(lin, monkeypatch):
     assert "Approve these" not in text and seen == [False], text
 
 
-def test_a_skip_on_a_fresh_profile_3_config_lists_no_program(lin, monkeypatch):
+def test_a_skip_on_a_fresh_profile_3_config_writes_a_closed_list(lin, monkeypatch):
     _rows(monkeypatch, gateway="no")
     _code, text, path = _dialogue(lin, ["3", str(lin.parent / "phi"), "", "", "n", "1", "y"])
     assert "Written:" in text, text
     data = path.read_text()
-    assert "commands" not in data and "write_to" not in data, data  # Enter's answer
+    assert "write_to" not in data, data  # a skip adds no grant
+    # no list would mean any program, on another node of this home that runs the gateway
+    assert "commands" in data and "commands = []" not in data, data
 
 
 def test_a_skip_on_profile_2_makes_no_results_folder(lin, monkeypatch):

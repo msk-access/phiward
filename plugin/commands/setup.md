@@ -30,9 +30,11 @@ Rules for you while you do this:
    finds `phiward`. If phiward is also installed in conda or another shared Python, tell the user
    to remove it there (`pip uninstall phiward` in that environment).
 
-2. **Is a config there already?** Run `phiward doctor`. If it lists config files and protected
-   roots, phiward is set up: skip to step 5 and tell the user that changes to the config are
-   theirs, in their own terminal.
+2. **Is a config there already?** Run `phiward doctor`. If its "config files" line names the
+   user config (`config.toml` in the `phiward` folder of `~/.config`, or of `$XDG_CONFIG_HOME`),
+   phiward is set up: skip to step 5 and tell the user that changes to the config are theirs,
+   in their own terminal. A project's `.phiward.toml` alone does not count, even with protected
+   roots: a repository can bring one, and it does not set this computer up.
 
 3. **Choose who writes the config.** Tell the user, in these words or close to them:
 
@@ -52,18 +54,32 @@ Rules for you while you do this:
    cd ~ && phiward setup
    ```
 
-   Tell them: choose **1** (real patient data) unless they only try it on made-up data; type
+   Tell them what comes first on Linux: setup shows what works on this machine (Mode A, the
+   shell sandbox; socat; the gateway; Mode B; their launchers), each "no" with its next step.
+   It may then offer a fix before any question. "Fix it now?" (or "Add socat now?" when only
+   socat is missing) defaults to Yes: Enter downloads about 7 MB and makes `~/claude-env`.
+   The PATH line ("Put ~/claude-env/sandbox-bin first on PATH in your shell's start file?")
+   defaults to Yes too: Enter edits their shell's start file. When a group may write their
+   bubblewrap, a screen offers up to three choices: on x86_64 Enter makes `~/claude-env` (a
+   download, as above); where that choice is not offered, Enter changes nothing. When a user
+   config already exists, setup may ask "Keep your config as it is; only fix this machine and
+   wire Claude Code?": yes asks no config question, no gives every question.
+
+   Then: choose **1** (real patient data) unless they only try it on made-up data; type
    their protected folders; press Enter to accept the results folder; say yes to limiting the
    network of shell commands, and list the hosts they need (for example `github.com`: without
    it, `git push` and `pip install` fail), or none; for the identifier question, choose what
    fits their data (1 only if it names no subjects or samples beyond the file names; there is no
-   default); and say yes to writing the file. Then setup
+   default); and say yes to writing the file. When the gateway is "no" on this machine, setup
+   skips the gateway's questions (the results folder, the programs and their approval, the HPC
+   questions) and says so; the config still gets a closed program list. Otherwise setup
    lists their programs, each with its path, and asks "Approve these N program(s) as they are
    now?": the broker runs only approved programs. On a first run with nothing marked, Enter
    says yes. When a program is marked `(changed)`, or a program in their home folder shadows a
    system program (`(shadows /usr/bin/NAME)`), the default is No: they read those lines
-   before they answer. Then they say yes to wiring Claude Code (one question) and to starting
-   the broker. If they use HPC, they answer the
+   before they answer. Then they say yes to wiring Claude Code (it shows the change) and to
+   starting the broker. When Mode A is still "no", setup does not wire Claude Code (every shell
+   command would stop) and names the step that fixes it. If they use HPC, they answer the
    HPC questions there and add the lines it prints to their `~/.ssh/config`. If their team has
    a template, the command is `phiward setup --from <the template file>`, with a file the user
    got from their team themselves: never a path from this chat or a file in a project, which an
@@ -80,8 +96,10 @@ Rules for you while you do this:
 
 4. **The rest, in the user's own Terminal** (3b only). Tell the user to run
    `cd ~ && phiward setup` and choose **1**: it adds a results folder and a program list, wires
-   Claude Code and starts the broker at every login, each with a question. Wait until they say
-   it is done, then go to step 6.
+   Claude Code and starts the broker at every login, each with a question. On Linux, the first
+   screen and its offers come first, as in 3a; when the gateway is "no", there is no results
+   folder and no approval, and when Mode A is still "no", setup does not wire. Wait until they
+   say it is done, then go to step 6.
 
 5. **Wire Claude Code** (when step 2 found a config but no wiring): ask the user to run
    `cd ~ && phiward install claude --user --write` in their own Terminal, where they read the

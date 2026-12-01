@@ -97,11 +97,12 @@ NOT_SET_UP = "phiward is not set up on this computer yet: type `/phiward:setup` 
 
 def _not_set_up(cfg: config.Config) -> bool:
     """The session runs phiward's plugin (Claude Code gives its hooks CLAUDE_PLUGIN_ROOT; a hook
-    that `phiward install` wired does not get it, and has no `/phiward:setup`) and no config
-    exists: no user config file is there, no config file has a problem, and no protected path
-    is set. A project's file with neither does not hide the line (the agent can write one)."""
+    that `phiward install` wired does not get it, and has no `/phiward:setup`) and no user
+    config exists: no user config file is there and no config file has a problem. A project's
+    file does not hide the line, whatever it sets: a cloned repository (or the agent) can
+    write one, and it does not set this computer up."""
     return bool(os.environ.get("CLAUDE_PLUGIN_ROOT")) and not cfg.problem \
-        and not cfg.has_protected_paths and not os.path.lexists(config.user_config_path())
+        and not os.path.lexists(config.user_config_path())
 
 
 # said to the person at every session start, from the settings and the config alone
