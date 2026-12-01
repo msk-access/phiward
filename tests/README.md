@@ -67,6 +67,7 @@ says what it holds. By feature:
 | the bwrap and socat Claude Code's sandbox finds on PATH: a folder the agent can write before them is refused; a group-writable prefix is refused unless `[shell] group_writable_ok` lists it | test_v2_sandbox_bwrap_judgement |
 | what this machine can do: the probe of the judged bwrap (does it hide a socket of phiward's own), setup's first screen, doctor's Mode A row and the session note's line; no decision reads it | test_v2_machine_probe |
 | setup's fix: ~/claude-env from a pinned micromamba and pinned packages, its record, the PATH line, never over what setup did not make; the guards on ~/.phiward and tcsh's start files | test_v2_setup_offers |
+| `doctor --json` (its fields, the exit status of the text doctor, no path or name from the user's data, "unknown" where doctor cannot tell) and doctor's warning when the phiward plugin is another release than the package (the step by where the plugin comes from, never other text from its files) | test_v2_doctor_json |
 | setup's first screen: the Mode B and launchers rows; the gateway's questions skipped when it is "no", never looser than Enter | test_v2_setup_rows |
 | setup's socat row (the PATH Mode A reads, managed socatPath unknown) and its socat-only ~/claude-env offer when Mode A is yes | test_v2_setup_socat |
 | setup's fix-only path (asked after a fix or with an out-of-date wiring; an existing config kept as it is, no config write), the check again after each fix, no wiring while Mode A is "no" | test_v2_setup_fix_only |
