@@ -34,11 +34,11 @@ works from a private repository.
 ## Each release
 
 The repository uses git-flow (`gitflow.prefix.versiontag` is `v`): start with
-`git flow release start 0.2.0b2` from `develop`, make the changes below on that branch, and
-`git flow release finish 0.2.0b2` merges it into `main` and `develop` and makes the tag `v0.2.0b2`.
+`git flow release start 0.2.0b3` from `develop`, make the changes below on that branch, and
+`git flow release finish 0.2.0b3` merges it into `main` and `develop` and makes the tag `v0.2.0b3`.
 Then push `main`, `develop` and the tag.
 
-1. Set the version. PyPI's form has no `v` (`0.2.0b2`); the tag has it (`v0.2.0b2`).
+1. Set the version. PyPI's form has no `v` (`0.2.0b3`); the tag has it (`v0.2.0b3`).
    - `__version__` in `src/phiward/__init__.py` (the package and `phiward --version` take it
      from there), `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`. A
      test fails when they disagree.
@@ -58,7 +58,7 @@ Then push `main`, `develop` and the tag.
    It does not check the release notes link or the mkdocs.yml nav entry: grep for them.
 2. In `CHANGELOG.md`, replace "unreleased" with the date (UTC), and write the release notes in
    `docs/release-notes/`, linked from the CHANGELOG entry.
-3. Run the full test suite on macOS ([tests/README.md](https://github.com/msk-access/phiward/blob/v0.2.0b2/tests/README.md) says how) and on
+3. Run the full test suite on macOS ([tests/README.md](https://github.com/msk-access/phiward/blob/v0.2.0b3/tests/README.md) says how) and on
    Linux (`sh scripts/linux-check/check.sh`, needs Docker: Python 3.12 and 3.9, two layouts,
    on a `git archive` of HEAD), and the quickstart in clean Linux containers
    (`sh scripts/quickstart-check/check.sh`, needs Docker; its image is built fresh, and
@@ -203,7 +203,7 @@ Then push `main`, `develop` and the tag.
    in one push (the workflow refuses a tag that is not on `main`):
 
    ```bash
-   git push origin main develop v0.2.0b2
+   git push origin main develop v0.2.0b3
    ```
 
    The first release was tagged by hand on `main` (`git tag -a v0.2.0b1 -m "phiward v0.2.0b1"`).
@@ -220,7 +220,7 @@ Then push `main`, `develop` and the tag.
 6. After it is published, check the install line from a clean shell:
 
    ```bash
-   uv tool install --python-preference only-managed phiward==0.2.0b2
+   uv tool install --python-preference only-managed phiward==0.2.0b3
    ```
 
 7. Make the GitHub release from the tag, with the release notes.

@@ -7,6 +7,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### What changes for you (upgrading from 0.2.0b2)
 
+The release notes have the same steps as a checklist:
+[docs/release-notes/v0.2.0b3.md](docs/release-notes/v0.2.0b3.md).
+
 **Do these once, in your own terminal, in this order.**
 
 1. **Install the new version.** Use the install line in
@@ -41,7 +44,11 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - **Shell-code paths:** a project's settings that set `CLAUDE_ENV_FILE` are refused, and the
   sandbox's `denyWrite` holds the shell startup files (`~/.bashrc.d` too).
 - **Setup writes only the `@genomics` programs it finds,** and says in one line which it left
-  out.
+  out. Where the gateway cannot run, its third choice also writes that closed list, never
+  "any program".
+- **The check of the `bwrap` and `socat` Claude Code's sandbox runs** also covers the libraries
+  in their `lib/` and `lib64/` folders. While such a program is refused, a file tool may not
+  write those folders.
 
 ### Added
 
@@ -55,13 +62,16 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - **`[shell] old_bubblewrap`** and **`[shell] group_writable_ok`**, in your user config only
   ([docs/configuration.md](docs/configuration.md#shell)).
 - **The plugin's session note** says "phiward is not set up, type `/phiward:setup`" when there
-  is no user config.
+  is no user config. It reads your user config alone: a repository's `.phiward.toml` does not
+  hide it.
 - `phiward doctor --json`: the same checks as one JSON object (the mode, the layers that are on,
   the packs, the pinned programs, the network limit, the grants, the counts of warnings, one
   step on each line), with doctor's exit status. Never a path or a value from your data; a
-  field doctor cannot decide says "unknown" ([docs/cli.md](docs/cli.md#phiward-doctor)).
+  field doctor cannot decide says "unknown", and a layer reads as on only when it works: `hook`
+  and `mode` say "problem" when the wiring has a problem ([docs/cli.md](docs/cli.md#phiward-doctor)).
 - `phiward doctor` warns when the phiward plugin is another release than the package, with the
-  step that moves the plugin to the package's release ([docs/plugins.md](docs/plugins.md)).
+  step for its cause. A project's marketplace pin must name the phiward repository as well as
+  the release ([docs/plugins.md](docs/plugins.md)).
 
 ### Fixed
 
