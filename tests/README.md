@@ -70,6 +70,7 @@ says what it holds. By feature:
 | `doctor --json` (its fields, the exit status of the text doctor, no path or name from the user's data, "unknown" where doctor cannot tell) and doctor's warning when the phiward plugin is another release than the package (the step by where the plugin comes from, never other text from its files) | test_v2_doctor_json |
 | setup's first screen: the Mode B and launchers rows; the gateway's questions skipped when it is "no", never looser than Enter | test_v2_setup_rows |
 | setup's socat row (the PATH Mode A reads, managed socatPath unknown) and its socat-only ~/claude-env offer when Mode A is yes | test_v2_setup_socat |
+| setup's real-data program list (only the @genomics programs found on the broker's PATH, never empty) and the plugin's note with no config (type /phiward:setup) | test_v2_setup_programs_note |
 | setup's fix-only path (asked after a fix or with an out-of-date wiring; an existing config kept as it is, no config write), the check again after each fix, no wiring while Mode A is "no" | test_v2_setup_fix_only |
 | Kept transcripts under `launch` (`--resume`, `-c`, `[launch] keep_transcripts`: the folder name, out at the end and in at the start, the merge, the cap, links and left-out names) | test_v2_launch_resume |
 | Unix sockets under `launch` on Linux (Landlock ABI 9; below it Claude Code's seccomp filter for `--tool claude`, and no unix sockets for other tools). `conftest.py` plants a made-up native Claude Code that runs as Python (`helpers.tool_py`) | test_v2_launch_sockets, test_v2_nested_launch |

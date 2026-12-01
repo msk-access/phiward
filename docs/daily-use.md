@@ -111,7 +111,7 @@ and you read it before it runs ([Run a script the agent wrote](#run-a-script-the
 ## Run a script the agent wrote
 
 With choice 1 of `phiward setup`, gateway commands run only the listed programs: the
-`@genomics` tools, and the scripts in your scripts folder (the entry that ends in `/` in
+`@genomics` tools setup found, and the scripts in your scripts folder (the entry that ends in `/` in
 `[broker] commands`). So `phiward run -- python3 summarize.py` is refused: `python3` is not
 listed, because it runs any code. To use a script that the agent writes:
 

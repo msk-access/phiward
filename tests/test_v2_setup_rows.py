@@ -201,7 +201,9 @@ P1_GATEWAY_PROMPTS = ("Results folder", "Your scripts folder", "HPC cluster")
 
 
 def test_a_gateway_that_cannot_run_skips_its_questions_and_says_so(lin, monkeypatch):
+    from helpers import pack_bin
     _rows(monkeypatch, gateway="no")
+    monkeypatch.setenv("PATH", pack_bin(lin))  # every @genomics program: the list keeps its name
     _code, text, path = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "n", "1", "y"])
     assert "Written:" in text, text
     for p in P1_GATEWAY_PROMPTS:

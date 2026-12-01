@@ -12,7 +12,9 @@ each, so the agent does not retry them. In a folder the operator lists in `[no_p
 `systemMessage` tells the person whether it is relaxed, why not, or that the scan found data
 there or could not run. On Linux a `systemMessage` also says, from the settings alone, when
 Claude Code's settings leave out an IPC socket that exists here (run `phiward setup`), and while
-`[shell] old_bubblewrap` is on. It never fails a session: on any error it prints nothing.
+`[shell] old_bubblewrap` is on. With phiward's plugin and no config at all, it says in one line
+that phiward is not set up and to type `/phiward:setup`. It never fails a session: on any error
+it prints nothing.
 """
 # Without this note, a test session called `phiward run` "a way around the protection".
 
@@ -87,6 +89,19 @@ NO_PHI_FOUND = ("phiward: WARNING: this folder is listed as holding no PHI, but 
                 "folders.")
 NO_PHI_UNSCANNED = ("phiward: WARNING: this folder is listed as holding no PHI, but the project "
                     "scan could not run; run phiward doctor in your own terminal.")
+
+
+# the plugin's note when no config exists at all: the plugin's hooks run, but guard nothing yet
+NOT_SET_UP = "phiward is not set up on this computer yet: type `/phiward:setup` to set it up."
+
+
+def _not_set_up(cfg: config.Config) -> bool:
+    """The session runs phiward's plugin (Claude Code gives its hooks CLAUDE_PLUGIN_ROOT; a hook
+    that `phiward install` wired does not get it, and has no `/phiward:setup`) and no config
+    exists: no user config file is there, no config file has a problem, and no protected path
+    is set. A project's file with neither does not hide the line (the agent can write one)."""
+    return bool(os.environ.get("CLAUDE_PLUGIN_ROOT")) and not cfg.problem \
+        and not cfg.has_protected_paths and not os.path.lexists(config.user_config_path())
 
 
 # said to the person at every session start, from the settings and the config alone
@@ -239,6 +254,8 @@ def main(argv: List[str]) -> int:
         except Exception:  # noqa: BLE001 - a note must never stop a session
             early = []
         machine_line = "\n".join(early + ([machine_line] if machine_line else []))
+        if _not_set_up(cfg):
+            machine_line = "\n".join(filter(None, [NOT_SET_UP, machine_line]))
         if cfg.problem or not cfg.has_protected_paths:
             if machine_line:
                 sys.stdout.write(json.dumps({"systemMessage": machine_line, "hookSpecificOutput": {
