@@ -1698,7 +1698,7 @@ its login nodes.</p>
   for the bubblewrap holds socat too. (<code>sandbox.socatPath</code> would name it too, but Claude Code
   reads it only from managed settings.) For the release check below, the folder must pass
   phiward's rule for a PATH folder (no other account can write it or a folder above it), for
-  example <code>~/phiward-sbx/tools/bin</code>.</li>
+  example <code>~/claude-env/sandbox-bin</code> or <code>~/phiward-sbx/tools/bin</code>.</li>
 <li><strong>Claude Code 2.1.295 or newer</strong>, as everywhere. It tells the hook which MCP server each tool
   belongs to. <code>bash tools/check-claude-mcp-source.sh</code> (from a phiward
   checkout) shows what yours sends.</li>
@@ -1730,14 +1730,18 @@ login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:</p>
 compute node (2026-11-25, with 0.2.0b2) every Mode A line passed; the gateway refused there (no
 Landlock), as documented, so the check's verdict was INCONCLUSIVE for the gateway and for
 doctor's Landlock warning. Since 0.2.0b3, <code>install</code> refuses a bubblewrap that cannot hide a
-socket, such as RHEL 8's 0.4.0, so on such a node the check stops at <code>install</code>. It cannot use
-the bubblewrap of <code>~/claude-env</code> yet: SBX_TOOLS may hold only socat. To run it there, as an
-interactive job:</p>
+socket, such as RHEL 8's 0.4.0, so on such a node give the check the bubblewrap of
+<code>~/claude-env</code>: SBX_TOOLS may hold <code>bwrap</code> and <code>socat</code>, and <code>~/claude-env/sandbox-bin</code> holds
+both. <code>install</code> and the sessions then find that bwrap first, as in your own shell. To run it,
+as an interactive job:</p>
 <ol>
-<li>Make a folder for it below your home folder, <code>~/phiward-sbx/run</code> (SBX_BASE), and one for
-   socat, <code>~/phiward-sbx/tools/bin</code> (SBX_TOOLS), with socat built into it and nothing else.
-   Run <code>chmod go-w ~</code>, and <code>chmod go-w</code> on both folders, the folders between, and socat (and
-   what it links to): the check refuses a tools folder or a socat another account could write.</li>
+<li>Make a folder for it below your home folder, <code>~/phiward-sbx/run</code> (SBX_BASE). For SBX_TOOLS,
+   use <code>~/claude-env/sandbox-bin</code>: run <code>(cd ~ &amp;&amp; phiward setup)</code> first if you have no
+   <code>~/claude-env</code>. (Where the node's own bubblewrap hides a socket, a folder with socat alone
+   will do, such as <code>~/phiward-sbx/tools/bin</code>.) Run <code>chmod go-w ~</code>, and <code>chmod go-w</code> on
+   SBX_BASE, SBX_TOOLS, the folders between them and your home folder, and SBX_TOOLS's socat
+   and bwrap (and what they link to): the check
+   refuses a tools folder, a socat or a bwrap another account could write.</li>
 <li>Get the token first: <code>claude setup-token</code>, with your <code>~/.claude</code> where it is. Keep the
    token for step 4.</li>
 <li>Move away any <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code>, <code>.claude</code>, <code>.git</code>, <code>.mcp.json</code>,
@@ -1758,10 +1762,11 @@ interactive job:</p>
    <code>~/phiward-sbx/src</code>, run
    <code>srun --pty --job-name auto-sbx-check env PATH=$HOME/phiward-sbx/bin:/usr/bin:/bin MODES=A
    SBX_SRC=$HOME/phiward-sbx/src SBX_BASE=$HOME/phiward-sbx/run
-   SBX_TOOLS=$HOME/phiward-sbx/tools/bin SBX_WHEEL=$HOME/phiward-sbx/wheel/phiward-VERSION-py3-none-any.whl
+   SBX_TOOLS=$HOME/claude-env/sandbox-bin SBX_WHEEL=$HOME/phiward-sbx/wheel/phiward-VERSION-py3-none-any.whl
    SBX_WHEEL_SHA256=SHA256 sh scripts/sandbox-check/check.sh PYTHON</code>, with <code>sh</code>, not <code>bash</code>,
    and your site's partition options, and paste the token when it asks (<code>--pty</code> gives it the
-   terminal it needs). It takes none from the environment. With the wheel, the node
+   terminal it needs). It takes none from the environment. Its output names the bwrap on
+   <code>install</code>'s PATH (<code>bwrap: .../claude-env/sandbox-bin/bwrap</code>). With the wheel, the node
    needs no package index, only <code>api.anthropic.com</code>. The check starts itself again under an
    empty environment, which drops proxy and CA variables on purpose (<code>HTTPS_PROXY</code>, <code>NO_PROXY</code>,
    <code>SSL_CERT_FILE</code>, <code>REQUESTS_CA_BUNDLE</code> and the like), so run it on a node that reaches
