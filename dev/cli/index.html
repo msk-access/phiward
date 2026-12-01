@@ -829,6 +829,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="phiward doctor">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-object-of-doctor-json" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The object of doctor --json
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -1605,6 +1622,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="phiward doctor">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-object-of-doctor-json" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The object of doctor --json
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -2082,6 +2116,7 @@ Detail: <a href="../setup/#claude-code">setup.md</a>.</p>
 cannot start because there are no network namespaces).
 Guide: <a href="../setup/#7-check-with-doctor">Check with doctor</a>.</p>
 <div class="highlight"><pre><span></span><code>usage: phiward doctor [--verbose] [--show-paths | --headless]
+       phiward doctor --json
 </code></pre></div>
 <table>
 <thead>
@@ -2104,6 +2139,10 @@ Guide: <a href="../setup/#7-check-with-doctor">Check with doctor</a>.</p>
 <td>A short check before an unattended run: exit 0 when the session would be guarded. See <a href="../unattended/">unattended.md</a>.</td>
 </tr>
 <tr>
+<td><code>--json</code></td>
+<td>The same checks as one JSON object, for a script or a status page (below). It takes no other option.</td>
+</tr>
+<tr>
 <td><code>-h</code>, <code>--help</code></td>
 <td>Show the help.</td>
 </tr>
@@ -2121,6 +2160,73 @@ limit: <code>project scan: ok (N files)</code>, or <code>WARNING: project scan: 
 what it did not read. In <code>/</code>, the home folder or above it, it says <code>project scan: skipped (not
 a project folder)</code>; with no rule for subject IDs, <code>project scan: off</code>. A finding does not
 change the exit status; <code>--headless</code> lists it as a reason (it scans for 2 s at most).</p>
+<h4 id="the-object-of-doctor-json">The object of <code>doctor --json</code><a class="headerlink" href="#the-object-of-doctor-json" title="Permanent link">&para;</a></h4>
+<p><code>phiward doctor --json</code> runs the same checks and prints one JSON object. Its exit status is
+doctor's. It holds counts, yes or no, release numbers and fixed words, and never a path, a
+server name, a host or another value from your data. A field doctor cannot decide says
+<code>"unknown"</code>. A new key may appear; a key that goes or changes its meaning raises <code>schema</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>schema</code>, <code>kind</code>, <code>exit</code></td>
+<td><code>1</code>, <code>"doctor"</code>, and doctor's exit status.</td>
+</tr>
+<tr>
+<td><code>versions</code></td>
+<td><code>phiward</code>; <code>plugin</code> (the phiward plugin's release here, <code>null</code> when it is off); <code>claude_code</code>.</td>
+</tr>
+<tr>
+<td><code>config</code></td>
+<td><code>"ok"</code>, <code>"problem"</code> (every field after it is <code>"unknown"</code>) or <code>"no_protected_paths"</code>. When a Claude Code settings file cannot be read, what the settings decide (<code>mode</code>, <code>hook</code>, <code>isolated_hook</code>, <code>plugin</code>, <code>shell_sandboxed</code>, <code>file_mentions_off</code>, <code>network_limit</code>) is <code>"unknown"</code>.</td>
+</tr>
+<tr>
+<td><code>protected</code></td>
+<td>How many protected <code>roots</code> and <code>patterns</code>.</td>
+</tr>
+<tr>
+<td><code>mode</code></td>
+<td><code>"A"</code> (a Claude Code session wired by phiward), <code>"B"</code> (<code>phiward launch</code>) or <code>"none"</code>.</td>
+</tr>
+<tr>
+<td><code>layers</code></td>
+<td>Which layers are on: <code>hook</code>, <code>isolated_hook</code>, <code>plugin</code>, <code>shell_sandboxed</code>, <code>file_mentions_off</code> (yes or no); <code>confinement</code> (<code>"seatbelt"</code>, <code>"bwrap"</code> or <code>"none"</code>) and <code>confinement_works</code>; <code>broker</code> (<code>"running"</code> or <code>"not_running"</code>).</td>
+</tr>
+<tr>
+<td><code>packs</code></td>
+<td>The built-in packs in use (<code>builtin</code>), and how many others (<code>other</code>: pack files).</td>
+</tr>
+<tr>
+<td><code>pinned_programs</code></td>
+<td><code>listed</code> (how many programs <code>[broker] commands</code> lists, or <code>"any"</code>), <code>not_approved</code>, <code>pins</code> (<code>"ok"</code>, <code>"none"</code> or <code>"unreadable"</code>), <code>found_not_pinned</code>, <code>pinned_not_found</code>.</td>
+</tr>
+<tr>
+<td><code>network_limit</code></td>
+<td><code>shell</code> (<code>"allowlist"</code> or <code>"open"</code>), <code>hosts</code> (how many; <code>null</code> when open), <code>configured</code> (<code>[network] limit</code>).</td>
+</tr>
+<tr>
+<td><code>grants</code></td>
+<td><code>write_to</code> (how many <code>[broker] write_to</code> folders), <code>network</code> (the network grant, yes or no), <code>copy_remotes</code> (how many), <code>launch_write_to</code> (how many <code>[launch] write_to</code> folders).</td>
+</tr>
+<tr>
+<td><code>weakenings</code></td>
+<td><code>shell_best_effort</code> and <code>old_bubblewrap</code> (yes or no).</td>
+</tr>
+<tr>
+<td><code>report</code></td>
+<td>How many <code>problems</code>, <code>warnings</code> and <code>notes</code> the text doctor prints, and <code>folded</code> (the Claude Code parts shown as one step).</td>
+</tr>
+<tr>
+<td><code>steps</code></td>
+<td>One step on each line, the first one first. With a warning, the last step is to run <code>phiward doctor</code> in your own terminal and follow each line.</td>
+</tr>
+</tbody>
+</table>
 <h3 id="phiward-mcp-list-wrap-and-unwrap">phiward mcp list, wrap and unwrap<a class="headerlink" href="#phiward-mcp-list-wrap-and-unwrap" title="Permanent link">&para;</a></h3>
 <p>Show your MCP servers, and run each one in phiward's kernel profile (wrap) or as it was (unwrap).
 Guide: <a href="../modes/#wrap-an-mcp-server-mode-a">Wrap an MCP server</a>.</p>

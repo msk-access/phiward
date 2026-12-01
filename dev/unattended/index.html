@@ -1395,6 +1395,8 @@ subject identifiers) does not change the exit status. It checks that:</p>
 <li>Claude Code's sandbox confines the shell (on Linux, bubblewrap and socat are installed);</li>
 <li>the broker is running, with the same phiward version as <code>doctor</code> (restart it after an upgrade).</li>
 </ul>
+<p>For a script or a status page, <code>phiward doctor --json</code> gives the same checks as one JSON object
+with the same exit status (<a href="../cli/#phiward-doctor">cli.md</a>).</p>
 <p>With protected patterns, the shell counts as confined only on macOS (Claude Code 2.1.236 or
 newer, after <code>install claude --user --write</code>). Otherwise <code>--headless</code> reports it as not ready,
 because the hook then refuses shell commands other than gateway calls.</p>

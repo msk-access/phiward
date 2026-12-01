@@ -1486,10 +1486,22 @@ In a terminal, the same is <code>claude plugin marketplace add msk-access/phiwar
   allow only managed and forced hooks, and set the sandbox and permission rules.</li>
 <li><strong>The plugin follows the tag you added.</strong> With <code>#v0.2.0b2</code>, the marketplace takes the plugin
   from that release. Without a tag it follows the repository's <code>main</code> branch. The plugin's
-  version must match the installed phiward package (<code>phiward --version</code>). To move to a new
-  release, update both: <code>uv tool install --force phiward==&lt;version&gt;</code>, then add the marketplace
-  again with the new tag.</li>
+  version must match the installed phiward package (<code>phiward --version</code>). <code>phiward doctor</code>
+  warns when they differ, with the step. To move to a new release, install the package first
+  (<code>uv tool install --force phiward==&lt;version&gt;</code>), then move the plugin to its tag, in a
+  terminal:</li>
 </ul>
+<div class="highlight"><pre><span></span><code>claude<span class="w"> </span>plugin<span class="w"> </span>marketplace<span class="w"> </span>remove<span class="w"> </span>phiward
+claude<span class="w"> </span>plugin<span class="w"> </span>marketplace<span class="w"> </span>add<span class="w"> </span>msk-access/phiward#v&lt;version&gt;
+claude<span class="w"> </span>plugin<span class="w"> </span>install<span class="w"> </span>phiward@phiward
+</code></pre></div>
+<p><code>claude plugin update</code> alone does not leave a tag. Removing the marketplace uninstalls the
+  plugin in every project; install it again in a project that used it there (<code>--scope
+  project</code>). When a project's settings pin the marketplace (<code>extraKnownMarketplaces</code> with a
+  <code>ref</code>), change that <code>ref</code> instead, then run <code>claude plugin update phiward@phiward</code>; when the
+  <code>ref</code> is already the package's release, <code>claude plugin update phiward@phiward</code> is enough. A
+  marketplace that is a folder on your machine (a checkout of phiward) takes the plugin from
+  that folder: check out the same release as the package.</p>
 <h2 id="other-plugins-for-example-ecc">Other plugins (for example ECC)<a class="headerlink" href="#other-plugins-for-example-ecc" title="Permanent link">&para;</a></h2>
 <p>You can use phiward together with other Claude Code plugins, for example
 <a href="https://github.com/affaan-m/ECC">ECC</a>. You do not have to choose. Tested: the phiward plugin
