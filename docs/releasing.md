@@ -99,13 +99,17 @@ Then push `main`, `develop` and the tag.
      the check runs, or choose another folder. On macOS it is `/Users/Shared` by default;
      without that folder, set SBX_BASE to another folder outside those (for example one you
      make for it on a second volume).
-   - `SBX_TOOLS` names a folder for socat, when the system has none (a cluster). It may hold
-     socat and nothing else, so it cannot stand in for `bwrap`, `git` or `sh`. The check puts
-     it on the session's PATH after its own bin folders, before the system folders. It must be
-     an absolute folder outside SBX_BASE and outside what the session may write, and pass
-     phiward's own rule for a PATH folder: it, its socat (and what a link leads to) and every
-     folder above them (up to your home folder, when they are inside it) are yours or root's,
-     and no group or other account can write them. Else the check refuses, before the build.
+   - `SBX_TOOLS` names a folder for socat, when the system has none (a cluster). It may also
+     hold `bwrap`, for a node whose own bubblewrap cannot hide a socket: give it
+     `~/claude-env/sandbox-bin`, which `phiward setup` makes with both. It may hold nothing
+     else, so it cannot stand in for `git` or `sh`. The check puts it on the PATH of `install`
+     and of the sessions, after its own bin folders, before the system folders. So `install`
+     judges and probes its bwrap as on your own machine, and the check prints the bwrap on
+     install's PATH (`bwrap: ...`). It must be an absolute folder outside SBX_BASE and outside what the
+     session may write, and pass phiward's own rule for a PATH folder: it, its socat and bwrap
+     (and what a link leads to) and every folder above them (up to your home folder, when they
+     are inside it) are yours or root's, and no group or other account can write them. Else
+     the check refuses, before the build.
    - On a cluster, the check's folders go below your home folder, the one place no other
      account can write a folder above it (scratch and group folders are writable by others, so
      phiward's self-check refuses phiward installed there). The steps are in

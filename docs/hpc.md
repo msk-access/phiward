@@ -301,7 +301,7 @@ What the node needs:
   for the bubblewrap holds socat too. (`sandbox.socatPath` would name it too, but Claude Code
   reads it only from managed settings.) For the release check below, the folder must pass
   phiward's rule for a PATH folder (no other account can write it or a folder above it), for
-  example `~/phiward-sbx/tools/bin`.
+  example `~/claude-env/sandbox-bin` or `~/phiward-sbx/tools/bin`.
 - **Claude Code 2.1.295 or newer**, as everywhere. It tells the hook which MCP server each tool
   belongs to. `bash tools/check-claude-mcp-source.sh` (from a phiward
   checkout) shows what yours sends.
@@ -333,14 +333,18 @@ A home folder on NFS was not part of that probe. The release check with the real
 compute node (2026-11-25, with 0.2.0b2) every Mode A line passed; the gateway refused there (no
 Landlock), as documented, so the check's verdict was INCONCLUSIVE for the gateway and for
 doctor's Landlock warning. Since 0.2.0b3, `install` refuses a bubblewrap that cannot hide a
-socket, such as RHEL 8's 0.4.0, so on such a node the check stops at `install`. It cannot use
-the bubblewrap of `~/claude-env` yet: SBX_TOOLS may hold only socat. To run it there, as an
-interactive job:
+socket, such as RHEL 8's 0.4.0, so on such a node give the check the bubblewrap of
+`~/claude-env`: SBX_TOOLS may hold `bwrap` and `socat`, and `~/claude-env/sandbox-bin` holds
+both. `install` and the sessions then find that bwrap first, as in your own shell. To run it,
+as an interactive job:
 
-1. Make a folder for it below your home folder, `~/phiward-sbx/run` (SBX_BASE), and one for
-   socat, `~/phiward-sbx/tools/bin` (SBX_TOOLS), with socat built into it and nothing else.
-   Run `chmod go-w ~`, and `chmod go-w` on both folders, the folders between, and socat (and
-   what it links to): the check refuses a tools folder or a socat another account could write.
+1. Make a folder for it below your home folder, `~/phiward-sbx/run` (SBX_BASE). For SBX_TOOLS,
+   use `~/claude-env/sandbox-bin`: run `(cd ~ && phiward setup)` first if you have no
+   `~/claude-env`. (Where the node's own bubblewrap hides a socket, a folder with socat alone
+   will do, such as `~/phiward-sbx/tools/bin`.) Run `chmod go-w ~`, and `chmod go-w` on
+   SBX_BASE, SBX_TOOLS, the folders between them and your home folder, and SBX_TOOLS's socat
+   and bwrap (and what they link to): the check
+   refuses a tools folder, a socat or a bwrap another account could write.
 2. Get the token first: `claude setup-token`, with your `~/.claude` where it is. Keep the
    token for step 4.
 3. Move away any `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude`, `.git`, `.mcp.json`,
@@ -361,10 +365,11 @@ interactive job:
    `~/phiward-sbx/src`, run
    `srun --pty --job-name auto-sbx-check env PATH=$HOME/phiward-sbx/bin:/usr/bin:/bin MODES=A
    SBX_SRC=$HOME/phiward-sbx/src SBX_BASE=$HOME/phiward-sbx/run
-   SBX_TOOLS=$HOME/phiward-sbx/tools/bin SBX_WHEEL=$HOME/phiward-sbx/wheel/phiward-VERSION-py3-none-any.whl
+   SBX_TOOLS=$HOME/claude-env/sandbox-bin SBX_WHEEL=$HOME/phiward-sbx/wheel/phiward-VERSION-py3-none-any.whl
    SBX_WHEEL_SHA256=SHA256 sh scripts/sandbox-check/check.sh PYTHON`, with `sh`, not `bash`,
    and your site's partition options, and paste the token when it asks (`--pty` gives it the
-   terminal it needs). It takes none from the environment. With the wheel, the node
+   terminal it needs). It takes none from the environment. Its output names the bwrap on
+   `install`'s PATH (`bwrap: .../claude-env/sandbox-bin/bwrap`). With the wheel, the node
    needs no package index, only `api.anthropic.com`. The check starts itself again under an
    empty environment, which drops proxy and CA variables on purpose (`HTTPS_PROXY`, `NO_PROXY`,
    `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and the like), so run it on a node that reaches

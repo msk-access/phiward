@@ -1651,9 +1651,10 @@ def test_sbx_tools_next_to_the_base_is_placed(tmp_path):
     assert r.stdout.strip() == str(t)
 
 
-@pytest.mark.parametrize("extra", ["bwrap", "git", "sh", ".hidden", "socat.d"])
-def test_sbx_tools_holds_only_socat(tmp_path, extra):
-    """Any other name could shadow a program the sandbox or the check runs (bwrap, git, sh)."""
+@pytest.mark.parametrize("extra", ["git", "sh", ".hidden", "socat.d", "bwrap.d"])
+def test_sbx_tools_holds_only_bwrap_and_socat(tmp_path, extra):
+    """Any other name could shadow a program the check runs (git, sh). bwrap may be there: it
+    is the one Claude Code's sandbox runs, as from ~/claude-env/sandbox-bin."""
     home, base = _made_up_home(tmp_path)
     t = home / "phiward-sbx" / "tools" / "bin"
     t.mkdir(parents=True)
@@ -1661,7 +1662,30 @@ def test_sbx_tools_holds_only_socat(tmp_path, extra):
     (t / extra).write_text("made up\n")
     r = _places(tmp_path, "sbx_tools_place", t, base)
     assert r.returncode == 2
-    assert "SBX_TOOLS may hold only socat" in r.stderr
+    assert "SBX_TOOLS may hold only bwrap and socat" in r.stderr
+
+
+def test_sbx_tools_with_bwrap_and_socat_is_placed(tmp_path):
+    """A folder like ~/claude-env/sandbox-bin: bwrap and socat (made up, never run)."""
+    home, base = _made_up_home(tmp_path)
+    t = home / "claude-env" / "sandbox-bin"
+    t.mkdir(parents=True)
+    _socat(t)
+    _socat(t).rename(t / "bwrap")
+    _socat(t)
+    r = _places(tmp_path, "sbx_tools_place", t, base)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == str(t)
+
+
+def test_sbx_tools_with_bwrap_alone_is_refused(tmp_path):
+    home, base = _made_up_home(tmp_path)
+    t = home / "claude-env" / "sandbox-bin"
+    t.mkdir(parents=True)
+    _socat(t).rename(t / "bwrap")
+    r = _places(tmp_path, "sbx_tools_place", t, base)
+    assert r.returncode == 2
+    assert "SBX_TOOLS holds no socat" in r.stderr
 
 
 def test_sbx_tools_without_socat_is_refused(tmp_path):
@@ -1773,6 +1797,32 @@ def test_a_socat_linked_into_a_folder_others_can_write_is_refused(tmp_path, outs
     r = _tools_safe(tmp_path, t)
     assert r.returncode == 2
     assert "socat" in r.stderr and "writable" in r.stderr
+
+
+def test_a_bwrap_others_can_write_is_refused(tmp_path, outside_temp):
+    """The bwrap in SBX_TOOLS confines the session's shell: the same rule as its socat."""
+    t = outside_temp / "own" / "sandbox-bin"
+    t.mkdir(parents=True)
+    t.parent.chmod(0o755)
+    t.chmod(0o755)
+    _socat(t)
+    _socat(t).rename(t / "bwrap")
+    _socat(t)
+    (t / "bwrap").chmod(0o666)
+    r = _tools_safe(tmp_path, t)
+    assert r.returncode == 2
+    assert "bwrap" in r.stderr and "writable" in r.stderr
+
+
+def test_a_safe_sbx_tools_with_bwrap_passes(tmp_path, outside_temp):
+    t = outside_temp / "own" / "sandbox-bin"
+    t.mkdir(parents=True)
+    t.parent.chmod(0o755)
+    t.chmod(0o755)
+    _socat(t).rename(t / "bwrap")
+    _socat(t)
+    r = _tools_safe(tmp_path, t)
+    assert r.returncode == 0, r.stderr
 
 
 @pytest.mark.parametrize("tools, want", [

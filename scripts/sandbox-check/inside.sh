@@ -4,7 +4,8 @@
 # check.sh with SBX_BASE=/work, SBX_SRC=/repo and SBX_OUT=/out: check.sh keeps there only the
 # redacted report, streams and facts; the console output goes to /out/console.txt. It exits as
 # check.sh does. --stub runs in a cluster's shape instead: SBX_BASE in a folder below the home
-# folder (~/sbx/run) and SBX_TOOLS next to it (~/sbx/tools/bin), built from a git copy of the
+# folder (~/sbx/run) and SBX_TOOLS next to it (~/sbx/tools/bin, with a copy of bwrap and a link
+# to socat, as ~/claude-env/sandbox-bin holds them), built from a git copy of the
 # source, with HOME a read-only made-up home that the check must leave untouched.
 # --stub: the stand-in claude. The run must then end exactly as expected (below): Mode A, where
 # nothing confines the stub, FAILs on the kernel probes (the judge sees the holes), Mode B passes
@@ -19,7 +20,8 @@ export SBX_BASE=/work SBX_SRC=/repo SBX_OUT=/out SBX_LOCKED
 if [ -n "$stub" ]; then
   SBX_BASE=$HOME/sbx/run SBX_TOOLS=$HOME/sbx/tools/bin
   mkdir -p -m 755 "$SBX_BASE" "$SBX_TOOLS"
-  ln -s /usr/bin/socat "$SBX_TOOLS/socat"  # root's: the one name SBX_TOOLS may hold
+  ln -s /usr/bin/socat "$SBX_TOOLS/socat"  # root's
+  cp /usr/bin/bwrap "$SBX_TOOLS/bwrap"  # yours: install must judge it and find it safe
   export SBX_TOOLS
 fi
 check=/repo/scripts/sandbox-check/check.sh
@@ -152,6 +154,9 @@ else echo "== ok    the check's home is removed"; fi
 # the base below the home folder was taken, and the tools folder put on the session's PATH
 if grep -qxF "tools: $SBX_TOOLS on the PATH" /out/console.txt; then echo "== ok    SBX_TOOLS on the PATH"
 else echo "== MISSING SBX_TOOLS on the PATH"; status=1; fi
+# and its bwrap was on install's PATH (and install wrote: the run went on to its sessions)
+if grep -qxF "bwrap: $SBX_TOOLS/bwrap" /out/console.txt; then echo "== ok    install found SBX_TOOLS's bwrap"
+else echo "== MISSING install's bwrap from SBX_TOOLS"; status=1; fi
 # refusals in the cluster's shape (Linux keeps letter case and group bits as a cluster does): a
 # tools folder another account could write, or its parent, or its socat, is refused before the
 # build; a CLAUDE.md that appears above SBX_BASE after the first check (the operator put ~/.claude
