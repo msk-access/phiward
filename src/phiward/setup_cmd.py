@@ -936,7 +936,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             return ""
         return "" if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*", a) else "it must be a program name"
 
-    if profile == 1 and no_gateway:
+    if profile != 2 and no_gateway:
+        # the question is skipped, never the list: another node of this home may run the gateway
         br["commands"] = list(br.get("commands", [])) or _genomics(ask)  # a closed list
     elif profile == 1:
         ask.say("")

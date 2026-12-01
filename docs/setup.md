@@ -171,8 +171,10 @@ Each "no" or "unknown" names the next step.
 
 When the gateway is "no", setup skips its questions and says so in one line: the results
 folder and write places, the programs, the gateway's network, the copy remotes, the HPC
-questions, and the approval of new programs. Your config keeps what it has; a new real-data
-config still gets the `@genomics` programs setup finds. A skip never adds a grant. "Unknown" never skips a
+questions, and the approval of new programs. Your config keeps what it has. A config with no
+program list still gets the `@genomics` programs setup finds, with choice 1 or 3: no list means
+any program, and another node that shares this home folder may run the gateway. (Choice 2,
+made-up data, lists none on purpose.) A skip never adds a grant. "Unknown" never skips a
 question.
 
 Once protected paths are set up, `doctor` shows the Mode A row too. The session note shows it
@@ -188,14 +190,16 @@ machine itself), or there is no `bwrap`, setup asks
 other machines setup makes no env: on aarch64 the row's step names `[shell] old_bubblewrap`,
 `phiward run --remote` and the admins' update; elsewhere only the last two. The env it makes holds socat too. When Mode A
 is "yes" and only `socat` is missing, setup asks "Add socat now?" instead: the same steps, but
-the env holds only `socat`, and your bubblewrap stays the one Claude Code runs. After your yes:
+the env holds only `socat`, and your bubblewrap stays the one Claude Code runs. Both questions
+default to **Yes**: Enter downloads the packages and makes the env. After your yes:
 
 1. It makes `~/claude-env` with bubblewrap 0.13.1 and socat 1.8.1.3 from conda-forge: about 7 MB to
    download, under a minute (29 s on a RHEL 8 compute node). Their bin folder for Claude Code is `~/claude-env/sandbox-bin`:
    it holds only `bwrap` and `socat` (only `socat` after "Add socat now?").
 2. It asks to add one line to your shell's start file (`.bashrc`, `.zshrc`, or `.tcshrc` /
-   `.cshrc`) that puts `~/claude-env/sandbox-bin` first on PATH. It never creates a start file,
-   and never writes one that is a link: then it prints the line for you.
+   `.cshrc`) that puts `~/claude-env/sandbox-bin` first on PATH. The default is **Yes**: Enter
+   edits the start file. It never creates a start file, and never writes one that is a link:
+   then it prints the line for you.
 3. Open a new shell before you start Claude Code.
 
 It runs micromamba from `~/.phiward/tools/micromamba`. When that is missing, setup prints the
