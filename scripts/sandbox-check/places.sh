@@ -74,9 +74,9 @@ why = ""
 if service.path_entries(t, service.path_inputs()) != [t]:
     why = selfcheck.safe_path(t) or "a temp folder, a project, or a folder the session may write"
 else:
-    for name in ("socat", "bwrap"):
+    for name in ("socat", "bwrap"):  # socat always (fail closed); bwrap when there
         p = os.path.join(t, name)
-        bad = selfcheck.safe_path(p) if os.path.lexists(p) else None
+        bad = selfcheck.safe_path(p) if name == "socat" or os.path.lexists(p) else None
         if bad:
             why = "its " + name + ": " + bad
             break

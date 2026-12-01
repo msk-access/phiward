@@ -341,8 +341,9 @@ as an interactive job:
 1. Make a folder for it below your home folder, `~/phiward-sbx/run` (SBX_BASE). For SBX_TOOLS,
    use `~/claude-env/sandbox-bin`: run `(cd ~ && phiward setup)` first if you have no
    `~/claude-env`. (Where the node's own bubblewrap hides a socket, a folder with socat alone
-   will do, such as `~/phiward-sbx/tools/bin`.) Run `chmod go-w ~`, and `chmod go-w` on both
-   folders, the folders between, and socat and bwrap (and what they link to): the check
+   will do, such as `~/phiward-sbx/tools/bin`.) Run `chmod go-w ~`, and `chmod go-w` on
+   SBX_BASE, SBX_TOOLS, the folders between them and your home folder, and SBX_TOOLS's socat
+   and bwrap (and what they link to): the check
    refuses a tools folder, a socat or a bwrap another account could write.
 2. Get the token first: `claude setup-token`, with your `~/.claude` where it is. Keep the
    token for step 4.
@@ -367,8 +368,8 @@ as an interactive job:
    SBX_TOOLS=$HOME/claude-env/sandbox-bin SBX_WHEEL=$HOME/phiward-sbx/wheel/phiward-VERSION-py3-none-any.whl
    SBX_WHEEL_SHA256=SHA256 sh scripts/sandbox-check/check.sh PYTHON`, with `sh`, not `bash`,
    and your site's partition options, and paste the token when it asks (`--pty` gives it the
-   terminal it needs). It takes none from the environment. Its output names the bwrap
-   `install` found (`bwrap: .../claude-env/sandbox-bin/bwrap`). With the wheel, the node
+   terminal it needs). It takes none from the environment. Its output names the bwrap on
+   `install`'s PATH (`bwrap: .../claude-env/sandbox-bin/bwrap`). With the wheel, the node
    needs no package index, only `api.anthropic.com`. The check starts itself again under an
    empty environment, which drops proxy and CA variables on purpose (`HTTPS_PROXY`, `NO_PROXY`,
    `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and the like), so run it on a node that reaches

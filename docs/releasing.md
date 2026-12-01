@@ -104,8 +104,8 @@ Then push `main`, `develop` and the tag.
      `~/claude-env/sandbox-bin`, which `phiward setup` makes with both. It may hold nothing
      else, so it cannot stand in for `git` or `sh`. The check puts it on the PATH of `install`
      and of the sessions, after its own bin folders, before the system folders. So `install`
-     judges and probes its bwrap as on your own machine, and the check prints the bwrap it
-     found (`bwrap: ...`). It must be an absolute folder outside SBX_BASE and outside what the
+     judges and probes its bwrap as on your own machine, and the check prints the bwrap on
+     install's PATH (`bwrap: ...`). It must be an absolute folder outside SBX_BASE and outside what the
      session may write, and pass phiward's own rule for a PATH folder: it, its socat and bwrap
      (and what a link leads to) and every folder above them (up to your home folder, when they
      are inside it) are yours or root's, and no group or other account can write them. Else

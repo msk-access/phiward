@@ -154,7 +154,7 @@ else echo "== ok    the check's home is removed"; fi
 # the base below the home folder was taken, and the tools folder put on the session's PATH
 if grep -qxF "tools: $SBX_TOOLS on the PATH" /out/console.txt; then echo "== ok    SBX_TOOLS on the PATH"
 else echo "== MISSING SBX_TOOLS on the PATH"; status=1; fi
-# and install found its bwrap (and wrote: the run went on to its sessions)
+# and its bwrap was on install's PATH (and install wrote: the run went on to its sessions)
 if grep -qxF "bwrap: $SBX_TOOLS/bwrap" /out/console.txt; then echo "== ok    install found SBX_TOOLS's bwrap"
 else echo "== MISSING install's bwrap from SBX_TOOLS"; status=1; fi
 # refusals in the cluster's shape (Linux keeps letter case and group bits as a cluster does): a
