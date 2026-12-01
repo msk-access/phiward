@@ -921,7 +921,8 @@ def main(argv: List[str]) -> int:
         from phiward import broker as _broker
         if not _broker.read_status(config.spool_dir()):
             # setup cannot fix phiward's own install: its WARNINGs still show
-            for line in install_lines() + plugin_version_lines(cwd, home):
+            for line in install_lines() + plugin_version_lines(
+                    os.environ.get("CLAUDE_PROJECT_DIR") or cwd, home):
                 print(line)
             return 1  # nothing else applies yet; a running broker is reported below
     from phiward.sanitize import Sanitizer, SanitizerError
@@ -1756,24 +1757,30 @@ def plugin_version(project: str, home: str) -> Optional[str]:
     return found.pop() if len(found) == 1 else UNKNOWN
 
 
-def _project_ref(project: str, home: str) -> Optional[str]:
-    """The release a project's settings pin the phiward marketplace to (`extraKnownMarketplaces`
-    with a `ref`), when it is not this package's; None otherwise. Only a release number counts."""
+def _project_ref(project: str, home: str) -> Optional[bool]:
+    """Whether a project's settings pin the phiward marketplace (`extraKnownMarketplaces` with a
+    `ref`) to this package's release (True) or another (False); None when no project pins it.
+    Nothing of the ref is printed."""
     for lvl, _path, data in claude_settings.levels(project, home):
         if not lvl.startswith("project") or not isinstance(data, dict):
             continue
         m = data.get("extraKnownMarketplaces")
-        src = (m.get("phiward") or {}).get("source") if isinstance(m, dict) else None
+        src = m.get("phiward") if isinstance(m, dict) else None
+        src = src.get("source") if isinstance(src, dict) else None
         ref = src.get("ref") if isinstance(src, dict) else None
-        if isinstance(ref, str) and ref != f"v{__version__}":
-            return ref
+        if isinstance(ref, str):
+            return ref == f"v{__version__}"
     return None
 
 
 def plugin_step(project: str, home: str) -> str:
     """The one step that brings the phiward plugin to this package's release: the project's
     `ref` when its settings pin the marketplace to another one, else a new marketplace pin."""
-    if _project_ref(project, home):
+    pinned = _project_ref(project, home)
+    if pinned is True:
+        return ("run `claude plugin update phiward@phiward` in your own terminal (this project "
+                "pins the plugin to this package's release; the copy installed is another one)")
+    if pinned is False:
         return (f"set the `ref` of extraKnownMarketplaces.phiward in this project's "
                 f"`.claude/settings.json` to \"v{__version__}\" (it pins the plugin to another "
                 "release), then `claude plugin update phiward@phiward` (docs/plugins.md)")
@@ -1846,7 +1853,14 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         out.update(dict.fromkeys(rest, UNKNOWN))
     else:
         out["config"] = "ok" if cfg.has_protected_paths else "no_protected_paths"
-        wiring = _field(lambda: wiring_state(project, home))
+        # a settings level that cannot be read may be the one that wires phiward, turns the
+        # sandbox off or sets the network limit: what the settings decide is unknown then
+        readable = _field(lambda: not any(claude_settings.read_settings(path)[1] for
+                                          _l, path, _d in claude_settings.levels(project, home)))
+
+        def settings(fn: Any) -> Any:
+            return _field(fn) if readable is True else UNKNOWN
+        wiring = settings(lambda: wiring_state(project, home))
         wired = UNKNOWN if wiring == UNKNOWN else wiring.wired
         out["protected"] = {"roots": len(cfg.roots), "patterns": len(cfg.patterns)}
 
@@ -1864,8 +1878,8 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
             "hook": wired,
             "isolated_hook": UNKNOWN if wiring == UNKNOWN else wiring.isolated,
             "plugin": plugin_on,
-            "shell_sandboxed": _field(lambda: _confinement(project, home, cfg)[0] is None),
-            "file_mentions_off": _field(lambda: _mentions_off(project, home)),
+            "shell_sandboxed": settings(lambda: _confinement(project, home, cfg)[0] is None),
+            "file_mentions_off": settings(lambda: _mentions_off(project, home)),
             "confinement": _field(lambda: confine.backend() or "none"),
             "confinement_works": _field(lambda: confine.self_test() is None),
             "broker": _field(broker_state),
@@ -1901,7 +1915,7 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
             return {"shell": "allowlist" if strict else "open",
                     "hosts": len(hosts) if strict else None,
                     "configured": bool(cfg.network_limit)}
-        out["network_limit"] = _field(network)
+        out["network_limit"] = settings(network)
         out["grants"] = _field(lambda: {"write_to": len(cfg.write_to), "network": bool(cfg.net),
                                         "copy_remotes": len(cfg.remotes),
                                         "launch_write_to": len(cfg.launch_write_to)})
@@ -1921,9 +1935,9 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         steps.append("run `(cd ~ && phiward setup)` in your own terminal (it writes the config, "
                      "wires Claude Code and starts the broker)")
     else:
-        if out["layers"]["hook"] is not True:
+        if out["layers"]["hook"] is False:
             steps.append(f"run `{_INSTALL}` in your own terminal")
-        if out["layers"]["broker"] != "running":
+        if out["layers"]["broker"] == "not_running":
             steps.append("start the broker: `(cd ~ && phiward broker --service --write)` in your "
                          "own terminal, or `phiward broker` in a terminal outside the agent")
     if out["versions"]["plugin"] not in (None, __version__):

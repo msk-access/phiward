@@ -206,14 +206,14 @@ server name, a host or another value from your data. A field doctor cannot decid
 |---|---|
 | `schema`, `kind`, `exit` | `1`, `"doctor"`, and doctor's exit status. |
 | `versions` | `phiward`; `plugin` (the phiward plugin's release here, `null` when it is off); `claude_code`. |
-| `config` | `"ok"`, `"problem"` (every field after it is `"unknown"`) or `"no_protected_paths"`. |
+| `config` | `"ok"`, `"problem"` (every field after it is `"unknown"`) or `"no_protected_paths"`. When a Claude Code settings file cannot be read, what the settings decide (`mode`, `hook`, `isolated_hook`, `plugin`, `shell_sandboxed`, `file_mentions_off`, `network_limit`) is `"unknown"`. |
 | `protected` | How many protected `roots` and `patterns`. |
 | `mode` | `"A"` (a Claude Code session wired by phiward), `"B"` (`phiward launch`) or `"none"`. |
 | `layers` | Which layers are on: `hook`, `isolated_hook`, `plugin`, `shell_sandboxed`, `file_mentions_off` (yes or no); `confinement` (`"seatbelt"`, `"bwrap"` or `"none"`) and `confinement_works`; `broker` (`"running"` or `"not_running"`). |
 | `packs` | The built-in packs in use (`builtin`), and how many others (`other`: pack files). |
 | `pinned_programs` | `listed` (how many programs `[broker] commands` lists, or `"any"`), `not_approved`, `pins` (`"ok"`, `"none"` or `"unreadable"`), `found_not_pinned`, `pinned_not_found`. |
-| `network_limit` | `shell` (`"allowlist"` or `"open"`), `hosts` (how many), `configured` (`[network] limit`). |
-| `grants` | How many `write_to` folders and copy remotes, the network grant (yes or no), how many `[launch] write_to` folders. |
+| `network_limit` | `shell` (`"allowlist"` or `"open"`), `hosts` (how many; `null` when open), `configured` (`[network] limit`). |
+| `grants` | `write_to` (how many `[broker] write_to` folders), `network` (the network grant, yes or no), `copy_remotes` (how many), `launch_write_to` (how many `[launch] write_to` folders). |
 | `weakenings` | `shell_best_effort` and `old_bubblewrap` (yes or no). |
 | `report` | How many `problems`, `warnings` and `notes` the text doctor prints, and `folded` (the Claude Code parts shown as one step). |
 | `steps` | One step on each line, the first one first. With a warning, the last step is to run `phiward doctor` in your own terminal and follow each line. |

@@ -109,15 +109,18 @@ def test_json_with_another_option_is_a_usage_error(tree, home, monkeypatch, caps
         assert code == 2, other
 
 
-def _plugin(tree, version, enabled=True):
-    """A made-up install of the phiward plugin at `version`, enabled in the user settings."""
+def _plugin(tree, version, enabled=True, project_path=None):
+    """A made-up install of the phiward plugin at `version`, enabled in the user settings (made
+    for the project `project_path` only, when given)."""
     cache = tree / "home" / ".claude" / "plugins" / "cache" / "phiward" / "phiward" / "x"
     (cache / ".claude-plugin").mkdir(parents=True)
     (cache / ".claude-plugin" / "plugin.json").write_text(json.dumps(
         {"name": "phiward", "version": version}))
     (tree / "home" / ".claude" / "plugins" / "installed_plugins.json").write_text(json.dumps(
         {"version": 2, "plugins": {"phiward@phiward": [
-            {"scope": "user", "installPath": str(cache), "version": version}]}}))
+            dict({"scope": "project" if project_path else "user", "installPath": str(cache),
+                  "version": version},
+                 **({"projectPath": str(project_path)} if project_path else {}))]}}))
     user_settings(tree, {"enabledPlugins": {"phiward@phiward": enabled}})
 
 
@@ -179,3 +182,44 @@ def test_an_unreadable_settings_file_cannot_tell(tree, home, monkeypatch, capsys
     assert len(lines) == 1 and "cannot tell" in lines[0], lines
     _code, data = _json(monkeypatch, tree, capsys)
     assert data["versions"]["plugin"] == "unknown" and data["layers"]["plugin"] == "unknown"
+
+
+def test_unreadable_user_settings_are_unknown_not_off(tree, home, monkeypatch, capsys):
+    protect(tree, [], best_effort=False)
+    (tree / "home" / ".claude").mkdir(parents=True, exist_ok=True)
+    (tree / "home" / ".claude" / "settings.json").write_text("{not json")
+    _code, data = _json(monkeypatch, tree, capsys)
+    for got in (data["layers"]["hook"], data["layers"]["isolated_hook"], data["mode"],
+                data["layers"]["file_mentions_off"], data["layers"]["shell_sandboxed"],
+                data["network_limit"]):
+        assert got == "unknown", data
+    assert not any("phiward install claude" in s for s in data["steps"]), data["steps"]
+
+
+def test_a_project_that_pins_this_release_gets_the_update_step(tree):
+    _plugin(tree, "0.1.9")
+    proj = tree / "repo" / ".claude"
+    proj.mkdir()
+    (proj / "settings.json").write_text(json.dumps({"extraKnownMarketplaces": {"phiward": {
+        "source": {"source": "github", "repo": "msk-access/phiward",
+                   "ref": f"v{__version__}"}}}}))
+    lines = _lines(tree)
+    assert len(lines) == 1 and "marketplace remove" not in lines[0], lines
+    assert "claude plugin update phiward@phiward" in lines[0]
+
+
+def test_text_and_json_read_the_same_project(tree, home, monkeypatch, capsys):
+    # no protected paths: the text doctor stops early, and still reads the project the JSON reads
+    from pathlib import Path
+    Path(os.environ["PHIWARD_CONFIG"]).write_text("[protected_paths]\nroots = []\n")
+    other = tree / "other"
+    other.mkdir()
+    _plugin(tree, "0.1.9", project_path=other)
+    monkeypatch.chdir(tree / "repo")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(other))
+    doctor.main([])
+    text = capsys.readouterr().out
+    doctor.main(["--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert data["versions"]["plugin"] == "0.1.9"
+    assert any(ln.startswith("WARNING:") and "0.1.9" in ln for ln in text.splitlines()), text

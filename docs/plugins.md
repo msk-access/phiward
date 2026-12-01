@@ -83,7 +83,8 @@ Each contributor then trusts the folder and installs it (`/plugin install phiwar
   `claude plugin update` alone does not leave a tag. Removing the marketplace uninstalls the
   plugin in every project; install it again in a project that used it there (`--scope
   project`). When a project's settings pin the marketplace (`extraKnownMarketplaces` with a
-  `ref`), change that `ref` instead, then run `claude plugin update phiward@phiward`. A
+  `ref`), change that `ref` instead, then run `claude plugin update phiward@phiward`; when the
+  `ref` is already the package's release, `claude plugin update phiward@phiward` is enough. A
   marketplace that is a folder on your machine (a checkout of phiward) takes the plugin from
   that folder: check out the same release as the package.
 
