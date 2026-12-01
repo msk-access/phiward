@@ -87,7 +87,7 @@ def sock():
 
 
 @pytest.fixture
-def lin(tree, monkeypatch):
+def lin(tree, monkeypatch, short_probe):
     """Linux, made-up system folders, a safe made-up prefix `home/claude-env` with bwrap and
     socat first on PATH, and the session's project `repo` (as test_v2_sandbox_bwrap_judgement)."""
     monkeypatch.setattr(sys, "platform", "linux")
@@ -150,7 +150,8 @@ def test_a_form_that_fails_after_a_good_control_is_no_with_a_step_true_today(tre
     assert answer == "no"
     assert "No such device or address" in reason
     assert step == machine.NO_STEP
-    assert "0.5" in step and "phiward run --remote" in step
+    # no version: RHEL 8's 0.4.0-3.el8_10 hides a socket, so "0.5 or newer" was wrong
+    assert "can hide a socket" in step and "0.5" not in step and "phiward run --remote" in step
 
 
 @pytest.mark.parametrize("trouble", [subprocess.TimeoutExpired("bwrap", 1), OSError("FAKE")],

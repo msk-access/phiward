@@ -101,18 +101,22 @@ CHANGED = ("phiward changed: before you work here, run `phiward setup` in your o
 
 def _settings_lines(cfg: config.Config, project: str) -> List[str]:
     """The lines a settings read gives, with nothing run (Linux, where Claude Code's sandbox
-    refuses new Unix sockets): OLD_BUBBLEWRAP while it counts; else CHANGED when an IPC socket
-    exists here and the shell is not confined with it in the lists (`shell_reason`, the hook's
-    own test): settings an earlier install wrote without the sockets."""
+    refuses new Unix sockets): OLD_BUBBLEWRAP while it counts; else CHANGED when the shell is
+    confined by the hook's own test (`shell_reason`) with no socket asked for, and not with an
+    IPC socket that exists here: settings an earlier install wrote without the sockets. A
+    sandbox that is off, or a refused bwrap, is not this line's (doctor says it)."""
     from phiward import claude_settings, hidden, pathid
     if not sys.platform.startswith("linux") or not hidden.sockets_blocked():
         return []
     if hidden.old_bubblewrap(cfg):
         return [OLD_BUBBLEWRAP]
     home = pathid.home()
-    for p in hidden.IPC_SOCKETS:
-        if os.path.lexists(p) and claude_settings.shell_reason(project, home, [], [], [],
-                                                               hidden=[p]) is not None:
+    present = [p for p in hidden.IPC_SOCKETS if os.path.lexists(p)]
+    if not present or claude_settings.shell_reason(project, home, [], [], [],
+                                                   hidden=[]) is not None:
+        return []
+    for p in present:
+        if claude_settings.shell_reason(project, home, [], [], [], hidden=[p]) is not None:
             return [CHANGED]
     return []
 

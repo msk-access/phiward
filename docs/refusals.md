@@ -194,8 +194,11 @@ start file. A planted bwrap also overrides the text check that
 `excludedCommands` and a no-PHI folder would give: no Bash call counts as confined.
 
 **A bubblewrap that cannot hide a socket** (Linux). `install claude --write` refuses: wired,
-every Bash call of a session would fail. The step is `phiward setup` in your own terminal: it
-offers `~/claude-env` with a newer bubblewrap (about a minute). When `~/claude-env` is made but
+every Bash call of a session would fail. The step depends on the machine. On x86_64 it is
+`phiward setup` in your own terminal: it offers `~/claude-env` with a newer bubblewrap (about a
+minute). setup makes `~/claude-env` on x86_64 only. On aarch64 the step is setup's `[shell]
+old_bubblewrap`, `phiward run --remote` from your laptop, or the admins' `dnf update
+bubblewrap`. Elsewhere it is `phiward run --remote` or the admins' update. When `~/claude-env` is made but
 your shell's PATH does not have it yet, the step is `exec $SHELL -l`, then install again. With
 `[shell] old_bubblewrap` (the last resort, [hpc.md](hpc.md#claude-code-on-the-login-node))
 install writes. Settings an earlier install wrote without the sockets make each session start

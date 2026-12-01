@@ -27,7 +27,8 @@ from typing import List, Optional, Tuple
 
 from phiward import config
 
-Row = namedtuple("Row", "part answer text step")
+# groups: the groups setup may accept for a bubblewrap a group may write (claude_settings.Reason)
+Row = namedtuple("Row", "part answer text step groups", defaults=((),))
 
 MODE_A = "Mode A, the shell sandbox"
 SOCAT = "socat"
@@ -38,7 +39,7 @@ ENV = {"PATH": "/usr/bin:/bin"}
 DEADLINE = 2.0
 REMOTE = "run the agent on your laptop and use `phiward run --remote` to reach this machine"
 NO_STEP = ("the operator runs `phiward setup` in their own terminal: it offers to make "
-           "~/claude-env with a bubblewrap from conda-forge (0.5 or newer hides a socket), "
+           "~/claude-env with a bubblewrap from conda-forge that can hide a socket, "
            "without admin rights. Or run the agent on your laptop and use `phiward run --remote`")
 NETNS_STEP = ("ask the admins to allow user network namespaces, or use `phiward run --remote` "
               "from your laptop")
@@ -144,10 +145,23 @@ def _private(st: os.stat_result) -> bool:
     return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
 
 
+SHM = "/dev/shm"
+
+
+def _shared_tmpfs(st: os.stat_result) -> bool:
+    """A folder root or the user owns, that no other account may write, or only with the sticky
+    bit (no one may rename or remove another's folder there, as in /dev/shm)."""
+    return (stat.S_ISDIR(st.st_mode) and st.st_uid in (0, os.getuid())
+            and (not st.st_mode & 0o022 or bool(st.st_mode & stat.S_ISVTX)))
+
+
 def _probe_parent(home: str) -> str:
-    """Where the probe's own folder goes: $XDG_RUNTIME_DIR when it is the user's own, 0700 and a
-    tmpfs (under /run, as the KCM socket is), else `~/.phiward` (made 0700 when missing). OSError
-    when `~/.phiward` is not a folder of the user's own that no one else may write."""
+    """Where the probe's own folder goes, each a tmpfs (as /run, which holds the KCM socket):
+    $XDG_RUNTIME_DIR when it is the user's own and 0700; else `SHM` when only the sticky bit
+    lets others write it (the probe's own mkdtemp folder there is 0700); else `~/.phiward`
+    (made 0700 when missing). `~/.phiward` is often on NFS: whether a bubblewrap hides a socket
+    there as it does on a tmpfs is not measured. OSError when `~/.phiward` is not a folder of
+    the user's own that no one else may write."""
     xdg = os.environ.get("XDG_RUNTIME_DIR", "")
     if xdg.startswith("/"):
         try:
@@ -155,6 +169,11 @@ def _probe_parent(home: str) -> str:
                 return xdg
         except OSError:
             pass
+    try:
+        if _shared_tmpfs(os.lstat(SHM)) and _on_tmpfs(os.path.realpath(SHM)):
+            return SHM
+    except OSError:
+        pass
     d = os.path.join(home, ".phiward")
     if not os.path.lexists(d):
         os.mkdir(d, 0o700)
@@ -189,16 +208,18 @@ def own_socket_probe(bwrap: str, home: str, run=None, sysctl: str = "") -> Tuple
     except OSError as exc:
         return ("unknown", f"phiward could not make a folder for its own socket "
                 f"({type(exc).__name__})", config.DOCTOR_STEP)
-    s = socket.socket(socket.AF_UNIX)
+    s = None
     try:
         try:
+            s = socket.socket(socket.AF_UNIX)
             sock = _bind(s, folder)
         except OSError as exc:
             return ("unknown", f"phiward could not make its own socket ({type(exc).__name__})",
                     config.DOCTOR_STEP)
         return socket_probe(bwrap, sock, run=run, sysctl=sysctl)
     finally:
-        s.close()
+        if s is not None:
+            s.close()
         safeio.remove_tree(folder)
 
 
@@ -229,13 +250,13 @@ def _mode_a(project: str, home: str, run, sysctl: str) -> Row:
     from phiward import claude_settings
     r = claude_settings.sandbox_programs_reason(project, home)
     if r is not None:
-        return Row(MODE_A, "unknown", r.text, r.step)
+        return Row(MODE_A, "unknown", r.text, r.step, r.groups)
     paths = claude_settings.sandbox_paths(project, home)
     path, src = paths[0] if paths else (os.environ.get("PATH", ""), "")
     r, _warnings, _prefix, _bindir = claude_settings._sandbox_program("bwrap", path, project,
                                                                       home, src)
     if r is not None:
-        return Row(MODE_A, "unknown", r.text, r.step)
+        return Row(MODE_A, "unknown", r.text, r.step, r.groups)
     found = _first("bwrap", path)
     if not found:
         return Row(MODE_A, "no", NO_BWRAP, NEEDS_STEP)

@@ -64,8 +64,9 @@ def _rows(monkeypatch, mode_a=("yes",), socat="yes"):
         seen.append(os.environ.get("PATH", ""))
         a = left.pop(0) if len(left) > 1 else left[0]
         if a == "chmod":
-            return _row(machine.MODE_A, "unknown", "FAKE-group may write",
-                        f"the operator runs `chmod -R go-w {CHMOD[0]}` in their own terminal")
+            return machine.Row(machine.MODE_A, "unknown", "FAKE-group may write",
+                               f"the operator runs `chmod -R go-w {CHMOD[0]}` in their own "
+                               "terminal", ("FAKE-group",))
         return _row(machine.MODE_A, a, "FAKE-mode-a", machine.NO_STEP if a == "no" else "")
     monkeypatch.setattr(machine, "mode_a", mode_a_row)
     monkeypatch.setattr(machine, "socat", lambda p, h, a: _row(machine.SOCAT, socat,

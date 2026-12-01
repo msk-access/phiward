@@ -410,9 +410,11 @@ def _only_old_excludes(node: Any) -> bool:
 
 class Reason(NamedTuple):
     """Why the shell is not confined, and the one step that fixes it (the same in the hook's
-    refusal and in doctor)."""
+    refusal and in doctor). `groups`: for a bubblewrap a group may write, each such group not
+    accepted yet (setup records them when the operator accepts)."""
     text: str
     step: str
+    groups: Tuple[str, ...] = ()
 
 
 def levels(project: Optional[str], home: str, env: Optional[Mapping[str, str]] = None,
@@ -1618,12 +1620,18 @@ def _sandbox_program(name: str, path: str, project: str, home: str, src: str = "
     warnings: List[str] = []
     fix = os.path.dirname(bindir) if prefix == bindir else prefix  # what `chmod` must cover
     accepted: Optional[List[str]] = None  # read only when a group may write one of them
-    for p in [prefix, bindir] + libs + [real]:
+    items = [prefix, bindir] + libs + [real]
+    for i, p in enumerate(items):
         r = _owned_safe(p, name, fix, accepted)
         if accepted is None and r is not None:
             accepted = group_writable_ok()
             r = _owned_safe(p, name, fix, accepted)
         if isinstance(r, Reason):
+            if r.groups:  # every group of the rest that is not accepted either, for setup
+                more = [g for q in items[i + 1:]
+                        for g in _owned_safe(q, name, fix, accepted, True) or ()
+                        if g not in r.groups]
+                r = r._replace(groups=tuple(dict.fromkeys(r.groups + tuple(more))))
             return r, warnings, prefix, bindir
         if r:
             warnings.append(r)
@@ -1637,11 +1645,16 @@ GROUP_STEP = ("the operator runs `phiward setup` in their own terminal: it offer
               "group in [shell] group_writable_ok")
 
 
+# entries `phiward setup` accepted in this run and writes with the config: its next check of
+# the machine counts them (only setup's own process adds any, and it clears them at its end)
+PENDING_GROUP_OK: List[str] = []
+
+
 def group_writable_ok() -> List[str]:
-    """`[shell] group_writable_ok` of the user config (a repo config cannot set it); none when
-    the config has a problem (fail closed)."""
+    """`[shell] group_writable_ok` of the user config (a repo config cannot set it), with
+    `PENDING_GROUP_OK`; none from the config when it has a problem (fail closed)."""
     cfg = config.load("/")
-    return [] if cfg.problem else list(cfg.shell_group_writable_ok)
+    return ([] if cfg.problem else list(cfg.shell_group_writable_ok)) + list(PENDING_GROUP_OK)
 
 
 def group_name(gid: int) -> str:
@@ -1664,17 +1677,27 @@ def _group_accepted(group: str, prefix: str, accepted: Sequence[str]) -> bool:
 
 
 def _owned_safe(p: str, name: str, prefix: str,
-                accepted: Optional[Sequence[str]] = None) -> "Optional[Any]":
+                accepted: Optional[Sequence[str]] = None, groups_only: bool = False
+                ) -> "Optional[Any]":
     """For `_sandbox_program`: a Reason when another account owns `p`, every account may write
     it, or a group may write it and `accepted` (`group_writable_ok`) does not list that group
     with the folder `prefix`; a warning (text) when it does; None when it is fine or not there.
-    `accepted=None`: not read yet, so group write is refused."""
+    `accepted=None`: not read yet, so group write is refused. Only an item of the operator's
+    own can be accepted: a group-writable item root owns stays refused. `groups_only`: the
+    group that may write `p` and is not accepted, as a tuple (empty for anything else)."""
     try:
         st = os.stat(p)
     except FileNotFoundError:
-        return None
+        return () if groups_only else None
     except OSError as e:
-        return Reason(f"phiward cannot look at {p} ({e.strerror})", config.DOCTOR_STEP)
+        return () if groups_only else Reason(f"phiward cannot look at {p} ({e.strerror})",
+                                             config.DOCTOR_STEP)
+    if groups_only:
+        if not st.st_mode & 0o020 or st.st_uid != os.getuid():
+            return ()
+        group = group_name(st.st_gid)
+        return () if accepted is not None and _group_accepted(group, prefix, accepted) else (
+            group,)
     if st.st_uid not in (os.getuid(), 0):
         return Reason(f"{p}, which holds the {name} Claude Code's sandbox runs, belongs to "
                       "another account", _reinstall_step(name))
@@ -1684,11 +1707,14 @@ def _owned_safe(p: str, name: str, prefix: str,
                       "terminal")
     if st.st_mode & 0o020:
         group = group_name(st.st_gid)
+        if st.st_uid != os.getuid():  # root's: an acceptance cannot cover it
+            return Reason(f"group {group} may write {p}, which holds the {name} Claude Code's "
+                          "sandbox runs, and root owns it", _reinstall_step(name))
         if accepted is not None and _group_accepted(group, prefix, accepted):
             return (f"a member of group {group} could change the {name} that confines your "
                     f"shell ({p}; accepted in [shell] group_writable_ok)")
         return Reason(f"group {group} may write {p}, which holds the {name} Claude Code's "
-                      "sandbox runs", GROUP_STEP.format(fix=prefix))
+                      "sandbox runs", GROUP_STEP.format(fix=prefix), (group,))
     return None
 
 

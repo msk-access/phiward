@@ -498,7 +498,8 @@ the hook's text check instead of a refusal. That check cannot read shell text co
 bubblewrap). For real data there, prefer `phiward launch`. `doctor` warns while it is on. Only your user config can set it.
 
 **`old_bubblewrap = true`** is the last resort for a bubblewrap that cannot hide a socket
-(bubblewrap builds before 0.4.0-3.el8_10 on RHEL 8, and 0.4.1 on RHEL 9.0-9.6;
+(bubblewrap builds before 0.4.0-3.el8_10 on RHEL 8; RHEL 9.0-9.6's 0.4.1 is not measured,
+and phiward checks the machine itself;
 [hpc.md](hpc.md#claude-code-on-the-login-node)). The Docker and Kerberos KCM sockets then
 leave the sandbox's lists and the permission rules that `install` writes, so Bash works there.
 Only Claude Code's seccomp filter for new Unix sockets then keeps a shell command from them. The
@@ -514,8 +515,9 @@ cover) that a group may write, each with that group, as `"GROUP:FOLDER"` (split 
 `:`; the folder is compared by its real path). By default the hook refuses a bubblewrap whose
 folder, `bin/`, `lib/` or file a group may write: a member of that group could change the
 program that confines your shell. For a listed folder with the same group it is a doctor
-warning instead. `phiward setup` writes the entry when you choose to accept it. A folder that
-another account owns stays refused (its way is `~/claude-env`).
+warning instead. `phiward setup` writes the entry, with each group its check names, when you
+choose to accept it. Only items you own can be accepted: a folder, `bin/`, `lib/` or file that
+another account owns, root included, stays refused (its way is `~/claude-env`).
 
 `[shell] strict` and `[shell] commands` (strict mode, removed before release) still load and
 do nothing: the default refusal replaces strict mode. Remove them when you next edit the file.

@@ -24,6 +24,7 @@ import json
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -72,7 +73,7 @@ def fake_socket(monkeypatch):
 
 
 @pytest.fixture
-def node(tree, monkeypatch, fake_socket):
+def node(tree, monkeypatch, fake_socket, short_probe):
     """Linux x86_64 by `hidden._platform` (the sandbox's socket filter is there), and an old
     bubblewrap first on a PATH that the broker's filter accepts (so a `--version` lookup would
     find it: else a test would pass for the wrong reason)."""
@@ -315,9 +316,10 @@ def test_the_probe_says_no_with_no_listed_socket(tree, lin, monkeypatch):
         return _done(0 if len(calls) == 1 else 1)
     row = machine.mode_a(str(tree / "repo"), str(tree / "home"), run=run)
     assert row.answer == "no" and row.step == machine.NO_STEP, row
-    # its own socket, in a private folder of its own under ~/.phiward, gone after
+    # its own socket, in a private folder of its own (where: the test of _probe_parent), gone
+    # after
     sock = calls[1][calls[1].index("/dev/null") + 1]
-    assert sock.startswith(str(tree / "home" / ".phiward") + "/"), sock
+    assert os.path.basename(os.path.dirname(sock)).startswith("probe-"), sock
     assert not os.path.lexists(os.path.dirname(sock))
 
 
@@ -435,9 +437,11 @@ def test_setup_offers_one_screen_for_group_write_and_writes_the_acceptance(tree,
     (lin / "bin").chmod(0o775)
     g = _group(lin / "bin")
     # the row the hook's judgement gives: refused, with setup's step
-    r = _judged(tree, lin)
-    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
-        machine.MODE_A, "unknown", r.text, r.step))
+    def mode_a(p, h, **k):
+        r = _judged(tree, lin)
+        return (machine.Row(machine.MODE_A, "yes", "", "") if r is None else
+                machine.Row(machine.MODE_A, "unknown", r.text, r.step, r.groups))
+    monkeypatch.setattr(machine, "mode_a", mode_a)
     text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)
     cfg = config.load(str(tree / "repo"))
     assert not cfg.problem, cfg.problem
@@ -537,3 +541,175 @@ def test_the_probe_answer_changes_no_wiring_and_no_decision(tree, lin, monkeypat
                     repr(claude_settings.no_phi_relaxed(cfg, str(tree / "repo"),
                                                         str(tree / "home")))))
     assert got[0] == got[1] == got[2]
+
+
+# --- the review's fixes ------------------------------------------------------------------------
+
+def _stat_as(monkeypatch, path, **fields):
+    """`os.stat` of `path` (a real one) with `fields` changed (st_uid, st_gid, st_mode)."""
+    real_stat = os.stat
+    path = os.path.realpath(str(path))
+
+    def fake(p, *a, **k):
+        st = real_stat(p, *a, **k)
+        if os.path.realpath(os.fspath(p)) != path:
+            return st
+        v = {n: getattr(st, n) for n in ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid",
+                                         "st_gid", "st_size", "st_atime", "st_mtime",
+                                         "st_ctime")}
+        v.update(fields)
+        return os.stat_result([v[n] for n in ("st_mode", "st_ino", "st_dev", "st_nlink",
+                                              "st_uid", "st_gid", "st_size", "st_atime",
+                                              "st_mtime", "st_ctime")])
+    monkeypatch.setattr(os, "stat", fake)
+
+
+def _judging_mode_a(tree, lin, after="yes", step=""):
+    """Mode A as setup's check gives it: the judgement's refusal (with its groups), else
+    `after` with `step` (the probe's answer)."""
+    def mode_a(p, h, **k):
+        r = _judged(tree, lin)
+        return (machine.Row(machine.MODE_A, after, "FAKE-probe", step) if r is None else
+                machine.Row(machine.MODE_A, "unknown", r.text, r.step, r.groups))
+    return mode_a
+
+
+def test_setup_accepts_the_group_of_a_lib_whose_group_is_not_the_prefixs(tree, lin, monkeypatch):
+    _keepable(tree)
+    lib = lin / "lib"
+    st = os.stat(lib)
+    other = st.st_gid + 4242  # a made-up group number, not the prefix's
+    _stat_as(monkeypatch, lib, st_gid=other, st_mode=st.st_mode | 0o020)
+    want = f"{claude_settings.group_name(other)}:{os.path.realpath(lin)}"
+    monkeypatch.setattr(machine, "mode_a", _judging_mode_a(tree, lin))
+    text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)
+    assert want in config.load(str(tree / "repo")).shell_group_writable_ok, text
+    assert text.count("Choose 1, 2 or 3") == 1 and wired, text
+
+
+def test_after_the_acceptance_setup_checks_again_and_offers_the_env_then_old_bubblewrap(
+        tree, lin, monkeypatch):
+    _keepable(tree)
+    (lin / "bin").chmod(0o775)
+    monkeypatch.setattr(machine, "mode_a", _judging_mode_a(tree, lin, "no", machine.NO_STEP))
+    text, wired = _dialogue(tree, ["3", "n", "y", "y", "y"], monkeypatch)
+    assert "Checked again" in text and "Fix it now?" in text, text
+    cfg = config.load(str(tree / "repo"))
+    assert cfg.shell_old_bubblewrap and cfg.shell_group_writable_ok, text
+    assert wired, text
+
+
+def test_when_the_env_of_the_group_screen_fails_the_other_ways_and_old_bubblewrap_follow(
+        tree, lin, monkeypatch):
+    from phiward import claude_env
+    _keepable(tree)
+    (lin / "bin").chmod(0o775)
+    monkeypatch.setattr(claude_env, "make", lambda h, only_socat=False: claude_env.Result(
+        False, "FAKE: the env could not be made"))
+    monkeypatch.setattr(machine, "mode_a", _judging_mode_a(tree, lin, "no", machine.NO_STEP))
+    text, _wired = _dialogue(tree, ["1", "3", "y", "y", "y"], monkeypatch)
+    assert "Choose 2 or 3, or n for none" in text, text   # the screen again, without the env
+    assert "Fix it now?" not in text, text                 # not offered again
+    assert config.load(str(tree / "repo")).shell_old_bubblewrap, text
+
+
+def test_a_root_owned_group_writable_item_stays_refused_even_when_listed(tree, lin, monkeypatch):
+    st = os.stat(lin / "lib")
+    _stat_as(monkeypatch, lin / "lib", st_uid=0, st_mode=st.st_mode | 0o020)
+    g = claude_settings.group_name(st.st_gid)
+    _user_config(tree, f'[shell]\ngroup_writable_ok = ["{g}:{os.path.realpath(lin)}"]\n')
+    assert _judged(tree, lin) is not None
+
+
+def test_the_note_says_nothing_of_a_change_when_the_sandbox_is_off(tree, lin, fake_socket,
+                                                                   monkeypatch, capsys):
+    from phiward import wholetool
+    monkeypatch.setattr(wholetool, "already_confined", lambda env: False)
+    monkeypatch.setenv("HOME", str(tree / "home"))
+    _settings(tree).parent.mkdir(parents=True, exist_ok=True)
+    _settings(tree).write_text(json.dumps({"sandbox": {"enabled": False}}))
+    out = _note(tree, monkeypatch, capsys)
+    assert session_note.CHANGED not in out.get("systemMessage", ""), out
+
+
+@pytest.mark.parametrize("arch, has, lacks", [
+    ("x86_64", ["phiward setup", "~/claude-env"], []),
+    ("aarch64", ["old_bubblewrap", "phiward run --remote", "dnf update bubblewrap"],
+     ["~/claude-env"]),
+    ("ppc64le", ["phiward run --remote", "dnf update bubblewrap"],
+     ["~/claude-env", "old_bubblewrap"])])
+def test_installs_refusal_names_the_ways_this_arch_has(tree, lin, monkeypatch, capsys, arch,
+                                                      has, lacks):
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", arch))
+    _row(monkeypatch, "no", machine.NO_STEP)
+    assert _install(tree, monkeypatch) == 2
+    err = capsys.readouterr().err
+    assert all(w in err for w in has) and not any(w in err for w in lacks), err
+
+
+def test_off_x86_64_setup_does_not_send_the_operator_to_a_node_with_internet(tree, lin,
+                                                                            monkeypatch):
+    from phiward import claude_env
+    _keepable(tree)
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "aarch64"))
+    monkeypatch.setattr(claude_env, "_arch", lambda: "aarch64")
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, "no", "FAKE-cannot hide", machine.NO_STEP))
+    text, _wired = _dialogue(tree, ["y", "y", "y", "y"], monkeypatch)
+    assert "old_bubblewrap" in text and "node with internet" not in text, text
+
+
+def _shm(tree, mode):
+    d = tree / "FAKE-shm"
+    d.mkdir()
+    d.chmod(mode)
+    return str(d)
+
+
+@pytest.mark.parametrize("mode, tmpfs, chosen", [
+    (0o1777, True, "shm"), (0o1777, False, "home"), (0o777, True, "home")])
+def test_the_probe_folder_goes_to_dev_shm_before_the_home(tree, monkeypatch, mode, tmpfs,
+                                                          chosen):
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    shm = _shm(tree, mode)
+    monkeypatch.setattr(machine, "SHM", shm, raising=False)
+    monkeypatch.setattr(machine, "_on_tmpfs", lambda p: tmpfs and p == os.path.realpath(shm))
+    got = machine._probe_parent(str(tree / "home"))
+    assert got == (shm if chosen == "shm" else str(tree / "home" / ".phiward")), got
+
+
+def test_a_private_xdg_runtime_dir_comes_first(tree, monkeypatch):
+    xdg = tree / "FAKE-run-user"
+    xdg.mkdir(mode=0o700)
+    xdg.chmod(0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(xdg))
+    monkeypatch.setattr(machine, "SHM", _shm(tree, 0o1777), raising=False)
+    monkeypatch.setattr(machine, "_on_tmpfs", lambda p: True)
+    assert machine._probe_parent(str(tree / "home")) == str(xdg)
+
+
+def test_a_socket_that_cannot_be_opened_leaves_no_folder(tree, monkeypatch):
+    parent = tree / "FAKE-probe-parent"
+    parent.mkdir(mode=0o700)
+    monkeypatch.setattr(machine, "_probe_parent", lambda home: str(parent))
+
+    def no_socket(*a, **k):
+        raise OSError(24, "FAKE: too many open files")
+    monkeypatch.setattr(machine.socket, "socket", no_socket)
+    answer, _why, _step = machine.own_socket_probe("/FAKE/bwrap", str(tree / "home"),
+                                                   run=lambda cmd, **k: _done(0))
+    assert answer == "unknown" and not os.listdir(parent)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc/self/fd is Linux's")
+def test_a_long_probe_path_binds_through_proc_self_fd(tmp_path):
+    folder = tmp_path / ("d" * 60) / ("e" * 60)
+    folder.mkdir(parents=True)
+    assert len(os.fsencode(str(folder / "s"))) >= 100
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        path = machine._bind(s, str(folder))
+        assert path == str(folder / "s")
+        assert stat.S_ISSOCK(os.lstat(path).st_mode)
+    finally:
+        s.close()

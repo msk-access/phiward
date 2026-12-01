@@ -277,14 +277,14 @@ What the node needs:
   hide the Docker and Kerberos KCM sockets from the shell. A bubblewrap that cannot hide a
   socket fails every Bash call there ("bwrap: Can't create file at
   /run/.heim_org.h5l.kcm-socket: No such device or address"). Measured: bubblewrap builds
-  before 0.4.0-3.el8_10 on RHEL 8, and 0.4.1 on RHEL 9.0-9.6, cannot (later RHEL 9 builds are
-  not measured); 0.4.0-3.el8_10 and newer releases can. The version number does not tell, so
+  before 0.4.0-3.el8_10 on RHEL 8 cannot; 0.4.0-3.el8_10 and newer releases can. RHEL
+  9.0-9.6's 0.4.1 and later RHEL 9 builds are not measured; phiward checks the machine itself. The version number does not tell, so
   phiward asks the bubblewrap itself: setup's first screen, `phiward doctor` and
   `install claude --write` run the bubblewrap Claude Code runs on a socket phiward makes for
   it. Where it cannot, install writes nothing and names `phiward setup`. Your ways, best first:
   1. the admins run `dnf update bubblewrap`;
   2. `phiward setup` makes `~/claude-env` with a newer bubblewrap from conda-forge, without
-     admin rights (about a minute; [setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
+     admin rights, on x86_64 only (about a minute; [setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
      One `~/claude-env` serves every node that shares the home folder;
   3. the last resort, when neither works (no internet, for one): setup offers `[shell]
      old_bubblewrap` in your user config ([configuration.md](configuration.md#shell)). The

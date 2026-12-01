@@ -181,7 +181,8 @@ when Claude Code's settings hide a socket that exists here and Mode A is not "ye
 ### Setup can fix Mode A (Linux, no admin rights)
 
 When Mode A is "no" because the bubblewrap here cannot hide a socket (bubblewrap builds
-before 0.4.0-3.el8_10 on RHEL 8, and 0.4.1 on RHEL 9.0-9.6), or there is no `bwrap`, setup asks
+before 0.4.0-3.el8_10 on RHEL 8; RHEL 9.0-9.6's 0.4.1 is not measured, and phiward checks the
+machine itself), or there is no `bwrap`, setup asks
 "Fix it now?". (The admins' `dnf update bubblewrap` fixes it for every user.) The env it makes holds socat too. When Mode A
 is "yes" and only `socat` is missing, setup asks "Add socat now?" instead: the same steps, but
 the env holds only `socat`, and your bubblewrap stays the one Claude Code runs. After your yes:
@@ -217,14 +218,19 @@ umask of 002 does this), the hook refuses it, and setup shows one screen with th
 1. make `~/claude-env` with a bubblewrap only you can write (the default; the clean way);
 2. `chmod -R go-w` on the folder now (`chmod` cannot undo a change a group member already
    made);
-3. accept it: setup adds `"GROUP:FOLDER"` to `[shell] group_writable_ok` in your config
-   ([configuration.md](configuration.md#shell)); doctor then warns that a member of that group
-   could change the bubblewrap that confines your shell.
+3. accept it: setup adds `"GROUP:FOLDER"` to `[shell] group_writable_ok` in your config, for
+   each group the check names ([configuration.md](configuration.md#shell)); doctor then warns
+   that a member of that group could change the bubblewrap that confines your shell. Only
+   items you own can be accepted: one that root owns stays refused.
+
+When the env cannot be made from this screen, the screen comes again without it. After the
+acceptance, setup checks Mode A again with it counted, and goes on with the other offers.
 
 When ~/claude-env is declined or cannot be made, and the bubblewrap here cannot hide a socket
 (never when there is no `bwrap`), setup offers the last resort, `[shell] old_bubblewrap`
-([configuration.md](configuration.md#shell)), default No. When the download failed, it first
-says to run `phiward setup` on a node with internet that shares this home folder. On a node
+([configuration.md](configuration.md#shell)), default No. When the download failed on x86_64,
+it first says to run `phiward setup` on a node with internet that shares this home folder.
+setup makes `~/claude-env` on x86_64 only. On a node
 whose bubblewrap hides a socket, while the key is on, setup offers to remove it (default No:
 another node of this home may still need it). setup writes these keys with your config, in the
 difference it shows before the write, and before it wires Claude Code; with old_bubblewrap on,

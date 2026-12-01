@@ -849,8 +849,10 @@ XDG_CONFIG_HOME or XDG_CACHE_HOME is set.
 
 On Linux, --write first checks this machine: can the bubblewrap Claude Code's sandbox runs hide
 a socket? When it cannot, every shell command of a session would fail, so install writes
-nothing and names `phiward setup` (it offers ~/claude-env, about a minute). With `[shell]
-old_bubblewrap` in your user config it writes anyway. When the check cannot tell, it writes and
+nothing and names the step for this machine: on x86_64, `phiward setup` (it offers
+~/claude-env, about a minute); elsewhere `phiward run --remote` from your laptop, or the admins'
+`dnf update bubblewrap`. With `[shell] old_bubblewrap` in your user config (x86_64 and aarch64)
+it writes anyway. When the check cannot tell, it writes and
 says what to do.
 """
 
@@ -858,6 +860,19 @@ says what to do.
 # this shell's PATH does not have it yet
 SETUP_STEP = ("run `phiward setup` in your own terminal: it offers ~/claude-env with a "
               "bubblewrap that hides a socket (about a minute)")
+# where setup makes no ~/claude-env (x86_64 only): old_bubblewrap counts on aarch64 only
+ARM_STEP = ("run `phiward setup` in your own terminal: it offers [shell] old_bubblewrap, the last "
+            "resort. Or run the agent on your laptop and use `phiward run --remote`, or ask the "
+            "admins to run `dnf update bubblewrap`")
+OTHER_STEP = ("run the agent on your laptop and use `phiward run --remote`, or ask the admins to "
+              "run `dnf update bubblewrap`")
+
+
+def _refusal_step() -> str:
+    """The step of install's refusal on this machine's arch (`hidden._platform`)."""
+    from phiward import hidden
+    arch = hidden._platform()[1]
+    return SETUP_STEP if arch == "x86_64" else ARM_STEP if arch == "aarch64" else OTHER_STEP
 NEW_SHELL_STEP = ("~/claude-env is made, but this shell's PATH does not have "
                   "~/claude-env/sandbox-bin: run `exec $SHELL -l`, then this install again")
 
@@ -880,7 +895,7 @@ def machine_check(cfg: config.Config, project: str, home: str) -> int:
         sb = os.path.join(home, "claude-env", "sandbox-bin")
         on_path = [os.path.normpath(d) for d in os.environ.get("PATH", "").split(":") if d]
         step = NEW_SHELL_STEP if (os.path.isfile(os.path.join(sb, "bwrap"))
-                                  and os.path.normpath(sb) not in on_path) else SETUP_STEP
+                                  and os.path.normpath(sb) not in on_path) else _refusal_step()
         print(f"install refused: {row.text}: wired, every shell command of a Claude Code session "
               f"would fail. Next: {step}. Nothing was written.", file=sys.stderr)
         return 2

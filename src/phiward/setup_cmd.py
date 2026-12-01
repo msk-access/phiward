@@ -451,9 +451,9 @@ def _offer_fix(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
     offer to make ~/claude-env (claude_env), then the PATH line. None: nothing to offer; True:
     the env is ready."""
     from phiward import machine
-    if row is None or not (row.answer == "no" and row.step in (machine.NO_STEP,
-                                                               machine.NEEDS_STEP)):
-        return None
+    if _FAILED or row is None or not (row.answer == "no" and row.step in (machine.NO_STEP,
+                                                                          machine.NEEDS_STEP)):
+        return None  # (making the env failed in this run already: not offered again)
     ask.say("")
     ask.say("setup can fix this: it makes ~/claude-env with a bubblewrap that can hide a socket, "
             "and socat, from conda-forge, without "
@@ -503,9 +503,11 @@ def _make_env(ask: Ask, env: Dict[str, str], only_socat: bool = False) -> bool:
 
 def _offer_group(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
     """When Mode A is unknown only because a group may write the operator's own bubblewrap
-    folder, one screen: make ~/claude-env (the default), `chmod -R go-w`, or accept the group
-    (`[shell] group_writable_ok`, written with the config). True when a fix ran (the env, or no
-    group may write the folder after the chmod)."""
+    folder, one screen: make ~/claude-env (the default), `chmod -R go-w`, or accept the groups
+    the refusal names (`row.groups`; `[shell] group_writable_ok`, written with the config, and
+    counted by this run's next check). When the env cannot be made, the screen comes again
+    without it. True when a fix ran (the env, no group may write the folder after the chmod, or
+    the groups accepted)."""
     from phiward import claude_env, claude_settings
     m = re.search(r"`chmod -R go-w (/[^`]+)`", (row.step or "") if row else "")
     if row is None or row.answer != "unknown" or not m:
@@ -517,30 +519,28 @@ def _offer_group(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
         return None
     if st.st_uid != os.getuid():
         return None
-    group = claude_settings.group_name(st.st_gid)
-    ask.say("")
-    ask.say(f"A group may write {prefix}, which holds the bubblewrap that confines your shell. "
-            "Choose:")
-    ask.say("  1. make ~/claude-env with a bubblewrap only you can write, from conda-forge "
-            "(about a minute; the clean way)")
-    ask.say(f"  2. run `chmod -R go-w {prefix}` now (`chmod` cannot undo a change a group member "
-            "already made)")
-    ask.say(f"  3. accept it: a member of group {group} could change that bubblewrap "
-            "([shell] group_writable_ok in your user config)")
+    groups = tuple(getattr(row, "groups", ()) or ())
+    choices = ["1", "2"] + (["3"] if groups else [])
     while True:
-        a = (ask.line("Choose 1, 2 or 3, or n for none [1] > ") or "1").lower()
-        if a in ("1", "2", "3", "n"):
+        a = _group_screen(ask, prefix, groups, choices)
+        if a == "n":
+            return False
+        if a != "1":
             break
-        ask.say("  Type 1, 2, 3 or n.")
-    if a == "n":
-        return False
-    if a == "1":
-        return _make_env(ask, env)
+        if _make_env(ask, env):
+            return True
+        if not _FAILED:
+            return False
+        choices.remove("1")  # it cannot be made here now: the other ways
     if a == "3":
-        _PENDING["group_writable_ok"] = f"{group}:{os.path.realpath(prefix)}"
-        ask.say(f"Noted: [shell] group_writable_ok gets \"{_PENDING['group_writable_ok']}\"; "
-                "it is written with your config.")
-        return False
+        entries = [f"{g}:{os.path.realpath(prefix)}" for g in groups]
+        _PENDING.setdefault("group_writable_ok", [])
+        _PENDING["group_writable_ok"] += [e for e in entries
+                                          if e not in _PENDING["group_writable_ok"]]
+        claude_settings.PENDING_GROUP_OK[:] = _PENDING["group_writable_ok"]
+        ask.say(f"Noted: [shell] group_writable_ok gets {', '.join(entries)}; it is written "
+                "with your config.")
+        return True
     left = claude_env.remove_group_write(prefix)
     if left:
         ask.say(f"setup could not change {len(left)} place(s) in {prefix}, for example "
@@ -549,6 +549,27 @@ def _offer_group(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
         return False
     ask.say(f"Done: no group may write {prefix} now.")
     return True
+
+
+def _group_screen(ask: Ask, prefix: str, groups: Tuple[str, ...], choices: List[str]) -> str:
+    """The group-write screen with the ways in `choices`; the answer ("n" for none)."""
+    ask.say("")
+    ask.say(f"A group may write {prefix}, which holds the bubblewrap that confines your shell. "
+            "Choose:")
+    if "1" in choices:
+        ask.say("  1. make ~/claude-env with a bubblewrap only you can write, from conda-forge "
+                "(about a minute; the clean way)")
+    ask.say(f"  2. run `chmod -R go-w {prefix}` now (`chmod` cannot undo a change a group member "
+            "already made)")
+    if "3" in choices:
+        ask.say(f"  3. accept it: a member of group {' or '.join(groups)} could change that "
+                "bubblewrap ([shell] group_writable_ok in your user config)")
+    names = ", ".join(choices[:-1]) + " or " + choices[-1]
+    while True:
+        a = (ask.line(f"Choose {names}, or n for none [{choices[0]}] > ") or choices[0]).lower()
+        if a in choices or a == "n":
+            return a
+        ask.say(f"  Type {names} or n.")
 
 
 def _offer_old(ask: Ask, row: Any) -> None:
@@ -560,7 +581,8 @@ def _offer_old(ask: Ask, row: Any) -> None:
             not hidden.sockets_blocked():
         return
     ask.say("")
-    if _FAILED:
+    from phiward import claude_env
+    if _FAILED and claude_env._arch() == "x86_64":  # elsewhere setup makes no env at all
         ask.say("First choice: run `phiward setup` on a node with internet that shares this "
                 "home; ~/claude-env made there works here too.")
     ask.say("The last resort is [shell] old_bubblewrap in your user config: the Docker and "
@@ -590,9 +612,10 @@ def _apply_pending(data: Dict[str, Dict[str, Any]]) -> None:
             sh.pop("old_bubblewrap", None)
         else:
             sh["old_bubblewrap"] = True
-    entry = _PENDING.get("group_writable_ok")
-    if entry and entry not in sh.get("group_writable_ok", []):
-        sh["group_writable_ok"] = list(sh.get("group_writable_ok", [])) + [entry]
+    have = list(sh.get("group_writable_ok", []))
+    new = [e for e in _PENDING.get("group_writable_ok", []) if e not in have]
+    if new:
+        sh["group_writable_ok"] = have + new
     if not sh:
         del data["shell"]
 
@@ -669,7 +692,7 @@ def _machine(ask: Ask, home: str, env: Dict[str, str],
         for ln in machine.render([row, so])[1:]:
             ask.say(ln)
     data = data or {}
-    if "env" in offered and not _old_counts(data):
+    if ("env" in offered or _FAILED) and not _old_counts(data):
         _offer_old(ask, row)
     elif row is not None and row.answer == "yes" and _old_counts(data):
         _offer_drop_old(ask, row)
@@ -688,6 +711,16 @@ def wire(sandbox_bin: str = "") -> bool:
 
 def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
              team: Optional[Dict[str, Dict[str, Any]]] = None, team_name: str = "") -> int:
+    from phiward import claude_settings
+    claude_settings.PENDING_GROUP_OK.clear()
+    try:
+        return _dialogue(ask, path, home, env, team, team_name)
+    finally:  # this run's acceptances count only within it (they are in the config if written)
+        claude_settings.PENDING_GROUP_OK.clear()
+
+
+def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
+              team: Optional[Dict[str, Dict[str, Any]]], team_name: str) -> int:
     try:
         data = _read_existing(path)
     except (OSError, UnicodeDecodeError, _toml.TomlError) as exc:
@@ -1148,6 +1181,8 @@ def _write_pending(ask: Ask, path: str, env: Dict[str, str],
         return cfg
     ask.say("Nothing was written.")
     _PENDING.clear()
+    from phiward import claude_settings
+    claude_settings.PENDING_GROUP_OK.clear()
     return None
 
 

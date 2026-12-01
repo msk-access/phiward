@@ -310,3 +310,20 @@ def _launch_hashes(project, home):
     env = mcp_config._fill_env(project)
     return [h for h in (mcp_config._hash_of(e.spec, env)
                         for e in mcp_config.entries(project, home) if e.state == "wrapped") if h]
+
+
+@pytest.fixture
+def short_probe(monkeypatch):
+    """On a host that is not Linux, the machine probe's own folder in a fresh, short /tmp folder:
+    a socket path of 100 bytes or more binds only through Linux's /proc/self/fd, and a long
+    basetemp would make ~/.phiward/probe-*/s that long. On Linux: the probe's own choice."""
+    import platform
+    import tempfile
+    from phiward import machine
+    if platform.system() == "Linux":
+        yield None
+        return
+    d = tempfile.mkdtemp(prefix="pw-", dir="/tmp")
+    monkeypatch.setattr(machine, "_probe_parent", lambda home: d)
+    yield d
+    shutil.rmtree(d, ignore_errors=True)
