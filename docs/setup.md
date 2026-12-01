@@ -376,12 +376,12 @@ gets there is in [daily-use.md](daily-use.md#run-a-script-the-agent-wrote).
 Choice 1 looks up each `@genomics` program on the running broker's PATH, or with no broker
 running, on your PATH as the broker searches it (no folder that another account or the agent
 can write, none inside a project). It keeps the programs it finds, and says in one line which
-it left out: gateway commands cannot run those until you install them, add their names to
-`[broker] commands` and run `phiward pin`. When it finds every one, it writes `@genomics`. When
+it left out: the broker does not run those until you install them where it finds them, add
+their names to `[broker] commands` and run `phiward pin`. When it finds every one, it writes `@genomics`. When
 it finds none, it still writes `@genomics` (an empty list would allow any program) and says the
 step: install them, or activate their environment where the broker starts, then run `phiward
-doctor`. A config that already has a program list keeps it. So run setup from a Terminal where
-your tools are found (for example after `conda activate`).
+doctor`. A config that already has a program list keeps it. With no broker running, run setup
+from a Terminal where your tools are found (for example after `conda activate`).
 
 ### Question 5: network for gateway commands (`[broker] net`)
 

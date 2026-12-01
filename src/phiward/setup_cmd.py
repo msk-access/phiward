@@ -706,19 +706,14 @@ def _machine(ask: Ask, home: str, env: Dict[str, str],
     return row, gw, la, fixed
 
 
-def pack_programs(name: str, env: Dict[str, str]) -> Tuple[List[str], List[str]]:
+def pack_programs(name: str) -> Tuple[List[str], List[str]]:
     """The programs of the built-in list `name` that the broker would find, and those it would
-    not, in the list's order. The PATH is the running broker's own, as `phiward pin` and doctor
-    read it; with no broker running, `env`'s PATH as the broker searches it
-    (`service._safe_path_entries`: no relative folder, none another account or the agent can
-    write, none of a project; the current folder counts as a project, so setup run inside one
-    finds fewer, never more)."""
+    not, in the list's order, on `broker.program_path()`: the running broker's own PATH, as
+    `phiward pin` and doctor read it, else this process's PATH as the broker filters it (no
+    relative folder, none another account or the agent can write, none of a project)."""
     import shutil
-    from phiward import broker, service
-    st = broker.read_status()
-    path = st.get("path") if isinstance(st, dict) else None
-    if not isinstance(path, str) or not path:
-        path = ":".join(service._safe_path_entries(env.get("PATH", "")))
+    from phiward import broker
+    path = broker.program_path()
     found: List[str] = []
     missing: List[str] = []
     for n in config.COMMAND_PRESETS[name]:
@@ -726,21 +721,27 @@ def pack_programs(name: str, env: Dict[str, str]) -> Tuple[List[str], List[str]]
     return found, missing
 
 
-def _genomics(ask: Ask, env: Dict[str, str]) -> List[str]:
-    """The program list setup writes for real data: `@genomics` when this PATH has every one of
-    its programs, else the ones it has, with one line on the rest. Never an empty list (that
-    means any program): with none found, `@genomics` stays and the line names the step."""
-    found, missing = pack_programs("genomics", env)
+def _genomics(ask: Ask) -> List[str]:
+    """The program list setup writes for real data: `@genomics` when the broker's PATH has every
+    one of its programs, else the ones it has, with one line on the rest. Never an empty list
+    (that means any program): with none found, or a lookup that fails, `@genomics` stays."""
+    try:
+        found, missing = pack_programs("genomics")
+    except Exception as exc:  # noqa: BLE001 - the closed list stays; setup goes on
+        ask.say(f"  Could not look up the @genomics programs ({type(exc).__name__}); the list "
+                "stays @genomics. `phiward doctor` checks it.")
+        return ["@genomics"]
     if not missing:
         return ["@genomics"]
     if not found:
-        ask.say("  None of @genomics is on this PATH (the one the broker searches); the list stays")
+        ask.say("  None of @genomics is on the PATH the broker searches; the list stays")
         ask.say("  @genomics, closed. Install them or activate their environment where the broker")
         ask.say("  starts, then run `phiward doctor`.")
         return ["@genomics"]
-    ask.say(f"  Left out of @genomics, not on this PATH (the one the broker searches): "
-            f"{', '.join(missing)}. Gateway commands cannot run them.")
-    ask.say("  To add one later: install it, add its name to [broker] commands, run `phiward pin`.")
+    ask.say(f"  Left out of @genomics, not on the PATH the broker searches, so the broker will "
+            f"not run them: {', '.join(missing)}.")
+    ask.say("  To add one: install it where the broker finds it, add its name to [broker]")
+    ask.say("  commands, then run `phiward pin`.")
     return found
 
 
@@ -936,13 +937,13 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         return "" if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*", a) else "it must be a program name"
 
     if profile == 1 and no_gateway:
-        br["commands"] = list(br.get("commands", [])) or _genomics(ask, env)  # a closed list
+        br["commands"] = list(br.get("commands", [])) or _genomics(ask)  # a closed list
     elif profile == 1:
         ask.say("")
         ask.say("Programs. Gateway commands may run only listed programs, so code the agent")
         ask.say("writes cannot run on your data. @genomics is samtools, bedtools, tabix, mosdepth,")
         ask.say("seqkit, wc and other tools that run no other code; setup lists those it finds.")
-        cmds = list(br.get("commands", [])) or _genomics(ask, env)
+        cmds = list(br.get("commands", [])) or _genomics(ask)
         ask.say(f"  Now: {', '.join(cmds)}")
         ask.say("Add a folder of your own scripts, kept outside the projects the agent works in;")
         ask.say("phiward protects it from agent writes. They run by full path, for example")

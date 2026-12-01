@@ -98,8 +98,8 @@ NOT_SET_UP = "phiward is not set up on this computer yet: type `/phiward:setup` 
 def _not_set_up(cfg: config.Config) -> bool:
     """The session runs phiward's plugin (Claude Code gives its hooks CLAUDE_PLUGIN_ROOT; a hook
     that `phiward install` wired does not get it, and has no `/phiward:setup`) and no config
-    exists: no user config file is there (a project's file does not count: the agent can write
-    one), none could not be read, and no protected path is set."""
+    exists: no user config file is there, no config file has a problem, and no protected path
+    is set. A project's file with neither does not hide the line (the agent can write one)."""
     return bool(os.environ.get("CLAUDE_PLUGIN_ROOT")) and not cfg.problem \
         and not cfg.has_protected_paths and not os.path.lexists(config.user_config_path())
 

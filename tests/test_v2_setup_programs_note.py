@@ -86,7 +86,7 @@ def test_setup_keeps_only_the_programs_it_finds_and_names_the_rest(mac, monkeypa
     assert "Written:" in text, text
     assert _commands(path) == [["wc", "ls"]], text  # in the pack's order
     assert "Left out of @genomics" in text and "samtools" in text, text
-    assert "Gateway commands cannot run them" in text and "Now: wc, ls" in text, text
+    assert "the broker will not run them" in text and "Now: wc, ls" in text, text
 
 
 def test_setup_keeps_the_pack_name_when_every_program_is_found(mac, monkeypatch):
@@ -209,5 +209,22 @@ def test_a_user_config_that_cannot_be_read_gets_no_not_set_up_line(tree, monkeyp
     p = Path(config.user_config_path())
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("[protected_paths\n")  # does not parse
+    out = _note(tree / "repo", dict(os.environ, CLAUDE_PLUGIN_ROOT=str(tree / "FAKE-plugin")))
+    assert "/phiward:setup" not in json.dumps(out)
+
+
+def test_a_lookup_that_fails_keeps_the_closed_list(mac, monkeypatch):
+    def boom(name):
+        raise OSError("FAKE")
+    monkeypatch.setattr(setup_cmd, "pack_programs", boom)
+    text, path = _dialogue(mac, _real_data(mac))
+    assert _commands(path) == [["@genomics"]], text
+    assert "Could not look up the @genomics programs" in text, text
+
+
+def test_a_project_config_with_roots_gets_no_not_set_up_line(tree, monkeypatch):
+    _no_config(tree, monkeypatch)
+    (tree / "repo" / ".phiward.toml").write_text(
+        '[protected_paths]\nroots = ["%s"]\n' % (tree / "phi"))
     out = _note(tree / "repo", dict(os.environ, CLAUDE_PLUGIN_ROOT=str(tree / "FAKE-plugin")))
     assert "/phiward:setup" not in json.dumps(out)
