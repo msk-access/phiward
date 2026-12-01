@@ -1047,7 +1047,7 @@ def _drive_setup(tree, answers, cfg_path, extra=(), timeout=40):
     import subprocess
     import sys
     import time
-    from helpers import SETUP_LAUNCH as launch
+    from helpers import SETUP_LAUNCH as launch, answer
     src = str(Path(__file__).resolve().parents[1] / "src")
     master, slave = pty.openpty()
     env = dict(os.environ, PYTHONPATH=src, PHIWARD_CONFIG=str(cfg_path))
@@ -1055,6 +1055,7 @@ def _drive_setup(tree, answers, cfg_path, extra=(), timeout=40):
                          cwd=str(tree / "repo"), stdin=slave, stdout=slave, stderr=slave, env=env)
     os.close(slave)
     seen, left, end = b"", list(answers), time.time() + timeout
+    asked = 0
     while time.time() < end:
         r, _, _ = select.select([master], [], [], 0.2)
         if r:
@@ -1065,8 +1066,9 @@ def _drive_setup(tree, answers, cfg_path, extra=(), timeout=40):
             if not chunk:
                 break
             seen += chunk
-            if left and seen.rstrip().endswith((b"]", b">")):
-                os.write(master, left.pop(0).encode() + b"\n")
+            a, asked = answer(seen, left, asked)
+            if a is not None:
+                os.write(master, a.encode() + b"\n")
         elif p.poll() is not None:
             break
     p.wait(timeout=10)

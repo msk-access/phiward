@@ -215,7 +215,8 @@ def test_a_skip_keeps_what_the_config_has(lin, monkeypatch):
     old = ("[protected_paths]\nroots = [\"%s\"]\n[broker]\ncommands = [\"FAKE-tool\"]\n"
            "write_to = [\"%s\"]\nnet = true\n[copy]\nremotes = [\"FAKE-hpc:/FAKE/work\"]\n"
            % (lin.parent / "phi", lin.parent / "phi" / "sub"))
-    _code, text, path = _dialogue(lin, ["3", "n", "", "n", "", "1", "y"], cfg_text=old)
+    # "n": not the fix-only path (PR 6e), every question
+    _code, text, path = _dialogue(lin, ["n", "3", "n", "", "n", "", "1", "y"], cfg_text=old)
     assert "Written:" in text, text
     for p in ("3. Write places", "4. Programs", "5. Network for gateway", "6. Copy remotes"):
         assert p not in text, (p, text)

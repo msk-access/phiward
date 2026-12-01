@@ -135,7 +135,8 @@ phiward run -- ~/pipelines/bin/summarize.py ~/data/patients/study-a
 
 A changed script needs steps 2, 5 and 6 again. Until then, the broker refuses gateway requests,
 and `phiward doctor` names the program that is not approved. No scripts folder yet? Run
-`(cd ~ && phiward setup)` again, choose 1, and give one (keep it outside the projects the agent works
+`(cd ~ && phiward setup)` again (on Linux, if it asks "Keep your config as it is", answer no), choose 1,
+and give one (keep it outside the projects the agent works
 in).
 
 ## Copy protected data: `phiward copy`

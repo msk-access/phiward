@@ -151,8 +151,8 @@ then a repository's settings cannot turn the sandbox off. Without it phiward sti
 hook checks the project's settings itself ([setup.md](setup.md#claude-code)).
 (Choose 2 to try phiward on made-up data with open defaults, or 3 to choose every setting.)
 
-**When you change your config later**, run `(cd ~ && phiward setup)` again: it restarts the broker for
-you. After a change by hand, restart it yourself: the broker refuses requests after the config
+**When you change your config later**, run `(cd ~ && phiward setup)` again (on Linux, if it asks
+"Keep your config as it is", answer no): it restarts the broker for you. After a change by hand, restart it yourself: the broker refuses requests after the config
 changes, and the refusal names the command.
 
 A team can share its settings in a template: `phiward setup --from team.toml` fills in the
