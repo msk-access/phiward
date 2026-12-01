@@ -223,3 +223,179 @@ def test_text_and_json_read_the_same_project(tree, home, monkeypatch, capsys):
     data = json.loads(capsys.readouterr().out)
     assert data["versions"]["plugin"] == "0.1.9"
     assert any(ln.startswith("WARNING:") and "0.1.9" in ln for ln in text.splitlines()), text
+
+
+# --- a layer reads as on only when doctor confirms it works ---------------------------------
+
+def _wired_by_plugin(tree, **extra):
+    """phiward wired by its plugin, enabled in the user settings (plus `extra` there)."""
+    _plugin(tree, __version__)
+    user_settings(tree, dict({"enabledPlugins": {"phiward@phiward": True}}, **extra))
+
+
+def _claude(monkeypatch, version=doctor.MENTIONS_MIN_VERSION):
+    from phiward import claude_settings
+    monkeypatch.setattr(claude_settings, "claude_version", lambda: version)
+
+
+def test_a_wired_hook_with_no_problem_is_on(tree, home, monkeypatch, capsys):
+    protect(tree, [], best_effort=False)
+    _claude(monkeypatch)
+    _wired_by_plugin(tree)
+    _code, data = _json(monkeypatch, tree, capsys)
+    assert data["layers"]["hook"] is True and data["mode"] == "A", data
+    assert data["layers"]["plugin"] is True
+
+
+def test_disable_all_hooks_is_not_an_on_hook(tree, home, monkeypatch, capsys):
+    protect(tree, [], best_effort=False)
+    _wired_by_plugin(tree, disableAllHooks=True)
+    _code, data = _json(monkeypatch, tree, capsys)
+    assert data["layers"]["hook"] == "problem" and data["mode"] == "problem", data
+    assert data["layers"]["plugin"] == "problem"
+    assert data["steps"][-1].startswith("run `phiward doctor`"), data["steps"]
+
+
+def test_a_project_path_with_the_plugin_is_not_an_on_hook(tree, home, monkeypatch, capsys):
+    protect(tree, [], best_effort=False)
+    _wired_by_plugin(tree)
+    proj = tree / "repo" / ".claude"
+    proj.mkdir()
+    (proj / "settings.json").write_text(json.dumps({"env": {"PATH": "/fake/bin"}}))
+    _code, data = _json(monkeypatch, tree, capsys)
+    assert data["layers"]["hook"] == "problem" and data["mode"] == "problem", data
+    assert data["layers"]["plugin"] == "problem"
+
+
+def test_file_mentions_off_needs_a_claude_code_that_knows_it(tree, home, monkeypatch, capsys):
+    from phiward import claude_settings, install
+    protect(tree, [], best_effort=False)
+    user_settings(tree, {"env": {install.MENTIONS_OFF: "1"}})
+    for version, want in (((2, 1, 200), False), ((2, 1, 297), False), (None, "unknown"),
+                          (doctor.MENTIONS_MIN_VERSION, True)):
+        monkeypatch.setattr(claude_settings, "claude_version", lambda v=version: v)
+        _code, data = _json(monkeypatch, tree, capsys)
+        assert data["layers"]["file_mentions_off"] == want, (version, data["layers"])
+    user_settings(tree, {})
+    _code, data = _json(monkeypatch, tree, capsys)
+    assert data["layers"]["file_mentions_off"] is False
+
+
+def test_plugin_on_with_an_unknown_version_is_on(tree, home, monkeypatch, capsys):
+    protect(tree, [], best_effort=False)
+    _claude(monkeypatch)
+    _plugin(tree, "not-a-release")
+    _code, data = _json(monkeypatch, tree, capsys)
+    assert data["versions"]["plugin"] == "unknown"
+    assert data["layers"]["plugin"] is True, data["layers"]
+
+
+# --- the plugin step names what to do for each cause ----------------------------------------
+
+def test_an_unreadable_settings_file_gets_the_settings_step(tree, home, monkeypatch, capsys):
+    protect(tree, [], best_effort=False)
+    _plugin(tree, "0.1.9")
+    proj = tree / "repo" / ".claude"
+    proj.mkdir()
+    (proj / "settings.json").write_text("{not json")
+    lines = _lines(tree)
+    assert len(lines) == 1 and "cannot tell" in lines[0], lines
+    assert "valid JSON" in lines[0] and "marketplace" not in lines[0], lines
+    _code, data = _json(monkeypatch, tree, capsys)
+    assert any("valid JSON" in s for s in data["steps"]), data["steps"]
+    assert not any("marketplace" in s for s in data["steps"]), data["steps"]
+
+
+def test_an_enabled_plugin_with_no_copy_gets_the_install_step(tree, home, monkeypatch, capsys):
+    protect(tree, [], best_effort=False)
+    user_settings(tree, {"enabledPlugins": {"phiward@phiward": True}})
+    lines = _lines(tree)
+    assert len(lines) == 1 and "no installed copy" in lines[0], lines
+    assert "claude plugin install phiward@phiward" in lines[0]
+    assert "marketplace remove" not in lines[0]
+    _code, data = _json(monkeypatch, tree, capsys)
+    assert any("claude plugin install phiward@phiward" in s and "marketplace remove" not in s
+               for s in data["steps"]), data["steps"]
+
+
+def test_a_project_pin_to_another_repo_is_not_this_release(tree):
+    _plugin(tree, "0.1.9")
+    proj = tree / "repo" / ".claude"
+    proj.mkdir()
+    (proj / "settings.json").write_text(json.dumps({"extraKnownMarketplaces": {"phiward": {
+        "source": {"source": "github", "repo": "fake-fork/phiward",
+                   "ref": f"v{__version__}"}}}}))
+    lines = _lines(tree)
+    assert len(lines) == 1 and "claude plugin update" not in lines[0].split("then")[0], lines
+    assert "msk-access/phiward" in lines[0] and "fake-fork" not in lines[0], lines
+    assert ".claude/settings.json" in lines[0]
+
+
+def test_a_pin_in_the_local_file_names_that_file(tree):
+    from phiward import claude_settings
+    _plugin(tree, "0.1.9")
+    local = claude_settings.local_file(str(tree / "repo"), str(tree / "home"))
+    os.makedirs(os.path.dirname(local), exist_ok=True)
+    with open(local, "w") as fh:
+        json.dump({"extraKnownMarketplaces": {"phiward": {"source": {
+            "source": "github", "repo": "msk-access/phiward", "ref": "v0.1.9"}}}}, fh)
+    lines = _lines(tree)
+    assert len(lines) == 1 and "settings.local.json" in lines[0], lines
+
+
+def test_doctor_that_cannot_finish_keeps_versions_and_report_objects(tree, home, monkeypatch,
+                                                                     capsys):
+    def boom(*_a, **_k):
+        raise OSError("made-up failure")
+    monkeypatch.setattr(doctor, "main", boom)
+    assert doctor.json_main() == 1
+    data = json.loads(capsys.readouterr().out)
+    assert set(data) == KEYS and data["config"] == "unknown"
+    assert data["versions"] == {"phiward": __version__, "plugin": "unknown",
+                                "claude_code": "unknown"}
+    assert data["report"] == dict.fromkeys(("problems", "warnings", "notes", "folded"),
+                                           "unknown")
+
+
+def test_an_enabled_plugin_with_no_copy_is_not_an_on_hook(tree, home, monkeypatch, capsys):
+    protect(tree, [], best_effort=False)
+    user_settings(tree, {"enabledPlugins": {"phiward@phiward": True}})
+    _code, data = _json(monkeypatch, tree, capsys)
+    assert data["layers"]["hook"] == "problem" and data["mode"] == "problem", data
+    assert data["layers"]["plugin"] == "problem"
+
+
+def test_a_claude_code_without_on_failure_is_not_an_on_hook(tree, home, monkeypatch, capsys):
+    from phiward import claude_settings
+    protect(tree, [], best_effort=False)
+    _wired_by_plugin(tree)
+    for version, want in (((2, 1, 200), "problem"), (None, "unknown"),
+                          (doctor.MENTIONS_PROBLEM_BELOW, True)):
+        monkeypatch.setattr(claude_settings, "claude_version", lambda v=version: v)
+        _code, data = _json(monkeypatch, tree, capsys)
+        assert data["layers"]["hook"] == want, (version, data["layers"])
+        assert data["mode"] == {True: "A"}.get(want, want)
+
+
+def test_a_pin_from_another_source_gets_a_step_that_clears(tree):
+    _plugin(tree, "0.1.9")
+    proj = tree / "repo" / ".claude"
+    proj.mkdir()
+    (proj / "settings.json").write_text(json.dumps({"extraKnownMarketplaces": {"phiward": {
+        "source": {"source": "git", "url": "https://fake-host-4421.example/fork.git",
+                   "ref": "v0.1.9"}}}}))
+    lines = _lines(tree)
+    assert len(lines) == 1 and '"source": "github"' in lines[0], lines
+    assert "fake-host" not in lines[0]
+
+
+def test_a_pin_names_the_repo_in_any_case(tree):
+    _plugin(tree, "0.1.9")
+    proj = tree / "repo" / ".claude"
+    proj.mkdir()
+    (proj / "settings.json").write_text(json.dumps({"extraKnownMarketplaces": {"phiward": {
+        "source": {"source": "github", "repo": "MSK-Access/phiward",
+                   "ref": f"v{__version__}"}}}}))
+    lines = _lines(tree)
+    assert len(lines) == 1 and "claude plugin update phiward@phiward" in lines[0], lines
+    assert "extraKnownMarketplaces" not in lines[0]

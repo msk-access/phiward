@@ -1733,80 +1733,117 @@ _RELEASE = re.compile(r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?")
 UNKNOWN = "unknown"
 
 
-def plugin_version(project: str, home: str) -> Optional[str]:
-    """The release of the phiward plugin that runs here (`phiward@phiward`, its installed copies
-    that apply to `project`): None when it is off, UNKNOWN when doctor cannot tell (a settings
-    file or the install record cannot be read, no copy applies, a plugin.json holds no release
-    number, copies that differ)."""
+_REPO = "msk-access/phiward"
+
+
+def _plugin_release(project: str, home: str) -> Tuple[Optional[str], str]:
+    """(release, cause): the release of the phiward plugin that runs here (`phiward@phiward`,
+    its installed copies that apply to `project`), None when it is off, UNKNOWN when doctor
+    cannot tell; `cause` says why it is UNKNOWN: "settings" (a settings file cannot be read: it
+    may be the one that turns the plugin on or off), "no_copy" (no installed copy applies, or
+    the install record cannot be read), "copies" (a plugin.json holds no release number, or
+    copies differ); "" otherwise."""
     from phiward import mcp_config
     for _lvl, path, _data in claude_settings.levels(project, home):
         if claude_settings.read_settings(path)[1]:
-            return UNKNOWN  # an unreadable level may be the one that turns the plugin on or off
+            return UNKNOWN, "settings"
     if not install.plugin_state(project, home)[0]:
-        return None
+        return None, ""
     roots = (mcp_config._plugin_roots(home, dict(os.environ), project, "phiward") or {}
              ).get("phiward@phiward") or []
+    if not roots:
+        return UNKNOWN, "no_copy"
     found = set()
     for root in roots:
         data, _why = claude_settings.read_settings(
             os.path.join(root, ".claude-plugin", "plugin.json"))
         v = data.get("version") if isinstance(data, dict) else None
         if not isinstance(v, str) or not _RELEASE.fullmatch(v):
-            return UNKNOWN
+            return UNKNOWN, "copies"
         found.add(v)
-    return found.pop() if len(found) == 1 else UNKNOWN
+    return (found.pop(), "") if len(found) == 1 else (UNKNOWN, "copies")
 
 
-def _project_ref(project: str, home: str) -> Optional[bool]:
-    """Whether a project's settings pin the phiward marketplace (`extraKnownMarketplaces` with a
-    `ref`) to this package's release (True) or another (False); None when no project pins it.
-    Nothing of the ref is printed."""
+_PIN_FILES = {"project": "this project's `.claude/settings.json`",
+              "project local": "the `.claude/settings.local.json` at the root of this project's "
+                               "repository"}
+
+
+def _project_ref(project: str, home: str) -> Optional[Tuple[bool, str]]:
+    """(whether it is this package's release, the file): whether a project's settings pin the
+    phiward marketplace (`extraKnownMarketplaces` with a `ref`, `repo` or `url`) to this
+    package's release from msk-access/phiward (True) or to another release or source (False),
+    and the settings file of the pin, in words (`_PIN_FILES`);
+    None when no project pins it. Nothing of the pin is printed."""
     for lvl, _path, data in claude_settings.levels(project, home):
-        if not lvl.startswith("project") or not isinstance(data, dict):
+        if lvl not in _PIN_FILES or not isinstance(data, dict):
             continue
         m = data.get("extraKnownMarketplaces")
         src = m.get("phiward") if isinstance(m, dict) else None
         src = src.get("source") if isinstance(src, dict) else None
-        ref = src.get("ref") if isinstance(src, dict) else None
-        if isinstance(ref, str):
-            return ref == f"v{__version__}"
+        if not isinstance(src, dict) or not any(
+                isinstance(src.get(k), str) for k in ("ref", "repo", "url")):
+            continue
+        repo = src.get("repo")
+        ours = src.get("source") == "github" and isinstance(repo, str) \
+            and repo.lower() == _REPO and src.get("ref") == f"v{__version__}"
+        return ours, _PIN_FILES[lvl]
     return None
 
 
 def plugin_step(project: str, home: str) -> str:
-    """The one step that brings the phiward plugin to this package's release: the project's
-    `ref` when its settings pin the marketplace to another one, else a new marketplace pin."""
+    """The one step that brings the phiward plugin to this package's release: the project's pin
+    when its settings pin the marketplace to another release or source, else a new marketplace
+    pin."""
     pinned = _project_ref(project, home)
-    if pinned is True:
+    if pinned and pinned[0]:
         return ("run `claude plugin update phiward@phiward` in your own terminal (this project "
                 "pins the plugin to this package's release; the copy installed is another one)")
-    if pinned is False:
-        return (f"set the `ref` of extraKnownMarketplaces.phiward in this project's "
-                f"`.claude/settings.json` to \"v{__version__}\" (it pins the plugin to another "
-                "release), then `claude plugin update phiward@phiward` (docs/plugins.md)")
+    if pinned:
+        return (f"set extraKnownMarketplaces.phiward.source in {pinned[1]} to "
+                f"{{\"source\": \"github\", \"repo\": \"{_REPO}\", \"ref\": \"v{__version__}\"}} "
+                "(it pins the plugin to another release or source), then `claude plugin update "
+                "phiward@phiward` (docs/plugins.md)")
     return ("move the plugin to this package's release, in your own terminal: `claude plugin "
             "marketplace remove phiward`, then `claude plugin marketplace add "
-            f"msk-access/phiward#v{__version__}` and `claude plugin install phiward@phiward` "
+            f"{_REPO}#v{__version__}` and `claude plugin install phiward@phiward` "
             "(docs/plugins.md)")
+
+
+def plugin_check(project: str, home: str) -> Tuple[Optional[str], str, str, str]:
+    """(release, cause, why, step) of the phiward plugin here: `release` and `cause` as
+    `_plugin_release`; `why` and `step` empty when there is nothing to do, else the reason and
+    the one step for its cause."""
+    v, cause = _plugin_release(project, home)
+    if v is None or v == __version__:
+        return v, cause, "", ""
+    if cause == "settings":
+        return v, cause, ("doctor cannot tell the phiward plugin's version: a Claude Code settings file "
+                   "cannot be read (the text doctor names it)"), (
+                   "make that settings file valid JSON, then run `phiward doctor` again")
+    if cause == "no_copy":
+        return v, cause, ("doctor cannot tell the phiward plugin's version: the plugin is enabled, but "
+                   "no installed copy of it applies here (or its install record cannot be "
+                   "read)"), (
+                   "install the plugin in your own terminal: `claude plugin marketplace add "
+                   f"{_REPO}#v{__version__}` (when the marketplace is not added yet), then "
+                   "`claude plugin install phiward@phiward` (docs/plugins.md)")
+    if v == UNKNOWN:
+        return v, cause, ("doctor cannot tell the phiward plugin's version: its plugin.json holds no "
+                   "release number, or its installed copies differ"), plugin_step(project, home)
+    return v, cause, (f"the phiward plugin is {v}, the phiward package is {__version__}: the plugin's "
+               "hooks and skill are for another release"), plugin_step(project, home)
 
 
 def plugin_version_lines(project: str, home: str) -> List[str]:
     """A WARNING when the phiward plugin that runs here is another release than this package,
     or doctor cannot tell its release; each with its step."""
     try:
-        v = plugin_version(project, home)
-        step = plugin_step(project, home)
+        _v, _cause, why, step = plugin_check(project, home)
     except Exception as exc:  # noqa: BLE001 - doctor reports; it does not stop
         return [f"WARNING: doctor cannot tell the phiward plugin's version "
                 f"({type(exc).__name__}): run `phiward doctor` again"]
-    if v is None or v == __version__:
-        return []
-    if v == UNKNOWN:
-        return ["WARNING: doctor cannot tell the phiward plugin's version (a settings file or "
-                "the plugin's install record cannot be read, or its plugin.json holds no release "
-                "number): " + step]
-    return [f"WARNING: the phiward plugin is {v}, the phiward package is {__version__}: the "
-            "plugin's hooks and skill are for another release. Next: " + step]
+    return [f"WARNING: {why}. Next: {step}"] if why else []
 
 
 # `doctor --json`: the format a later configuration report reuses. A breaking change (a key
@@ -1842,10 +1879,11 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
     from phiward.sanitize import DEFAULT_PACKS
     lines = text.splitlines()
     out: Dict[str, Any] = {"schema": SCHEMA, "kind": "doctor", "exit": code}
+    check = _field(lambda: plugin_check(project, home))
+    claude_ver = _field(claude_settings.claude_version)  # read once: versions and mentions
     out["versions"] = {"phiward": __version__,
-                       "plugin": _field(lambda: plugin_version(project, home)),
-                       "claude_code": _field(lambda: _version_text(
-                           claude_settings.claude_version()))}
+                       "plugin": check[0] if isinstance(check, tuple) else UNKNOWN,
+                       "claude_code": _version_text(claude_ver)}
     rest = ("protected", "mode", "layers", "packs", "pinned_programs", "network_limit", "grants",
             "weakenings")
     if cfg.problem:
@@ -1861,25 +1899,47 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         def settings(fn: Any) -> Any:
             return _field(fn) if readable is True else UNKNOWN
         wiring = settings(lambda: wiring_state(project, home))
-        wired = UNKNOWN if wiring == UNKNOWN else wiring.wired
+        # on only when it works: wired with a problem (disableAllHooks, a project's env.PATH,
+        # ...) is "problem", never on
+        no_copy = isinstance(check, tuple) and check[1] == "no_copy"
+        if wiring == UNKNOWN:
+            hook: Any = UNKNOWN
+        elif not wiring.wired:
+            hook = False
+        elif wiring.problems or no_copy:
+            hook = "problem"
+        elif not isinstance(claude_ver, tuple):
+            hook = UNKNOWN  # below MENTIONS_PROBLEM_BELOW a hook that fails lets the tool run
+        else:
+            hook = "problem" if claude_ver < MENTIONS_PROBLEM_BELOW else True
+
+        def through_hook(on: Any) -> Any:
+            """A layer that runs through phiward's hook: on only when the hook is."""
+            return hook if on is True else on
         out["protected"] = {"roots": len(cfg.roots), "patterns": len(cfg.patterns)}
 
         def mode() -> str:
             if int(os.environ.get("PHIWARD_LAUNCH_DEPTH", "0") or 0) > 0:
                 return "B"
-            return UNKNOWN if wired == UNKNOWN else ("A" if wired else "none")
+            return {True: "A", False: "none"}.get(hook, hook)
         out["mode"] = _field(mode)
 
         def broker_state() -> str:
             return "running" if broker.running(config.spool_dir()) else "not_running"
-        plugin_on = _field(lambda: UNKNOWN if out["versions"]["plugin"] == UNKNOWN
-                           else install.plugin_state(project, home)[0])
+        def mentions_off() -> Any:
+            # the setting does nothing below MENTIONS_MIN_VERSION: as the text doctor says
+            if not _mentions_off(project, home):
+                return False
+            if not isinstance(claude_ver, tuple):
+                return UNKNOWN
+            return claude_ver >= MENTIONS_MIN_VERSION
         out["layers"] = {
-            "hook": wired,
-            "isolated_hook": UNKNOWN if wiring == UNKNOWN else wiring.isolated,
-            "plugin": plugin_on,
+            "hook": hook,
+            "isolated_hook": UNKNOWN if wiring == UNKNOWN else through_hook(wiring.isolated),
+            "plugin": through_hook(settings(lambda: install.plugin_state(project, home)[0]
+                                            and ("problem" if no_copy else True))),
             "shell_sandboxed": settings(lambda: _confinement(project, home, cfg)[0] is None),
-            "file_mentions_off": settings(lambda: _mentions_off(project, home)),
+            "file_mentions_off": settings(mentions_off),
             "confinement": _field(lambda: confine.backend() or "none"),
             "confinement_works": _field(lambda: confine.self_test() is None),
             "broker": _field(broker_state),
@@ -1940,20 +2000,29 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         if out["layers"]["broker"] == "not_running":
             steps.append("start the broker: `(cd ~ && phiward broker --service --write)` in your "
                          "own terminal, or `phiward broker` in a terminal outside the agent")
-    if out["versions"]["plugin"] not in (None, __version__):
-        steps.append(_field(lambda: plugin_step(project, home)))
-    if out["report"]["problems"] or out["report"]["warnings"] or UNKNOWN in steps:
+    if not isinstance(check, tuple):
+        steps.append(UNKNOWN)
+    elif check[3]:
+        steps.append(check[3])
+    hook_problem = isinstance(out.get("layers"), dict) and out["layers"]["hook"] == "problem"
+    if out["report"]["problems"] or out["report"]["warnings"] or UNKNOWN in steps \
+            or hook_problem:
         steps = [s for s in steps if s != UNKNOWN] + [_GENERAL_STEP]
     out["steps"] = steps
     return out
 
 
 def _unknown_report(code: int) -> Dict[str, Any]:
-    """`doctor --json`'s object when doctor could not finish: every field UNKNOWN."""
-    keys = ("versions", "config", "protected", "mode", "layers", "packs", "pinned_programs",
-            "network_limit", "grants", "weakenings", "report")
-    return dict({"schema": SCHEMA, "kind": "doctor", "exit": code},
-                **dict.fromkeys(keys, UNKNOWN), steps=[_GENERAL_STEP])
+    """`doctor --json`'s object when doctor could not finish: every field UNKNOWN; `versions`
+    and `report` stay objects (their values UNKNOWN, but phiward's own release)."""
+    keys = ("config", "protected", "mode", "layers", "packs", "pinned_programs",
+            "network_limit", "grants", "weakenings")
+    return dict({"schema": SCHEMA, "kind": "doctor", "exit": code,
+                 "versions": {"phiward": __version__, "plugin": UNKNOWN,
+                              "claude_code": UNKNOWN}},
+                **dict.fromkeys(keys, UNKNOWN),
+                report=dict.fromkeys(("problems", "warnings", "notes", "folded"), UNKNOWN),
+                steps=[_GENERAL_STEP])
 
 
 def json_main() -> int:
