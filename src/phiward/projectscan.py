@@ -58,7 +58,7 @@ def plain(line: str) -> bool:
 class Result(NamedTuple):
     hits: List[Tuple[str, int, Tuple[str, ...]]]  # (masked relative path, line or 0, kinds)
     skipped: Dict[str, int]  # counts by reason
-    files: int  # regular files whose content was looked at
+    files: int  # regular files whose read ended (a deadline inside one leaves it out)
     complete: bool  # False when the deadline came first
     error: str  # non-empty: the scan could not run (fail closed)
     off: bool = False  # no subject rule: nothing to look for
@@ -92,6 +92,7 @@ class _Scan:
         self.hits: List[Tuple[int, str, int, Tuple[str, ...]]] = []
         self.skipped: Counter = Counter()
         self.files = 0
+        self.listed = 0
         self.found: List[Tuple[int, int, str, str]] = []  # (rank, size, path, rel) of files
         self._top: Optional[List[os.DirEntry]] = None
 
@@ -170,8 +171,8 @@ class _Scan:
         while self.found:
             self.over()
             rank, _size, path, rel = self.found.pop()
-            self.files += 1
             self.content(path, rel, rank)
+            self.files += 1  # only once its read ended: a stop inside it leaves it uncounted
 
     def entry(self, e: os.DirEntry, rank: int, held: bool, queue: "collections.deque") -> None:
         path = e.path
@@ -201,6 +202,7 @@ class _Scan:
             queue.append((path, rank, held or bool(found)))
         elif is_file:  # links, sockets and pipes: the name only
             self.found.append((rank, size, path, rel))
+            self.listed += 1
 
     def content(self, path: str, rel: str, rank: int) -> None:
         try:
@@ -229,19 +231,21 @@ class _Scan:
         if more:
             self.skipped[HEAD_ONLY] += 1
         first, kinds = 0, set()
-        for n, line in enumerate(text.split("\n"), 1):
-            if n % 4096 == 0:
-                self.over()
-            if len(line) > MAX_LINE:
-                self.skipped[LONG] += 1
-                continue
-            # a CRLF line: masking removes the CR wherever it is, so this changes no finding
-            got = self.kinds(line[:-1] if line.endswith("\r") else line)
-            if got:
-                first = first or n
-                kinds |= got
-        if kinds:
-            self.hits.append((rank, self.san.clean(rel), first, tuple(sorted(kinds))))
+        try:
+            for n, line in enumerate(text.split("\n"), 1):
+                if n % 4096 == 0:
+                    self.over()
+                if len(line) > MAX_LINE:
+                    self.skipped[LONG] += 1
+                    continue
+                # a CRLF line: masking removes the CR wherever it is, so this changes no finding
+                got = self.kinds(line[:-1] if line.endswith("\r") else line)
+                if got:
+                    first = first or n
+                    kinds |= got
+        finally:  # a deadline inside the file keeps what its lines before it found
+            if kinds:
+                self.hits.append((rank, self.san.clean(rel), first, tuple(sorted(kinds))))
 
     def head(self, fd: int) -> Tuple[bytes, bool]:
         """The file's first `head_size` bytes (decompressed, for gzip), and whether it goes
@@ -301,7 +305,7 @@ def scan(cfg: config.Config, project: str, until: Optional[float] = None,
         except _Stop:
             complete = False
         hits = [h[1:] for h in sorted(s.hits)]  # the instruction files first, then by path
-        return Result(hits, dict(s.skipped), s.files, complete, "", listed=s.files + len(s.found))
+        return Result(hits, dict(s.skipped), s.files, complete, "", listed=s.listed)
     except Exception:  # noqa: BLE001 - fail closed on anything
         return Result([], {}, 0, False, "the project scan could not run")
 
