@@ -69,9 +69,24 @@ Each contributor then trusts the folder and installs it (`/plugin install phiwar
   allow only managed and forced hooks, and set the sandbox and permission rules.
 - **The plugin follows the tag you added.** With `#v0.2.0b2`, the marketplace takes the plugin
   from that release. Without a tag it follows the repository's `main` branch. The plugin's
-  version must match the installed phiward package (`phiward --version`). To move to a new
-  release, update both: `uv tool install --force phiward==<version>`, then add the marketplace
-  again with the new tag.
+  version must match the installed phiward package (`phiward --version`). `phiward doctor`
+  warns when they differ, with the step. To move to a new release, install the package first
+  (`uv tool install --force phiward==<version>`), then move the plugin to its tag, in a
+  terminal:
+
+  ```bash
+  claude plugin marketplace remove phiward
+  claude plugin marketplace add msk-access/phiward#v<version>
+  claude plugin install phiward@phiward
+  ```
+
+  `claude plugin update` alone does not leave a tag. Removing the marketplace uninstalls the
+  plugin in every project; install it again in a project that used it there (`--scope
+  project`). When a project's settings pin the marketplace (`extraKnownMarketplaces` with a
+  `ref`), change that `ref` instead, then run `claude plugin update phiward@phiward`; when the
+  `ref` is already the package's release, `claude plugin update phiward@phiward` is enough. A
+  marketplace that is a folder on your machine (a checkout of phiward) takes the plugin from
+  that folder: check out the same release as the package.
 
 ## Other plugins (for example ECC)
 

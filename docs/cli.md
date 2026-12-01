@@ -170,6 +170,7 @@ Guide: [Check with doctor](setup.md#7-check-with-doctor).
 
 ```text
 usage: phiward doctor [--verbose] [--show-paths | --headless]
+       phiward doctor --json
 ```
 
 | Option | What it does |
@@ -177,6 +178,7 @@ usage: phiward doctor [--verbose] [--show-paths | --headless]
 | `--verbose`, `-v` | Every check on its own line, and the detail counts. |
 | `--show-paths` | Also print the protected paths (by default only their counts), and the project files the project scan found (masked, with line numbers). |
 | `--headless` | A short check before an unattended run: exit 0 when the session would be guarded. See [unattended.md](unattended.md). |
+| `--json` | The same checks as one JSON object, for a script or a status page (below). It takes no other option. |
 | `-h`, `--help` | Show the help. |
 
 After the sanitizer line, doctor prints the masking check: `masking check: ok (...)`, or a
@@ -192,6 +194,29 @@ limit: `project scan: ok (N files)`, or `WARNING: project scan: found <SUBJECT> 
 what it did not read. In `/`, the home folder or above it, it says `project scan: skipped (not
 a project folder)`; with no rule for subject IDs, `project scan: off`. A finding does not
 change the exit status; `--headless` lists it as a reason (it scans for 2 s at most).
+
+#### The object of `doctor --json`
+
+`phiward doctor --json` runs the same checks and prints one JSON object. Its exit status is
+doctor's. It holds counts, yes or no, release numbers and fixed words, and never a path, a
+server name, a host or another value from your data. A field doctor cannot decide says
+`"unknown"`. A new key may appear; a key that goes or changes its meaning raises `schema`.
+
+| Key | What it holds |
+|---|---|
+| `schema`, `kind`, `exit` | `1`, `"doctor"`, and doctor's exit status. |
+| `versions` | `phiward`; `plugin` (the phiward plugin's release here, `null` when it is off); `claude_code`. |
+| `config` | `"ok"`, `"problem"` (every field after it is `"unknown"`) or `"no_protected_paths"`. When a Claude Code settings file cannot be read, what the settings decide (`mode`, `hook`, `isolated_hook`, `plugin`, `shell_sandboxed`, `file_mentions_off`, `network_limit`) is `"unknown"`. |
+| `protected` | How many protected `roots` and `patterns`. |
+| `mode` | `"A"` (a Claude Code session wired by phiward), `"B"` (`phiward launch`) or `"none"`. |
+| `layers` | Which layers are on: `hook`, `isolated_hook`, `plugin`, `shell_sandboxed`, `file_mentions_off` (yes or no); `confinement` (`"seatbelt"`, `"bwrap"` or `"none"`) and `confinement_works`; `broker` (`"running"` or `"not_running"`). |
+| `packs` | The built-in packs in use (`builtin`), and how many others (`other`: pack files). |
+| `pinned_programs` | `listed` (how many programs `[broker] commands` lists, or `"any"`), `not_approved`, `pins` (`"ok"`, `"none"` or `"unreadable"`), `found_not_pinned`, `pinned_not_found`. |
+| `network_limit` | `shell` (`"allowlist"` or `"open"`), `hosts` (how many; `null` when open), `configured` (`[network] limit`). |
+| `grants` | `write_to` (how many `[broker] write_to` folders), `network` (the network grant, yes or no), `copy_remotes` (how many), `launch_write_to` (how many `[launch] write_to` folders). |
+| `weakenings` | `shell_best_effort` and `old_bubblewrap` (yes or no). |
+| `report` | How many `problems`, `warnings` and `notes` the text doctor prints, and `folded` (the Claude Code parts shown as one step). |
+| `steps` | One step on each line, the first one first. With a warning, the last step is to run `phiward doctor` in your own terminal and follow each line. |
 
 ### phiward mcp list, wrap and unwrap
 

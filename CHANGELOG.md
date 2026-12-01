@@ -3,6 +3,17 @@
 All notable changes to phiward. Dates are UTC. Versions follow semantic versioning; until
 1.0, a minor version may change behaviour.
 
+## [0.2.0b3] - unreleased
+
+### Added
+
+- `phiward doctor --json`: the same checks as one JSON object (the mode, the layers that are on,
+  the packs, the pinned programs, the network limit, the grants, the counts of warnings, one
+  step on each line), with doctor's exit status. Never a path or a value from your data; a
+  field doctor cannot decide says "unknown" ([docs/cli.md](docs/cli.md#phiward-doctor)).
+- `phiward doctor` warns when the phiward plugin is another release than the package, with the
+  step that moves the plugin to the package's release ([docs/plugins.md](docs/plugins.md)).
+
 ## [0.2.0b2] - 2026-11-25
 
 ### What changes for you (upgrading from 0.2.0b1)
