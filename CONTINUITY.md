@@ -5,40 +5,39 @@ Updated at each milestone, not each session. Details are in the pull requests an
 ## Goal
 
 v0.2.0 stable, "trust and evidence" ([docs/roadmap.md](docs/roadmap.md)). v0.2.0b2, the second
-beta, is on PyPI since 2026-11-25 (v0.2.0b1 since 2026-11-18).
+beta, is on PyPI since 2026-11-25 (v0.2.0b1 since 2026-11-18). The next beta is 0.2.0b3, "easy
+to adopt".
 
-## Just finished
+## Just finished (on `develop`, 2026-11-26 to 2026-12-01)
 
-- The 0.2.0b2 release: the CHANGELOG, the release notes, the public roadmap, and the release on
-  PyPI and GitHub.
-- The release checks (2026-11-25), on made-up data:
-  - the sandbox check with the real Claude Code passed on Linux in Docker, and on macOS except
-    Mode B's wrapped MCP server, which cannot start in the check's own home folder (#87); with
-    the account's own home folder, in a macOS virtual machine, it passed;
-  - Mode A passed on a RHEL 8 compute node (kernel 4.18, bubblewrap 0.4.0); the gateway refused
-    there (no Landlock), as documented;
-  - the quick start's 14 runs and its macOS run passed.
-- Fixes found by those checks: doctor's broker-PATH step (#85), phiward's own exec-form hooks
-  (#86), Mode A on bubblewrap below 0.5 where the KCM socket exists (#89, #90), the docs for a
-  RHEL 8 node and a cluster before install (#88), the docs of what passed (#91).
+- Shell-code paths: the session env file (#93) and the sandbox's denyWrite (#94).
+- One check of what a machine can do: the probe of the judged bwrap (#101), the broker refuses
+  at once where the gateway cannot run (#102), phiward's own bwrap is the system one only
+  (#97), the sandbox check judges the bwrap and socat runs (#98).
+- Every refusal names a step its reader can take (#96).
+- setup: an offer to make `~/claude-env` when Mode A cannot work (#104), the Mode B and
+  launchers rows (#105), a socat row (#106), a fix-only path for an existing config (#107).
+- Old bubblewrap builds (#108): the version gate is gone. The sandbox lists keep the IPC
+  sockets, and a probe on phiward's own socket says whether this bubblewrap can hide them.
+  `install` checks the machine on Linux before it writes. New settings: `[shell] old_bubblewrap`
+  and `[shell] group_writable_ok`.
+- Test timing: broker tests wait for what they check (#100), the FIFO test reads once per try
+  (#95). A macOS sandbox check before an `already_confined` change merges (#103).
+- Checks for #108: the suite on Linux in Docker (3.12 and 3.9), PR CI on macOS and Ubuntu, and
+  the sandbox check's stub run (plumbing only). The sandbox check with the real Claude Code has
+  not run on this work: it waits for the release.
 
 ## Next
 
-1. One check of what a machine can do, made once and read by every layer: what bubblewrap can
-   mount, the Landlock ABI, whether Claude Code's filter for new unix sockets works. install,
-   the hook, doctor, the gateway and setup's first screen read the same result; the gateway
-   refuses at its start with a clear reason. Design and review first.
-2. 0.2.0b3, "easy to adopt": setup and doctor say first what this machine can run, setup keeps
-   only the programs it finds, the plugin says when setup has not run, `doctor --json`, a
-   warning when the plugin and the package versions differ.
-3. Issue #6: the full sandbox check, the gateway included, on a real Linux machine with
-   Landlock ABI 2 or newer (kernel 5.19 or newer).
-4. Test timing under load: a few tests wait a fixed 10 s for a process and fail on a busy CI
-   runner.
-5. Then on GitHub: rulesets on `main`, `develop` and `v*` tags, private vulnerability reporting.
+1. The rest of 0.2.0b3: the plugin says when setup has not run, `doctor --json`, a warning when
+   the plugin and the package versions differ.
+2. The release checks for 0.2.0b3, run by the maintainer: the sandbox check with the real Claude
+   Code (Linux and macOS), the quick start's runs, Mode A on a RHEL 8 node.
+3. Not measured yet: a home folder on NFS, an x86_64 cluster node, the bubblewrap of RHEL 9.0
+   to 9.6.
+4. Then on GitHub: rulesets on `main`, `develop` and `v*` tags, private vulnerability reporting.
 
 ## Waiting on the maintainer
 
-- The go-ahead for each publishing step, and a real Linux machine with a new enough kernel for
-  #6.
+- The go-ahead for each publishing step, and the release checks above.
 - A CI path for docs-only changes (a `.github/workflows` change: asked first).
