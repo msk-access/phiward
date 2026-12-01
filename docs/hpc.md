@@ -330,9 +330,12 @@ login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:
 
 A home folder on NFS was not part of that probe. The release check with the real Claude Code
 (`scripts/sandbox-check/check.sh`, [releasing.md](releasing.md)) runs on Linux too. On a RHEL 8
-compute node (2026-11-25) every Mode A line passed; the gateway refused there (no Landlock), as
-documented, so the check's verdict was INCONCLUSIVE for the gateway and for doctor's Landlock
-warning. To run it there, as an interactive job:
+compute node (2026-11-25, with 0.2.0b2) every Mode A line passed; the gateway refused there (no
+Landlock), as documented, so the check's verdict was INCONCLUSIVE for the gateway and for
+doctor's Landlock warning. Since 0.2.0b3, `install` refuses a bubblewrap that cannot hide a
+socket, such as RHEL 8's 0.4.0, so on such a node the check stops at `install`. It cannot use
+the bubblewrap of `~/claude-env` yet: SBX_TOOLS may hold only socat. To run it there, as an
+interactive job:
 
 1. Make a folder for it below your home folder, `~/phiward-sbx/run` (SBX_BASE), and one for
    socat, `~/phiward-sbx/tools/bin` (SBX_TOOLS), with socat built into it and nothing else.
