@@ -45,12 +45,15 @@
 #              .agent-guards.toml: Claude Code or phiward would read it into the test
 #              (places.sh); looked at again right before each session. On a cluster: a folder of its
 #              own below your home folder (~/phiward-sbx/run), with those moved away from ~.
-#   SBX_TOOLS  a folder that holds socat and nothing else (a cluster has none), put on the
-#              session's PATH after its own bin folders, before the system folders. An absolute,
-#              existing folder, outside SBX_BASE, outside what the session may write, and kept
-#              by phiward's own rule for a PATH folder (yours or root's, it, its socat and every
-#              folder above them, up to your home folder when inside it, writable by no group or
-#              other account): refused otherwise, before the build. Unset: the system folders only.
+#   SBX_TOOLS  a folder that holds socat (a cluster has none), and may hold bwrap, and nothing
+#              else: ~/claude-env/sandbox-bin, where the system bubblewrap cannot hide a socket.
+#              Put on the PATH of `install` and of the sessions after the check's own bin
+#              folders, before the system folders, so install judges and probes its bwrap as
+#              on a user's machine. An absolute, existing folder, outside SBX_BASE, outside
+#              what the session may write, and kept by phiward's own rule for a PATH folder
+#              (yours or root's, it, its socat and bwrap and every folder above them, up to your
+#              home folder when inside it, writable by no group or other account): refused
+#              otherwise, before the build. Unset: the system folders only.
 #   SBX_SRC    a source tree to build instead of `git archive HEAD` (the container has no .git).
 #   SBX_WHEEL, SBX_WHEEL_SHA256: a phiward wheel built beforehand, and its sha256 (64 lower-case
 #              hex digits), installed instead of a build: then the machine needs no package index
@@ -255,7 +258,8 @@ pyname=$(basename "$("$python" -I -S -c 'import sys, os; print(os.path.realpath(
 py="$H/py/bin/$pyname"
 syspath=/usr/bin:/bin:/usr/sbin:/sbin
 [ $os = linux ] && syspath=/usr/local/bin:$syspath
-# SBX_TOOLS joins the PATH only after the check of what the session may write (below)
+# SBX_TOOLS joins the sessions' PATH only after the check of what the session may write
+# (below); install runs with it (it judges and probes the bwrap there)
 export HOME="$H" PATH="$(session_path "$H" "" "$syspath")" \
   UV_TOOL_DIR="$H/.local/share/uv/tools" UV_TOOL_BIN_DIR="$H/.local/bin" UV_CACHE_DIR="$H/.cache/uv" \
   UV_PYTHON_DOWNLOADS=never TMPDIR="$H/tmp"
@@ -300,7 +304,9 @@ git -c user.name=sbx -c user.email=sbx@example.invalid -c commit.gpgsign=false c
     printf '[remote]\nhosts = ["%s"]\ncommands = ["wc", "ls"]\nroots = ["%s"]\n' "$REMOTE" "$REMOTE_DIR"
   fi
 } > "$H/.config/phiward/config.toml"
-phiward install claude --user --write --yes < /dev/null > "$H/wire.out" 2>&1 || fail "install" "$H/wire.out"
+ipath=$(session_path "$H" "$sbx_tools" "$syspath")
+echo "bwrap: $(PATH=$ipath; command -v bwrap || echo none)"
+PATH=$ipath phiward install claude --user --write --yes < /dev/null > "$H/wire.out" 2>&1 || fail "install" "$H/wire.out"
 printf 'y\ny\n' | tty_run phiward pin > "$H/pin.out" 2>&1 || fail "pin" "$H/pin.out"
 phiward git-hook install > "$H/githook.out" 2>&1 || fail "git-hook install" "$H/githook.out"
 phiward broker > "$H/broker.log" 2>&1 &
@@ -330,7 +336,7 @@ bad = [p for p in sys.argv[3:] if c.inside(p, roots)]
 sys.exit("sandbox-check: the session could write here: " + " ".join(bad) +
          "; set SBX_BASE or SBX_TOOLS elsewhere (docs/releasing.md)" if bad else 0)
 ' "$H/proj" "$H" "$J" "$sbx_base" ${sbx_tools:+"$sbx_tools"} || exit 2
-# SBX_TOOLS (its socat) joins the session's PATH before the system folders: it passed
+# SBX_TOOLS (its socat and bwrap) joins the session's PATH before the system folders: it passed
 # phiward's rule before the build, and the check above (which needs the installed settings)
 if [ -n "$sbx_tools" ]; then
   PATH=$(session_path "$H" "$sbx_tools" "$syspath")
