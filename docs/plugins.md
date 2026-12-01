@@ -5,7 +5,8 @@
 ## phiward's plugin
 
 phiward's repository is also a Claude Code plugin marketplace. The plugin gives a session:
-- phiward's hooks: the guard on every tool call, and the start-of-session note with the rules;
+- phiward's hooks: the guard on every tool call, and the start-of-session note with the rules.
+  When phiward has no config yet, the note says so in one line: type `/phiward:setup`;
 - the skill: how to work through the gateway;
 - three commands: `/phiward:setup` (the guided first setup), `/phiward:doctor` (checks the setup
   and explains each warning) and `/phiward:help` (how to work with protected data and HPC);

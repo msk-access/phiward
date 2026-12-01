@@ -91,7 +91,8 @@ phiward --help
 
 1. **Real patient data** (the default): you give your protected folders; it suggests a results
    folder inside the first one (the one write place, so no `--write-to` is needed), sets the
-   program list to `@genomics` plus an optional folder of your own scripts, gives gateway
+   program list to the `@genomics` programs it finds (below) plus an optional folder of your
+   own scripts, gives gateway
    commands no network, asks whether shell commands may reach only hosts you list (`[network]`;
    yes is suggested; with yes, `git push` and `pip install` fail until you list their hosts),
    and asks about HPC.
@@ -171,7 +172,7 @@ Each "no" or "unknown" names the next step.
 When the gateway is "no", setup skips its questions and says so in one line: the results
 folder and write places, the programs, the gateway's network, the copy remotes, the HPC
 questions, and the approval of new programs. Your config keeps what it has; a new real-data
-config still gets the `@genomics` list. A skip never adds a grant. "Unknown" never skips a
+config still gets the `@genomics` programs setup finds. A skip never adds a grant. "Unknown" never skips a
 question.
 
 Once protected paths are set up, `doctor` shows the Mode A row too. The session note shows it
@@ -369,8 +370,18 @@ The programs gateway commands may run. Empty means any program: then code the ag
 run on protected data. For real data, list them: `@genomics` or `@counts` (built-in lists),
 program names, your own scripts by full path, or a folder of your scripts as a path ending in
 `/`. Interpreters and shells (`python3`, `bash`) run any code: list your scripts instead.
-Choice 1 sets `@genomics` and asks for a folder of your own scripts; how a script gets there is
-in [daily-use.md](daily-use.md#run-a-script-the-agent-wrote).
+Choice 1 sets the `@genomics` programs and asks for a folder of your own scripts; how a script
+gets there is in [daily-use.md](daily-use.md#run-a-script-the-agent-wrote).
+
+Choice 1 looks up each `@genomics` program on the running broker's PATH, or with no broker
+running, on your PATH as the broker searches it (no folder that another account or the agent
+can write, none inside a project). It keeps the programs it finds, and says in one line which
+it left out: gateway commands cannot run those until you install them, add their names to
+`[broker] commands` and run `phiward pin`. When it finds every one, it writes `@genomics`. When
+it finds none, it still writes `@genomics` (an empty list would allow any program) and says the
+step: install them, or activate their environment where the broker starts, then run `phiward
+doctor`. A config that already has a program list keeps it. So run setup from a Terminal where
+your tools are found (for example after `conda activate`).
 
 ### Question 5: network for gateway commands (`[broker] net`)
 

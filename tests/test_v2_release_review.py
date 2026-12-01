@@ -1076,7 +1076,11 @@ def _drive_setup(tree, answers, cfg_path, extra=(), timeout=40):
     return p.returncode, seen.decode("utf-8", "replace")
 
 
-def test_setup_profile_for_real_data_sets_strict_defaults(tree, tmp_path):
+def test_setup_profile_for_real_data_sets_strict_defaults(tree, tmp_path, monkeypatch):
+    from helpers import pack_bin
+    # every @genomics program on the PATH, so setup keeps the list's name (it keeps only the
+    # programs it finds: test_v2_setup_programs_note)
+    monkeypatch.setenv("PATH", pack_bin(tree / "home") + os.pathsep + os.environ["PATH"])
     cfg_path = tmp_path / "cfg" / "config.toml"
     cfg_path.parent.mkdir()
     answers = ["1", str(tree / "phi"), "",      # profile, roots

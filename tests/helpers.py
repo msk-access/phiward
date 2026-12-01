@@ -333,3 +333,18 @@ def records_fd() -> int:
         fh.write(json.dumps([[b"/".hex(), st.st_dev, st.st_ino, False]]).encode("ascii"))
         fh.flush()
         return os.dup(fh.fileno())
+
+
+def pack_bin(home: Path) -> str:
+    """A folder of made-up programs, one for each name of the @genomics list, under the test's
+    home folder: setup writes `@genomics` only when the broker's PATH has every one of them."""
+    import os
+    from phiward import config
+    b = home / "FAKE-tools" / "bin"
+    b.mkdir(parents=True, exist_ok=True)
+    for n in config.COMMAND_PRESETS["genomics"]:
+        (b / n).write_text("#!/bin/sh\nexit 0\n")
+        (b / n).chmod(0o755)
+    for d in (b, b.parent, home):
+        os.chmod(d, 0o755)
+    return str(b)

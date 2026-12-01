@@ -54,7 +54,8 @@ is, and only fix this machine and wire Claude Code? Yes asks no config question 
 config; no asks every question. Otherwise (and when a check fails) it asks every question.
 
 It then asks how you will use phiward: real patient data (a results folder inside your first
-protected folder, the @genomics program list plus your own scripts folder, no network), made-up
+protected folder, the @genomics programs it finds on this PATH plus your own scripts folder,
+no network; it names the ones it leaves out, and keeps an existing program list), made-up
 data (open defaults), or every setting (the protected roots, patterns, write places, programs,
 network and copy remotes, one by one). For real data and every setting, it also asks whether
 the shell commands of Claude Code sessions may reach only hosts you list ([network]). Every
@@ -705,6 +706,44 @@ def _machine(ask: Ask, home: str, env: Dict[str, str],
     return row, gw, la, fixed
 
 
+def pack_programs(name: str, env: Dict[str, str]) -> Tuple[List[str], List[str]]:
+    """The programs of the built-in list `name` that the broker would find, and those it would
+    not, in the list's order. The PATH is the running broker's own, as `phiward pin` and doctor
+    read it; with no broker running, `env`'s PATH as the broker searches it
+    (`service._safe_path_entries`: no relative folder, none another account or the agent can
+    write, none of a project; the current folder counts as a project, so setup run inside one
+    finds fewer, never more)."""
+    import shutil
+    from phiward import broker, service
+    st = broker.read_status()
+    path = st.get("path") if isinstance(st, dict) else None
+    if not isinstance(path, str) or not path:
+        path = ":".join(service._safe_path_entries(env.get("PATH", "")))
+    found: List[str] = []
+    missing: List[str] = []
+    for n in config.COMMAND_PRESETS[name]:
+        (found if path and shutil.which(n, path=path) else missing).append(n)
+    return found, missing
+
+
+def _genomics(ask: Ask, env: Dict[str, str]) -> List[str]:
+    """The program list setup writes for real data: `@genomics` when this PATH has every one of
+    its programs, else the ones it has, with one line on the rest. Never an empty list (that
+    means any program): with none found, `@genomics` stays and the line names the step."""
+    found, missing = pack_programs("genomics", env)
+    if not missing:
+        return ["@genomics"]
+    if not found:
+        ask.say("  None of @genomics is on this PATH (the one the broker searches); the list stays")
+        ask.say("  @genomics, closed. Install them or activate their environment where the broker")
+        ask.say("  starts, then run `phiward doctor`.")
+        return ["@genomics"]
+    ask.say(f"  Left out of @genomics, not on this PATH (the one the broker searches): "
+            f"{', '.join(missing)}. Gateway commands cannot run them.")
+    ask.say("  To add one later: install it, add its name to [broker] commands, run `phiward pin`.")
+    return found
+
+
 def wire(sandbox_bin: str = "") -> bool:
     """`phiward install claude --user --write --yes`, after the one yes. After the fix, with
     sandbox-bin first on PATH, as the next shell has it (the PATH line): install then judges the
@@ -897,14 +936,13 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         return "" if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*", a) else "it must be a program name"
 
     if profile == 1 and no_gateway:
-        br["commands"] = list(br.get("commands", [])) or ["@genomics"]  # Enter's closed list
+        br["commands"] = list(br.get("commands", [])) or _genomics(ask, env)  # a closed list
     elif profile == 1:
-        cmds = list(br.get("commands", [])) or ["@genomics"]
         ask.say("")
         ask.say("Programs. Gateway commands may run only listed programs, so code the agent")
         ask.say("writes cannot run on your data. @genomics is samtools, bedtools, tabix, mosdepth,")
-        ask.say("seqkit, wc and other tools that run no other code. `phiward doctor` warns about a")
-        ask.say("listed program it cannot find: remove the ones you do not use from [broker] commands.")
+        ask.say("seqkit, wc and other tools that run no other code; setup lists those it finds.")
+        cmds = list(br.get("commands", [])) or _genomics(ask, env)
         ask.say(f"  Now: {', '.join(cmds)}")
         ask.say("Add a folder of your own scripts, kept outside the projects the agent works in;")
         ask.say("phiward protects it from agent writes. They run by full path, for example")
