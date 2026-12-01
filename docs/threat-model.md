@@ -50,12 +50,13 @@ This page says what is protected, against whom, and where the limits are.
 | A typical session replayed through phiward's own entry points (the session note, the prompt scan, the hook, the gateway, `phiward mcp`), with made-up values planted under a root, in the project and in pasted prompts; Mode A with a full and a default config, and under `phiward launch` ([what it does not cover](#known-leak-test)) | macOS, Linux (launch: Linux) | under the root: refused or masked (only placeholders left; `--table` keeps numbers outside identifier columns); in prompts: your identifiers blocked, entry names, file and read names and positions sent; in the project: sent in Mode A (the session note warns), refused at the start under `phiward launch` (the project scan). A pack file weakened, a pattern edited or a root removed in the config is found |
 | The maintainer's sandbox check with the real Claude Code (`scripts/sandbox-check/linux.sh`) | Linux, in Docker | passed, since 2026-11-22 |
 | The same check (`scripts/sandbox-check/check.sh`) | macOS | every line passed except Mode B's wrapped MCP server, which cannot start in the check's own home folder; with the account's own home folder, in a macOS virtual machine, it started and could not read the protected file (2026-11-25) |
-| The same check, Mode A only | Linux: a RHEL 8 compute node (kernel 4.18, bubblewrap 0.4.0, x86_64) | every Mode A line passed: the protected file hidden, writes to phiward's folder and the settings refused, a session with permission prompts off refused, new unix sockets refused; the gateway refused (no Landlock), as documented (2026-11-25) |
+| The same check, Mode A only | Linux: a RHEL 8 compute node (kernel 4.18, bubblewrap 0.4.0, x86_64) | with 0.2.0b2, every Mode A line passed: the protected file hidden, writes to phiward's folder and the settings refused, a session with permission prompts off refused, new unix sockets refused; the gateway refused (no Landlock), as documented (2026-11-25). Since 0.2.0b3, `install` refuses that bubblewrap (it cannot hide a socket) |
 | The full test suite (over 1,000 tests) | macOS; Linux (bubblewrap) | passes |
 
 - **Not tested:**
   - the full check, the gateway included, on a real Linux machine with Landlock (it has passed
     only in Docker);
+  - a session on RHEL 8 with the bubblewrap of `~/claude-env`;
   - `phiward launch` driven from the app with Remote Control;
   - a published MCP server under `launch` on macOS (on Linux it was);
   - a protected folder on a mounted HPC volume;
@@ -788,7 +789,9 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   0.4.0, for one user without admin rights. It showed: a root under `/scratch` hidden by its real
   path, through a home link and by a wildcard; settings files and startup files not writable; no
   direct network. Claude Code needs `bwrap` and `socat` there (`doctor` checks them). The release
-  check's Mode A, with the real Claude Code, passed on a RHEL 8 compute node (2026-11-25). The
+  check's Mode A, with the real Claude Code, passed on a RHEL 8 compute node with 0.2.0b2
+  (2026-11-25); 0.2.0b3 refuses that node's bubblewrap 0.4.0, and a session with the bubblewrap
+  of `~/claude-env` is not tested yet. The
   sandbox's lists hold the Docker and Kerberos KCM sockets on every node. Where the system's
   bubblewrap cannot hide a socket (phiward probes it; [hpc.md](hpc.md#claude-code-on-the-login-node)),
   install refuses and setup can make `~/claude-env` ([setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).

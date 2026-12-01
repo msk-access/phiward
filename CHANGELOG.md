@@ -3,7 +3,7 @@
 All notable changes to phiward. Dates are UTC. Versions follow semantic versioning; until
 1.0, a minor version may change behaviour.
 
-## [0.2.0b3] - unreleased
+## [0.2.0b3] - 2026-12-01
 
 ### What changes for you (upgrading from 0.2.0b2)
 
