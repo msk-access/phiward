@@ -1,10 +1,11 @@
 """What this machine can do (PR 5): the probe and where its answer is said.
 
-The probe answers one question: does the bwrap Claude Code's sandbox runs hide a socket that the
-sandbox's lists hold? It runs only a bwrap that passed the judgement (PR 3), with a minimal
-environment and one deadline, and it writes nothing: it binds over the listed socket inside
-bwrap's own mount namespace. Its answer only picks a message (setup's first screen, doctor's
-Mode A row, the session note's line); no guard reads it.
+The probe answers one question: can the bwrap Claude Code's sandbox runs hide a socket, as the
+sandbox's lists need? It runs only a bwrap that passed the judgement (PR 3), with a minimal
+environment and one deadline, on a socket phiward makes for it in a private folder (PR 7): it
+binds over that socket inside bwrap's own mount namespace. Its answer picks a message (setup's
+first screen, doctor's Mode A row, the session note's line) and install's refusal; no guard and
+no sandbox list reads it.
 
 Made-up trees, stub runners and a socket in a fresh /tmp folder only. The Linux tests patch
 `sys.platform`, so they run on a Mac too; one test runs the real system bwrap where there is
@@ -95,7 +96,6 @@ def lin(tree, monkeypatch):
     monkeypatch.setattr(claude_settings, "SYSTEM_PREFIXES",
                         tuple(str(tree) + s for s in REAL_SYSTEM), raising=False)
     monkeypatch.setattr(claude_settings, "_launch_env", dict)
-    monkeypatch.setattr(hidden, "sockets_left_out", lambda: False)
     env = tree / "home" / "claude-env"
     _prog(env / "bin", "bwrap")
     _prog(env / "bin", "socat")
@@ -206,18 +206,17 @@ def test_a_bwrap_whose_prefix_a_group_may_write_is_not_run(tree, lin, sysctl):
     assert "chmod -R go-w" in row.step
 
 
-def test_with_no_socket_in_the_lists_only_the_control_runs(tree, lin, sysctl):
-    run = runner(0)
+def test_with_no_socket_in_the_lists_the_probe_uses_its_own(tree, lin, sysctl):
+    run = runner(0, 0, 0)
     row = _mode_a(tree, run, sysctl)
     assert row.answer == "yes"
-    assert len(run.calls) == 1 and "--unshare-net" in run.calls[0][0]
+    assert len(run.calls) == 3 and "--unshare-net" in run.calls[0][0]
 
 
-def test_no_other_bwrap_is_run_for_its_version(tree, lin, sysctl, monkeypatch):
-    # `bwrap --version` (hidden._bwrap_version) finds its bwrap another way, unjudged
-    monkeypatch.setattr(hidden, "_bwrap_version", lambda: never(["bwrap", "--version"]))
-    monkeypatch.setattr(hidden, "sockets_left_out", lambda: never(["bwrap", "--version"]))
-    assert _mode_a(tree, runner(0), sysctl).answer == "yes"
+def test_no_bwrap_is_run_for_its_version(tree, lin, sysctl):
+    run = runner(0, 0, 0)
+    assert _mode_a(tree, run, sysctl).answer == "yes"
+    assert not any("--version" in cmd for cmd, _k in run.calls), run.calls
 
 
 def test_a_control_run_that_cannot_finish_is_unknown_with_the_doctor_step(tree, sock, sysctl):
@@ -247,12 +246,12 @@ def test_no_bwrap_on_the_path_is_no_with_the_install_step(tree, lin, sysctl, mon
     assert machine.note_line(str(tree / "repo"), str(tree / "home"), run=never) == ""
 
 
-def test_a_listed_socket_is_probed_and_the_answer_is_the_rows(tree, lin, sysctl, sock):
+def test_the_probe_uses_its_own_socket_not_a_listed_one(tree, lin, sysctl, sock):
     _list(tree, sock, "/FAKE/not-a-socket")
     run = runner(0, 1)
     row = _mode_a(tree, run, sysctl)
     assert row.answer == "no" and row.step == machine.NO_STEP
-    assert sock in run.calls[1][0]
+    assert sock not in run.calls[1][0]
 
 
 def test_listed_sockets_are_the_settings_entries_that_are_sockets_here(tree, lin, sock):
@@ -276,12 +275,13 @@ def _imports(f):
 
 
 def test_no_decision_reads_the_probe(tree):
-    """Only doctor, setup and the session note import `machine` (each inside a function), and
-    setup's claude_env, which only setup imports (test_v2_setup_offers checks it); the hook's
-    decisions never load it: its answer can change a message, or skip one of setup's
-    questions (PR 6c, never looser than Enter), never a decision."""
+    """Only doctor, setup, install's check and the session note import `machine` (each inside
+    a function), and setup's claude_env, which only setup imports (test_v2_setup_offers checks
+    it); the hook's decisions never load it: its answer can change a message, skip one of
+    setup's questions (PR 6c, never looser than Enter), or stop install's write (PR 7), never a
+    decision or a sandbox list (test_v2_remove_old_bwrap checks the wiring)."""
     mods = {f.stem: _imports(f) for f in SRC.rglob("*.py") if "__pycache__" not in f.parts}
-    assert {m for m, i in mods.items() if "machine" in i} == {"doctor", "setup_cmd",
+    assert {m for m, i in mods.items() if "machine" in i} == {"doctor", "setup_cmd", "install",
                                                               "session_note", "claude_env"}
     out = tree / "loaded.txt"
     code = ("import atexit, runpy, sys\n"
@@ -356,15 +356,17 @@ def test_the_notes_line_joins_the_no_phi_message(tree, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("answer", ["yes", "no", "unknown"])
-def test_doctor_says_mode_a_once_and_keeps_the_old_bubblewrap_note(tree, lin, monkeypatch, answer):
-    monkeypatch.setattr(hidden, "sockets_left_out", lambda: True)
+def test_doctor_says_mode_a_once_and_the_old_bubblewrap_line(tree, lin, monkeypatch, answer):
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))
+    p = tree / "home" / "phiward.toml"
+    p.write_text(p.read_text().replace("[shell]\n", "[shell]\nold_bubblewrap = true\n", 1))
     monkeypatch.setattr(machine, "mode_a", lambda project, home, **k: machine.Row(
         "Mode A, the shell sandbox", answer, "FAKE-TEXT", "FAKE-STEP"))
     project = str(tree / "repo")
     lines = doctor.mode_report(project, str(tree / "home"), config.load(project))
     rows = [ln for ln in lines if "Mode A, the shell sandbox" in ln]
     assert len(rows) == 1 and "FAKE-TEXT" in rows[0]
-    assert sum("older than 0.5, which cannot hide" in ln for ln in lines) == 1
+    assert sum("WARNING" in ln and "old_bubblewrap" in ln for ln in lines) == 1
 
 
 def test_doctor_leaves_a_missing_bwrap_to_its_sandbox_check(tree, lin, monkeypatch):

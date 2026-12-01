@@ -190,8 +190,9 @@ def test_after_the_fix_mode_a_is_checked_with_sandbox_bin_first(lin, monkeypatch
     _stub_make(monkeypatch, made)
     monkeypatch.setattr(claude_env, "remove_group_write", lambda p: [])
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    _code, text, _p = _dialogue(lin, ["y", "y", "y"])  # fix, PATH line, chmod
-    assert "Fix it now?" in text and f"Run `chmod -R go-w {prefix}` now?" in text, text
+    _code, text, _p = _dialogue(lin, ["y", "y", "2"])  # fix, PATH line, chmod at the group screen
+    assert "Fix it now?" in text and f"chmod -R go-w {prefix}" in text, text
+    assert "Choose 1, 2 or 3, or n for none" in text, text
     assert made == [False] and "Checked again" in text, text
     sb = claude_env.sandbox_bin(str(lin))
     assert seen[0] == "/usr/bin:/bin" and seen[1].startswith(sb + os.pathsep), seen
@@ -207,7 +208,7 @@ def test_after_the_chmod_a_missing_socat_is_offered(lin, monkeypatch):
     made = []
     _stub_make(monkeypatch, made)
     monkeypatch.setattr(claude_env, "remove_group_write", lambda p: [])
-    _code, text, _p = _dialogue(lin, ["y", "y", "y"])  # chmod, add socat, PATH line
+    _code, text, _p = _dialogue(lin, ["2", "y", "y"])  # chmod at the group screen, socat, PATH
     assert "Add socat now?" in text and made == [True], text
 
 

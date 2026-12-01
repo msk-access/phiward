@@ -5,7 +5,8 @@ measured), so the first one on Claude Code's PATH confines the shell. A PATH fol
 write before it (a project's `.venv/bin`, an empty or relative entry, an allowWrite folder) lets
 the agent put one there that runs the next command unconfined. A `denyWrite` glob cannot close
 that on Linux (P3-4, measured: srt skips write globs), so the hook refuses while such a folder
-comes first. A group-writable prefix is a warning until PR 7 (the operator, 2026-11-27).
+comes first. A group-writable prefix is refused too (PR 7), unless `[shell] group_writable_ok`
+lists the folder and the group.
 
 Made-up trees and stubs only. The Linux tests patch `sys.platform`, so they run on a Mac too.
 """
@@ -170,13 +171,14 @@ def test_a_world_writable_lib_is_refused_with_the_chmod_step(tree, lin):
     assert r is not None and "chmod -R go-w" in r.step, r
 
 
-def test_a_group_writable_lib_is_only_a_warning_until_pr7(tree, lin):
+def test_a_group_writable_lib_is_refused_with_setups_step(tree, lin):
     (lin / "lib").chmod(0o775)
-    assert _problem(tree, _path(lin / "bin")) is None
+    r = _problem(tree, _path(lin / "bin"))
+    assert r is not None and "phiward setup" in r.step and "chmod -R go-w" in r.step, r
     lines = doctor.sandbox_program_lines(str(tree / "repo"), str(tree / "home"),
                                          _path(lin / "bin"))
     text = "\n".join(lines)
-    assert "WARNING" in text and "chmod" in text, text
+    assert "WARNING" in text and "phiward setup" in text, text
 
 
 def test_socat_is_judged_too(tree, lin):
