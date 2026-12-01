@@ -228,13 +228,14 @@ def test_a_failed_fix_is_not_offered_again(lin, monkeypatch, tree):
 
 # --- no wiring while Mode A is "no" -------------------------------------------------------------
 
-def test_fix_only_with_mode_a_no_does_not_wire(lin, monkeypatch, wired, tree):
+def test_fix_only_with_mode_a_still_no_does_not_wire(lin, monkeypatch, wired, tree):
+    # a fix ran (so the question comes), but Mode A is still no after it
     _rows(monkeypatch, mode_a=("no",))
-    monkeypatch.setattr(claude_env, "make", never)
-    code, text, _p = _dialogue(lin, ["n", "y"], cfg_text=GOOD % (tree / "phi"))
+    _stub_make(monkeypatch, [])
+    code, text, _p = _dialogue(lin, ["y", "y", "y"], cfg_text=GOOD % (tree / "phi"))
     assert code == 0 and wired == [], text
     assert FIX_ONLY + "?" in text, text  # no "and wire": it will not wire
-    assert text.count("Not wired") == 1 and machine.NO_STEP in text, text
+    assert text.count("Not wired") == 1, text
     assert "phiward run --remote" in text, text
     assert "phiward install claude --user --write)" not in text.split("Next steps:")[1], text
 
@@ -343,3 +344,47 @@ def test_the_wiring_is_current_once_install_merged_it(tree, home, monkeypatch):
                     % (tree / "phi", tree / "runs"))
     cfg = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
     assert install.user_wiring_current(cfg, str(home)) is False  # a new root: out of date
+
+
+def test_mode_a_no_and_no_fix_gets_the_whole_dialogue(lin, tree, monkeypatch):
+    # setup would not wire, so the wiring stays out of date: a yes would do nothing
+    _rows(monkeypatch, mode_a=("no",))
+    monkeypatch.setattr(claude_env, "make", never)
+    _code, text, _p = _dialogue(lin, ["n"], cfg_text=GOOD % (tree / "phi"))
+    assert FIX_ONLY not in text and FULL in text, text
+
+
+def test_an_env_that_was_there_with_no_new_path_line_is_no_fix(lin, tree, monkeypatch):
+    monkeypatch.setattr(install, "user_wiring_current", lambda cfg, home: True)
+    _rows(monkeypatch, mode_a=("no",))
+    monkeypatch.setattr(claude_env, "make", lambda h, only_socat=False: claude_env.Result(
+        True, "~/claude-env is there already (setup made it)."))
+    _code, text, _p = _dialogue(lin, ["y", "n"], cfg_text=GOOD % (tree / "phi"))
+    assert "Checked again" not in text and FIX_ONLY not in text and FULL in text, text
+
+
+def test_a_settings_file_that_cannot_be_read_is_no_answer(tree, home, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    path = tree / "FAKE-cfg.toml"
+    path.write_text(GOOD % (tree / "phi"))
+    cfg = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
+    settings = home / ".claude" / "settings.json"
+    settings.parent.mkdir(exist_ok=True)
+    settings.write_text("{FAKE-not-json")
+    with pytest.raises(ValueError):
+        install.user_wiring_current(cfg, str(home))
+
+
+def test_the_check_agrees_with_a_real_install(tree, monkeypatch, capsys):
+    from helpers import Tty
+    from phiward import pathid
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    cfg = config.load("/")
+    home = pathid.home()
+    assert install.user_wiring_current(cfg, home) is False
+    monkeypatch.setattr(sys, "stdin", Tty())
+    monkeypatch.chdir(tree / "repo")
+    assert install.main(["claude", "--user", "--write", "--yes"]) == 0
+    assert install.user_wiring_current(cfg, home) is True
+    assert install.main(["claude", "--user", "--write", "--yes"]) == 0
+    assert "already has the phiward wiring" in capsys.readouterr().out

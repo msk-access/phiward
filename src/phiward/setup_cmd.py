@@ -465,7 +465,8 @@ def _offer_socat(ask: Ask, mode_a: Any, socat: Any, env: Dict[str, str]) -> Opti
 
 
 def _make_env(ask: Ask, env: Dict[str, str], only_socat: bool = False) -> bool:
-    """Make ~/claude-env (claude_env.make), then offer the PATH line. True when it is ready."""
+    """Make ~/claude-env (claude_env.make), then offer the PATH line. True when something
+    changed: the env made now, or its PATH line added."""
     from phiward import claude_env
     home = claude_env.account_home()
     r = claude_env.make(home, only_socat=only_socat)
@@ -473,7 +474,8 @@ def _make_env(ask: Ask, env: Dict[str, str], only_socat: bool = False) -> bool:
     if not r.ok:
         return False
     _READY.append(True)
-    if r.text.startswith("Made"):
+    made = r.text.startswith("Made")
+    if made:
         _MADE.append(True)
     shell = env.get("SHELL", "")
     if ask.yes("Put ~/claude-env/sandbox-bin first on PATH in your shell's start file?", True):
@@ -481,10 +483,11 @@ def _make_env(ask: Ask, env: Dict[str, str], only_socat: bool = False) -> bool:
         ask.say(text)
         if done:  # the wiring then judges the PATH the next shell has
             _FIXED.append(claude_env.sandbox_bin(home))
+            return True
     else:
         ask.say("Before you start Claude Code, put ~/claude-env/sandbox-bin first on PATH, for "
                 "example with:\n  " + claude_env.path_line(shell))
-    return True
+    return made  # an env that was there already, with no new PATH line: nothing changed
 
 
 def _offer_chmod(ask: Ask, row: Any) -> Optional[bool]:
@@ -1016,7 +1019,9 @@ def _keep_config(ask: Ask, path: str, env: Dict[str, str], home: str, fixed: boo
         cfg = config.load("/", env=dict(env, PHIWARD_CONFIG=path))
         if cfg.problem or not cfg.command_lists:
             return None
-        if not fixed and install.user_wiring_current(cfg, home):
+        # not fixed: with Mode A no, setup does not wire, so the wiring stays out of date and a
+        # yes would do nothing; else only an out-of-date wiring asks
+        if not fixed and (blocked or install.user_wiring_current(cfg, home)):
             return None
     except Exception:  # noqa: BLE001 - it cannot tell: the whole dialogue
         return None

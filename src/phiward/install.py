@@ -615,12 +615,16 @@ def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
 def user_wiring_current(cfg: config.Config, home: str) -> bool:
     """Whether the user settings hold what `install claude --user --write` would write for
     `cfg` now: `_write`'s own test (the merge changes nothing). The Claude Code version is asked
-    only where the wiring reads it (protected patterns). Raises when it cannot read; a missing
-    file is out of date."""
+    only where the wiring reads it (protected patterns). A missing file is out of date; a file
+    that cannot be read (which `_write` refuses) raises ValueError."""
     from phiward import claude_settings
     version = claude_settings.claude_version() if cfg.patterns else None
     target = os.path.join(claude_settings.user_dir(home), "settings.json")
-    current = claude_settings._read(target) or {}
+    current: Optional[Dict[str, Any]] = {}
+    if os.path.lexists(target):
+        current, why = claude_settings.read_settings(target)
+        if current is None:
+            raise ValueError(f"{target}: {why or 'cannot be read'}")
     return merge(current, wiring(cfg, version=version)) == current
 
 

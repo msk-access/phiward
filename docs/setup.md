@@ -229,8 +229,9 @@ Once Mode A works, run setup again. "Unknown" wires as before.
 ### Run setup again: only fix this machine (Linux)
 
 When a user config exists and a fix ran in this run, or Claude Code's user wiring is out of date
-for your config (what `phiward install claude --user --write` would write differs from what your
-settings hold, as after an upgrade of phiward), setup asks once, right after the first screen and
+for your config (what `phiward install claude --user --write` would write in your user settings
+differs from what they hold: a new root, say, or an upgrade that changed what install writes),
+setup asks once, right after the first screen and
 its offers: **"Keep your config as it is; only fix this machine and wire Claude Code?"** (default
 Yes). A re-run to change your config, with nothing to fix and the wiring up to date, does not
 ask: you get every question, so Enter never keeps a config you meant to change.
@@ -244,7 +245,9 @@ ask: you get every question, so Enter never keeps a config you meant to change.
 
 Setup asks only when, in addition, the config loads with no problem and lists programs
 (`[broker] commands`), you gave no `--from` template, and no old key has to be dropped from the
-file; otherwise, and when a check cannot tell, you get every question. (A config with no program list, such as the one
+file, and Mode A is not "no" with nothing fixed (setup would not wire, so a yes would do
+nothing); otherwise, and when a check cannot tell (a settings file that cannot be read), you get
+every question. (A config with no program list, such as the one
 `setup --first-run` writes, gets every question: choose 1 there to add the list.) This is the
 short way after an upgrade: on a node with an old bubblewrap it is three questions ("Fix it
 now?", the PATH line, and this one).
