@@ -2810,14 +2810,18 @@ verified</strong> or <strong>from reading the code</strong> means it was not sho
     <code>socat</code> on its PATH, found again for each command (confirmed; phiward's own sandbox runs only
     the system one). The hook now judges them: a PATH folder the agent can change on the way to
     them (each link on the way included), an entry it cannot look at, a second name, a <code>lib/</code>
-    the agent can change, or a prefix another account may write refuses every Bash call; a
+    the agent can change, a library in <code>lib/</code> or <code>lib64/</code> (or a link there that leads out of
+    the prefix) another account may change, or a prefix another account may write refuses
+    every Bash call; a
     prefix a group may write is a warning (until a later release decides it). Only the
     system's own bin folders (<code>/usr/bin</code>, <code>/bin</code>, <code>/usr/sbin</code>, <code>/sbin</code>) are not judged further.
     The hook also judges each settings <code>env.PATH</code>, and <code>LD_LIBRARY_PATH</code>, <code>LD_PRELOAD</code> and
     <code>LD_AUDIT</code> from Claude Code's start (read from <code>/proc</code>, not measured) and from settings <code>env</code>. What it
     reads is the PATH it inherits from Claude Code (read in Claude Code's code, not measured).
-    Per call it looks at the prefix, its <code>bin/</code> and <code>lib/</code> folders and the program, not each
-    library file (<code>doctor</code> walks those). To say whether that <code>bwrap</code> can hide the sockets in
+    Per call it looks at the prefix, its <code>bin/</code>, <code>lib/</code> and <code>lib64/</code> folders, the entries at
+    the top of those lib folders and the loader's own folders there, and the program; not the
+    rest of the lib tree, a library outside it that a custom RUNPATH names, or one bwrap's
+    libraries load with <code>dlopen</code> (from reading the loader; <code>doctor</code> walks <code>bin/</code> and <code>lib/</code>). To say whether that <code>bwrap</code> can hide the sockets in
     the sandbox's lists, <code>setup</code>, <code>doctor</code> (its MCP tool too) and the session note run it, only
     after it passes the same judgement, by its real path with a minimal environment, for at most
     2 seconds; the answer changes a message only, never a decision. A

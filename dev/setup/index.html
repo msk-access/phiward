@@ -2142,8 +2142,8 @@ aside first (<code>mv ~/claude-env ~/claude-env.old</code>).</p>
 <p>setup writes a record of every file it made (<code>~/.config/phiward/claude-env.sha256</code>). It never
 writes over a <code>~/claude-env</code> it did not make, or one that changed since: it asks you to move
 it aside (<code>mv ~/claude-env ~/claude-env.old</code>).</p>
-<p>When a group may write your own bubblewrap folder (its folder, <code>bin/</code>, <code>lib/</code> or the file: a
-umask of 002 does this), the hook refuses it, and setup shows one screen with three choices:</p>
+<p>When a group may write your own bubblewrap folder (its folder, <code>bin/</code>, <code>lib/</code>, a library in <code>lib/</code> or
+<code>lib64/</code>, or the file: a umask of 002 does this), the hook refuses it, and setup shows one screen with three choices:</p>
 <ol>
 <li>make <code>~/claude-env</code> with a bubblewrap only you can write (the default; the clean way);</li>
 <li><code>chmod -R go-w</code> on the folder now (<code>chmod</code> cannot undo a change a group member already

@@ -2468,11 +2468,15 @@ need for it.</p>
 <p><strong><code>group_writable_ok</code></strong> lists folders of your own bubblewrap (the folder <code>chmod -R go-w</code> would
 cover) that a group may write, each with that group, as <code>"GROUP:FOLDER"</code> (split at the first
 <code>:</code>; the folder is compared by its real path). By default the hook refuses a bubblewrap whose
-folder, <code>bin/</code>, <code>lib/</code> or file a group may write: a member of that group could change the
-program that confines your shell. For a listed folder with the same group it is a doctor
-warning instead. <code>phiward setup</code> writes the entry, with each group its check names, when you
-choose to accept it. Only items you own can be accepted: a folder, <code>bin/</code>, <code>lib/</code> or file that
-another account owns, root included, stays refused (its way is <code>~/claude-env</code>).</p>
+folder, <code>bin/</code>, <code>lib/</code>, a library in <code>lib/</code> or <code>lib64/</code> or file a group may write: a member of that group
+could change the program that confines your shell. For a listed folder with the same group it
+is a doctor warning instead. <code>phiward setup</code> writes the entry, with each group its check names,
+when you choose to accept it. Only items you own can be accepted: a folder, <code>bin/</code>, <code>lib/</code>,
+library or file that another account owns, root included, stays refused (its way is
+<code>~/claude-env</code>). The example's entry covers what a group may write inside <code>~/claude-env</code>
+(<code>sandbox-bin/</code>, <code>lib/</code>, the bwrap and its libraries) only while <code>~/claude-env</code> itself is not
+group-writable: the hook judges that folder, and the way to it, with a stricter rule that
+names no group and accepts none.</p>
 <p><code>[shell] strict</code> and <code>[shell] commands</code> (strict mode, removed before release) still load and
 do nothing: the default refusal replaces strict mode. Remove them when you next edit the file.</p>
 <h3 id="no_phi"><code>[no_phi]</code><a class="headerlink" href="#no_phi" title="Permanent link">&para;</a></h3>

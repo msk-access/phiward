@@ -1469,16 +1469,21 @@ from a shell that leaves the entry out (a project's environment: deactivate it f
 settings <code>env.PATH</code>, the step is to remove the entry there. The same holds for
 <code>LD_LIBRARY_PATH</code>, <code>LD_PRELOAD</code> and <code>LD_AUDIT</code> when they name a place the agent can change,
 because bwrap would load a library from it.</p>
-<p>A <code>bwrap</code> with a second name, in a folder another account owns, or with a <code>lib/</code> the agent can
-change ends with "installs bwrap again in a folder only they can write". One that every account
-may write ends with a <code>chmod -R go-w</code> step. One a group may write is refused too, with
-<code>phiward setup</code> as the step: it offers <code>~/claude-env</code> (the default), the <code>chmod -R go-w</code>, or to
-accept that group for that folder (<code>[shell] group_writable_ok</code>; then it is a doctor warning,
-"a member of group G could change the bwrap that confines your shell"). For a bin folder with
-another name (setup's <code>~/claude-env/sandbox-bin</code>), the <code>lib/</code>
-beside it is judged too. A file tool may not write that bwrap's <code>bin/</code> and <code>lib/</code> folders, nor a
-<code>bwrap</code> or <code>socat</code> into any PATH folder, nor anything in <code>~/.phiward</code>, nor a bash, zsh or tcsh
-start file. A planted bwrap also overrides the text check that
+<p>The same rules cover bwrap's libraries: its <code>lib/</code> and <code>lib64/</code> folders, each entry at their
+top (a link by where it leads), and the loader's own folders there (<code>glibc-hwcaps</code>, <code>tls</code> and
+the machine's own, such as <code>x86_64-linux-gnu</code>). Not the rest of the tree: the loader does not
+search <code>lib/python3.x</code>. A <code>bwrap</code> with a second name, in a folder another account owns, with a
+<code>lib/</code> the agent can change, or with a link in <code>lib/</code> that leads, at any step, out of bwrap's
+folder to a place another account or the agent can change (or to nothing) ends with "installs
+bwrap again in a folder only they can write". One that every account may write ends with a
+<code>chmod -R go-w</code> step. One a group may write is refused too, with <code>phiward setup</code> as the step: it offers <code>~/claude-env</code> (the
+default), the <code>chmod -R go-w</code>, or to accept that group for that folder (<code>[shell]
+group_writable_ok</code>; then it is a doctor warning, "a member of group G could change the bwrap
+that confines your shell"). For a bin folder with another name (setup's
+<code>~/claude-env/sandbox-bin</code>), the <code>lib/</code> beside it is judged too. A file tool may not write that
+bwrap's <code>bin/</code>, <code>lib/</code> and <code>lib64/</code> folders, also while the bwrap is refused, nor a <code>bwrap</code> or
+<code>socat</code> into any PATH folder, nor anything in <code>~/.phiward</code>, nor a bash, zsh or tcsh start
+file. A planted bwrap also overrides the text check that
 <code>excludedCommands</code> and a no-PHI folder would give: no Bash call counts as confined.</p>
 <p><strong>A bubblewrap that cannot hide a socket</strong> (Linux). <code>install claude --write</code> refuses: wired,
 every Bash call of a session would fail. The step depends on the machine. On x86_64 it is
