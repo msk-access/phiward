@@ -1500,7 +1500,9 @@ the installer above, not a conda one: <code>command -v uv</code> shows which one
 macOS), so that both find <code>phiward</code>. In the new Terminal, <code>phiward --version</code> prints the version.</p>
 <p>Do not install phiward into conda or another shared Python environment: phiward protects its own
 folder from the agent. Setup also makes phiward's own Python writable by you alone (it says
-which folders it changed); it never changes your home folder. If an older phiward is in conda, remove it there first
+which folders it changed). On Linux it may offer more changes in your home folder (for
+example <code>~/claude-env</code>, or <code>chmod go-w</code> on a folder that others can write), and it asks before
+each one. If an older phiward is in conda, remove it there first
 (<code>pip uninstall phiward</code>).</p>
 <h2 id="2-set-it-up">2. Set it up<a class="headerlink" href="#2-set-it-up" title="Permanent link">&para;</a></h2>
 <p>Choose one way. Both do the same steps.</p>
@@ -1533,8 +1535,9 @@ example <code>samtools</code> from conda) are found:</p>
 safe defaults for you:
 - your protected folders (you type them);
 - a results folder inside the first one, where gateway commands write (Enter accepts it);
-- a list of programs that gateway commands may run on the data (<code>@genomics</code>), plus a folder of
-  your own scripts if you have one;
+- a list of programs that gateway commands may run on the data: the <code>@genomics</code> programs that
+  setup finds on this PATH (it names the ones it leaves out), plus a folder of your own scripts
+  if you have one;
 - no network for gateway commands;
 - shell commands in Claude Code reach only the hosts you list (Enter says yes). <code>git push</code> and
   <code>pip install</code> from a session fail until you list their hosts, such as <code>github.com</code>;
@@ -1584,9 +1587,9 @@ folder:</p>
   sandbox confines the shell: yes
 broker: running
 </code></pre></div>
-<p>Fix each <code>WARNING</code>; each one says how. A <code>NOTE</code> is for your information. If you kept setup's
-<code>@genomics</code> programs, doctor warns about each one the broker does not find (for example
-<code>samtools</code>): remove the ones you do not use from <code>[broker] commands</code> in your config. Before Claude Code is
+<p>Fix each <code>WARNING</code>; each one says how. A <code>NOTE</code> is for your information. Doctor warns about each
+listed program the broker does not find (for example <code>samtools</code>, when the broker starts where
+it is not on PATH): remove the ones you do not use from <code>[broker] commands</code> in your config. Before Claude Code is
 wired, one line gives the next step; <code>phiward doctor --verbose</code> lists every check. Then open a
 <strong>new</strong> Claude Code session in that folder and ask the agent to read a file in a protected
 folder: it must be refused. Then ask it to run <code>phiward run -- wc -l &lt;that file&gt;</code>: you get a
