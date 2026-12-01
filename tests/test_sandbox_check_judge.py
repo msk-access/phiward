@@ -1907,7 +1907,7 @@ def test_a_wheel_needs_its_sha256(tmp_path, digest):
 
 
 # --- the unix-socket probe (Linux, Mode A): Claude Code's seccomp filter must refuse a new
-# unix socket, since on bubblewrap before 0.5 the KCM and Docker sockets rest on it alone
+# unix socket, since with `[shell] old_bubblewrap` the KCM and Docker sockets rest on it alone
 
 def _with_socket(line):
     return LINUX + f"unix-socket {line}\n"

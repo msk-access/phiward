@@ -64,8 +64,8 @@ says what it holds. By feature:
 | Each refusal names a step its reader can take: the operator's doctor step for a config problem, the operator's step when the hook cannot run, doctor WARNINGs with their fix, the note's loader keys | test_v2_refusal_reader_steps |
 | phiward's own bubblewrap is the system one: a bwrap on PATH is never the backend, and the gateway runs /usr/bin/bwrap or /bin/bwrap | test_v2_system_bwrap |
 | On Linux without usable Landlock ABI 2 the broker refuses each request at claim, naming `phiward run --remote`, and the gateway never starts | test_v2_gateway_early_refusal |
-| the bwrap and socat Claude Code's sandbox finds on PATH: a folder the agent can write before them is refused; a group-writable prefix is a warning | test_v2_sandbox_bwrap_judgement |
-| what this machine can do: the probe of the judged bwrap (does it hide the listed sockets), setup's first screen, doctor's Mode A row and the session note's line; no decision reads it | test_v2_machine_probe |
+| the bwrap and socat Claude Code's sandbox finds on PATH: a folder the agent can write before them is refused; a group-writable prefix is refused unless `[shell] group_writable_ok` lists it | test_v2_sandbox_bwrap_judgement |
+| what this machine can do: the probe of the judged bwrap (does it hide a socket of phiward's own), setup's first screen, doctor's Mode A row and the session note's line; no decision reads it | test_v2_machine_probe |
 | setup's fix: ~/claude-env from a pinned micromamba and pinned packages, its record, the PATH line, never over what setup did not make; the guards on ~/.phiward and tcsh's start files | test_v2_setup_offers |
 | setup's first screen: the Mode B and launchers rows; the gateway's questions skipped when it is "no", never looser than Enter | test_v2_setup_rows |
 | setup's socat row (the PATH Mode A reads, managed socatPath unknown) and its socat-only ~/claude-env offer when Mode A is yes | test_v2_setup_socat |
@@ -88,4 +88,5 @@ says what it holds. By feature:
 | The agent harness (AGENTS.md, .agents, .claude) | test_harness |
 | The judge of the real Claude Code check (scripts/sandbox-check: per platform and mode, the facts, the token redaction) | test_sandbox_check_judge |
 | Fixes from the first CI runs on GitHub (bubblewrap mounts, two launches at once, deep scratch folders) | test_v2_github_ci |
-| Sockets of the hidden list on bubblewrap before 0.5 (an HPC node with the KCM socket) | test_v2_old_bwrap_sockets |
+| Sockets of the hidden list where the bubblewrap cannot hide one: in every list unless `[shell] old_bubblewrap` (an HPC node with the KCM socket) | test_v2_old_bwrap_sockets |
+| The sockets stay in every list (no `bwrap --version`); the probe on its own socket; install's machine check; `[shell] old_bubblewrap` and `group_writable_ok`; setup's group-write screen and its old_bubblewrap offers; the session note's settings-only line | test_v2_remove_old_bwrap |

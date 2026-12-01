@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from phiward import adapters, claude_env, claude_settings, machine, setup_cmd
+from phiward import adapters, claude_env, claude_settings, hidden, machine, setup_cmd
 from phiward.core import DENY, FILE_WRITE, Action
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "phiward"
@@ -70,7 +70,7 @@ def lin(tree, home, monkeypatch):
     monkeypatch.setattr(claude_settings, "_launch_env", dict)
     monkeypatch.setattr(claude_env, "account_home", lambda: str(home))
     monkeypatch.setattr(claude_env, "_env_home", lambda: str(home))
-    monkeypatch.setattr(claude_env, "_arch", lambda: "x86_64")
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))
     tools = home / ".phiward" / "tools"
     tools.mkdir(parents=True)
     mm = tools / "micromamba"
@@ -237,7 +237,7 @@ def test_the_record_is_found_from_the_account_not_the_environment(lin, monkeypat
 @pytest.mark.parametrize("why", ["arch", "home", "fs"])
 def test_each_refusal_before_the_create_names_its_step(lin, monkeypatch, why):
     if why == "arch":
-        monkeypatch.setattr(claude_env, "_arch", lambda: "aarch64")
+        monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "aarch64"))
         word = "run --remote"
     elif why == "home":
         monkeypatch.setattr(claude_env, "_home_problem", lambda h: "FAKE-group-writable home")
@@ -324,15 +324,16 @@ def _tool(folder, name):
 
 
 def test_the_lib_beside_sandbox_bin_is_judged(lin, tree):
-    # sandbox-bin's bwrap loads from $ORIGIN/../lib: group write there is a warning (as for
-    # bin/ until PR 7), and one that another account may write is refused
+    # sandbox-bin's bwrap loads from $ORIGIN/../lib: group write there is refused (PR 7), with
+    # the chmod of the env in setup's step, as one that another account may write is
     env = lin / "claude-env"
     _tool(env / "sandbox-bin", "bwrap")
     (env / "lib").mkdir()
     (env / "lib").chmod(0o775)
-    r, warnings, _p, _b = claude_settings._sandbox_program(
-        "bwrap", str(env / "sandbox-bin"), str(tree / "repo"), str(lin))
-    assert r is None and any(str(env / "lib") in w for w in warnings), (r, warnings)
+    r = claude_settings.sandbox_program_problem("bwrap", str(env / "sandbox-bin"),
+                                                str(tree / "repo"), str(lin))
+    assert r is not None and str(env / "lib") in r.text, r
+    assert f"`chmod -R go-w {env}`" in r.step, r
     (env / "lib").chmod(0o777)
     r = claude_settings.sandbox_program_problem("bwrap", str(env / "sandbox-bin"),
                                                 str(tree / "repo"), str(lin))
@@ -421,9 +422,9 @@ def test_setup_offers_chmod_for_the_operators_own_group_writable_bubblewrap(lin,
     (prefix / "bin").chmod(0o775)
     monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
         machine.MODE_A, "unknown", "FAKE-group may write",
-        f"the operator runs `chmod -R go-w {prefix}` in their own terminal"))
+        claude_settings.GROUP_STEP.format(fix=prefix)))
     monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
-    text = _dialogue(lin, ["y"])
+    text = _dialogue(lin, ["2"])  # the group-write screen's chmod (PR 7)
     assert "cannot undo a change a group member already made" in text, text
     assert not (prefix / "bin").stat().st_mode & 0o022
 
@@ -498,10 +499,10 @@ def test_the_chmod_offer_says_what_it_could_not_change(lin, monkeypatch):
     (prefix / "bin").mkdir(parents=True)
     monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
         machine.MODE_A, "unknown", "FAKE-group may write",
-        f"the operator runs `chmod -R go-w {prefix}` in their own terminal"))
+        claude_settings.GROUP_STEP.format(fix=prefix)))
     monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
     monkeypatch.setattr(claude_env, "remove_group_write", lambda p: [str(prefix / "bin" / "x")])
-    text = _dialogue(lin, ["y"])
+    text = _dialogue(lin, ["2"])  # the group-write screen's chmod (PR 7)
     assert "could not" in text and str(prefix / "bin" / "x") in text, text
     assert "Done" not in text, text
 
@@ -513,7 +514,6 @@ def test_mode_as_chmod_step_covers_the_lib_beside_sandbox_bin(lin, tree, monkeyp
     (env / "lib").chmod(0o775)
     monkeypatch.setenv("PATH", str(env / "sandbox-bin"))
     monkeypatch.setattr(claude_settings, "sandbox_paths", lambda p, h: [])
-    monkeypatch.setattr(claude_settings, "sandbox_programs_reason", lambda p, h: None)
     row = machine.mode_a("", str(lin))
     assert row.answer == "unknown" and f"`chmod -R go-w {env}`" in row.step, row
 

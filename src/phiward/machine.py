@@ -1,32 +1,34 @@
 """What this machine can do: the rows setup's first screen, doctor and the session note show.
 
 Mode A's row comes from the judgement of the bwrap Claude Code's sandbox runs (PR 3) and, for a
-judged bwrap only, from one probe: does it hide the sockets the sandbox's lists hold? The probe
-runs that bwrap by its real path with a minimal environment and one deadline, and writes
-nothing: it binds over the listed socket inside bwrap's own mount namespace. No other bwrap is
-run (no `--version`). socat's row: is there a socat on the PATH Mode A's row reads. The
-gateway's row is `confine.self_test()`. Mode B's row is what
+judged bwrap only, from one probe: can it hide a socket, as the sandbox's lists need? The probe
+makes a socket of its own in a private folder (`own_socket_probe`), then runs that bwrap by its
+real path with a minimal environment and one deadline; it binds over the socket inside bwrap's
+own mount namespace. No other bwrap is run (no `--version`). socat's row: is there a socat on
+the PATH Mode A's row reads. The gateway's row is `confine.self_test()`. Mode B's row is what
 `phiward launch` refuses on this machine, whatever the project; the launchers row is launch's
-self-check of phiward's own files. The answers pick a message, and setup skips the gateway's
-questions when its answer is "no" (never "unknown"); a skipped question is never looser than
-its Enter.
-No guard, hook decision, wiring or launch reads them: only doctor, setup and the session note
-import this module (a test checks it).
+self-check of phiward's own files. The answers pick a message, setup skips the gateway's
+questions when its answer is "no" (never "unknown"; a skipped question is never looser than
+its Enter), and `install claude --write` refuses where Mode A's probe says no.
+No guard, hook decision, wiring or launch reads them: only doctor, setup, install's check and
+the session note import this module (a test checks it). No sandbox list reads the answer.
 """
 
 import os
 import platform
-
+import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from collections import namedtuple
 from typing import List, Optional, Tuple
 
 from phiward import config
 
-Row = namedtuple("Row", "part answer text step")
+# groups: the groups setup may accept for a bubblewrap a group may write (claude_settings.Reason)
+Row = namedtuple("Row", "part answer text step groups", defaults=((),))
 
 MODE_A = "Mode A, the shell sandbox"
 SOCAT = "socat"
@@ -36,9 +38,28 @@ LAUNCHERS = "Your launchers"
 ENV = {"PATH": "/usr/bin:/bin"}
 DEADLINE = 2.0
 REMOTE = "run the agent on your laptop and use `phiward run --remote` to reach this machine"
+# the step of a bubblewrap that cannot hide a socket, by arch: setup makes ~/claude-env on x86_64
+# only, and [shell] old_bubblewrap counts on x86_64 and aarch64 only (hidden.sockets_blocked)
 NO_STEP = ("the operator runs `phiward setup` in their own terminal: it offers to make "
-           "~/claude-env with a bubblewrap from conda-forge (0.5 or newer hides a socket), "
+           "~/claude-env with a bubblewrap from conda-forge that can hide a socket, "
            "without admin rights. Or run the agent on your laptop and use `phiward run --remote`")
+NO_STEP_ARM = ("the operator runs `phiward setup` in their own terminal: it offers [shell] "
+               "old_bubblewrap, the last resort. Or run the agent on your laptop and use "
+               "`phiward run --remote`, or ask the admins to run `dnf update bubblewrap`")
+NO_STEP_OTHER = ("run the agent on your laptop and use `phiward run --remote`, or ask the admins "
+                 "to run `dnf update bubblewrap`")
+
+
+def no_step() -> str:
+    """The step of a bubblewrap that cannot hide a socket, on this machine's arch."""
+    from phiward import hidden
+    a = hidden.arch()
+    return NO_STEP if a == "x86_64" else NO_STEP_ARM if a == "aarch64" else NO_STEP_OTHER
+
+
+def is_no_step(step: str) -> bool:
+    """Whether `step` is the step of a bubblewrap that cannot hide a socket (any arch's)."""
+    return step in (NO_STEP, NO_STEP_ARM, NO_STEP_OTHER)
 NETNS_STEP = ("ask the admins to allow user network namespaces, or use `phiward run --remote` "
               "from your laptop")
 NO_BWRAP = "Claude Code's sandbox needs bubblewrap, and there is none on its PATH"
@@ -115,10 +136,110 @@ def socket_probe(bwrap: str, sock: str, run=None, deadline: float = DEADLINE,
         if r.returncode != 0:
             lines = (r.stderr or "").strip().splitlines()
             return ("no", "the bubblewrap here cannot hide a socket ("
-                    + (lines[-1] if lines else f"exit {r.returncode}") + ")", NO_STEP)
+                    + (lines[-1] if lines else f"exit {r.returncode}") + ")", no_step())
     if not _is_socket(sock):
         return "unknown", f"{sock} changed while it was checked", config.DOCTOR_STEP
     return "yes", "", ""
+
+
+def _on_tmpfs(path: str) -> bool:
+    """Whether the mount that holds `path` (a real path) is a tmpfs, by /proc/self/mountinfo."""
+    best, kind = "", ""
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                left, sep, right = ln.partition(" - ")
+                f = left.split()
+                if not sep or len(f) < 5 or not right.split():
+                    continue
+                mp = f[4].replace("\\040", " ")
+                if (path == mp or path.startswith(mp.rstrip("/") + "/")) and len(mp) >= len(best):
+                    best, kind = mp, right.split()[0]
+    except OSError:
+        return False
+    return kind == "tmpfs"
+
+
+def _private(st: os.stat_result) -> bool:
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
+
+
+SHM = "/dev/shm"
+
+
+def _shared_tmpfs(st: os.stat_result) -> bool:
+    """A folder root or the user owns, that no other account may write, or only with the sticky
+    bit (no one may rename or remove another's folder there, as in /dev/shm)."""
+    return (stat.S_ISDIR(st.st_mode) and st.st_uid in (0, os.getuid())
+            and (not st.st_mode & 0o022 or bool(st.st_mode & stat.S_ISVTX)))
+
+
+def _probe_parent(home: str) -> str:
+    """Where the probe's own folder goes, each a tmpfs (as /run, which holds the KCM socket):
+    $XDG_RUNTIME_DIR when it is the user's own and 0700; else `SHM` when only the sticky bit
+    lets others write it (the probe's own mkdtemp folder there is 0700); else `~/.phiward`
+    (made 0700 when missing). `~/.phiward` is often on NFS: whether a bubblewrap hides a socket
+    there as it does on a tmpfs is not measured. OSError when `~/.phiward` is not a folder of
+    the user's own that no one else may write."""
+    xdg = os.environ.get("XDG_RUNTIME_DIR", "")
+    if xdg.startswith("/"):
+        try:
+            if _private(os.lstat(xdg)) and _on_tmpfs(os.path.realpath(xdg)):
+                return xdg
+        except OSError:
+            pass
+    try:
+        if _shared_tmpfs(os.lstat(SHM)) and _on_tmpfs(os.path.realpath(SHM)):
+            return SHM
+    except OSError:
+        pass
+    d = os.path.join(home, ".phiward")
+    if not os.path.lexists(d):
+        os.mkdir(d, 0o700)
+    st = os.lstat(d)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o022:
+        raise OSError(1, "not a folder only you may write", d)
+    return d
+
+
+def _bind(s: socket.socket, folder: str) -> str:
+    """Bind `s` at `folder`/s; a path too long for a socket address is bound through the
+    folder's descriptor (/proc/self/fd). The path bwrap is given."""
+    path = os.path.join(folder, "s")
+    if len(os.fsencode(path)) < 100:
+        s.bind(path)
+        return path
+    fd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        s.bind(f"/proc/self/fd/{fd}/s")
+    finally:
+        os.close(fd)
+    return path
+
+
+def own_socket_probe(bwrap: str, home: str, run=None, sysctl: str = "") -> Tuple[str, str, str]:
+    """`socket_probe` on a socket phiward makes for it, in a fresh 0700 folder (`_probe_parent`),
+    removed after: the answer does not depend on the sockets this node has. A socket that cannot
+    be made is unknown."""
+    from phiward import safeio
+    try:
+        folder = tempfile.mkdtemp(prefix="probe-", dir=_probe_parent(home))
+    except OSError as exc:
+        return ("unknown", f"phiward could not make a folder for its own socket "
+                f"({type(exc).__name__})", config.DOCTOR_STEP)
+    s = None
+    try:
+        try:
+            s = socket.socket(socket.AF_UNIX)
+            sock = _bind(s, folder)
+        except OSError as exc:
+            return ("unknown", f"phiward could not make its own socket ({type(exc).__name__})",
+                    config.DOCTOR_STEP)
+        return socket_probe(bwrap, sock, run=run, sysctl=sysctl)
+    finally:
+        if s is not None:
+            s.close()
+        safeio.remove_tree(folder)
 
 
 def _first(name: str, path: str) -> str:
@@ -131,10 +252,10 @@ def _first(name: str, path: str) -> str:
 
 
 def mode_a(project: str, home: str, run=None, sysctl: str = "") -> Optional[Row]:
-    """Mode A's row on Linux (None elsewhere): a judgement refusal or a group-write warning is
-    unknown and runs nothing; no bwrap is no; else the control run, and the probe of the first
-    listed socket. `project` is the one the hook judges ("" for none: setup). Anything it cannot
-    look at is unknown."""
+    """Mode A's row on Linux (None elsewhere): a judgement refusal (group write among them) is
+    unknown and runs nothing; no bwrap is no; else the control run, and the probe on a socket of
+    its own (`own_socket_probe`). `project` is the one the hook judges ("" for none: setup).
+    Anything it cannot look at is unknown."""
     if not sys.platform.startswith("linux"):
         return None
     try:
@@ -148,34 +269,18 @@ def _mode_a(project: str, home: str, run, sysctl: str) -> Row:
     from phiward import claude_settings
     r = claude_settings.sandbox_programs_reason(project, home)
     if r is not None:
-        return Row(MODE_A, "unknown", r.text, r.step)
+        return Row(MODE_A, "unknown", r.text, r.step, r.groups)
     paths = claude_settings.sandbox_paths(project, home)
     path, src = paths[0] if paths else (os.environ.get("PATH", ""), "")
-    r, warnings, prefix, bindir = claude_settings._sandbox_program("bwrap", path, project,
-                                                                   home, src)
+    r, _warnings, _prefix, _bindir = claude_settings._sandbox_program("bwrap", path, project,
+                                                                      home, src)
     if r is not None:
-        return Row(MODE_A, "unknown", r.text, r.step)
+        return Row(MODE_A, "unknown", r.text, r.step, r.groups)
     found = _first("bwrap", path)
     if not found:
         return Row(MODE_A, "no", NO_BWRAP, NEEDS_STEP)
-    # a folder of copies (sandbox-bin) loads from ../lib: the chmod covers the folder above
-    fix = os.path.dirname(bindir) if prefix == bindir else prefix
-    if warnings:
-        return Row(MODE_A, "unknown", warnings[0] + " (until then phiward does not run it)",
-                   f"the operator runs `chmod -R go-w {fix}` in their own terminal")
-    socks = listed_sockets(project, home)
-    if not socks:
-        from phiward import confine
-        problem = confine.net_namespace_problem(
-            os.path.realpath(found), sysctl=sysctl,
-            run=lambda cmd, **k: (run or subprocess.run)(
-                cmd, **dict(k, timeout=DEADLINE, env=dict(ENV))))
-        if problem:
-            return Row(MODE_A, "unknown", f"bubblewrap cannot start a sandbox here ({problem})",
-                       config.DOCTOR_STEP if problem.startswith(CANNOT_RUN) else NETNS_STEP)
-        return Row(MODE_A, "yes", "nothing in the sandbox's lists is a socket here", "")
-    answer, reason, step = socket_probe(found, socks[0], run=run, sysctl=sysctl)
-    return Row(MODE_A, answer, reason or "it hides the sockets the sandbox's lists hold", step)
+    answer, reason, step = own_socket_probe(found, home, run=run, sysctl=sysctl)
+    return Row(MODE_A, answer, reason or "it hides a socket, as the sandbox's lists need", step)
 
 
 def socat(project: str, home: str, mode_a_answer: Optional[str]) -> Optional[Row]:

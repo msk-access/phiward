@@ -1,12 +1,15 @@
 """The `--settings` file: `claude --settings FILE` with `allowUnsandboxedCommands: false` makes
 Claude Code's sandbox admin-required for one person with no admin rights, so a repository's
 settings cannot turn it off or loosen it. `install claude --user --write` writes the file,
-`doctor` checks it, and on Linux `doctor` checks bubblewrap's version. Made-up trees only."""
+`doctor` checks it, and on Linux `doctor` names a missing bubblewrap or socat (it runs neither:
+whether the bubblewrap works is Mode A's row, test_v2_machine_probe). Made-up trees only."""
 
 import json
 import os
 import sys
 from pathlib import Path
+
+import pytest
 
 from phiward import config, doctor, install
 from helpers import confinement
@@ -72,17 +75,12 @@ def test_doctor_reports_the_file(tree):
     assert any("cannot tell" in ln for ln in lines), lines
 
 
-class _R:
-    def __init__(self, out, code=0):
-        self.stdout, self.returncode = out, code
-
-
-def test_doctor_checks_the_bubblewrap_version(monkeypatch):
+def test_doctor_runs_no_bubblewrap_for_what_the_sandbox_needs(monkeypatch):
     import shutil
+    import subprocess
     monkeypatch.setattr(shutil, "which", lambda p, path=None: "/usr/bin/" + p)
-    old = doctor.sandbox_needs("linux", run=lambda *a, **k: _R("bubblewrap 0.3.3\n"))
-    assert any("0.4" in ln and "WARNING" in ln for ln in old), old
-    assert doctor.sandbox_needs("linux", run=lambda *a, **k: _R("bubblewrap 0.4.0\n")) == []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail(f"ran {a}"))
+    assert doctor.sandbox_needs("linux") == []
     assert doctor.sandbox_needs("darwin") == []
 
 
@@ -90,7 +88,7 @@ def test_doctor_names_socat_on_the_path_without_admin(monkeypatch):
     import shutil
     monkeypatch.setattr(shutil, "which",
                         lambda p, path=None: None if p == "socat" else "/usr/bin/" + p)
-    lines = doctor.sandbox_needs("linux", run=lambda *a, **k: _R("bubblewrap 0.4.0\n"))
+    lines = doctor.sandbox_needs("linux")
     assert any("socat" in ln and "PATH" in ln for ln in lines), lines
 
 

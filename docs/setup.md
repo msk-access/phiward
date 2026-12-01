@@ -141,8 +141,11 @@ On Linux, setup's first screen says what works here before it asks anything:
 
 - **Mode A, the shell sandbox:** yes, no or unknown. phiward runs the `bwrap` Claude Code's
   sandbox would run (only after it passes the hook's check of that `bwrap`), and tests whether
-  it can hide the sockets in the sandbox's lists. "No" means Claude Code's sandbox would fail
-  each Bash command here.
+  it can hide a socket, on a socket phiward makes for it in a private folder: the sandbox's
+  lists hold the Docker and Kerberos KCM sockets. "No" means Claude Code's sandbox would fail
+  each Bash command where one of them exists, and `install claude --write` refuses here.
+  phiward never reads the version: some RHEL 8 builds that say 0.4.0 hide a socket, others do
+  not.
 - **socat:** yes or no: is there a `socat` on the PATH Mode A's row reads (the `env.PATH` of
   Claude Code's settings, else setup's own; absolute folders only)? Claude Code's sandbox needs
   it, and with `failIfUnavailable` it does not start without it. "Unknown" when the managed
@@ -177,8 +180,12 @@ when Claude Code's settings hide a socket that exists here and Mode A is not "ye
 
 ### Setup can fix Mode A (Linux, no admin rights)
 
-When Mode A is "no" because the bubblewrap here cannot hide a socket (RHEL 8 has 0.4), or
-there is no `bwrap`, setup asks "Fix it now?". The env it makes holds socat too. When Mode A
+When Mode A is "no" because the bubblewrap here cannot hide a socket (bubblewrap builds
+before 0.4.0-3.el8_10 on RHEL 8; RHEL 9.0-9.6's 0.4.1 is not measured, and phiward checks the
+machine itself), or there is no `bwrap`, setup asks
+"Fix it now?" on x86_64. (The admins' `dnf update bubblewrap` fixes it for every user.) On
+other machines setup makes no env: on aarch64 the row's step names `[shell] old_bubblewrap`,
+`phiward run --remote` and the admins' update; elsewhere only the last two. The env it makes holds socat too. When Mode A
 is "yes" and only `socat` is missing, setup asks "Add socat now?" instead: the same steps, but
 the env holds only `socat`, and your bubblewrap stays the one Claude Code runs. After your yes:
 
@@ -200,14 +207,40 @@ network or the proxy fails, setup names the error and the other way: run the age
 laptop and use `phiward run --remote`.
 
 A socat-only env does not become a full one: when Mode A later needs the newer bubblewrap (a
-home folder shared with a node whose bubblewrap is older than 0.5), setup asks you to move it
+home folder shared with a node whose bubblewrap cannot hide a socket), setup asks you to move it
 aside first (`mv ~/claude-env ~/claude-env.old`).
 
 setup writes a record of every file it made (`~/.config/phiward/claude-env.sha256`). It never
 writes over a `~/claude-env` it did not make, or one that changed since: it asks you to move
-it aside (`mv ~/claude-env ~/claude-env.old`). When a group may write your own bubblewrap
-folder, setup offers the `chmod -R go-w` instead. `chmod` cannot undo a change a group member
-already made; making the env again with setup is the clean way.
+it aside (`mv ~/claude-env ~/claude-env.old`).
+
+When a group may write your own bubblewrap folder (its folder, `bin/`, `lib/` or the file: a
+umask of 002 does this), the hook refuses it, and setup shows one screen with three choices:
+
+1. make `~/claude-env` with a bubblewrap only you can write (the default; the clean way);
+2. `chmod -R go-w` on the folder now (`chmod` cannot undo a change a group member already
+   made);
+3. accept it: setup adds `"GROUP:FOLDER"` to `[shell] group_writable_ok` in your config, for
+   each group the check names ([configuration.md](configuration.md#shell)); doctor then warns
+   that a member of that group could change the bubblewrap that confines your shell. Only
+   items you own can be accepted: when root owns one of them, setup does not offer this.
+
+setup makes `~/claude-env` on x86_64 only; elsewhere the screen has no 1. When the env cannot
+be made from this screen, the screen comes again without it. Without 1, Enter means none: setup
+changes nothing you did not choose. After 3, setup checks Mode A again with the acceptance
+counted: it runs the accepted bubblewrap once, before you confirm the config write. Then it
+goes on with the other offers. When you do not confirm the write, it checks again without the
+acceptance.
+
+When ~/claude-env is declined or cannot be made, and the bubblewrap here cannot hide a socket
+(never when there is no `bwrap`), setup offers the last resort, `[shell] old_bubblewrap`
+([configuration.md](configuration.md#shell)), default No. When the download failed on x86_64,
+it first says to run `phiward setup` on a node with internet that shares this home folder.
+setup makes `~/claude-env` on x86_64 only. On a node
+whose bubblewrap hides a socket, while the key is on, setup offers to remove it (default No:
+another node of this home may still need it). setup writes these keys with your config, in the
+difference it shows before the write, and before it wires Claude Code; with old_bubblewrap on,
+Mode A's "no" no longer stops the wiring.
 
 After each fix that ran, setup checks Mode A and socat again (with `~/claude-env/sandbox-bin`
 first on PATH, once the line is in your start file) and shows the two rows. A second problem is
@@ -236,8 +269,9 @@ its offers: **"Keep your config as it is; only fix this machine and wire Claude 
 Yes). A re-run to change your config, with nothing to fix and the wiring up to date, does not
 ask: you get every question, so Enter never keeps a config you meant to change.
 
-- **Yes:** setup asks no config question and writes no file of its own: no config, no `.bak`,
-  no ssh file, no pins, no approval of programs. It wires Claude Code (unless Mode A is "no",
+- **Yes:** setup asks no config question and writes no file of its own: no config (except the
+  `[shell]` keys of this run's offers, above, which it shows and writes after a yes), no ssh
+  file, no pins, no approval of programs. It wires Claude Code (unless Mode A is "no",
   above; then the question does not mention the wiring) and prints the next steps. It does not
   ask about the broker: your config did not change. The next steps name the broker's restart,
   which a running broker needs after an upgrade.

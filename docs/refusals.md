@@ -183,12 +183,27 @@ because bwrap would load a library from it.
 
 A `bwrap` with a second name, in a folder another account owns, or with a `lib/` the agent can
 change ends with "installs bwrap again in a folder only they can write". One that every account
-may write ends with a `chmod -R go-w` step. A folder a group may write is a doctor warning, not a
-refusal. For a bin folder with another name (setup's `~/claude-env/sandbox-bin`), the `lib/`
+may write ends with a `chmod -R go-w` step. One a group may write is refused too, with
+`phiward setup` as the step: it offers `~/claude-env` (the default), the `chmod -R go-w`, or to
+accept that group for that folder (`[shell] group_writable_ok`; then it is a doctor warning,
+"a member of group G could change the bwrap that confines your shell"). For a bin folder with
+another name (setup's `~/claude-env/sandbox-bin`), the `lib/`
 beside it is judged too. A file tool may not write that bwrap's `bin/` and `lib/` folders, nor a
 `bwrap` or `socat` into any PATH folder, nor anything in `~/.phiward`, nor a bash, zsh or tcsh
 start file. A planted bwrap also overrides the text check that
 `excludedCommands` and a no-PHI folder would give: no Bash call counts as confined.
+
+**A bubblewrap that cannot hide a socket** (Linux). `install claude --write` refuses: wired,
+every Bash call of a session would fail. The step depends on the machine. On x86_64 it is
+`phiward setup` in your own terminal: it offers `~/claude-env` with a newer bubblewrap (about a
+minute). setup makes `~/claude-env` on x86_64 only. On aarch64 the step is setup's `[shell]
+old_bubblewrap`, `phiward run --remote` from your laptop, or the admins' `dnf update
+bubblewrap`. Elsewhere it is `phiward run --remote` or the admins' update. When `~/claude-env` is made but
+your shell's PATH does not have it yet, the step is `exec $SHELL -l`, then install again. With
+`[shell] old_bubblewrap` (the last resort, [hpc.md](hpc.md#claude-code-on-the-login-node))
+install writes. Settings an earlier install wrote without the sockets make each session start
+say "phiward changed": quit Claude Code, run `phiward setup`, then `exec $SHELL -l` and
+`claude --continue`. `! phiward setup` inside Claude Code is refused: setup needs your terminal.
 
 **The guard files.** A file tool's write to the phiward config, Claude Code's settings or
 `.mcp.json` is refused. The operator changes these in their own editor or terminal.

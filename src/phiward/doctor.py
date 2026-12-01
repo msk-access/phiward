@@ -631,20 +631,23 @@ def path_risk_lines(project: str, home: str) -> List[str]:
 def sandbox_program_lines(project: str, home: str, path: str, src: str = "") -> List[str]:
     """doctor's lines for the bwrap and socat Claude Code's sandbox finds on `path` (from settings
     `src`, or "" for Claude Code's own; Linux): the hook's refusal with its step, or a warning
-    for each thing a group may write. doctor walks every file in the prefix's `bin/` and `lib/`;
-    the hook, only the prefix, those two folders and the program."""
+    for each thing a group may write (accepted in `[shell] group_writable_ok`, else refused).
+    doctor walks every file in the prefix's `bin/` and `lib/`; the hook, only the prefix, those
+    two folders and the program."""
     out: List[str] = []
+    accepted = claude_settings.group_writable_ok()
     for name in claude_settings.SANDBOX_PROGRAMS:
-        r, warnings, prefix, _bindir = claude_settings._sandbox_program(name, path, project,
-                                                                          home, src)
+        r, warnings, prefix, bindir = claude_settings._sandbox_program(name, path, project,
+                                                                         home, src)
         if r is not None:
             out.append(f"  WARNING: the hook counts no Bash call as confined: {r.text}. "
                        f"Next: {r.step}")
             continue
+        fix = os.path.dirname(bindir) if prefix == bindir else prefix  # what `chmod` covers
         for sub in ("bin", "lib") if prefix else ():
             for top, dirs, files in os.walk(os.path.join(prefix, sub)):
                 for f in dirs + files:
-                    w = claude_settings._owned_safe(os.path.join(top, f), name, prefix)
+                    w = claude_settings._owned_safe(os.path.join(top, f), name, fix, accepted)
                     if isinstance(w, claude_settings.Reason):
                         w = f"{w.text}: {w.step}"
                     if w and w not in warnings:
@@ -674,8 +677,9 @@ def mode_report(project: str, home: str, cfg: "config.Config") -> List[str]:
                  "`(cd ~ && phiward install claude --user --write)`); the layers below are what it would "
                  "have"]
     secret = [h for h in hidden.paths(None, cfg, session=True) if os.path.lexists(h)]
-    # what the sandbox mounts over (the sockets left out where its seccomp filter refuses them)
-    sandboxed = hidden.for_sandbox(secret)
+    # what the sandbox mounts over (the sockets left out only where `[shell] old_bubblewrap`
+    # counts)
+    sandboxed = hidden.for_sandbox(secret, cfg)
     # the same rule as the confinement check (`_covers`: both spellings, the path and where it
     # leads, as the sandbox resolves links: on macOS /tmp is /private/tmp)
     deny_read = claude_settings._paths(claude_settings.levels(project, home), project, home,
@@ -691,18 +695,28 @@ def mode_report(project: str, home: str, cfg: "config.Config") -> List[str]:
     lines.append(f"  shell startup files in the sandbox: {len(startup) - len(gap)} of {len(startup)}"
                  + ("" if not gap else " (WARNING: a session opened in the home folder could "
                     "write them; run `(cd ~ && phiward install claude --user --write)` again)"))
-    if hidden.sockets_left_out():
-        lines.append("  NOTE: bubblewrap here is older than 0.5, which cannot hide a socket by path: "
-                     "the Docker and Kerberos KCM sockets are not in the sandbox's lists, and only "
-                     "Claude Code's seccomp filter keeps a shell command from them. Check it once: "
-                     "ask the agent to run `python3 -c 'import socket; "
-                     "socket.socket(socket.AF_UNIX)'` in Bash; it must fail with \"Operation not "
-                     "permitted\". If it works, do not use Mode A on this node.")
-    # Mode A on this machine: the judged bwrap, and whether it hides the listed sockets (no
-    # bwrap at all: sandbox_needs says it, with its own step)
+    # Mode A on this machine: the judged bwrap, and whether it hides a socket (no bwrap at
+    # all: sandbox_needs says it, with its own step)
     from phiward import machine
     row = machine.mode_a(project, home)
-    if row is not None and row.text != machine.NO_BWRAP:
+    old = hidden.old_bubblewrap(cfg)
+    if cfg.shell_old_bubblewrap and not old:
+        lines.append("  NOTE: [shell] old_bubblewrap is ignored here: it counts only on Linux "
+                     "x86_64 and aarch64, where Claude Code's sandbox refuses new Unix sockets")
+    if old:
+        lines.append("  WARNING: [shell] old_bubblewrap is on (your user config): the Docker and "
+                     "Kerberos KCM sockets are not in the sandbox's lists, on every Linux node "
+                     "of this home, and only Claude Code's seccomp filter keeps a shell command "
+                     "from them. Check it once: ask the agent to run `python3 -c 'import socket; "
+                     "socket.socket(socket.AF_UNIX)'` in Bash; it must fail with \"Operation not "
+                     "permitted\". The way out: `dnf update bubblewrap` by the admins, or "
+                     "~/claude-env (`phiward setup`)")
+        if row is not None and row.answer == "yes":
+            lines.append("  NOTE: this node's bubblewrap hides a socket: once every node you use "
+                         "with this home does, remove old_bubblewrap from [shell] in your user "
+                         "config (`phiward setup` offers it)")
+    if row is not None and row.text != machine.NO_BWRAP and not (
+            old and row.answer == "no" and machine.is_no_step(row.step)):
         lines.append(("  " if row.answer == "yes" else "  WARNING: ") + machine.line(row) + ".")
     rules = set(_merged_rules(project, home))
     want = install.permission_rules(sandboxed, home)
@@ -1100,8 +1114,8 @@ def main(argv: List[str]) -> int:
             say(line)
     if cfg.has_protected_paths:
         from phiward import hidden as _hidden
-        hidden_now = [h for h in _hidden.for_sandbox(_hidden.paths(None, cfg, session=True))
-                      if os.path.lexists(h)]
+        hidden_now = [h for h in _hidden.for_sandbox(_hidden.paths(None, cfg, session=True),
+                                                     cfg) if os.path.lexists(h)]
         version = _pattern_version(cfg)
         reason = claude_settings.confinement_reason(
             project, home, cfg.all_roots, cfg.patterns, config.guard_files(), hidden=hidden_now,
@@ -1361,14 +1375,14 @@ def headless_problems(project: str, home: str) -> List[str]:
                    "can replace them. Run `(cd ~ && phiward install claude --user --write)`")
     secret = [h for h in hidden.paths(None, cfg, session=True) if os.path.lexists(h)]
     rules = set(_merged_rules(project, home))
-    missing = [r for r in install.permission_rules(list(cfg.all_roots) + hidden.for_sandbox(secret),
-                                                   home)
-               if r not in rules]
+    missing = [r for r in install.permission_rules(
+        list(cfg.all_roots) + hidden.for_sandbox(secret, cfg), home) if r not in rules]
     if missing:
         out.append(f"{len(missing)} permission deny rule(s) for protected and hidden paths are "
                    "missing (the file tools' second check)")
     reason = claude_settings.confinement_reason(project, home, cfg.all_roots, cfg.patterns,
-                                                config.guard_files(), hidden=secret,
+                                                config.guard_files(),
+                                                hidden=hidden.for_sandbox(secret, cfg),
                                                 version=_pattern_version(cfg))
     if reason is not None:
         out.append(f"the shell is not confined by Claude Code's sandbox ({reason.text}); to fix "
@@ -1526,12 +1540,11 @@ def headless(project: str, home: str) -> int:
     return 1
 
 
-def sandbox_needs(platform: str = sys.platform, run=None) -> List[str]:
-    """What Claude Code's own sandbox needs on Linux (bubblewrap 0.4 or newer, and socat). With
-    failIfUnavailable, a missing one stops Claude Code at start."""
-    import re
+def sandbox_needs(platform: str = sys.platform) -> List[str]:
+    """What Claude Code's own sandbox needs on Linux: bubblewrap and socat. With
+    failIfUnavailable, a missing one stops Claude Code at start. Nothing is run: whether the
+    bubblewrap works is Mode A's row (`machine.mode_a`, which runs only a judged one)."""
     import shutil
-    import subprocess
     if not platform.startswith("linux"):
         return []
     from phiward import service
@@ -1549,16 +1562,6 @@ def sandbox_needs(platform: str = sys.platform, run=None) -> List[str]:
                    "bin folder on the PATH before you start Claude Code (not a folder the "
                    "agent's sandbox may write, such as one in allowWrite; sandbox.socatPath "
                    "and bwrapPath are read only from managed settings).")
-    if "bwrap" not in missing:
-        run = run or (lambda cmd, **k: subprocess.run(cmd, **k))
-        try:
-            r = run([found["bwrap"], "--version"], capture_output=True, text=True, timeout=10)
-            m = re.search(r"(\d+)\.(\d+)", r.stdout or "")
-        except (OSError, subprocess.SubprocessError):
-            m = None
-        if not m or (int(m.group(1)), int(m.group(2))) < (0, 4):
-            out.append("  WARNING: Claude Code's sandbox needs bubblewrap 0.4 or newer; `bwrap "
-                       "--version` gave " + (m.group(0) if m else "nothing it could read") + ".")
     return out
 
 

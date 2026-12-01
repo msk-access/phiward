@@ -21,7 +21,7 @@ import sys
 
 import pytest
 
-from phiward import claude_env, config, install, machine, pin, setup_cmd
+from phiward import claude_env, config, hidden, install, machine, pin, setup_cmd
 
 
 def never(*a, **k):
@@ -38,6 +38,9 @@ def wired(monkeypatch):
 @pytest.fixture
 def lin(tree, home, monkeypatch, wired):
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))  # an x86_64 node
+    # old_bubblewrap's offer, after a declined env, is test_v2_remove_old_bwrap's
+    monkeypatch.setattr(setup_cmd, "_offer_old", lambda ask, row: None)
     monkeypatch.setattr(claude_env, "account_home", lambda: str(home))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     # the wiring is out of date, so the question comes without a fix; the tests of B change it
@@ -64,8 +67,9 @@ def _rows(monkeypatch, mode_a=("yes",), socat="yes"):
         seen.append(os.environ.get("PATH", ""))
         a = left.pop(0) if len(left) > 1 else left[0]
         if a == "chmod":
-            return _row(machine.MODE_A, "unknown", "FAKE-group may write",
-                        f"the operator runs `chmod -R go-w {CHMOD[0]}` in their own terminal")
+            return machine.Row(machine.MODE_A, "unknown", "FAKE-group may write",
+                               f"the operator runs `chmod -R go-w {CHMOD[0]}` in their own "
+                               "terminal", ("FAKE-group",))
         return _row(machine.MODE_A, a, "FAKE-mode-a", machine.NO_STEP if a == "no" else "")
     monkeypatch.setattr(machine, "mode_a", mode_a_row)
     monkeypatch.setattr(machine, "socat", lambda p, h, a: _row(machine.SOCAT, socat,
@@ -190,8 +194,9 @@ def test_after_the_fix_mode_a_is_checked_with_sandbox_bin_first(lin, monkeypatch
     _stub_make(monkeypatch, made)
     monkeypatch.setattr(claude_env, "remove_group_write", lambda p: [])
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    _code, text, _p = _dialogue(lin, ["y", "y", "y"])  # fix, PATH line, chmod
-    assert "Fix it now?" in text and f"Run `chmod -R go-w {prefix}` now?" in text, text
+    _code, text, _p = _dialogue(lin, ["y", "y", "2"])  # fix, PATH line, chmod at the group screen
+    assert "Fix it now?" in text and f"chmod -R go-w {prefix}" in text, text
+    assert "Choose 1, 2 or 3, or n for none" in text, text
     assert made == [False] and "Checked again" in text, text
     sb = claude_env.sandbox_bin(str(lin))
     assert seen[0] == "/usr/bin:/bin" and seen[1].startswith(sb + os.pathsep), seen
@@ -207,7 +212,7 @@ def test_after_the_chmod_a_missing_socat_is_offered(lin, monkeypatch):
     made = []
     _stub_make(monkeypatch, made)
     monkeypatch.setattr(claude_env, "remove_group_write", lambda p: [])
-    _code, text, _p = _dialogue(lin, ["y", "y", "y"])  # chmod, add socat, PATH line
+    _code, text, _p = _dialogue(lin, ["2", "y", "y"])  # chmod at the group screen, socat, PATH
     assert "Add socat now?" in text and made == [True], text
 
 
