@@ -265,34 +265,43 @@ its login nodes.
 
 | Your node (`uname -r`, `bwrap --version`) | The hook and Claude Code's sandbox (Mode A) | The gateway (`phiward run`, `copy`) |
 |---|---|---|
-| Linux 5.19 or newer, bubblewrap 0.4 or newer | yes | yes |
-| RHEL 8: kernel 4.18, bubblewrap 0.4.0 | yes | no: run the agent on your laptop and use `phiward run --remote` |
+| Linux 5.19 or newer, a bubblewrap that hides a socket | yes | yes |
+| RHEL 8: kernel 4.18 | yes, with a bubblewrap that hides a socket (below) | no: run the agent on your laptop and use `phiward run --remote` |
 
 What the node needs:
 
 - **Landlock ABI 2 or newer** in the kernel (Linux 5.19 or newer) for the gateway: `phiward run`
   refuses to run without it. A RHEL 8 node (kernel 4.18) has no Landlock: there the hook and
   Claude Code's sandbox work, and the gateway does not. `phiward doctor` says which.
-- **bubblewrap 0.4 or newer** with user namespaces (RHEL 8 has 0.4.0). `phiward doctor` checks
-  the version. Below 0.5, Claude Code's sandbox cannot hide a socket by path. There (on Linux
-  x86_64 and aarch64 only) phiward leaves the Docker and Kerberos KCM sockets out of the
-  sandbox's lists and the permission rules (Claude Code merges those into its sandbox; the hook
-  still refuses a file tool that names them), and only Claude Code's seccomp filter for new Unix sockets keeps a shell
-  command from them; `phiward doctor` says so in a NOTE. Check the filter once: ask the agent to
-  run `python3 -c 'import socket; socket.socket(socket.AF_UNIX)'` in Bash. It must fail with
-  "Operation not permitted"; if it works, do not use Mode A on that node. The settings `install`
-  writes then fit only nodes with the same bubblewrap: where one home folder is shared by nodes
-  with bubblewrap below 0.5 and nodes with 0.5 or newer, the shell works on one kind only, so
-  use Claude Code on one kind of node. Before 0.2.0b2, on such a node every Bash call failed
-  with "bwrap: Can't create file at /run/.heim_org.h5l.kcm-socket".
+- **A bubblewrap that can hide a socket**, with user namespaces. The settings `install` writes
+  hide the Docker and Kerberos KCM sockets from the shell. A bubblewrap that cannot hide a
+  socket fails every Bash call there ("bwrap: Can't create file at
+  /run/.heim_org.h5l.kcm-socket: No such device or address"). Measured: bubblewrap builds
+  before 0.4.0-3.el8_10 on RHEL 8, and 0.4.1 on RHEL 9.0-9.6, cannot (later RHEL 9 builds are
+  not measured); 0.4.0-3.el8_10 and newer releases can. The version number does not tell, so
+  phiward asks the bubblewrap itself: setup's first screen, `phiward doctor` and
+  `install claude --write` run the bubblewrap Claude Code runs on a socket phiward makes for
+  it. Where it cannot, install writes nothing and names `phiward setup`. Your ways, best first:
+  1. the admins run `dnf update bubblewrap`;
+  2. `phiward setup` makes `~/claude-env` with a newer bubblewrap from conda-forge, without
+     admin rights (about a minute; [setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
+     One `~/claude-env` serves every node that shares the home folder;
+  3. the last resort, when neither works (no internet, for one): setup offers `[shell]
+     old_bubblewrap` in your user config ([configuration.md](configuration.md#shell)). The
+     sockets then leave the sandbox's lists and the permission rules on every Linux node of
+     this home (the hook still refuses a file tool that names them), and only Claude Code's
+     seccomp filter for new Unix sockets keeps a shell command from them. Each session start
+     and `phiward doctor` say so. Check the filter once: ask the agent to run
+     `python3 -c 'import socket; socket.socket(socket.AF_UNIX)'` in Bash. It must fail with
+     "Operation not permitted"; if it works, do not use Mode A on that node. On a node whose
+     bubblewrap hides a socket, doctor says when the key is no longer needed, and setup offers
+     to remove it.
 - **socat on the PATH.** Without admin rights, `phiward setup` offers to make `~/claude-env`
-  with socat when Mode A works and socat is missing ([setup.md](setup.md)). By hand, make a
-  conda environment for it in your own space, for example `mamba create -p /scratch/$USER/claude-env -c conda-forge socat`, and put its
-  `bin` folder first on the PATH before you start Claude Code. (`sandbox.socatPath` would name
-  it too, but Claude Code reads it only from managed settings.) For the release check below,
-  the folder must pass phiward's rule for a PATH folder (no other account can write it or a
-  folder above it), so build socat below your home folder instead, for example in
-  `~/phiward-sbx/tools/bin`.
+  with socat when Mode A works and socat is missing ([setup.md](setup.md)), and the env it makes
+  for the bubblewrap holds socat too. (`sandbox.socatPath` would name it too, but Claude Code
+  reads it only from managed settings.) For the release check below, the folder must pass
+  phiward's rule for a PATH folder (no other account can write it or a folder above it), for
+  example `~/phiward-sbx/tools/bin`.
 - **Claude Code 2.1.295 or newer**, as everywhere. It tells the hook which MCP server each tool
   belongs to. `bash tools/check-claude-mcp-source.sh` (from a phiward
   checkout) shows what yours sends.

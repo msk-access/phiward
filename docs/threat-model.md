@@ -788,10 +788,18 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   0.4.0, for one user without admin rights. It showed: a root under `/scratch` hidden by its real
   path, through a home link and by a wildcard; settings files and startup files not writable; no
   direct network. Claude Code needs `bwrap` and `socat` there (`doctor` checks them). The release
-  check's Mode A, with the real Claude Code, passed on a RHEL 8 compute node (2026-11-25); there
-  the Docker and Kerberos KCM sockets rest on Claude Code's filter for new unix sockets
-  ([hpc.md](hpc.md#claude-code-on-the-login-node)). Where the system's bubblewrap is older
-  than 0.5, setup can make `~/claude-env` ([setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
+  check's Mode A, with the real Claude Code, passed on a RHEL 8 compute node (2026-11-25). The
+  sandbox's lists hold the Docker and Kerberos KCM sockets on every node. Where the system's
+  bubblewrap cannot hide a socket (phiward probes it; [hpc.md](hpc.md#claude-code-on-the-login-node)),
+  install refuses and setup can make `~/claude-env` ([setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
+  Only with `[shell] old_bubblewrap` (user config, the last resort) do those sockets rest on
+  Claude Code's filter for new unix sockets alone, a filter that can fail open; each session
+  start and doctor say so. In the modes where the hook checks a shell command's text (no kernel
+  confines it), the agent can reach the user config through a terminal it makes itself, so it
+  could set that key there too: the guard files keep the file tools and a confined shell from
+  it, not an unconfined one.
+  A group may not write the bubblewrap the sandbox runs (the hook refuses), unless `[shell]
+  group_writable_ok` lists that folder and group: then a member of the group could change it.
   Then you trust conda-forge's build of the packages phiward pins by sha256, and your own
   account: the agent can write neither `~/.phiward`, nor the record in `~/.config/phiward`, nor
   a shell start file (bash, zsh and tcsh).

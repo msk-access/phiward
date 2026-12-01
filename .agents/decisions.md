@@ -6,6 +6,32 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 ## Decided
 
+- **The IPC sockets stay in every sandbox list; the machine decides only messages and install's
+  check** (PR 7, 2026-11-30). The bubblewrap version no longer takes the Docker and Kerberos
+  KCM sockets out of Claude Code's sandbox lists: that left them to a seccomp filter that can
+  fail open, and the version was wrong both ways (RHEL 8's 0.4.0-3.el8_10 hides a socket).
+  `machine` probes the judged bwrap on a socket of phiward's own in a private folder
+  (`$XDG_RUNTIME_DIR` when it is a private tmpfs, else a fresh folder in `~/.phiward`); no list
+  reads the answer. On Linux, `install claude --write` refuses when the probe says no, with
+  setup's step (`exec $SHELL -l` when `~/claude-env` is made but not on PATH); "unknown"
+  writes, with the row's step. No `bwrap --version` is run anywhere.
+- **`[shell] old_bubblewrap`: the last resort, user config only, no end date.** It takes the
+  sockets out of the lists, only on Linux x86_64 and aarch64 (`hidden.sockets_blocked`); doctor
+  lists it as ignored elsewhere. setup offers it only after `~/claude-env` was declined or
+  could not be made and only when the probe says no (never for a missing bwrap), and writes it
+  in the config diff before the wiring. Each session start and doctor name what it costs; on a
+  node whose bubblewrap hides a socket, doctor and setup offer its removal.
+- **A group may not write the bwrap the sandbox runs, unless the user accepts it.** Group write
+  on the prefix, `bin/`, `lib/` or the file refuses, with setup's step: `~/claude-env` (the
+  default), `chmod -R go-w`, or `[shell] group_writable_ok = ["GROUP:FOLDER"]` (user config,
+  the folder by realpath, the group of the path that is group-writable): then a warning. The
+  model is git's `safe.directory`, keyed also on the group. Another account's folder stays
+  refused.
+- **The session note says "phiward changed" from a settings read alone**, beside
+  `machine.note_line`'s probe (which stays: a home shared by nodes with different bubblewraps
+  needs it). Linux with the socket filter, old_bubblewrap off, an IPC socket that exists here,
+  and `shell_reason` with that socket as the hidden list not None.
+
 - **setup skips the questions of a part whose row is "no"** (PR 6c, 2026-11-30). The rows of
   the first screen (`machine`) still never reach a guard, the hook, the wiring or launch. They
   may now remove questions from setup: only the gateway's, only on "no", never on "unknown".
@@ -235,6 +261,10 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 ## Turned down
 
+- **A bubblewrap version gate for the IPC sockets** (removed in PR 7): the version does not say
+  whether a build hides a socket; the probe does. Also not Debian's user-private-group rule to
+  allow group write: sssd and LDAP member lists can be incomplete, so it would often be "cannot
+  decide".
 - **For the Linux view's entries: a retry, `--ro-bind-fd`, or binding them by descriptor.** bwrap
   (0.9.0) reads a descriptor's name back and mounts that name, also with `--ro-bind-fd`, and
   cannot mount a removed entry by descriptor. A retry hides the race. The entries are bound by
