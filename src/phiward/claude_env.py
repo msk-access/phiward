@@ -20,7 +20,6 @@ record does not match, is refused with the step that moves it aside.
 
 import hashlib
 import os
-import platform
 import pwd
 import shutil
 import socket
@@ -104,10 +103,6 @@ def new_parent(home: str) -> str:
 def record_path(home: str) -> str:
     """Inside `~/.config/phiward`, which the guards keep the agent from writing."""
     return os.path.join(home, ".config", "phiward", "claude-env.sha256")
-
-
-def _arch() -> str:
-    return platform.machine()
 
 
 def _home_problem(home: str) -> str:
@@ -241,9 +236,10 @@ def make(home: str, only_socat: bool = False) -> Result:
     """Make `~/claude-env` (module docstring). (ok, what to tell the operator, with the step
     when not ok). Its work folder is removed on every way out, an interrupt included."""
     start = time.monotonic()
-    if _arch() != "x86_64":
+    from phiward import hidden
+    if hidden.arch() != "x86_64":
         return Result(False, f"setup makes ~/claude-env only on x86_64 Linux (this is "
-                             f"{_arch()}). Next: {REMOTE_STEP}")
+                             f"{hidden.arch()}). Next: {REMOTE_STEP}")
     if os.path.realpath(_env_home()) != os.path.realpath(home):
         return Result(False, f"HOME ({_env_home()}) is not your account's home folder ({home}), "
                              "where setup makes ~/claude-env and the guards look. Next: run "

@@ -213,6 +213,17 @@ def _platform():
     return sys.platform, platform.machine()
 
 
+def present_sockets() -> List[str]:
+    """The sockets of `IPC_SOCKETS` that exist on this machine."""
+    return [p for p in IPC_SOCKETS if os.path.lexists(p)]
+
+
+def arch() -> str:
+    """This machine's architecture (`platform.machine()`): the one helper every arch choice
+    reads (setup's ~/claude-env, the steps of a bubblewrap that cannot hide a socket)."""
+    return _platform()[1]
+
+
 def sockets_blocked(plat: Optional[str] = None, machine: Optional[str] = None) -> bool:
     """Whether Claude Code's sandbox has a filter for new Unix sockets here: on Linux x86_64 and
     aarch64 its seccomp filter refuses socket(AF_UNIX) (sandbox-runtime's README, "Unix Socket

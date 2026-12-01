@@ -21,7 +21,7 @@ import sys
 
 import pytest
 
-from phiward import claude_env, config, install, machine, pin, setup_cmd
+from phiward import claude_env, config, hidden, install, machine, pin, setup_cmd
 
 
 def never(*a, **k):
@@ -38,6 +38,9 @@ def wired(monkeypatch):
 @pytest.fixture
 def lin(tree, home, monkeypatch, wired):
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))  # an x86_64 node
+    # old_bubblewrap's offer, after a declined env, is test_v2_remove_old_bwrap's
+    monkeypatch.setattr(setup_cmd, "_offer_old", lambda ask, row: None)
     monkeypatch.setattr(claude_env, "account_home", lambda: str(home))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     # the wiring is out of date, so the question comes without a fix; the tests of B change it

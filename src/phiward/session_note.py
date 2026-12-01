@@ -111,7 +111,7 @@ def _settings_lines(cfg: config.Config, project: str) -> List[str]:
     if hidden.old_bubblewrap(cfg):
         return [OLD_BUBBLEWRAP]
     home = pathid.home()
-    present = [p for p in hidden.IPC_SOCKETS if os.path.lexists(p)]
+    present = hidden.present_sockets()
     if not present or claude_settings.shell_reason(project, home, [], [], [],
                                                    hidden=[]) is not None:
         return []

@@ -716,7 +716,7 @@ def mode_report(project: str, home: str, cfg: "config.Config") -> List[str]:
                          "with this home does, remove old_bubblewrap from [shell] in your user "
                          "config (`phiward setup` offers it)")
     if row is not None and row.text != machine.NO_BWRAP and not (
-            old and row.answer == "no" and row.step == machine.NO_STEP):
+            old and row.answer == "no" and machine.is_no_step(row.step)):
         lines.append(("  " if row.answer == "yes" else "  WARNING: ") + machine.line(row) + ".")
     rules = set(_merged_rules(project, home))
     want = install.permission_rules(sandboxed, home)

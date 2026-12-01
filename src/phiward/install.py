@@ -871,7 +871,7 @@ OTHER_STEP = ("run the agent on your laptop and use `phiward run --remote`, or a
 def _refusal_step() -> str:
     """The step of install's refusal on this machine's arch (`hidden._platform`)."""
     from phiward import hidden
-    arch = hidden._platform()[1]
+    arch = hidden.arch()
     return SETUP_STEP if arch == "x86_64" else ARM_STEP if arch == "aarch64" else OTHER_STEP
 NEW_SHELL_STEP = ("~/claude-env is made, but this shell's PATH does not have "
                   "~/claude-env/sandbox-bin: run `exec $SHELL -l`, then this install again")
@@ -886,7 +886,7 @@ def machine_check(cfg: config.Config, project: str, home: str) -> int:
     row = machine.mode_a(project, home)
     if row is None or row.answer == "yes":
         return 0
-    if row.answer == "no" and row.step == machine.NO_STEP:
+    if row.answer == "no" and machine.is_no_step(row.step):
         if hidden.old_bubblewrap(cfg):
             print("Note: the bubblewrap here cannot hide a socket; [shell] old_bubblewrap is on, "
                   "so the sockets are not in the sandbox's lists (phiward doctor says what that "

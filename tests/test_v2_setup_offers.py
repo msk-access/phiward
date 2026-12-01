@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from phiward import adapters, claude_env, claude_settings, machine, setup_cmd
+from phiward import adapters, claude_env, claude_settings, hidden, machine, setup_cmd
 from phiward.core import DENY, FILE_WRITE, Action
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "phiward"
@@ -70,7 +70,7 @@ def lin(tree, home, monkeypatch):
     monkeypatch.setattr(claude_settings, "_launch_env", dict)
     monkeypatch.setattr(claude_env, "account_home", lambda: str(home))
     monkeypatch.setattr(claude_env, "_env_home", lambda: str(home))
-    monkeypatch.setattr(claude_env, "_arch", lambda: "x86_64")
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))
     tools = home / ".phiward" / "tools"
     tools.mkdir(parents=True)
     mm = tools / "micromamba"
@@ -237,7 +237,7 @@ def test_the_record_is_found_from_the_account_not_the_environment(lin, monkeypat
 @pytest.mark.parametrize("why", ["arch", "home", "fs"])
 def test_each_refusal_before_the_create_names_its_step(lin, monkeypatch, why):
     if why == "arch":
-        monkeypatch.setattr(claude_env, "_arch", lambda: "aarch64")
+        monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "aarch64"))
         word = "run --remote"
     elif why == "home":
         monkeypatch.setattr(claude_env, "_home_problem", lambda h: "FAKE-group-writable home")

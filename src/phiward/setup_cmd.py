@@ -451,8 +451,9 @@ def _offer_fix(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
     offer to make ~/claude-env (claude_env), then the PATH line. None: nothing to offer; True:
     the env is ready."""
     from phiward import machine
-    if _FAILED or row is None or not (row.answer == "no" and row.step in (machine.NO_STEP,
-                                                                          machine.NEEDS_STEP)):
+    if _FAILED or not _env_here() or row is None or not (
+            row.answer == "no" and (machine.is_no_step(row.step) or
+                                    row.step == machine.NEEDS_STEP)):
         return None  # (making the env failed in this run already: not offered again)
     ask.say("")
     ask.say("setup can fix this: it makes ~/claude-env with a bubblewrap that can hide a socket, "
@@ -460,6 +461,11 @@ def _offer_fix(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
             "admin rights (about 7 MB to download, under a minute). It checks each file against the "
             "sha256 phiward pins.")
     return ask.yes("Fix it now?", True) and _make_env(ask, env)
+
+
+def _env_here() -> bool:
+    """Whether setup can make ~/claude-env on this machine (x86_64 only: `claude_env.make`)."""
+    return hidden.arch() == "x86_64"
 
 
 def _offer_socat(ask: Ask, mode_a: Any, socat: Any, env: Dict[str, str]) -> Optional[bool]:
@@ -520,7 +526,7 @@ def _offer_group(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
     if st.st_uid != os.getuid():
         return None
     groups = tuple(getattr(row, "groups", ()) or ())
-    choices = ["1", "2"] + (["3"] if groups else [])
+    choices = (["1"] if _env_here() else []) + ["2"] + (["3"] if groups else [])
     while True:
         a = _group_screen(ask, prefix, groups, choices)
         if a == "n":
@@ -565,8 +571,9 @@ def _group_screen(ask: Ask, prefix: str, groups: Tuple[str, ...], choices: List[
         ask.say(f"  3. accept it: a member of group {' or '.join(groups)} could change that "
                 "bubblewrap ([shell] group_writable_ok in your user config)")
     names = ", ".join(choices[:-1]) + " or " + choices[-1]
+    default = "1" if "1" in choices else "n"  # never a change the operator did not choose
     while True:
-        a = (ask.line(f"Choose {names}, or n for none [{choices[0]}] > ") or choices[0]).lower()
+        a = (ask.line(f"Choose {names}, or n for none [{default}] > ") or default).lower()
         if a in choices or a == "n":
             return a
         ask.say(f"  Type {names} or n.")
@@ -577,12 +584,11 @@ def _offer_old(ask: Ask, row: Any) -> None:
     a socket (never when there is none): `[shell] old_bubblewrap`, the last resort, where it
     counts (`hidden.sockets_blocked`)."""
     from phiward import hidden, machine
-    if row is None or row.answer != "no" or row.step != machine.NO_STEP or \
+    if row is None or row.answer != "no" or not machine.is_no_step(row.step) or \
             not hidden.sockets_blocked():
         return
     ask.say("")
-    from phiward import claude_env
-    if _FAILED and claude_env._arch() == "x86_64":  # elsewhere setup makes no env at all
+    if _FAILED and _env_here():  # elsewhere setup makes no env at all
         ask.say("First choice: run `phiward setup` on a node with internet that shares this "
                 "home; ~/claude-env made there works here too.")
     ask.say("The last resort is [shell] old_bubblewrap in your user config: the Docker and "
@@ -631,7 +637,7 @@ def _blocked(row: Any, old: bool) -> bool:
     """Mode A is no: wired, every shell command would stop. Not when `old` (old_bubblewrap
     counts) and the bubblewrap here only cannot hide a socket."""
     from phiward import machine
-    return row is not None and row.answer == "no" and not (old and row.step == machine.NO_STEP)
+    return row is not None and row.answer == "no" and not (old and machine.is_no_step(row.step))
 
 
 def _check_again(home: str) -> Tuple[Any, Any]:
@@ -692,7 +698,7 @@ def _machine(ask: Ask, home: str, env: Dict[str, str],
         for ln in machine.render([row, so])[1:]:
             ask.say(ln)
     data = data or {}
-    if ("env" in offered or _FAILED) and not _old_counts(data):
+    if ("env" in offered or _FAILED or not _env_here()) and not _old_counts(data):
         _offer_old(ask, row)
     elif row is not None and row.answer == "yes" and _old_counts(data):
         _offer_drop_old(ask, row)
@@ -756,6 +762,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                                 _blocked(row, _old_counts(data)))
             if kept and _PENDING:
                 kept = _write_pending(ask, path, env, data)
+                if kept is None:  # not written: the row must not count this run's answers
+                    row, _so = _check_again(home)
             if kept:
                 return _finish(ask, path, env, row, own_modes, [], kept)
         _apply_pending(data)  # shown in the config's diff below, written before the wiring

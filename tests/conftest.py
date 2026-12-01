@@ -312,18 +312,27 @@ def _launch_hashes(project, home):
                         for e in mcp_config.entries(project, home) if e.state == "wrapped") if h]
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
+def _no_real_ipc_socket(monkeypatch):
+    """No IPC socket exists, for what phiward reads of this machine (`hidden.present_sockets`):
+    no test reads whether this machine has a Docker or KCM socket (a Linux container may). The
+    lists keep their real paths, as a phiward run in a subprocess has them. A test that needs a
+    socket makes its own (test_v2_remove_old_bwrap)."""
+    from phiward import hidden
+    monkeypatch.setattr(hidden, "present_sockets", list)
+
+
+@pytest.fixture(autouse=True)
 def short_probe(monkeypatch):
-    """On a host that is not Linux, the machine probe's own folder in a fresh, short /tmp folder:
-    a socket path of 100 bytes or more binds only through Linux's /proc/self/fd, and a long
-    basetemp would make ~/.phiward/probe-*/s that long. On Linux: the probe's own choice."""
-    import platform
+    """The machine probe's own folder in a fresh, short, made-up /tmp folder, never the real
+    $XDG_RUNTIME_DIR or /dev/shm; short, as a socket path of 100 bytes or more binds only
+    through Linux's /proc/self/fd (the tests of `_probe_parent` call the real one)."""
     import tempfile
     from phiward import machine
-    if platform.system() == "Linux":
-        yield None
-        return
     d = tempfile.mkdtemp(prefix="pw-", dir="/tmp")
     monkeypatch.setattr(machine, "_probe_parent", lambda home: d)
     yield d
-    shutil.rmtree(d, ignore_errors=True)
+    try:  # empty: the probe removes its own folder (and a test may stub shutil.rmtree)
+        os.rmdir(d)
+    except OSError:
+        pass

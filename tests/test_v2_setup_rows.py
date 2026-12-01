@@ -17,7 +17,7 @@ import sys
 
 import pytest
 
-from phiward import claude_env, config, confine, machine, selfcheck, setup_cmd
+from phiward import claude_env, config, confine, hidden, machine, selfcheck, setup_cmd
 from phiward import wholetool
 
 
@@ -28,6 +28,7 @@ def never(*a, **k):
 @pytest.fixture
 def lin(tree, home, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))  # an x86_64 node
     monkeypatch.setattr(setup_cmd, "wire", lambda b="": True)  # never the real install
     return home
 

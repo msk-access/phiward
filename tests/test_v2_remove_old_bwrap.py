@@ -38,6 +38,8 @@ from phiward.core import SHELL, Action
 from helpers import Tty
 
 REAL_SYSTEM = claude_settings.SYSTEM_PREFIXES
+REAL_PROBE_PARENT = machine._probe_parent  # before conftest's short_probe points it elsewhere
+REAL_PRESENT = hidden.present_sockets  # before conftest says no socket exists
 # a bwrap that answers `--version` as RHEL 8's does, and leaves a marker when asked it
 OLD_BWRAP = ("#!/bin/sh\n"
              "case \"$1\" in --version) : > \"$(dirname \"$0\")/../FAKE-version-asked\"; "
@@ -67,6 +69,7 @@ def fake_socket(monkeypatch):
     monkeypatch.setattr(hidden, "IPC_PATHS", tuple(x for x in hidden.IPC_PATHS
                                                    if x not in hidden.IPC_SOCKETS) + (p,))
     monkeypatch.setattr(hidden, "IPC_SOCKETS", (p,))
+    monkeypatch.setattr(hidden, "present_sockets", REAL_PRESENT)
     yield p
     s.close()
     shutil.rmtree(d, ignore_errors=True)
@@ -632,27 +635,21 @@ def test_the_note_says_nothing_of_a_change_when_the_sandbox_is_off(tree, lin, fa
     assert session_note.CHANGED not in out.get("systemMessage", ""), out
 
 
-@pytest.mark.parametrize("arch, has, lacks", [
-    ("x86_64", ["phiward setup", "~/claude-env"], []),
-    ("aarch64", ["old_bubblewrap", "phiward run --remote", "dnf update bubblewrap"],
-     ["~/claude-env"]),
-    ("ppc64le", ["phiward run --remote", "dnf update bubblewrap"],
-     ["~/claude-env", "old_bubblewrap"])])
+@pytest.mark.parametrize("arch, step", [
+    ("x86_64", "SETUP_STEP"), ("aarch64", "ARM_STEP"), ("ppc64le", "OTHER_STEP")])
 def test_installs_refusal_names_the_ways_this_arch_has(tree, lin, monkeypatch, capsys, arch,
-                                                      has, lacks):
+                                                      step):
     monkeypatch.setattr(hidden, "_platform", lambda: ("linux", arch))
     _row(monkeypatch, "no", machine.NO_STEP)
     assert _install(tree, monkeypatch) == 2
     err = capsys.readouterr().err
-    assert all(w in err for w in has) and not any(w in err for w in lacks), err
+    assert getattr(install, step) in err, err
 
 
 def test_off_x86_64_setup_does_not_send_the_operator_to_a_node_with_internet(tree, lin,
                                                                             monkeypatch):
-    from phiward import claude_env
     _keepable(tree)
     monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "aarch64"))
-    monkeypatch.setattr(claude_env, "_arch", lambda: "aarch64")
     monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
         machine.MODE_A, "no", "FAKE-cannot hide", machine.NO_STEP))
     text, _wired = _dialogue(tree, ["y", "y", "y", "y"], monkeypatch)
@@ -674,7 +671,7 @@ def test_the_probe_folder_goes_to_dev_shm_before_the_home(tree, monkeypatch, mod
     shm = _shm(tree, mode)
     monkeypatch.setattr(machine, "SHM", shm, raising=False)
     monkeypatch.setattr(machine, "_on_tmpfs", lambda p: tmpfs and p == os.path.realpath(shm))
-    got = machine._probe_parent(str(tree / "home"))
+    got = REAL_PROBE_PARENT(str(tree / "home"))
     assert got == (shm if chosen == "shm" else str(tree / "home" / ".phiward")), got
 
 
@@ -685,7 +682,7 @@ def test_a_private_xdg_runtime_dir_comes_first(tree, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(xdg))
     monkeypatch.setattr(machine, "SHM", _shm(tree, 0o1777), raising=False)
     monkeypatch.setattr(machine, "_on_tmpfs", lambda p: True)
-    assert machine._probe_parent(str(tree / "home")) == str(xdg)
+    assert REAL_PROBE_PARENT(str(tree / "home")) == str(xdg)
 
 
 def test_a_socket_that_cannot_be_opened_leaves_no_folder(tree, monkeypatch):
@@ -713,3 +710,97 @@ def test_a_long_probe_path_binds_through_proc_self_fd(tmp_path):
         assert stat.S_ISSOCK(os.lstat(path).st_mode)
     finally:
         s.close()
+
+
+# --- the second review's fixes ---------------------------------------------------------------
+
+def _recording_mode_a(tree, lin, rows, after="yes", step=""):
+    inner = _judging_mode_a(tree, lin, after, step)
+
+    def mode_a(p, h, **k):
+        rows.append(inner(p, h, **k))
+        return rows[-1]
+    return mode_a
+
+
+def test_enter_at_the_group_screen_after_a_failed_env_changes_nothing(tree, lin, monkeypatch):
+    from phiward import claude_env
+    _keepable(tree)
+    (lin / "bin").chmod(0o775)
+    chmods = []
+    monkeypatch.setattr(claude_env, "remove_group_write", lambda p: chmods.append(p) or [])
+    monkeypatch.setattr(claude_env, "make", lambda h, only_socat=False: claude_env.Result(
+        False, "FAKE: the env could not be made"))
+    monkeypatch.setattr(machine, "mode_a", _judging_mode_a(tree, lin))
+    text, _wired = _dialogue(tree, ["1", ""], monkeypatch)
+    assert not chmods, text
+    assert os.stat(lin / "bin").st_mode & 0o020, text
+
+
+@pytest.mark.parametrize("arch, name", [
+    ("x86_64", "NO_STEP"), ("aarch64", "NO_STEP_ARM"), ("ppc64le", "NO_STEP_OTHER")])
+def test_the_probes_no_step_follows_the_arch(tree, lin, monkeypatch, arch, name):
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", arch))
+    calls = []
+
+    def run(cmd, **k):
+        calls.append(cmd)
+        return _done(0 if len(calls) == 1 else 1)
+    row = machine.mode_a(str(tree / "repo"), str(tree / "home"), run=run)
+    assert row.answer == "no" and row.step == getattr(machine, name), row
+    assert machine.is_no_step(row.step)
+
+
+@pytest.mark.parametrize("arch, old", [("aarch64", True), ("ppc64le", False)])
+def test_off_x86_64_setup_offers_no_env(tree, lin, monkeypatch, arch, old):
+    _keepable(tree)
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", arch))
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, "no", "FAKE-cannot hide", machine.NO_STEP))
+    text, _wired = _dialogue(tree, ["y", "y", "y", "y"], monkeypatch)
+    assert "Fix it now?" not in text, text
+    assert ("Set [shell] old_bubblewrap" in text) == old, text
+
+
+def test_off_x86_64_the_group_screen_has_no_env(tree, lin, monkeypatch):
+    _keepable(tree)
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "aarch64"))
+    (lin / "bin").chmod(0o775)
+    monkeypatch.setattr(machine, "mode_a", _judging_mode_a(tree, lin))
+    text, _wired = _dialogue(tree, ["n", "y", "y"], monkeypatch)
+    assert "Choose 2 or 3, or n for none [n]" in text, text
+
+
+def test_setup_accepts_every_group_the_check_names(tree, lin, monkeypatch):
+    _keepable(tree)
+    st = os.stat(lin / "bin")
+    a, b = st.st_gid + 4242, st.st_gid + 4343  # made-up group numbers
+    _stat_as(monkeypatch, lin / "bin", st_gid=a, st_mode=st.st_mode | 0o020)
+    _stat_as(monkeypatch, lin / "lib", st_gid=b, st_mode=os.stat(lin / "lib").st_mode | 0o020)
+    rows = []
+    monkeypatch.setattr(machine, "mode_a", _recording_mode_a(tree, lin, rows))
+    text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)
+    got = config.load(str(tree / "repo")).shell_group_writable_ok
+    for g in (a, b):
+        assert f"{claude_settings.group_name(g)}:{os.path.realpath(lin)}" in got, text
+    assert rows[0].answer == "unknown" and rows[-1].answer == "yes" and wired, text
+
+
+def test_no_acceptance_is_offered_when_root_owns_a_group_writable_item(tree, lin, monkeypatch):
+    _keepable(tree)
+    (lin / "bin").chmod(0o775)
+    _stat_as(monkeypatch, lin / "lib", st_uid=0, st_mode=os.stat(lin / "lib").st_mode | 0o020)
+    monkeypatch.setattr(machine, "mode_a", _judging_mode_a(tree, lin))
+    text, _wired = _dialogue(tree, ["n", "y", "y"], monkeypatch)
+    assert "Choose 1 or 2, or n for none" in text, text
+
+
+def test_a_declined_write_checks_the_machine_again_without_the_acceptance(tree, lin,
+                                                                         monkeypatch):
+    _keepable(tree)
+    (lin / "bin").chmod(0o775)
+    rows = []
+    monkeypatch.setattr(machine, "mode_a", _recording_mode_a(tree, lin, rows))
+    text, _wired = _dialogue(tree, ["3", "y", "n"], monkeypatch)
+    assert "Nothing was written." in text, text
+    assert rows[-1].answer == "unknown", (rows, text)

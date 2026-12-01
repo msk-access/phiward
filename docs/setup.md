@@ -183,7 +183,9 @@ when Claude Code's settings hide a socket that exists here and Mode A is not "ye
 When Mode A is "no" because the bubblewrap here cannot hide a socket (bubblewrap builds
 before 0.4.0-3.el8_10 on RHEL 8; RHEL 9.0-9.6's 0.4.1 is not measured, and phiward checks the
 machine itself), or there is no `bwrap`, setup asks
-"Fix it now?". (The admins' `dnf update bubblewrap` fixes it for every user.) The env it makes holds socat too. When Mode A
+"Fix it now?" on x86_64. (The admins' `dnf update bubblewrap` fixes it for every user.) On
+other machines setup makes no env: on aarch64 the row's step names `[shell] old_bubblewrap`,
+`phiward run --remote` and the admins' update; elsewhere only the last two. The env it makes holds socat too. When Mode A
 is "yes" and only `socat` is missing, setup asks "Add socat now?" instead: the same steps, but
 the env holds only `socat`, and your bubblewrap stays the one Claude Code runs. After your yes:
 
@@ -221,10 +223,14 @@ umask of 002 does this), the hook refuses it, and setup shows one screen with th
 3. accept it: setup adds `"GROUP:FOLDER"` to `[shell] group_writable_ok` in your config, for
    each group the check names ([configuration.md](configuration.md#shell)); doctor then warns
    that a member of that group could change the bubblewrap that confines your shell. Only
-   items you own can be accepted: one that root owns stays refused.
+   items you own can be accepted: when root owns one of them, setup does not offer this.
 
-When the env cannot be made from this screen, the screen comes again without it. After the
-acceptance, setup checks Mode A again with it counted, and goes on with the other offers.
+setup makes `~/claude-env` on x86_64 only; elsewhere the screen has no 1. When the env cannot
+be made from this screen, the screen comes again without it. Without 1, Enter means none: setup
+changes nothing you did not choose. After 3, setup checks Mode A again with the acceptance
+counted: it runs the accepted bubblewrap once, before you confirm the config write. Then it
+goes on with the other offers. When you do not confirm the write, it checks again without the
+acceptance.
 
 When ~/claude-env is declined or cannot be made, and the bubblewrap here cannot hide a socket
 (never when there is no `bwrap`), setup offers the last resort, `[shell] old_bubblewrap`

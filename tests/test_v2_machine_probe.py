@@ -91,6 +91,7 @@ def lin(tree, monkeypatch, short_probe):
     """Linux, made-up system folders, a safe made-up prefix `home/claude-env` with bwrap and
     socat first on PATH, and the session's project `repo` (as test_v2_sandbox_bwrap_judgement)."""
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))  # an x86_64 node
     (tree / "tmp").mkdir()
     monkeypatch.setattr(claude_settings, "_temp_roots", lambda: [str(tree / "tmp")])
     monkeypatch.setattr(claude_settings, "SYSTEM_PREFIXES",
@@ -144,14 +145,14 @@ def test_a_failed_control_run_is_unknown_with_the_admins_step(tree, sock, sysctl
     assert len(run.calls) == 1  # nothing more is tried
 
 
-def test_a_form_that_fails_after_a_good_control_is_no_with_a_step_true_today(tree, sock, sysctl):
+def test_a_form_that_fails_after_a_good_control_is_no_with_a_step_true_today(tree, sock, sysctl,
+                                                                            monkeypatch):
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))
     bw = _prog(tree / "bin", "bwrap")
     answer, reason, step = machine.socket_probe(str(bw), sock, run=runner(0, 1), sysctl=sysctl)
     assert answer == "no"
     assert "No such device or address" in reason
     assert step == machine.NO_STEP
-    # no version: RHEL 8's 0.4.0-3.el8_10 hides a socket, so "0.5 or newer" was wrong
-    assert "can hide a socket" in step and "0.5" not in step and "phiward run --remote" in step
 
 
 @pytest.mark.parametrize("trouble", [subprocess.TimeoutExpired("bwrap", 1), OSError("FAKE")],

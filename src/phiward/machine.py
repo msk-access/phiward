@@ -38,9 +38,28 @@ LAUNCHERS = "Your launchers"
 ENV = {"PATH": "/usr/bin:/bin"}
 DEADLINE = 2.0
 REMOTE = "run the agent on your laptop and use `phiward run --remote` to reach this machine"
+# the step of a bubblewrap that cannot hide a socket, by arch: setup makes ~/claude-env on x86_64
+# only, and [shell] old_bubblewrap counts on x86_64 and aarch64 only (hidden.sockets_blocked)
 NO_STEP = ("the operator runs `phiward setup` in their own terminal: it offers to make "
            "~/claude-env with a bubblewrap from conda-forge that can hide a socket, "
            "without admin rights. Or run the agent on your laptop and use `phiward run --remote`")
+NO_STEP_ARM = ("the operator runs `phiward setup` in their own terminal: it offers [shell] "
+               "old_bubblewrap, the last resort. Or run the agent on your laptop and use "
+               "`phiward run --remote`, or ask the admins to run `dnf update bubblewrap`")
+NO_STEP_OTHER = ("run the agent on your laptop and use `phiward run --remote`, or ask the admins "
+                 "to run `dnf update bubblewrap`")
+
+
+def no_step() -> str:
+    """The step of a bubblewrap that cannot hide a socket, on this machine's arch."""
+    from phiward import hidden
+    a = hidden.arch()
+    return NO_STEP if a == "x86_64" else NO_STEP_ARM if a == "aarch64" else NO_STEP_OTHER
+
+
+def is_no_step(step: str) -> bool:
+    """Whether `step` is the step of a bubblewrap that cannot hide a socket (any arch's)."""
+    return step in (NO_STEP, NO_STEP_ARM, NO_STEP_OTHER)
 NETNS_STEP = ("ask the admins to allow user network namespaces, or use `phiward run --remote` "
               "from your laptop")
 NO_BWRAP = "Claude Code's sandbox needs bubblewrap, and there is none on its PATH"
@@ -117,7 +136,7 @@ def socket_probe(bwrap: str, sock: str, run=None, deadline: float = DEADLINE,
         if r.returncode != 0:
             lines = (r.stderr or "").strip().splitlines()
             return ("no", "the bubblewrap here cannot hide a socket ("
-                    + (lines[-1] if lines else f"exit {r.returncode}") + ")", NO_STEP)
+                    + (lines[-1] if lines else f"exit {r.returncode}") + ")", no_step())
     if not _is_socket(sock):
         return "unknown", f"{sock} changed while it was checked", config.DOCTOR_STEP
     return "yes", "", ""

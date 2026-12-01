@@ -1627,11 +1627,12 @@ def _sandbox_program(name: str, path: str, project: str, home: str, src: str = "
             accepted = group_writable_ok()
             r = _owned_safe(p, name, fix, accepted)
         if isinstance(r, Reason):
-            if r.groups:  # every group of the rest that is not accepted either, for setup
-                more = [g for q in items[i + 1:]
-                        for g in _owned_safe(q, name, fix, accepted, True) or ()
-                        if g not in r.groups]
-                r = r._replace(groups=tuple(dict.fromkeys(r.groups + tuple(more))))
+            if r.groups:  # every group of the rest that is not accepted either, for setup;
+                # none when an acceptance could not cover the rest (root's item, for one)
+                rest = [_owned_safe(q, name, fix, accepted) for q in items[i + 1:]]
+                rest = [x for x in rest if isinstance(x, Reason)]
+                r = r._replace(groups=() if any(not x.groups for x in rest) else tuple(
+                    dict.fromkeys(r.groups + tuple(g for x in rest for g in x.groups))))
             return r, warnings, prefix, bindir
         if r:
             warnings.append(r)
@@ -1677,27 +1678,19 @@ def _group_accepted(group: str, prefix: str, accepted: Sequence[str]) -> bool:
 
 
 def _owned_safe(p: str, name: str, prefix: str,
-                accepted: Optional[Sequence[str]] = None, groups_only: bool = False
-                ) -> "Optional[Any]":
+                accepted: Optional[Sequence[str]] = None) -> "Optional[Any]":
     """For `_sandbox_program`: a Reason when another account owns `p`, every account may write
     it, or a group may write it and `accepted` (`group_writable_ok`) does not list that group
     with the folder `prefix`; a warning (text) when it does; None when it is fine or not there.
     `accepted=None`: not read yet, so group write is refused. Only an item of the operator's
-    own can be accepted: a group-writable item root owns stays refused. `groups_only`: the
-    group that may write `p` and is not accepted, as a tuple (empty for anything else)."""
+    own can be accepted: a group-writable item root owns stays refused. The Reason of a group
+    that may write `p` names it (`Reason.groups`)."""
     try:
         st = os.stat(p)
     except FileNotFoundError:
-        return () if groups_only else None
+        return None
     except OSError as e:
-        return () if groups_only else Reason(f"phiward cannot look at {p} ({e.strerror})",
-                                             config.DOCTOR_STEP)
-    if groups_only:
-        if not st.st_mode & 0o020 or st.st_uid != os.getuid():
-            return ()
-        group = group_name(st.st_gid)
-        return () if accepted is not None and _group_accepted(group, prefix, accepted) else (
-            group,)
+        return Reason(f"phiward cannot look at {p} ({e.strerror})", config.DOCTOR_STEP)
     if st.st_uid not in (os.getuid(), 0):
         return Reason(f"{p}, which holds the {name} Claude Code's sandbox runs, belongs to "
                       "another account", _reinstall_step(name))
