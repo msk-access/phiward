@@ -2007,6 +2007,20 @@ what a repo config may do with it. Each key links to its section below.</p>
 <td>The hook's text check, in place of a refusal, for a shell that no kernel confines.</td>
 </tr>
 <tr>
+<td><a href="#shell"><code>[shell] old_bubblewrap</code></a></td>
+<td>true or false</td>
+<td>false</td>
+<td>ignored</td>
+<td>The last resort for a bubblewrap that cannot hide a socket: the Docker and Kerberos sockets leave Claude Code's sandbox lists (Linux x86_64 and aarch64).</td>
+</tr>
+<tr>
+<td><a href="#shell"><code>[shell] group_writable_ok</code></a></td>
+<td>list of <code>"group:folder"</code></td>
+<td>none</td>
+<td>ignored</td>
+<td>Folders of your own bubblewrap that a group may write, each with that group: a warning, not a refusal.</td>
+</tr>
+<tr>
 <td><a href="#shell"><code>[shell] strict</code></a></td>
 <td>true or false</td>
 <td>not set</td>
@@ -2415,6 +2429,8 @@ drops them.</p>
 <h3 id="shell"><code>[shell]</code><a class="headerlink" href="#shell" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="k">[shell]</span>
 <span class="n">best_effort</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">     </span><span class="c1"># default false; user config only</span>
+<span class="n">old_bubblewrap</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">  </span><span class="c1"># default false; user config only; Linux x86_64 and aarch64</span>
+<span class="n">group_writable_ok</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"mylab:/home/me/claude-env"</span><span class="p">]</span><span class="w">  </span><span class="c1"># default none; user config only</span>
 </code></pre></div>
 <p>A shell is <strong>confined</strong> when the kernel decides what its commands can read: Claude Code's
 sandbox, as <code>install claude --user --write</code> sets it. <code>phiward doctor</code> says whether it holds,
@@ -2437,6 +2453,26 @@ the hook's text check instead of a refusal. That check cannot read shell text co
 (<a href="../threat-model/">threat model</a>), so use it only where Claude Code's sandbox cannot run
 (GitHub Copilot, which runs phiward's hook without it; a Linux machine without a usable
 bubblewrap). For real data there, prefer <code>phiward launch</code>. <code>doctor</code> warns while it is on. Only your user config can set it.</p>
+<p><strong><code>old_bubblewrap = true</code></strong> is the last resort for a bubblewrap that cannot hide a socket
+(bubblewrap builds before 0.4.0-3.el8_10 on RHEL 8; RHEL 9.0-9.6's 0.4.1 is not measured,
+and phiward checks the machine itself;
+<a href="../hpc/#claude-code-on-the-login-node">hpc.md</a>). The Docker and Kerberos KCM sockets then
+leave the sandbox's lists and the permission rules that <code>install</code> writes, so Bash works there.
+Only Claude Code's seccomp filter for new Unix sockets then keeps a shell command from them. The
+key lives in your user config, so it holds on every Linux node of this home folder. It counts
+only on Linux x86_64 and aarch64 (where that filter is); elsewhere doctor lists it as ignored.
+Each session start and <code>phiward doctor</code> say while it is on. <code>phiward setup</code> offers it only
+when <code>~/claude-env</code> was declined or could not be made, and offers to remove it on a node whose
+bubblewrap hides a socket. It has no end date: the admins' <code>dnf update bubblewrap</code> ends the
+need for it.</p>
+<p><strong><code>group_writable_ok</code></strong> lists folders of your own bubblewrap (the folder <code>chmod -R go-w</code> would
+cover) that a group may write, each with that group, as <code>"GROUP:FOLDER"</code> (split at the first
+<code>:</code>; the folder is compared by its real path). By default the hook refuses a bubblewrap whose
+folder, <code>bin/</code>, <code>lib/</code> or file a group may write: a member of that group could change the
+program that confines your shell. For a listed folder with the same group it is a doctor
+warning instead. <code>phiward setup</code> writes the entry, with each group its check names, when you
+choose to accept it. Only items you own can be accepted: a folder, <code>bin/</code>, <code>lib/</code> or file that
+another account owns, root included, stays refused (its way is <code>~/claude-env</code>).</p>
 <p><code>[shell] strict</code> and <code>[shell] commands</code> (strict mode, removed before release) still load and
 do nothing: the default refusal replaces strict mode. Remove them when you next edit the file.</p>
 <h3 id="no_phi"><code>[no_phi]</code><a class="headerlink" href="#no_phi" title="Permanent link">&para;</a></h3>

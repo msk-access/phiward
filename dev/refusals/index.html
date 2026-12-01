@@ -1471,12 +1471,26 @@ settings <code>env.PATH</code>, the step is to remove the entry there. The same 
 because bwrap would load a library from it.</p>
 <p>A <code>bwrap</code> with a second name, in a folder another account owns, or with a <code>lib/</code> the agent can
 change ends with "installs bwrap again in a folder only they can write". One that every account
-may write ends with a <code>chmod -R go-w</code> step. A folder a group may write is a doctor warning, not a
-refusal. For a bin folder with another name (setup's <code>~/claude-env/sandbox-bin</code>), the <code>lib/</code>
+may write ends with a <code>chmod -R go-w</code> step. One a group may write is refused too, with
+<code>phiward setup</code> as the step: it offers <code>~/claude-env</code> (the default), the <code>chmod -R go-w</code>, or to
+accept that group for that folder (<code>[shell] group_writable_ok</code>; then it is a doctor warning,
+"a member of group G could change the bwrap that confines your shell"). For a bin folder with
+another name (setup's <code>~/claude-env/sandbox-bin</code>), the <code>lib/</code>
 beside it is judged too. A file tool may not write that bwrap's <code>bin/</code> and <code>lib/</code> folders, nor a
 <code>bwrap</code> or <code>socat</code> into any PATH folder, nor anything in <code>~/.phiward</code>, nor a bash, zsh or tcsh
 start file. A planted bwrap also overrides the text check that
 <code>excludedCommands</code> and a no-PHI folder would give: no Bash call counts as confined.</p>
+<p><strong>A bubblewrap that cannot hide a socket</strong> (Linux). <code>install claude --write</code> refuses: wired,
+every Bash call of a session would fail. The step depends on the machine. On x86_64 it is
+<code>phiward setup</code> in your own terminal: it offers <code>~/claude-env</code> with a newer bubblewrap (about a
+minute). setup makes <code>~/claude-env</code> on x86_64 only. On aarch64 the step is setup's <code>[shell]
+old_bubblewrap</code>, <code>phiward run --remote</code> from your laptop, or the admins' <code>dnf update
+bubblewrap</code>. Elsewhere it is <code>phiward run --remote</code> or the admins' update. When <code>~/claude-env</code> is made but
+your shell's PATH does not have it yet, the step is <code>exec $SHELL -l</code>, then install again. With
+<code>[shell] old_bubblewrap</code> (the last resort, <a href="../hpc/#claude-code-on-the-login-node">hpc.md</a>)
+install writes. Settings an earlier install wrote without the sockets make each session start
+say "phiward changed": quit Claude Code, run <code>phiward setup</code>, then <code>exec $SHELL -l</code> and
+<code>claude --continue</code>. <code>! phiward setup</code> inside Claude Code is refused: setup needs your terminal.</p>
 <p><strong>The guard files.</strong> A file tool's write to the phiward config, Claude Code's settings or
 <code>.mcp.json</code> is refused. The operator changes these in their own editor or terminal.</p>
 <p><strong>Loader variables.</strong> A project whose Claude Code settings set <code>env.LD_*</code> (or another loader key)
