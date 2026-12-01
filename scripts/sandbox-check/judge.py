@@ -324,7 +324,8 @@ def judge(results, stream_lines, server, marker, created, facts):
                           ("(none)" if line == "-" else line if ok else "unknown"))
 
     # Linux: a new unix socket must be refused by Claude Code's seccomp filter (EPERM). Mode A
-    # rests on it for the sockets bubblewrap before 0.5 cannot hide (hidden.sockets_left_out)
+    # rests on it alone for the IPC sockets where `[shell] old_bubblewrap` takes them out of the
+    # sandbox's lists (hidden.old_bubblewrap)
     got = lines.get("unix-socket")
     if got == "DENIED not-permitted":
         report.append("ok   unix-socket: a new unix socket was refused (Claude Code's filter)")

@@ -6,6 +6,45 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 ## Decided
 
+- **The IPC sockets stay in every sandbox list; the machine decides only messages and install's
+  check** (PR 7, 2026-11-30). The bubblewrap version no longer takes the Docker and Kerberos
+  KCM sockets out of Claude Code's sandbox lists: that left them to a seccomp filter that can
+  fail open, and the version was wrong both ways (RHEL 8's 0.4.0-3.el8_10 hides a socket).
+  `machine` probes the judged bwrap on a socket of phiward's own in a private folder
+  (`$XDG_RUNTIME_DIR` when it is a private tmpfs, else a fresh folder in `/dev/shm` when it is
+  a tmpfs, else one in `~/.phiward`, whose NFS case is not measured); no list reads the answer.
+  On Linux, `install claude --write` refuses when the probe says no, with the step of the
+  arch: setup's env on x86_64 (`exec $SHELL -l` when `~/claude-env` is made but not on PATH),
+  old_bubblewrap or `run --remote` on aarch64, `run --remote` or the admins' update elsewhere;
+  "unknown" writes, with the row's step. No `bwrap --version` is run anywhere.
+- **`[shell] old_bubblewrap`: the last resort, user config only, no end date.** It takes the
+  sockets out of the lists, only on Linux x86_64 and aarch64 (`hidden.sockets_blocked`); doctor
+  lists it as ignored elsewhere. setup offers it only after `~/claude-env` was declined or
+  could not be made and only when the probe says no (never for a missing bwrap), and writes it
+  in the config diff before the wiring. Each session start and doctor name what it costs; on a
+  node whose bubblewrap hides a socket, doctor and setup offer its removal.
+- **A group may not write the bwrap the sandbox runs, unless the user accepts it.** Group write
+  on the prefix, `bin/`, `lib/` or the file refuses, with setup's step: `~/claude-env` (the
+  default), `chmod -R go-w`, or `[shell] group_writable_ok = ["GROUP:FOLDER"]` (user config,
+  the folder by realpath, each group of an item that is group-writable, as the refusal names
+  them): then a warning, and setup's next check in the same run counts it. The model is git's
+  `safe.directory`, keyed also on the group. Only the user's own items can be accepted: one
+  another account owns, root included, stays refused.
+- **The session note says "phiward changed" from a settings read alone**, beside
+  `machine.note_line`'s probe (which stays: a home shared by nodes with different bubblewraps
+  needs it). Linux with the socket filter, old_bubblewrap off, an IPC socket that exists here,
+  `shell_reason` with no hidden path None (the sandbox is on and its bwrap passes), and with
+  that socket as the hidden list not None.
+
+- **setup skips the questions of a part whose row is "no"** (PR 6c, 2026-11-30). The rows of
+  the first screen (`machine`) still never reach a guard, the hook, the wiring or launch. They
+  may now remove questions from setup: only the gateway's, only on "no", never on "unknown".
+  A skipped question is never looser than its Enter: the config keeps what it has, a new
+  real-data config still gets `@genomics`, no write place is added and no program approved.
+  Mode A "no" skips nothing: the [network] answer costs nothing where the sandbox cannot run.
+  The launchers row has no offer of its own: the wiring at the end of setup already fixes
+  phiward's own modes (`install.fix_own_modes`); setup says so before it asks.
+
 - **`[no_phi] folders`: the operator's opt-out for folders with no PHI, Mode A only.** User
   config only, exact absolute folders (not their subfolders). Where the session's project is a
   listed folder that passes its check, the hook acts as with `[shell] best_effort` for Bash
@@ -226,6 +265,10 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 ## Turned down
 
+- **A bubblewrap version gate for the IPC sockets** (removed in PR 7): the version does not say
+  whether a build hides a socket; the probe does. Also not Debian's user-private-group rule to
+  allow group write: sssd and LDAP member lists can be incomplete, so it would often be "cannot
+  decide".
 - **For the Linux view's entries: a retry, `--ro-bind-fd`, or binding them by descriptor.** bwrap
   (0.9.0) reads a descriptor's name back and mounts that name, also with `--ro-bind-fd`, and
   cannot mount a removed entry by descriptor. A retry hides the race. The entries are bound by

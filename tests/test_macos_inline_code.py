@@ -36,6 +36,7 @@ ALLOWED = {
     # `sandbox-exec -f FILE TOOL` with no helper
     ("src/phiward/wholetool.py", "build", "python -c"): LINUX,
     ("src/phiward/wholetool.py", "landlock_abi", "ctypes"): LINUX,
+    ("src/phiward/confine.py", "landlock_problem", "ctypes"): LINUX,
     ("src/phiward/wholetool.py", "_fingerprint_errno", "ctypes"): LINUX,
     ("src/phiward/pathid.py", "_on_procfs", "ctypes"): LINUX,
     # exceptions: the remote shell's command after ssh's `--`; the project hook, committed to

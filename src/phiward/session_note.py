@@ -10,12 +10,17 @@ not run, it says that and names `phiward doctor`. It names the typical
 limits of a session (credentials for git, `@file` mentions, package caches) with the way around
 each, so the agent does not retry them. In a folder the operator lists in `[no_phi] folders`, a
 `systemMessage` tells the person whether it is relaxed, why not, or that the scan found data
-there or could not run. It never fails a session: on any error it prints nothing.
+there or could not run. On Linux a `systemMessage` also says, from the settings alone, when
+Claude Code's settings leave out an IPC socket that exists here (run `phiward setup`), and while
+`[shell] old_bubblewrap` is on. With phiward's plugin and no config at all, it says in one line
+that phiward is not set up and to type `/phiward:setup`. It never fails a session: on any error
+it prints nothing.
 """
 # Without this note, a test session called `phiward run` "a way around the protection".
 
 import json
 import os
+import re
 import sys
 from typing import List, Optional
 
@@ -58,11 +63,14 @@ def note(cfg: config.Config, project: str = "", no_phi: bool = False,
     broken = _selfcheck_line()
     if broken:
         lines.append(f"{len(lines) - 1}. {broken}")
+    loader = _loader_line(project)
+    if loader:
+        lines.append(f"{len(lines) - 1}. {loader}")
     found = _scan_found(cfg, project) if found is None else found
     if found == SCAN_FAILED:
         lines.append(f"{len(lines) - 1}. phiward's project scan could not run, so this note "
                      "cannot say whether the project holds subject IDs outside the protected "
-                     "roots: ask the operator to run `phiward doctor` in their own terminal.")
+                     "roots: " + config.DOCTOR_STEP + ".")
     elif found:
         lines.append(f"{len(lines) - 1}. phiward's project scan found {found} in this project, "
                      "outside the protected roots: do not read, quote or copy those files; tell "
@@ -81,6 +89,52 @@ NO_PHI_FOUND = ("phiward: WARNING: this folder is listed as holding no PHI, but 
                 "folders.")
 NO_PHI_UNSCANNED = ("phiward: WARNING: this folder is listed as holding no PHI, but the project "
                     "scan could not run; run phiward doctor in your own terminal.")
+
+
+# the plugin's note when no config exists at all: the plugin's hooks run, but guard nothing yet
+NOT_SET_UP = "phiward is not set up on this computer yet: type `/phiward:setup` to set it up."
+
+
+def _not_set_up(cfg: config.Config) -> bool:
+    """The session runs phiward's plugin (Claude Code gives its hooks CLAUDE_PLUGIN_ROOT; a hook
+    that `phiward install` wired does not get it, and has no `/phiward:setup`) and no user
+    config exists: no user config file is there and no config file has a problem. A project's
+    file does not hide the line, whatever it sets: a cloned repository (or the agent) can
+    write one, and it does not set this computer up."""
+    return bool(os.environ.get("CLAUDE_PLUGIN_ROOT")) and not cfg.problem \
+        and not os.path.lexists(config.user_config_path())
+
+
+# said to the person at every session start, from the settings and the config alone
+OLD_BUBBLEWRAP = ("phiward: [shell] old_bubblewrap is on: the sandbox's file lists do not keep "
+                  "shell commands from the Docker and Kerberos sockets here; only Claude Code's "
+                  "filter for new Unix sockets does (phiward doctor says more).")
+CHANGED = ("phiward changed: before you work here, run `phiward setup` in your own terminal "
+           "(about a minute): quit Claude Code, run `phiward setup`, then `exec $SHELL -l` and "
+           "`claude --continue`. `! phiward setup` inside Claude Code is refused (it needs your "
+           "terminal).")
+
+
+def _settings_lines(cfg: config.Config, project: str) -> List[str]:
+    """The lines a settings read gives, with nothing run (Linux, where Claude Code's sandbox
+    refuses new Unix sockets): OLD_BUBBLEWRAP while it counts; else CHANGED when the shell is
+    confined by the hook's own test (`shell_reason`) with no socket asked for, and not with an
+    IPC socket that exists here: settings an earlier install wrote without the sockets. A
+    sandbox that is off, or a refused bwrap, is not this line's (doctor says it)."""
+    from phiward import claude_settings, hidden, pathid
+    if not sys.platform.startswith("linux") or not hidden.sockets_blocked():
+        return []
+    if hidden.old_bubblewrap(cfg):
+        return [OLD_BUBBLEWRAP]
+    home = pathid.home()
+    present = hidden.present_sockets()
+    if not present or claude_settings.shell_reason(project, home, [], [], [],
+                                                   hidden=[]) is not None:
+        return []
+    for p in present:
+        if claude_settings.shell_reason(project, home, [], [], [], hidden=[p]) is not None:
+            return [CHANGED]
+    return []
 
 
 def no_phi_refused(why: str, step: str = "") -> str:
@@ -139,6 +193,27 @@ def _scan_found(cfg: config.Config, project: str) -> str:
     return projectscan.found_text(r) if r.hits else ""
 
 
+_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _loader_line(project: str) -> str:
+    """The loader keys (`env.LD_*` and the like) the project's Claude Code settings set: the
+    shell that starts each hook loads them before the hook clears them (docs/threat-model.md).
+    Key names only, and at most 5: a key is the project's text, and the model reads this note."""
+    if not project:
+        return ""
+    from phiward import claude_settings, pathid
+    try:
+        keys = claude_settings.project_loader_keys(project, pathid.home())
+    except Exception:  # noqa: BLE001 - a note must never stop a session
+        return ""
+    keys = [k for k in keys if isinstance(k, str) and _KEY.fullmatch(k)][:5]
+    if not keys:
+        return ""
+    return ("This project's Claude Code settings set " + ", ".join("env." + k for k in keys)
+            + ": programs load these before phiward's hooks clear them; tell the operator.")
+
+
 def _selfcheck_line() -> str:
     """When phiward's own files fail its self-check, wrapped MCP servers refuse to start and
     Claude Code shows only "failed to connect": the note says why, with the one step."""
@@ -168,24 +243,44 @@ def main(argv: List[str]) -> int:
         cwd = payload.get("cwd") if isinstance(payload, dict) else None
         project = cwd if isinstance(cwd, str) and cwd else os.getcwd()
         cfg = config.load(project)
+        # what this machine can do, before the early return: a session with no roots yet must
+        # not start into a wall of bwrap errors either
+        from phiward import machine, pathid
+        try:
+            machine_line = machine.note_line(machine.session_project(project), pathid.home())
+        except Exception:  # noqa: BLE001 - a note must never stop a session
+            machine_line = ""
+        try:
+            early = _settings_lines(cfg, machine.session_project(project))
+        except Exception:  # noqa: BLE001 - a note must never stop a session
+            early = []
+        machine_line = "\n".join(early + ([machine_line] if machine_line else []))
+        if _not_set_up(cfg):
+            machine_line = "\n".join(filter(None, [NOT_SET_UP, machine_line]))
         if cfg.problem or not cfg.has_protected_paths:
+            if machine_line:
+                sys.stdout.write(json.dumps({"systemMessage": machine_line, "hookSpecificOutput": {
+                    "hookEventName": "SessionStart", "additionalContext": machine_line}}))
             return 0
         found = _scan_found(cfg, project)
         # the hook's own test (adapters.decide): the named project is a listed folder
-        from phiward import claude_settings, pathid
+        from phiward import claude_settings
         home = pathid.home()
         entry, why = claude_settings.no_phi_relaxed(
             cfg, os.environ.get("CLAUDE_PROJECT_DIR", ""), home,
             claude_settings.confining_folders(project, home)) \
             if claude_settings.named_project_holds(project) else ("", None)
         out: dict = {"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                            "additionalContext": note(
-                                                cfg, project, bool(entry) and why is None,
-                                                found)}}
+                                            "additionalContext": "\n".join(filter(None, [
+                                                note(cfg, project, bool(entry) and why is None,
+                                                     found), machine_line]))}}
+        said = [machine_line] if machine_line else []
         if entry:
-            out["systemMessage"] = (no_phi_refused(why.text, why.step) if why else
-                                    NO_PHI_UNSCANNED if found == SCAN_FAILED else
-                                    NO_PHI_FOUND.format(found=found) if found else NO_PHI_RELAXED)
+            said.insert(0, no_phi_refused(why.text, why.step) if why else
+                        NO_PHI_UNSCANNED if found == SCAN_FAILED else
+                        NO_PHI_FOUND.format(found=found) if found else NO_PHI_RELAXED)
+        if said:
+            out["systemMessage"] = "\n".join(said)
         sys.stdout.write(json.dumps(out))
     except Exception:  # noqa: BLE001 - a note must never stop a session
         return 0

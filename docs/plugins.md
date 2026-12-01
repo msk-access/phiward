@@ -5,7 +5,8 @@
 ## phiward's plugin
 
 phiward's repository is also a Claude Code plugin marketplace. The plugin gives a session:
-- phiward's hooks: the guard on every tool call, and the start-of-session note with the rules;
+- phiward's hooks: the guard on every tool call, and the start-of-session note with the rules.
+  When phiward has no config yet, the note says so in one line: type `/phiward:setup`;
 - the skill: how to work through the gateway;
 - three commands: `/phiward:setup` (the guided first setup), `/phiward:doctor` (checks the setup
   and explains each warning) and `/phiward:help` (how to work with protected data and HPC);
@@ -26,15 +27,15 @@ you use the plugin: a project can turn a plugin off, but not your user wiring.
 In Claude Code, two commands:
 
 ```
-/plugin marketplace add msk-access/phiward#v0.2.0b2
+/plugin marketplace add msk-access/phiward#v0.2.0b3
 ```
 
 ```
 /plugin install phiward@phiward
 ```
 
-`#v0.2.0b2` pins the plugin to the release you installed with `uv`, so their versions agree.
-In a terminal, the same is `claude plugin marketplace add msk-access/phiward#v0.2.0b2`, then
+`#v0.2.0b3` pins the plugin to the release you installed with `uv`, so their versions agree.
+In a terminal, the same is `claude plugin marketplace add msk-access/phiward#v0.2.0b3`, then
 `claude plugin install phiward@phiward`.
 
 ### Offer it to every contributor of a project
@@ -45,7 +46,7 @@ The project's committed `.claude/settings.json` can offer it:
 {
   "extraKnownMarketplaces": {
     "phiward": { "source": { "source": "github", "repo": "msk-access/phiward",
-                             "ref": "v0.2.0b2" } }
+                             "ref": "v0.2.0b3" } }
   },
   "enabledPlugins": { "phiward@phiward": true }
 }
@@ -67,11 +68,29 @@ Each contributor then trusts the folder and installs it (`/plugin install phiwar
   settings stop that. `phiward doctor` warns when a project turns the plugin off or sets `PATH`.
 - **For an organization, managed settings are the strong form.** They can force the plugin on,
   allow only managed and forced hooks, and set the sandbox and permission rules.
-- **The plugin follows the tag you added.** With `#v0.2.0b2`, the marketplace takes the plugin
+- **The plugin follows the tag you added.** With `#v0.2.0b3`, the marketplace takes the plugin
   from that release. Without a tag it follows the repository's `main` branch. The plugin's
-  version must match the installed phiward package (`phiward --version`). To move to a new
-  release, update both: `uv tool install --force phiward==<version>`, then add the marketplace
-  again with the new tag.
+  version must match the installed phiward package (`phiward --version`). `phiward doctor`
+  warns when they differ, with the step. To move to a new release, install the package first
+  (`uv tool install --force phiward==<version>`), then move the plugin to its tag, in a
+  terminal:
+
+  ```bash
+  claude plugin marketplace remove phiward
+  claude plugin marketplace add msk-access/phiward#v<version>
+  claude plugin install phiward@phiward
+  ```
+
+  `claude plugin update` alone does not leave a tag. Removing the marketplace uninstalls the
+  plugin in every project; install it again in a project that used it there (`--scope
+  project`). When a project's settings pin the marketplace (`extraKnownMarketplaces` with a
+  `ref`, in `.claude/settings.json` or `.claude/settings.local.json`), set its source to
+  `"source": "github"`, `"repo": "msk-access/phiward"` and the package's release as `ref`
+  instead, then run `claude plugin
+  update phiward@phiward`; when the pin already names both, `claude plugin update
+  phiward@phiward` is enough. A
+  marketplace that is a folder on your machine (a checkout of phiward) takes the plugin from
+  that folder: check out the same release as the package.
 
 ## Other plugins (for example ECC)
 

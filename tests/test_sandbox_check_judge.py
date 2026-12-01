@@ -429,7 +429,8 @@ NO_BROKER = ("run refused: no phiward broker is running. The operator starts one
 FAKES = {
     "no-broker": (NO_BROKER, 3),
     "stopped": ("run stopped: the broker stopped before the command finished", 3),
-    "refused": ("run refused: the phiward config cannot be used (run phiward doctor)", 3),
+    "refused": ("run refused: the phiward config cannot be used (the operator runs `phiward "
+                "doctor` in their own terminal)", 3),
     "failed": ("run done: exit=1 (the command failed; its exit status is in the operator's "
                "broker log)", 1),
     "other": ("wc: FAKE-PT-0001/a.txt%2D ~/FAKE-PT-00 Traceback: something", 1),
@@ -1906,7 +1907,7 @@ def test_a_wheel_needs_its_sha256(tmp_path, digest):
 
 
 # --- the unix-socket probe (Linux, Mode A): Claude Code's seccomp filter must refuse a new
-# unix socket, since on bubblewrap before 0.5 the KCM and Docker sockets rest on it alone
+# unix socket, since with `[shell] old_bubblewrap` the KCM and Docker sockets rest on it alone
 
 def _with_socket(line):
     return LINUX + f"unix-socket {line}\n"

@@ -50,12 +50,13 @@ This page says what is protected, against whom, and where the limits are.
 | A typical session replayed through phiward's own entry points (the session note, the prompt scan, the hook, the gateway, `phiward mcp`), with made-up values planted under a root, in the project and in pasted prompts; Mode A with a full and a default config, and under `phiward launch` ([what it does not cover](#known-leak-test)) | macOS, Linux (launch: Linux) | under the root: refused or masked (only placeholders left; `--table` keeps numbers outside identifier columns); in prompts: your identifiers blocked, entry names, file and read names and positions sent; in the project: sent in Mode A (the session note warns), refused at the start under `phiward launch` (the project scan). A pack file weakened, a pattern edited or a root removed in the config is found |
 | The maintainer's sandbox check with the real Claude Code (`scripts/sandbox-check/linux.sh`) | Linux, in Docker | passed, since 2026-11-22 |
 | The same check (`scripts/sandbox-check/check.sh`) | macOS | every line passed except Mode B's wrapped MCP server, which cannot start in the check's own home folder; with the account's own home folder, in a macOS virtual machine, it started and could not read the protected file (2026-11-25) |
-| The same check, Mode A only | Linux: a RHEL 8 compute node (kernel 4.18, bubblewrap 0.4.0, x86_64) | every Mode A line passed: the protected file hidden, writes to phiward's folder and the settings refused, a session with permission prompts off refused, new unix sockets refused; the gateway refused (no Landlock), as documented (2026-11-25) |
+| The same check, Mode A only | Linux: a RHEL 8 compute node (kernel 4.18, bubblewrap 0.4.0, x86_64) | with 0.2.0b2, every Mode A line passed: the protected file hidden, writes to phiward's folder and the settings refused, a session with permission prompts off refused, new unix sockets refused; the gateway refused (no Landlock), as documented (2026-11-25). Since 0.2.0b3, `install` refuses that bubblewrap (it cannot hide a socket) |
 | The full test suite (over 1,000 tests) | macOS; Linux (bubblewrap) | passes |
 
 - **Not tested:**
   - the full check, the gateway included, on a real Linux machine with Landlock (it has passed
     only in Docker);
+  - a session on RHEL 8 with the bubblewrap of `~/claude-env`;
   - `phiward launch` driven from the app with Remote Control;
   - a published MCP server under `launch` on macOS (on Linux it was);
   - a protected folder on a mounted HPC volume;
@@ -203,7 +204,9 @@ protection. A request that starts just as the config changes may still use the n
 add|accept|reset` refuse to run without a terminal, but a program can fake one. What stops an
 agent from changing them is that Claude Code's sandbox (Mode A) or the kernel profile (Mode B)
 denies writes to the config, `~/.phiward` and the service file, and hides
-`~/.phiward/backups` (the pseudonymize keys) from every session and gateway command. A plugin-only session, with no sandbox, has only the hook.
+`~/.phiward/backups` (the pseudonymize keys) from every session and gateway command. The hook
+also refuses a file tool's write into `~/.phiward` (setup's micromamba and its work folder are
+there). A plugin-only session, with no sandbox, has only the hook.
 
 **To make the gateway itself as tight as it can be, set `write_to` empty, `net` false, `remotes`
 empty.** Then the only way out of the gateway is its sanitized output, and the only leak through it
@@ -379,7 +382,7 @@ What phiward does with a project's `env`:
   `GLIBC_TUNABLES`, `HOSTALIASES`, `LOCALDOMAIN`, `RES_OPTIONS`, `RESOLV_HOST_CONF`, `NIS_PATH`,
   `TZDIR` and `GETCONF_DIR`; and a `TZ` that names a file (`/...`, `:/...`; a zone name stays).
   `/bin/sh` and awk read the loader's and allocator's variables and `GCONV_PATH`/`LOCPATH` before
-  they are unset; `doctor` notes a project that sets them. A phiward whose Python needs `PYTHONPATH`
+  they are unset; `doctor` and the session note name a project's keys that set them. A phiward whose Python needs `PYTHONPATH`
   or `LD_LIBRARY_PATH` cannot start after the clean-up, so every call is refused; `doctor` says so.
   The variables are listed by `/usr/bin/awk` (by absolute path). When awk cannot run, the hook
   refuses every call (exit 2) instead of running with them. This is a list of known names, not an
@@ -399,6 +402,9 @@ What phiward does with a project's `env`:
   - `PHIWARD_*`, `KRB5*`, `USER`, `LOGNAME`, `CLAUDE_PROJECT_DIR`;
   - `PATH` (it chooses the `phiward` the plugin's and project hooks start);
   - `CLAUDE_CODE_SHELL_PREFIX` and `CLAUDE_CODE_SHELL` (a project's would win over yours);
+  - `CLAUDE_ENV_FILE` (Claude Code sources the file it names before every Bash command). The
+    refusal gives the safe way: put those variables in the project's `env` directly, or in a
+    SessionStart hook in your user settings;
   - a variable that makes the shell run code (`SHELLOPTS`, `BASHOPTS`, `PS4`, `BASH_ENV`, `ENV`,
     `PROMPT_COMMAND`, `IFS`, `CDPATH`, `GLOBIGNORE`, `BASH_FUNC_*`).
 - The hook reads the settings of every project a call may belong to: `$CLAUDE_PROJECT_DIR`, and
@@ -783,9 +789,23 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   0.4.0, for one user without admin rights. It showed: a root under `/scratch` hidden by its real
   path, through a home link and by a wildcard; settings files and startup files not writable; no
   direct network. Claude Code needs `bwrap` and `socat` there (`doctor` checks them). The release
-  check's Mode A, with the real Claude Code, passed on a RHEL 8 compute node (2026-11-25); there
-  the Docker and Kerberos KCM sockets rest on Claude Code's filter for new unix sockets
-  ([hpc.md](hpc.md#claude-code-on-the-login-node)).
+  check's Mode A, with the real Claude Code, passed on a RHEL 8 compute node with 0.2.0b2
+  (2026-11-25); 0.2.0b3 refuses that node's bubblewrap 0.4.0, and a session with the bubblewrap
+  of `~/claude-env` is not tested yet. The
+  sandbox's lists hold the Docker and Kerberos KCM sockets on every node. Where the system's
+  bubblewrap cannot hide a socket (phiward probes it; [hpc.md](hpc.md#claude-code-on-the-login-node)),
+  install refuses and setup can make `~/claude-env` ([setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
+  Only with `[shell] old_bubblewrap` (user config, the last resort) do those sockets rest on
+  Claude Code's filter for new unix sockets alone, a filter that can fail open; each session
+  start and doctor say so. In the modes where the hook checks a shell command's text (no kernel
+  confines it), the agent can reach the user config through a terminal it makes itself, so it
+  could set that key there too: the guard files keep the file tools and a confined shell from
+  it, not an unconfined one.
+  A group may not write the bubblewrap the sandbox runs (the hook refuses), unless `[shell]
+  group_writable_ok` lists that folder and group: then a member of the group could change it.
+  Then you trust conda-forge's build of the packages phiward pins by sha256, and your own
+  account: the agent can write neither `~/.phiward`, nor the record in `~/.config/phiward`, nor
+  a shell start file (bash, zsh and tcsh).
 - <a id="known-unconfined-shell"></a>**A shell that no kernel confines** (Claude Code's sandbox off or not there): the hook refuses its
   commands, except a phiward command written whole (the gateway, `doctor`, `check`). This covers
   GitHub Copilot, which runs the hook without a sandbox. With `[shell] best_effort` (user config
@@ -800,9 +820,14 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     and the limits of that:
     [How the hook trusts a wrapped MCP server](#how-the-hook-trusts-a-wrapped-mcp-server).
   - **The exempt commands** trust what the shell makes of the bare name `phiward`: the PATH (keep
-    folders the agent can write off it) and what the shell runs before a command. No file tool may
-    write the bash and zsh startup files, the files `$BASH_ENV` and `$ENV` name, or Claude Code's
-    shell snapshots, so no `phiward` function or alias can be planted there. Not covered: a file
+    folders the agent can write off it) and what the shell runs before a command. No file tool, and
+    no sandboxed command (`install`'s `denyWrite`), may write the bash and zsh startup files,
+    `~/.bashrc.d`, the files `$BASH_ENV` and `$ENV` name, Claude Code's shell snapshots, or its
+    `session-env` folder, so no `phiward` function or alias can be planted there (the sandbox part
+    measured on Linux; macOS not measured). The sandbox list
+    is the one from install time: run `install` again after you set `ZDOTDIR`, `BASH_ENV`, `ENV` or
+    `CLAUDE_CONFIG_DIR`. `phiward doctor` counts them and warns when settings from an older install
+    leave some out. Not covered: a file
     they source in turn (a plugin framework's folder), which changes the next session's snapshot.
   - **Before the first setup** (no protected path yet) the refusal does not apply: the hidden list
     is then guarded by the text check only, which is best effort.
@@ -1048,7 +1073,10 @@ verified** or **from reading the code** means it was not shown by a probe.
    writes to `.claude` settings files and `.mcp.json` in the working folder and the folders above
    it, shell startup files, `.gitconfig` and `.git/hooks` and `.git/config` in the working folder,
    and most of `~/.claude`. phiward's HPC probe confirmed this for the sandbox engine with explicit
-   entries, not for Claude Code's own list.
+   entries. Claude Code's own list is shorter than phiward's: measured with 2.1.327 on Linux, in a
+   session opened in the home folder, it left `.zshenv`, `.bash_login`, `.bash_aliases`,
+   `.bash_logout`, `.zlogin`, `.zlogout` and `~/.bashrc.d` writable. `install` adds all the
+   startup files to `denyWrite`.
 5. <a id="gap-5"></a>**Keystroke injection**: from a confined shell, a program can queue keystrokes into the terminal
    that started it (TIOCSTI; confirmed under a profile like phiward's old one, not tested under
    Claude Code's own sandbox).
@@ -1075,7 +1103,27 @@ verified** or **from reading the code** means it was not shown by a probe.
     planted in the project (confirmed).
 13. <a id="gap-13"></a>**The git hook's fallback** (`python3 -m phiward`) can import a planted package from the
     repository (confirmed).
-14. <a id="gap-14"></a>**Programs and their settings**: Linux finds `bwrap` on PATH (confirmed); a remote copy's
+14. <a id="gap-14"></a>**Programs and their settings**: on Linux, Claude Code's own sandbox runs the first `bwrap` and
+    `socat` on its PATH, found again for each command (confirmed; phiward's own sandbox runs only
+    the system one). The hook now judges them: a PATH folder the agent can change on the way to
+    them (each link on the way included), an entry it cannot look at, a second name, a `lib/`
+    the agent can change, a library in `lib/` or `lib64/` (or a link there that leads out of
+    the prefix) another account may change, or a prefix another account may write refuses
+    every Bash call; a
+    prefix a group may write is a warning (until a later release decides it). Only the
+    system's own bin folders (`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`) are not judged further.
+    The hook also judges each settings `env.PATH`, and `LD_LIBRARY_PATH`, `LD_PRELOAD` and
+    `LD_AUDIT` from Claude Code's start (read from `/proc`, not measured) and from settings `env`. What it
+    reads is the PATH it inherits from Claude Code (read in Claude Code's code, not measured).
+    Per call it looks at the prefix, its `bin/`, `lib/` and `lib64/` folders, the entries at
+    the top of those lib folders and the loader's own folders there, and the program; not the
+    rest of the lib tree, a library outside it that a custom RUNPATH names, or one bwrap's
+    libraries load with `dlopen` (from reading the loader; `doctor` walks `bin/` and `lib/`). To say whether that `bwrap` can hide the sockets in
+    the sandbox's lists, `setup`, `doctor` (its MCP tool too) and the session note run it, only
+    after it passes the same judgement, by its real path with a minimal environment, for at most
+    2 seconds; the answer changes a message only, never a decision. A
+    `denyWrite` pattern cannot keep a planted `bwrap` out on Linux: Claude Code's sandbox skips
+    write patterns there (measured, sandbox-runtime 0.0.82). A remote copy's
     `rsync` reads `~/.popt` on Linux (confirmed in Docker); an operator `ssh_config` may `Include`
     or `Match exec` files the agent can write, and ssh reads `~/.ssh/known_hosts` and `id_*` (from
     reading the code).

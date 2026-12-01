@@ -27,7 +27,11 @@ Later: [change the setup](#change-the-setup),
   it too). On a Mac with an endpoint tool, your IT or security team may want the list of every
   process phiward starts: [endpoint-security.md](endpoint-security.md).
 - Linux:
-  - bubblewrap (`bwrap`) on the `PATH`;
+  - the system's bubblewrap, `/usr/bin/bwrap` or `/bin/bwrap`. phiward's own sandbox (launch
+    and the gateway) never uses one on `PATH` or elsewhere (`/usr/local/bin`, NixOS). A node
+    without it can still be reached from a machine that can run the gateway (a Mac, or Linux
+    with the system's bubblewrap and Landlock ABI 2; often your laptop):
+    `phiward run --remote HOST -- CMD`;
   - Landlock ABI 2 or newer in the kernel (Linux 5.19 or newer, with Landlock turned on). The
     gateway uses it as a second layer for its writes and refuses to run without it;
   - for `phiward launch --tool claude` before Linux 7.1: `socat`, and Claude Code's native
@@ -41,7 +45,13 @@ Later: [change the setup](#change-the-setup),
   for `@` mentions off (`doctor` warns below it). On Linux, Claude
   Code's own sandbox (Mode A) also needs bubblewrap and `socat`; `install` sets
   `failIfUnavailable`, so without them Claude Code stops at start instead of running commands
-  unsandboxed. `doctor` checks both.
+  unsandboxed. `doctor` checks both. Claude Code's sandbox runs the first `bwrap` and `socat`
+  on its PATH, found again for each command. So no folder the agent can write may come before
+  them: deactivate a project's environment (`.venv`, conda) before you start Claude Code, or the
+  hook refuses every Bash call. The same goes for `LD_LIBRARY_PATH`, `LD_PRELOAD` and
+  `LD_AUDIT`. A `bwrap`
+  of your own must sit in a folder only you can write; a folder a group may write gets a
+  `doctor` warning with the `chmod` step.
 
 Without a working confinement backend, the broker refuses to run anything. It fails closed.
 
@@ -51,17 +61,17 @@ Install a release from PyPI with `uv` (to get `uv` itself:
 `curl -LsSf https://astral.sh/uv/install.sh | sh`, or `brew install uv`):
 
 ```bash
-uv tool install --python-preference only-managed phiward==0.2.0b2
+uv tool install --python-preference only-managed phiward==0.2.0b3
 ```
 
 Or with `pipx`:
 
 ```bash
-pipx install phiward==0.2.0b2
+pipx install phiward==0.2.0b3
 ```
 
 Name the version: a beta is not chosen without it. The same release from its GitHub tag, without
-PyPI: `uv tool install git+https://github.com/msk-access/phiward@v0.2.0b2`. Pin a version or a tag;
+PyPI: `uv tool install git+https://github.com/msk-access/phiward@v0.2.0b3`. Pin a version or a tag;
 do not install a branch. Use `uv tool` or `pipx`: they give phiward a Python folder of its own.
 phiward protects the folder of the Python that runs it (the agent may not write there, or it could
 change what the broker runs), so an install into a shared environment (a conda base, a project's
@@ -81,7 +91,8 @@ phiward --help
 
 1. **Real patient data** (the default): you give your protected folders; it suggests a results
    folder inside the first one (the one write place, so no `--write-to` is needed), sets the
-   program list to `@genomics` plus an optional folder of your own scripts, gives gateway
+   program list to the `@genomics` programs it finds (below) plus an optional folder of your
+   own scripts, gives gateway
    commands no network, asks whether shell commands may reach only hosts you list (`[network]`;
    yes is suggested; with yes, `git push` and `pip install` fail until you list their hosts),
    and asks about HPC.
@@ -124,6 +135,161 @@ refuses it as an agent command. These two checks are a convenience, not a bounda
 fake a terminal. What stops an agent is that Claude Code's sandbox (or `launch`) denies writes
 to the config, `~/.phiward` and the service file. If an agent shows you `phiward setup` as a command to approve,
 refuse it.
+
+### What works on this machine (Linux)
+
+On Linux, setup's first screen says what works here before it asks anything:
+
+- **Mode A, the shell sandbox:** yes, no or unknown. phiward runs the `bwrap` Claude Code's
+  sandbox would run (only after it passes the hook's check of that `bwrap`), and tests whether
+  it can hide a socket, on a socket phiward makes for it in a private folder: the sandbox's
+  lists hold the Docker and Kerberos KCM sockets. "No" means Claude Code's sandbox would fail
+  each Bash command where one of them exists, and `install claude --write` refuses here.
+  phiward never reads the version: some RHEL 8 builds that say 0.4.0 hide a socket, others do
+  not.
+- **socat:** yes or no: is there a `socat` on the PATH Mode A's row reads (the `env.PATH` of
+  Claude Code's settings, else setup's own; absolute folders only)? Claude Code's sandbox needs
+  it, and with `failIfUnavailable` it does not start without it. "Unknown" when the managed
+  settings name one (`sandbox.socatPath`): phiward does not check that file. Its "no" step
+  follows Mode A's answer. (`doctor`'s socat warning looks on its own PATH instead, in the
+  folders the agent cannot write.)
+- **The gateway (`run`, `copy`):** yes or no, from the same test `doctor`'s confinement line
+  runs. "Unknown" when that test did not finish (a timeout, an error).
+- **Mode B (`launch`):** what `phiward launch` refuses on this machine, in any project: an
+  architecture with no seccomp filter (only x86_64 and aarch64 have one), no system `bwrap`,
+  user network namespaces turned off. It is "unknown" when the gateway's test of the same
+  `bwrap` did not pass (launch runs no `bwrap` before its start). Below Landlock ABI 9 it says
+  launch runs in the inner mode: for Claude Code, launch relies on Claude Code's own sandbox to
+  block unix sockets and refuses at its start when it does not; other tools get no unix sockets.
+- **Your launchers:** phiward's own files, checked as `launch` and every wrapped MCP server
+  check them at their start (the self-check). When a group may write them inside your home
+  folder, the wiring near the end of setup fixes it when it succeeds, and setup says so
+  before it asks. After the wiring, setup checks again and names what is left. `chmod`
+  cannot undo a change a group member already made; reinstalling phiward is the clean way.
+
+Each "no" or "unknown" names the next step.
+
+When the gateway is "no", setup skips its questions and says so in one line: the results
+folder and write places, the programs, the gateway's network, the copy remotes, the HPC
+questions, and the approval of new programs. Your config keeps what it has. A config with no
+program list still gets the `@genomics` programs setup finds, with choice 1 or 3: no list means
+any program, and another node that shares this home folder may run the gateway. (Choice 2,
+made-up data, lists none on purpose.) A skip never adds a grant. "Unknown" never skips a
+question.
+
+Once protected paths are set up, `doctor` shows the Mode A row too. The session note shows it
+when Claude Code's settings hide a socket that exists here and Mode A is not "yes", at each session start
+(also after a resume, a clear or a compact).
+
+### Setup can fix Mode A (Linux, no admin rights)
+
+When Mode A is "no" because the bubblewrap here cannot hide a socket (bubblewrap builds
+before 0.4.0-3.el8_10 on RHEL 8; RHEL 9.0-9.6's 0.4.1 is not measured, and phiward checks the
+machine itself), or there is no `bwrap`, setup asks
+"Fix it now?" on x86_64. (The admins' `dnf update bubblewrap` fixes it for every user.) On
+other machines setup makes no env: on aarch64 the row's step names `[shell] old_bubblewrap`,
+`phiward run --remote` and the admins' update; elsewhere only the last two. The env it makes holds socat too. When Mode A
+is "yes" and only `socat` is missing, setup asks "Add socat now?" instead: the same steps, but
+the env holds only `socat`, and your bubblewrap stays the one Claude Code runs. Both questions
+default to **Yes**: Enter downloads the packages and makes the env. After your yes:
+
+1. It makes `~/claude-env` with bubblewrap 0.13.1 and socat 1.8.1.3 from conda-forge: about 7 MB to
+   download, under a minute (29 s on a RHEL 8 compute node). Their bin folder for Claude Code is `~/claude-env/sandbox-bin`:
+   it holds only `bwrap` and `socat` (only `socat` after "Add socat now?").
+2. It asks to add one line to your shell's start file (`.bashrc`, `.zshrc`, or `.tcshrc` /
+   `.cshrc`) that puts `~/claude-env/sandbox-bin` first on PATH. The default is **Yes**: Enter
+   edits the start file. It never creates a start file, and never writes one that is a link:
+   then it prints the line for you.
+3. Open a new shell before you start Claude Code.
+
+It runs micromamba from `~/.phiward/tools/micromamba`. When that is missing, setup prints the
+three commands that fetch it (`mkdir`, `curl`, `chmod`), and you run setup again. phiward pins
+micromamba's sha256 and each package's sha256. micromamba first only downloads the packages;
+setup checks each one, and only then makes the env from them, offline, with no install
+scripts. Run setup from a shell whose `HOME` is your own home folder: otherwise it makes
+nothing. If the
+network or the proxy fails, setup names the error and the other way: run the agent on your
+laptop and use `phiward run --remote`.
+
+A socat-only env does not become a full one: when Mode A later needs the newer bubblewrap (a
+home folder shared with a node whose bubblewrap cannot hide a socket), setup asks you to move it
+aside first (`mv ~/claude-env ~/claude-env.old`).
+
+setup writes a record of every file it made (`~/.config/phiward/claude-env.sha256`). It never
+writes over a `~/claude-env` it did not make, or one that changed since: it asks you to move
+it aside (`mv ~/claude-env ~/claude-env.old`).
+
+When a group may write your own bubblewrap folder (its folder, `bin/`, `lib/`, a library in `lib/` or
+`lib64/`, or the file: a umask of 002 does this), the hook refuses it, and setup shows one screen with three choices:
+
+1. make `~/claude-env` with a bubblewrap only you can write (the default; the clean way);
+2. `chmod -R go-w` on the folder now (`chmod` cannot undo a change a group member already
+   made);
+3. accept it: setup adds `"GROUP:FOLDER"` to `[shell] group_writable_ok` in your config, for
+   each group the check names ([configuration.md](configuration.md#shell)); doctor then warns
+   that a member of that group could change the bubblewrap that confines your shell. Only
+   items you own can be accepted: when root owns one of them, setup does not offer this.
+
+setup makes `~/claude-env` on x86_64 only; elsewhere the screen has no 1. When the env cannot
+be made from this screen, the screen comes again without it. Without 1, Enter means none: setup
+changes nothing you did not choose. After 3, setup checks Mode A again with the acceptance
+counted: it runs the accepted bubblewrap once, before you confirm the config write. Then it
+goes on with the other offers. When you do not confirm the write, it checks again without the
+acceptance.
+
+When ~/claude-env is declined or cannot be made, and the bubblewrap here cannot hide a socket
+(never when there is no `bwrap`), setup offers the last resort, `[shell] old_bubblewrap`
+([configuration.md](configuration.md#shell)), default No. When the download failed on x86_64,
+it first says to run `phiward setup` on a node with internet that shares this home folder.
+setup makes `~/claude-env` on x86_64 only. On a node
+whose bubblewrap hides a socket, while the key is on, setup offers to remove it (default No:
+another node of this home may still need it). setup writes these keys with your config, in the
+difference it shows before the write, and before it wires Claude Code; with old_bubblewrap on,
+Mode A's "no" no longer stops the wiring.
+
+After each fix that ran, setup checks Mode A and socat again (with `~/claude-env/sandbox-bin`
+first on PATH, once the line is in your start file) and shows the two rows. A second problem is
+then offered in the same run: for example the `chmod` after the env, or socat after the
+`chmod`. Each offer comes at most once; a no, or a fix that fails, ends the offers.
+
+### When Mode A is still "no", setup does not wire
+
+When you say no to every fix (or a fix fails) and Mode A is still "no", setup does not wire
+Claude Code: wired, every shell command of a Claude Code session would stop. A wiring from
+before stays as it is, with the same problem. Setup says so once, with the choices left: the
+row's step (the fix, or a newer bubblewrap), or run the agent on another machine and use
+`phiward run --remote` to reach this one. When the env is there and Mode A is still "no", the
+step is to put `~/claude-env/sandbox-bin` first on the PATH Claude Code runs with (your shell's
+start file, and `env.PATH` in Claude Code's settings if they set one), open a new shell and run
+setup again.
+Once Mode A works, run setup again. "Unknown" wires as before.
+
+### Run setup again: only fix this machine (Linux)
+
+When a user config exists and a fix ran in this run, or Claude Code's user wiring is out of date
+for your config (what `phiward install claude --user --write` would write in your user settings
+differs from what they hold: a new root, say, or an upgrade that changed what install writes),
+setup asks once, right after the first screen and
+its offers: **"Keep your config as it is; only fix this machine and wire Claude Code?"** (default
+Yes). A re-run to change your config, with nothing to fix and the wiring up to date, does not
+ask: you get every question, so Enter never keeps a config you meant to change.
+
+- **Yes:** setup asks no config question and writes no file of its own: no config (except the
+  `[shell]` keys of this run's offers, above, which it shows and writes after a yes), no ssh
+  file, no pins, no approval of programs. It wires Claude Code (unless Mode A is "no",
+  above; then the question does not mention the wiring) and prints the next steps. It does not
+  ask about the broker: your config did not change. The next steps name the broker's restart,
+  which a running broker needs after an upgrade.
+- **No:** every question, as on a first run (it starts from your current file).
+
+Setup asks only when, in addition, the config loads with no problem and lists programs
+(`[broker] commands`), you gave no `--from` template, and no old key has to be dropped from the
+file, and Mode A is not "no" with nothing fixed (setup would not wire, so a yes would do
+nothing); otherwise, and when a check cannot tell (a settings file that cannot be read), you get
+every question. (A config with no program list, such as the one
+`setup --first-run` writes, gets every question: choose 1 there to add the list.) This is the
+short way after an upgrade: on a node with an old bubblewrap it is three questions ("Fix it
+now?", the PATH line, and this one).
 
 ### The guided first run
 
@@ -208,8 +374,18 @@ The programs gateway commands may run. Empty means any program: then code the ag
 run on protected data. For real data, list them: `@genomics` or `@counts` (built-in lists),
 program names, your own scripts by full path, or a folder of your scripts as a path ending in
 `/`. Interpreters and shells (`python3`, `bash`) run any code: list your scripts instead.
-Choice 1 sets `@genomics` and asks for a folder of your own scripts; how a script gets there is
-in [daily-use.md](daily-use.md#run-a-script-the-agent-wrote).
+Choice 1 sets the `@genomics` programs and asks for a folder of your own scripts; how a script
+gets there is in [daily-use.md](daily-use.md#run-a-script-the-agent-wrote).
+
+Choice 1 looks up each `@genomics` program on the running broker's PATH, or with no broker
+running, on your PATH as the broker searches it (no folder that another account or the agent
+can write, none inside a project). It keeps the programs it finds, and says in one line which
+it left out: the broker does not run those until you install them where it finds them, add
+their names to `[broker] commands` and run `phiward pin`. When it finds every one, it writes `@genomics`. When
+it finds none, it still writes `@genomics` (an empty list would allow any program) and says the
+step: install them, or activate their environment where the broker starts, then run `phiward
+doctor`. A config that already has a program list keeps it. With no broker running, run setup
+from a Terminal where your tools are found (for example after `conda activate`).
 
 ### Question 5: network for gateway commands (`[broker] net`)
 
@@ -425,7 +601,9 @@ and the hook refuses shell commands (`doctor` says so).
 **The shell is pinned to bash.** `install --user` sets `env.CLAUDE_CODE_SHELL` to `/bin/bash`:
 the hook reads commands as bash does. A project's settings that
 set `CLAUDE_CODE_SHELL` or `CLAUDE_CODE_SHELL_PREFIX` make the hook refuse every call (a
-project's value wins over yours in Claude Code).
+project's value wins over yours in Claude Code). So does a project's `CLAUDE_ENV_FILE`: Claude
+Code runs the file it names as shell code before every command. Put those variables in the
+project's `env` directly, or in a SessionStart hook in your user settings.
 
 **`@` mentions are turned off.** `install --user` sets `env.CLAUDE_CODE_DISABLE_FILE_MENTIONS` to
 `1` (also in the `--settings` file). Why: with mentions on, `@path` in a prompt puts the file's
@@ -604,6 +782,8 @@ It prints, among others:
 
 - the config files in use, and the counts of roots, patterns and derived folders;
 - whether the confinement backend works here;
+- on Linux, Mode A: whether the `bwrap` Claude Code's sandbox runs can hide the sockets in its
+  lists (yes, no or unknown, with the next step);
 - whether the sanitizer starts;
 - the grants: the number of write places (and the ones skipped, with why), network yes or no,
   the number of copy remotes;
@@ -686,7 +866,8 @@ They print only sanitized names, line numbers and placeholder words. A human can
 
 ## Change the setup
 
-Run `(cd ~ && phiward setup)` again. It starts from the current file: for each list it shows what is
+Run `(cd ~ && phiward setup)` again (on Linux, if it asks "Keep your config as it is", answer no;
+see [Run setup again](#run-setup-again-only-fix-this-machine-linux)). It starts from the current file: for each list it shows what is
 there and asks whether to start that list again. Or edit the file by hand and run
 `phiward doctor`. A bad file makes every guarded action refuse until you fix it.
 

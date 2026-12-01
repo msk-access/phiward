@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from phiward import _toml, pathid
+from phiward.core import DOCTOR_STEP  # noqa: F401 - the step every config problem names
 
 REPO_FILE = ".phiward.toml"
 # the names before the rename (v0.2.0b1): the program is kept as an alias for the beta; the old
@@ -62,8 +63,12 @@ SCHEMA: Dict[str, Dict[str, str]] = {
     "network": {"limit": "bool", "allowed_domains": "list"},
     # a shell that no kernel confines: best_effort keeps the hook's text check instead of
     # refusing every such call (USER_ONLY). `strict` and `commands` (strict mode, removed) still
-    # load, and do nothing: unconfined calls are refused by default now
-    "shell": {"best_effort": "bool", "strict": "bool", "commands": "list"},
+    # load, and do nothing: unconfined calls are refused by default now. old_bubblewrap: the IPC
+    # sockets leave Claude Code's sandbox lists (a bubblewrap that cannot hide a socket);
+    # group_writable_ok: "<group>:<folder>" entries a group may write the sandbox's bwrap in
+    # (both USER_ONLY)
+    "shell": {"best_effort": "bool", "strict": "bool", "commands": "list",
+              "old_bubblewrap": "bool", "group_writable_ok": "list"},
     # exact folders the operator is sure hold no PHI: in Mode A the hook acts there as with
     # best_effort (USER_ONLY; checked in the hook, `no_phi_match`)
     "no_phi": {"folders": "list"},
@@ -119,7 +124,8 @@ USER_ONLY = {("copy", "remotes"), ("copy", "ssh_config"), ("sanitize", "patterns
              ("launch", "private_networks"), ("launch", "keep_transcripts"),
              ("launch", "write_to"),
              ("network", "limit"), ("network", "allowed_domains"), ("shell", "best_effort"),
-             ("shell", "commands"), ("no_phi", "folders")}
+             ("shell", "commands"), ("shell", "old_bubblewrap"), ("shell", "group_writable_ok"),
+             ("no_phi", "folders")}
 # an allowed_domains entry: a host name, `*.` and a host name, an IPv4 or bracketed IPv6
 # address; an optional :port. Never `*` alone (that allows every host)
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -221,6 +227,12 @@ class Config:
     # [shell] best_effort (USER_ONLY): a shell call that no kernel confines gets the text check
     # instead of a refusal
     shell_best_effort: bool = False
+    # [shell] old_bubblewrap (USER_ONLY): the IPC sockets leave Claude Code's sandbox lists
+    # (hidden.old_bubblewrap: Linux x86_64 and aarch64 only)
+    shell_old_bubblewrap: bool = False
+    # [shell] group_writable_ok (USER_ONLY): "<group>:<absolute folder>", ~ expanded; the folder
+    # is compared by realpath when it is used (claude_settings._owned_safe)
+    shell_group_writable_ok: List[str] = field(default_factory=list)
     # [no_phi] folders (USER_ONLY): absolute, ~ expanded, normalized; nothing is read at load
     no_phi_folders: List[str] = field(default_factory=list)
     # set by the hook only: this session's project is a listed folder that passed its check
@@ -676,6 +688,11 @@ def _check_paths(cfg: Config) -> str:
     for p in cfg.no_phi_folders:  # text only: the hook checks the one entry that matches
         if not p.startswith("/"):
             return f"[no_phi] folders entry '{p}' must be absolute (or start with ~/)"
+    for e in cfg.shell_group_writable_ok:
+        g, _sep, folder = e.partition(":")
+        if not g or not folder.startswith("/"):
+            return (f"[shell] group_writable_ok entry '{e}' must be a group, a `:` and an "
+                    "absolute folder (or one that starts with ~/)")
     if cfg.ssh_config and not cfg.ssh_config.startswith("/"):
         return "[copy] ssh_config must be absolute (or start with ~/)"  # else the agent's folder
     from phiward import pathmatch
@@ -947,6 +964,13 @@ def _merge(cfg: Config, data: Dict[str, Dict[str, Any]], home: str, repo: bool) 
             cfg.launch_write_to.append(v)
     if "best_effort" in data.get("shell", {}):  # USER_ONLY
         cfg.shell_best_effort = bool(data["shell"]["best_effort"])
+    if "old_bubblewrap" in data.get("shell", {}):  # USER_ONLY
+        cfg.shell_old_bubblewrap = bool(data["shell"]["old_bubblewrap"])
+    for v in data.get("shell", {}).get("group_writable_ok", []):  # USER_ONLY; form: _check_paths
+        g, sep, folder = v.partition(":")
+        v = f"{g}{sep}{_expand_root(folder, home)}" if sep else v
+        if v not in cfg.shell_group_writable_ok:
+            cfg.shell_group_writable_ok.append(v)
     for v in data.get("no_phi", {}).get("folders", []):  # USER_ONLY; absolute (_check_paths)
         v = _expand_root(v, home)
         v = os.path.normpath(v) if v.startswith("/") else v

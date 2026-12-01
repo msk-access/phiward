@@ -27,7 +27,8 @@ def decide(action: Action, claude_sandbox: bool = False) -> Decision:
         from phiward import claude_settings
         home = pathid.home()
         from phiward import hidden
-        secret = [h for h in hidden.for_sandbox(hidden.paths(None, cfg, session=True)) if os.path.lexists(h)]
+        secret = [h for h in hidden.for_sandbox(hidden.paths(None, cfg, session=True), cfg)
+                  if os.path.lexists(h)]
         # the named project must hold the call (otherwise the settings Claude Code reads may be
         # in a folder that cannot be found from it), and it and every project folder in it
         # above the call must confine it (claude_settings.confining_folders)
@@ -63,6 +64,13 @@ def decide(action: Action, claude_sandbox: bool = False) -> Decision:
                 where, step = claude_settings.excluded_step(listed[0], home)
                 r = claude_settings.Reason(EXCLUDED_WHY.format(file=where or "a settings file"),
                                            step or claude_settings.INSTALL_STEP)
+            # the bwrap and socat the sandbox runs, found on Claude Code's PATH (Linux): a
+            # planted one runs code no text check sees, so it wins over the excludedCommands
+            # text check and the no-PHI relaxation
+            bw = claude_settings.sandbox_programs_reason(
+                os.environ.get("CLAUDE_PROJECT_DIR") or action.cwd, home)
+            if bw is not None:
+                r, listed, cfg.no_phi_here = bw, [], False
         action = replace(action, confined=r is None, unconfined_why=r.text if r else "",
                          unconfined_step=r.step if r else "", text_checked=bool(listed))
     return dispatch(action, cfg, GUARDS)

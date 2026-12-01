@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from phiward import config, confine
-from helpers import confinement, needs_confine
+from helpers import SETUP_LAUNCH, answer, confinement, needs_confine
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 PY = sys.executable
@@ -281,20 +281,24 @@ def test_bug7_the_queue_has_a_bound(tree, broker, monkeypatch):
     monkeypatch.chdir(tree / "repo")
     broker(["--max-jobs", "1"])
     # the one slot is busy (the job has printed) while the queue overflows by two; the job
-    # runs until the test cancels it, so the claims have all the time they need
-    first = _request(broker.spool, ["--", "sh", "-c", "echo STARTED; sleep 60"])
+    # runs until the test cancels it (its sleep outlasts every wait here), so the claims have
+    # all the time they need. The waits are for the conditions checked, with bounds that fit a
+    # slow runner (a fixed 20 s wait saw 1 of the 2 refusals on a busy macOS runner).
+    first = _request(broker.spool, ["--", "sh", "-c", "echo STARTED; sleep 600"])
     out = Path(broker.spool, f"out-{first}.log")
-    for _ in range(200):
-        if out.exists() and "STARTED" in out.read_text():
-            break
+    end = time.time() + 60
+    while time.time() < end and not (out.exists() and "STARTED" in out.read_text()):
         time.sleep(0.05)
     assert "STARTED" in out.read_text()
     rids = [_request(broker.spool, ["--", "true"]) for _ in range(b.QUEUE_PER_JOB + 2)]
     try:
-        # every request is claimed (no req- file left); a refusal is done at once, a queued
+        # every request is claimed (no req- file left) and both refusals are done; a queued
         # one waits for the slot (the broker claims in directory order, not in send order)
-        for _ in range(400):
-            if not any(Path(broker.spool, f"req-{r}.json").exists() for r in rids):
+        end = time.time() + 120
+        while time.time() < end:
+            done = [r for r in rids if Path(broker.spool, f"done-{r}.json").exists()]
+            if len(done) >= 2 and not any(Path(broker.spool, f"req-{r}.json").exists()
+                                          for r in rids):
                 break
             time.sleep(0.05)
         done = [r for r in rids if Path(broker.spool, f"done-{r}.json").exists()]
@@ -329,11 +333,12 @@ def _drive(tree, answers, cfg_path, timeout=30):
     import select
     master, slave = pty.openpty()
     env = dict(os.environ, PYTHONPATH=SRC, PHIWARD_CONFIG=str(cfg_path))
-    p = subprocess.Popen([PY, "-c", LAUNCH, "setup"], cwd=str(tree / "repo"), stdin=slave,
+    p = subprocess.Popen([PY, "-c", SETUP_LAUNCH, "setup"], cwd=str(tree / "repo"), stdin=slave,
                          stdout=slave, stderr=slave, env=env)
     os.close(slave)
     seen = b""
     left = list(answers)
+    asked = 0
     end = time.time() + timeout
     while time.time() < end:
         r, _, _ = select.select([master], [], [], 0.2)
@@ -345,8 +350,9 @@ def _drive(tree, answers, cfg_path, timeout=30):
             if not chunk:
                 break
             seen += chunk
-            if left and seen.rstrip().endswith((b"]", b">")):
-                os.write(master, left.pop(0).encode() + b"\n")
+            a, asked = answer(seen, left, asked)
+            if a is not None:
+                os.write(master, a.encode() + b"\n")
         elif p.poll() is not None:
             break
     p.wait(timeout=10)

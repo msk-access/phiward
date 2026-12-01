@@ -78,7 +78,8 @@ FIELD = {
     ("network", "limit"): "network_limit", ("network", "allowed_domains"): "allowed_domains",
     ("git", "protected_branches"): "protected_branches",
     ("shell", "best_effort"): "shell_best_effort", ("shell", "strict"): None,
-    ("shell", "commands"): None,
+    ("shell", "commands"): None, ("shell", "old_bubblewrap"): "shell_old_bubblewrap",
+    ("shell", "group_writable_ok"): "shell_group_writable_ok",
     ("no_phi", "folders"): "no_phi_folders",
 }
 HOME = "/fake-home"

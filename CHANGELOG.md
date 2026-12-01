@@ -3,6 +3,83 @@
 All notable changes to phiward. Dates are UTC. Versions follow semantic versioning; until
 1.0, a minor version may change behaviour.
 
+## [0.2.0b3] - 2026-12-01
+
+### What changes for you (upgrading from 0.2.0b2)
+
+The release notes have the same steps as a checklist:
+[docs/release-notes/v0.2.0b3.md](docs/release-notes/v0.2.0b3.md).
+
+**Do these once, in your own terminal, in this order.**
+
+1. **Install the new version.** Use the install line in
+   [docs/quickstart.md](docs/quickstart.md#1-install-phiward), with `--force`.
+2. **Restart the broker:** `(cd ~ && phiward broker --service --write)`, or stop
+   `phiward broker` and start it again.
+3. **Re-run `(cd ~ && phiward install claude --user --write)`.** The sandbox now also keeps
+   Claude Code from writing your shell startup files, and keeps the Docker and Kerberos
+   sockets in its lists on every bubblewrap. Until you re-run it, `doctor` warns.
+4. **Linux: if `install` refuses** because the bubblewrap here cannot hide a socket (a stock
+   bubblewrap 0.4, as on RHEL 8 before its 2026 update), follow its step. On x86_64,
+   `phiward setup` offers to make `~/claude-env`, a bubblewrap and socat of your own, without
+   admin rights ([docs/setup.md](docs/setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
+   On aarch64 it offers `[shell] old_bubblewrap`, the last resort
+   ([docs/configuration.md](docs/configuration.md#shell)).
+5. Run `phiward doctor` and fix each WARNING. Each one names its step.
+
+### Changed
+
+- **Claude Code's sandbox lists keep the Docker and Kerberos sockets on every bubblewrap.**
+  phiward no longer reads the bubblewrap version. On Linux it asks the machine: a short test on
+  a socket of its own says whether this bubblewrap can hide a socket. `install` runs it before
+  it writes, refuses on "no" with a step, and notes "unknown".
+- **phiward's own bubblewrap is the system one only** (`/usr/bin/bwrap` or `/bin/bwrap`). The
+  gateway and `launch` never use a `bwrap` found on PATH.
+- **The broker refuses at once where the gateway cannot run** (Linux without Landlock ABI 2),
+  before any gateway starts, and names `phiward run --remote HOST -- CMD`.
+- **Every refusal names a step its reader can take.** A config problem says "the operator runs
+  `phiward doctor` in their own terminal".
+- **The hook counts no Bash call as confined** while a folder before `bwrap` or `socat` on
+  Claude Code's PATH is empty, relative, or one the agent can change.
+- **Shell-code paths:** a project's settings that set `CLAUDE_ENV_FILE` are refused, and the
+  sandbox's `denyWrite` holds the shell startup files (`~/.bashrc.d` too).
+- **Setup writes only the `@genomics` programs it finds,** and says in one line which it left
+  out. Where the gateway cannot run, its third choice also writes that closed list, never
+  "any program".
+- **The check of the `bwrap` and `socat` Claude Code's sandbox runs** also covers the libraries
+  in their `lib/` and `lib64/` folders. While such a program is refused, a file tool may not
+  write those folders.
+
+### Added
+
+- **Setup says first what this machine can run** (Linux): Mode A, socat, the gateway, Mode B
+  and your launchers, each "no" with one step
+  ([docs/setup.md](docs/setup.md#what-works-on-this-machine-linux)).
+- **Setup can fix Mode A without admin rights** (Linux x86_64): it offers to make
+  `~/claude-env` with a pinned bubblewrap and socat, or only socat.
+- **Run setup again to only fix this machine:** with a config, setup asks once whether to keep
+  it as it is and only fix the machine and wire Claude Code.
+- **`[shell] old_bubblewrap`** and **`[shell] group_writable_ok`**, in your user config only
+  ([docs/configuration.md](docs/configuration.md#shell)).
+- **The plugin's session note** says "phiward is not set up, type `/phiward:setup`" when there
+  is no user config. It reads your user config alone: a repository's `.phiward.toml` does not
+  hide it.
+- `phiward doctor --json`: the same checks as one JSON object (the mode, the layers that are on,
+  the packs, the pinned programs, the network limit, the grants, the counts of warnings, one
+  step on each line), with doctor's exit status. Never a path or a value from your data; a
+  field doctor cannot decide says "unknown", and a layer reads as on only when it works: `hook`
+  and `mode` say "problem" when the wiring has a problem ([docs/cli.md](docs/cli.md#phiward-doctor)).
+- `phiward doctor` warns when the phiward plugin is another release than the package, with the
+  step for its cause. A project's marketplace pin must name the phiward repository as well as
+  the release ([docs/plugins.md](docs/plugins.md)).
+
+### Fixed
+
+- **The project scan under launch's time limit.** When the limit ran out inside a file, the
+  scan counted that file as read and dropped an ID its earlier lines held, so `launch` went on
+  with its note instead of refusing. An ID found before the limit now refuses, as
+  [docs/launch.md](docs/launch.md) says.
+
 ## [0.2.0b2] - 2026-11-25
 
 ### What changes for you (upgrading from 0.2.0b1)

@@ -90,9 +90,14 @@ terminal names an `https://` or `socks5://` proxy, launch cannot chain it and st
 for `launch`, or give an `http://` proxy.
 
 **No confinement backend.** Launch, `phiward run` and `phiward copy` need macOS
-`sandbox-exec` or Linux bubblewrap (`bwrap`). Without one they refuse. On Linux, install
-bubblewrap with the system's package manager and have it on the PATH
-([setup.md](setup.md#1-requirements)).
+`sandbox-exec`, or on Linux the system's bubblewrap (`/usr/bin/bwrap` or `/bin/bwrap`). Without
+one they refuse. phiward never runs a `bwrap` it finds on PATH: a folder early on PATH (a conda
+environment, a project's `.venv/bin`) must not choose what confines the gateway. `run --remote`
+runs its ssh through the gateway too, so reach a node with no system bubblewrap from a machine
+that can run the gateway (a Mac, or Linux with the system's bubblewrap and Landlock ABI 2, Linux
+5.19 or newer; often your laptop): `phiward run --remote HOST -- CMD`
+([setup.md](setup.md#1-requirements)). A bubblewrap elsewhere (`/usr/local/bin`, NixOS) is not
+used either.
 
 **Linux below Landlock ABI 9 (the inner mode).** There Claude Code's own sandbox blocks unix
 sockets, and launch passes its own `--settings`, last. So launch refuses your own `--settings`
@@ -155,6 +160,63 @@ phiward writes (doctor names it).
 In `-p`, auto, `dontAsk` or `bypassPermissions` mode nobody can be asked, so it is refused: write
 the file yourself.
 
+**The hook cannot run.** When phiward's code cannot be loaded, or the hook is wired to another
+event, every tool call is refused, and the agent can fix nothing. The message ends with:
+"ask the operator to reinstall phiward or to run `(cd ~ && phiward install claude --user --write)`
+in their own terminal". When the config cannot be used, or the hook could not decide, the
+message ends with "the operator runs `phiward doctor` in their own terminal".
+
+**A folder the agent can write comes before bwrap (Linux).** Claude Code's sandbox runs the
+first `bwrap` and `socat` on its PATH. The hook counts no Bash call as confined while one of
+these comes before them:
+
+- a project folder, or a link in the project that leads elsewhere;
+- an empty or relative entry;
+- a folder the sandbox may write, or a link through one;
+- an entry phiward cannot look at.
+
+The message names the entry. For a PATH from the shell, the step is to start Claude Code again
+from a shell that leaves the entry out (a project's environment: deactivate it first). For a
+settings `env.PATH`, the step is to remove the entry there. The same holds for
+`LD_LIBRARY_PATH`, `LD_PRELOAD` and `LD_AUDIT` when they name a place the agent can change,
+because bwrap would load a library from it.
+
+The same rules cover bwrap's libraries: its `lib/` and `lib64/` folders, each entry at their
+top (a link by where it leads), and the loader's own folders there (`glibc-hwcaps`, `tls` and
+the machine's own, such as `x86_64-linux-gnu`). Not the rest of the tree: the loader does not
+search `lib/python3.x`. A `bwrap` with a second name, in a folder another account owns, with a
+`lib/` the agent can change, or with a link in `lib/` that leads, at any step, out of bwrap's
+folder to a place another account or the agent can change (or to nothing) ends with "installs
+bwrap again in a folder only they can write". One that every account may write ends with a
+`chmod -R go-w` step. One a group may write is refused too, with `phiward setup` as the step: it offers `~/claude-env` (the
+default), the `chmod -R go-w`, or to accept that group for that folder (`[shell]
+group_writable_ok`; then it is a doctor warning, "a member of group G could change the bwrap
+that confines your shell"). For a bin folder with another name (setup's
+`~/claude-env/sandbox-bin`), the `lib/` beside it is judged too. A file tool may not write that
+bwrap's `bin/`, `lib/` and `lib64/` folders, also while the bwrap is refused, nor a `bwrap` or
+`socat` into any PATH folder, nor anything in `~/.phiward`, nor a bash, zsh or tcsh start
+file. A planted bwrap also overrides the text check that
+`excludedCommands` and a no-PHI folder would give: no Bash call counts as confined.
+
+**A bubblewrap that cannot hide a socket** (Linux). `install claude --write` refuses: wired,
+every Bash call of a session would fail. The step depends on the machine. On x86_64 it is
+`phiward setup` in your own terminal: it offers `~/claude-env` with a newer bubblewrap (about a
+minute). setup makes `~/claude-env` on x86_64 only. On aarch64 the step is setup's `[shell]
+old_bubblewrap`, `phiward run --remote` from your laptop, or the admins' `dnf update
+bubblewrap`. Elsewhere it is `phiward run --remote` or the admins' update. When `~/claude-env` is made but
+your shell's PATH does not have it yet, the step is `exec $SHELL -l`, then install again. With
+`[shell] old_bubblewrap` (the last resort, [hpc.md](hpc.md#claude-code-on-the-login-node))
+install writes. Settings an earlier install wrote without the sockets make each session start
+say "phiward changed": quit Claude Code, run `phiward setup`, then `exec $SHELL -l` and
+`claude --continue`. `! phiward setup` inside Claude Code is refused: setup needs your terminal.
+
+**The guard files.** A file tool's write to the phiward config, Claude Code's settings or
+`.mcp.json` is refused. The operator changes these in their own editor or terminal.
+
+**Loader variables.** A project whose Claude Code settings set `env.LD_*` (or another loader key)
+gets a line in the session note with the key names, ending "tell the operator". Doctor names
+them too ([threat-model.md](threat-model.md)).
+
 ## The gateway: `phiward run` and `phiward copy`
 
 **A program not on the broker's PATH.** The broker keeps the PATH of the terminal that started
@@ -171,6 +233,13 @@ the destination is not inside a protected path of the user config; results leave
 
 **Linux below Landlock ABI 2.** The gateway uses Landlock as a second layer for its writes and
 runs nothing without it. It needs Linux 5.19 or newer with Landlock turned on
-([setup.md](setup.md#1-requirements)).
+([setup.md](setup.md#1-requirements)). The broker checks this when it starts, and its start line
+says so. Then it refuses every request at once, with exit 3, before any gateway starts:
+`refused: the gateway cannot run on this host: REASON`. REASON says that Landlock is not
+available to the broker, that it is turned off at boot (`lsm=`), or that the kernel has only ABI
+1. Every request gets this line, dry runs and requests with wrong arguments too. The line names
+the safe way: reach this host from a machine that can run the gateway (a Mac, or Linux with the
+system's bubblewrap and Landlock ABI 2): `phiward run --remote HOST -- CMD`, or `phiward copy`
+there.
 
 More messages of `run` and `copy`: [daily-use.md](daily-use.md#when-a-command-is-refused).

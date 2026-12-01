@@ -8,7 +8,7 @@
 
 | Step | Where | What you type | You see |
 |---|---|---|---|
-| 1. Install | Terminal | `uv tool install ... phiward==0.2.0b2` | `phiward --version` prints the version |
+| 1. Install | Terminal | `uv tool install ... phiward==0.2.0b3` | `phiward --version` prints the version |
 | 2. Set up | Terminal (or the plugin) | `cd ~ && phiward setup` | its questions, then the config it wrote |
 | 3. Check | the project folder | `phiward init`, then `phiward doctor` | no `PROBLEM` or `WARNING` line |
 
@@ -45,7 +45,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 ```bash
-uv tool install --python-preference only-managed phiward==0.2.0b2
+uv tool install --python-preference only-managed phiward==0.2.0b3
 ```
 
 ```bash
@@ -68,7 +68,9 @@ macOS), so that both find `phiward`. In the new Terminal, `phiward --version` pr
 
 Do not install phiward into conda or another shared Python environment: phiward protects its own
 folder from the agent. Setup also makes phiward's own Python writable by you alone (it says
-which folders it changed); it never changes your home folder. If an older phiward is in conda, remove it there first
+which folders it changed). On Linux it may offer more changes in your home folder (for
+example `~/claude-env`, or `chmod go-w` on a folder that others can write), and it asks before
+each one. If an older phiward is in conda, remove it there first
 (`pip uninstall phiward`).
 
 ## 2. Set it up
@@ -80,7 +82,7 @@ Choose one way. Both do the same steps.
 In a Claude Code session, type these two commands:
 
 ```
-/plugin marketplace add msk-access/phiward#v0.2.0b2
+/plugin marketplace add msk-access/phiward#v0.2.0b3
 ```
 
 ```
@@ -120,8 +122,9 @@ It asks how you will use phiward. Choose **1, real patient data** (the default),
 safe defaults for you:
 - your protected folders (you type them);
 - a results folder inside the first one, where gateway commands write (Enter accepts it);
-- a list of programs that gateway commands may run on the data (`@genomics`), plus a folder of
-  your own scripts if you have one;
+- a list of programs that gateway commands may run on the data: the `@genomics` programs that
+  setup finds on this PATH (it names the ones it leaves out), plus a folder of your own scripts
+  if you have one;
 - no network for gateway commands;
 - shell commands in Claude Code reach only the hosts you list (Enter says yes). `git push` and
   `pip install` from a session fail until you list their hosts, such as `github.com`;
@@ -151,8 +154,8 @@ then a repository's settings cannot turn the sandbox off. Without it phiward sti
 hook checks the project's settings itself ([setup.md](setup.md#claude-code)).
 (Choose 2 to try phiward on made-up data with open defaults, or 3 to choose every setting.)
 
-**When you change your config later**, run `(cd ~ && phiward setup)` again: it restarts the broker for
-you. After a change by hand, restart it yourself: the broker refuses requests after the config
+**When you change your config later**, run `(cd ~ && phiward setup)` again (on Linux, if it asks
+"Keep your config as it is", answer no): it restarts the broker for you. After a change by hand, restart it yourself: the broker refuses requests after the config
 changes, and the refusal names the command.
 
 A team can share its settings in a template: `phiward setup --from team.toml` fills in the
@@ -185,9 +188,9 @@ protected roots: 1, patterns: 0
 broker: running
 ```
 
-Fix each `WARNING`; each one says how. A `NOTE` is for your information. If you kept setup's
-`@genomics` programs, doctor warns about each one the broker does not find (for example
-`samtools`): remove the ones you do not use from `[broker] commands` in your config. Before Claude Code is
+Fix each `WARNING`; each one says how. A `NOTE` is for your information. Doctor warns about each
+listed program the broker does not find (for example `samtools`, when the broker starts where
+it is not on PATH): remove the ones you do not use from `[broker] commands` in your config. Before Claude Code is
 wired, one line gives the next step; `phiward doctor --verbose` lists every check. Then open a
 **new** Claude Code session in that folder and ask the agent to read a file in a protected
 folder: it must be refused. Then ask it to run `phiward run -- wc -l <that file>`: you get a

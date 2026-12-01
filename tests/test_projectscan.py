@@ -351,6 +351,34 @@ def test_under_a_tiny_budget_claude_md_is_still_read_and_launch_refuses(tree, mo
     assert str(exc.value).startswith("the project scan found <SAMPLEID> in 1 file:")
 
 
+class _StopInsideAFile:
+    """A clock whose time is up only when a file's own lines look at it (`content`, through
+    `over`): the budget runs out in the middle of a file, never between two."""
+
+    @staticmethod
+    def monotonic():
+        return 1e9 if sys._getframe(2).f_code.co_name == "content" else 0.0
+
+
+def test_a_file_the_budget_stopped_in_is_not_counted_as_read(tree, monkeypatch):
+    scan_cfg()
+    # the largest file is read last, and the only one long enough for its lines to check the time
+    (tree / "repo" / "big.txt").write_text("x = 1\n" * 5000)
+    full = scan(tree)
+    monkeypatch.setattr(projectscan, "time", _StopInsideAFile())
+    r = scan(tree, 1.0)
+    assert full.complete and not r.complete, (full, r)
+    assert r.files == full.files - 1, (full.files, r.files)
+
+
+def test_an_id_seen_before_the_budget_stopped_in_its_file_still_counts(tree, monkeypatch):
+    scan_cfg(packs=["msk"], patterns=())
+    (tree / "repo" / "big.txt").write_text("P-9990001-T01-IM6\n" + "x = 1\n" * 5000)
+    monkeypatch.setattr(projectscan, "time", _StopInsideAFile())
+    r = scan(tree, 1.0)
+    assert not r.complete and ("big.txt", 1) in hits(r), r
+
+
 def test_launch_notes_what_a_finished_scan_did_not_read(tree, capsys):
     scan_cfg()
     (tree / "repo" / "min.js").write_text("x" * (run.MAX_LINE + 1) + "\n")

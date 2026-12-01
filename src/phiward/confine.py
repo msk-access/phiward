@@ -13,6 +13,7 @@ gateway refuses to run. No backend (Windows, or bubblewrap missing or blocked) r
 ConfineError. Callers fail closed.
 """
 
+import errno
 import os
 import platform
 import re
@@ -34,10 +35,22 @@ class ConfineError(Exception):
     pass
 
 
+# phiward's own bubblewrap: the system's only. A PATH entry (a conda env, a project's
+# .venv/bin) must not choose what confines the gateway (plan 3.1; Claude Code's own bwrap is
+# the first on its PATH, which phiward judges instead)
+SYSTEM_BIN = "/usr/bin:/bin"
+
+
+def system_bwrap() -> Optional[str]:
+    """The system's bubblewrap, by its full path, or None: never one found on PATH, never a
+    bare name."""
+    return shutil.which("bwrap", path=SYSTEM_BIN)
+
+
 def backend() -> Optional[str]:
     if sys.platform == "darwin" and os.path.exists(SANDBOX_EXEC):
         return "seatbelt"
-    if sys.platform.startswith("linux") and shutil.which("bwrap"):
+    if sys.platform.startswith("linux") and system_bwrap():
         return "bwrap"
     return None
 
@@ -417,6 +430,36 @@ def seccomp_program(machine: Optional[str] = None, unix: bool = False) -> bytes:
     return b"".join(struct.pack("<HBBI", *ins) for ins in prog)
 
 
+def _landlock_code(ret: int, err: int) -> str:
+    """Why the gateway cannot run, from landlock_create_ruleset(NULL, 0, VERSION): "none"
+    (ENOSYS: no Landlock here, or a seccomp filter hides it), "off" (EOPNOTSUPP: turned off at
+    boot, `lsm=`), "old" (ABI 1; the helper needs 2), or "" (ABI 2 or later, or a result it
+    cannot read: it claims nothing, and the helper still decides)."""
+    if ret == 1:
+        return "old"
+    if ret < 0 and err == errno.ENOSYS:
+        return "none"
+    if ret < 0 and err == errno.EOPNOTSUPP:
+        return "off"
+    return ""
+
+
+def landlock_problem() -> str:
+    """The broker's own Landlock code (`_landlock_code`); "" off Linux, where the gateway is
+    Seatbelt (platform.system(), never sys.platform, which tests change), and "" where 444 may
+    be another call (the gateway's seccomp filter knows no such architecture, so it refuses)."""
+    if platform.system() != "Linux" or _machine() not in _AUDIT_ARCH:
+        return ""
+    import ctypes
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+    except OSError:
+        return ""
+    libc.syscall.restype = ctypes.c_long
+    ret = libc.syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint32(1))
+    return _landlock_code(ret, ctypes.get_errno())
+
+
 # the helper's refusal below Landlock ABI 2 (%s: the kernel's ABI, or "none"), with its step
 LANDLOCK_TOO_OLD = ("Landlock ABI 2 or later is needed (the kernel has %s): it needs Linux 5.19 "
                     "or newer with Landlock turned on")
@@ -732,9 +775,11 @@ def prune_profiles(max_age: int = PROFILE_MAX_AGE) -> int:
 
 # -- entry points -------------------------------------------------------------------------------
 
-NO_BACKEND = ("no confinement backend on this system (needs macOS sandbox-exec or Linux "
-              "bubblewrap): on Linux, install bubblewrap (bwrap) with the system's package "
-              "manager and have it on the PATH; see Requirements in docs/setup.md")
+NO_BACKEND = ("no confinement backend on this system (needs macOS sandbox-exec, or on Linux "
+              "the system's bubblewrap, /usr/bin/bwrap or /bin/bwrap; one on PATH is never "
+              "used): reach this host from a machine that can run the gateway (a Mac, or Linux "
+              "with the system's bubblewrap and Landlock ABI 2, Linux 5.19 or newer) with "
+              "`phiward run --remote HOST -- CMD`; see Requirements in docs/setup.md")
 
 
 def gateway_command(argv: Sequence[str], writable: Sequence[str], patterns: Sequence[str],
@@ -751,7 +796,8 @@ def gateway_command(argv: Sequence[str], writable: Sequence[str], patterns: Sequ
         path = write_profile(seatbelt_gateway_profile(writable, patterns, net, deny_read,
                                                       socket, allow_read))
         return [SANDBOX_EXEC, "-f", path] + list(argv), []
-    if b == "bwrap":
+    bwrap = system_bwrap() if b == "bwrap" else None
+    if bwrap:
         prog = seccomp_program(unix=bool(socket))
         r, w = os.pipe()
         os.write(w, prog)  # small: it fits in the pipe buffer
@@ -788,7 +834,7 @@ def gateway_command(argv: Sequence[str], writable: Sequence[str], patterns: Sequ
         held = [str(fd) for fd in fds.values()]
         helper = [sys.executable, "-I", "-S", "-c", LANDLOCK_HELPER, str(len(entries))] + \
             entries + [str(len(held))] + held
-        return [shutil.which("bwrap") or "bwrap", "--seccomp", str(r)] + bw + \
+        return [bwrap, "--seccomp", str(r)] + bw + \
             ["--"] + helper + \
             list(argv), \
             [r] + list(fds.values())
@@ -803,6 +849,10 @@ def _seatbelt_failure(code: int, why: List[str]) -> str:
         return ("this process is inside another sandbox, and macOS cannot apply a second one "
                 f"(exit {code}{last}); run phiward from a plain terminal")
     return f"the profile does not compile or cannot be applied here (exit {code}{last})"
+
+
+# self_test's words when the check itself did not finish (a timeout, an error): no answer
+BACKEND_FAILED = "the confinement backend failed"
 
 
 def self_test() -> Optional[str]:
@@ -828,5 +878,5 @@ def self_test() -> Optional[str]:
     except ConfineError as exc:
         return str(exc)
     except (OSError, subprocess.SubprocessError) as exc:
-        return f"the confinement backend failed ({type(exc).__name__})"
+        return f"{BACKEND_FAILED} ({type(exc).__name__})"
     return None

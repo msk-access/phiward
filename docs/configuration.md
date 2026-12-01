@@ -68,6 +68,8 @@ what a repo config may do with it. Each key links to its section below.
 | [`[network] allowed_domains`](#network) | list | none | ignored | The hosts they may reach. Each one is a way out. |
 | [`[git] protected_branches`](#git) | list | none | adds | Branches that the pre-push hook keeps from a push. |
 | [`[shell] best_effort`](#shell) | true or false | false | ignored | The hook's text check, in place of a refusal, for a shell that no kernel confines. |
+| [`[shell] old_bubblewrap`](#shell) | true or false | false | ignored | The last resort for a bubblewrap that cannot hide a socket: the Docker and Kerberos sockets leave Claude Code's sandbox lists (Linux x86_64 and aarch64). |
+| [`[shell] group_writable_ok`](#shell) | list of `"group:folder"` | none | ignored | Folders of your own bubblewrap that a group may write, each with that group: a warning, not a refusal. |
 | [`[shell] strict`](#shell) | true or false | not set | loads, does nothing | Removed before release. Remove it. |
 | [`[shell] commands`](#shell) | list | not set | ignored; does nothing | Removed before release. Remove it. |
 | [`[no_phi] folders`](#no_phi) | list of absolute folders | none | ignored | Exact folders you are sure hold no PHI: there a shell that only a sandbox opener leaves unconfined gets the text check, not the refusal (Mode A). |
@@ -466,6 +468,8 @@ drops them.
 ```toml
 [shell]
 best_effort = true     # default false; user config only
+old_bubblewrap = true  # default false; user config only; Linux x86_64 and aarch64
+group_writable_ok = ["mylab:/home/me/claude-env"]  # default none; user config only
 ```
 
 A shell is **confined** when the kernel decides what its commands can read: Claude Code's
@@ -492,6 +496,32 @@ the hook's text check instead of a refusal. That check cannot read shell text co
 ([threat model](threat-model.md)), so use it only where Claude Code's sandbox cannot run
 (GitHub Copilot, which runs phiward's hook without it; a Linux machine without a usable
 bubblewrap). For real data there, prefer `phiward launch`. `doctor` warns while it is on. Only your user config can set it.
+
+**`old_bubblewrap = true`** is the last resort for a bubblewrap that cannot hide a socket
+(bubblewrap builds before 0.4.0-3.el8_10 on RHEL 8; RHEL 9.0-9.6's 0.4.1 is not measured,
+and phiward checks the machine itself;
+[hpc.md](hpc.md#claude-code-on-the-login-node)). The Docker and Kerberos KCM sockets then
+leave the sandbox's lists and the permission rules that `install` writes, so Bash works there.
+Only Claude Code's seccomp filter for new Unix sockets then keeps a shell command from them. The
+key lives in your user config, so it holds on every Linux node of this home folder. It counts
+only on Linux x86_64 and aarch64 (where that filter is); elsewhere doctor lists it as ignored.
+Each session start and `phiward doctor` say while it is on. `phiward setup` offers it only
+when `~/claude-env` was declined or could not be made, and offers to remove it on a node whose
+bubblewrap hides a socket. It has no end date: the admins' `dnf update bubblewrap` ends the
+need for it.
+
+**`group_writable_ok`** lists folders of your own bubblewrap (the folder `chmod -R go-w` would
+cover) that a group may write, each with that group, as `"GROUP:FOLDER"` (split at the first
+`:`; the folder is compared by its real path). By default the hook refuses a bubblewrap whose
+folder, `bin/`, `lib/`, a library in `lib/` or `lib64/` or file a group may write: a member of that group
+could change the program that confines your shell. For a listed folder with the same group it
+is a doctor warning instead. `phiward setup` writes the entry, with each group its check names,
+when you choose to accept it. Only items you own can be accepted: a folder, `bin/`, `lib/`,
+library or file that another account owns, root included, stays refused (its way is
+`~/claude-env`). The example's entry covers what a group may write inside `~/claude-env`
+(`sandbox-bin/`, `lib/`, the bwrap and its libraries) only while `~/claude-env` itself is not
+group-writable: the hook judges that folder, and the way to it, with a stricter rule that
+names no group and accepts none.
 
 `[shell] strict` and `[shell] commands` (strict mode, removed before release) still load and
 do nothing: the default refusal replaces strict mode. Remove them when you next edit the file.

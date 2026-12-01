@@ -37,10 +37,10 @@ says what it holds. By feature:
 | Feature | Files |
 |---|---|
 | The config | test_config, test_v2_rename |
-| The hook: protected paths in shell and file tools | test_protected_paths, test_v2_p0a, test_v2_p0a2, test_v2_p0a3, test_v2_p0a4, test_v2_round8, test_v2_round9, test_v2_round10, test_v2_round11, test_v2_round12, test_v2_round13, test_v2_round14, test_v2_round15, test_v2_round16, test_v2_round17, test_v2_properties, test_v2_fuzz, test_v2_usability, test_v2_final_review, test_v2_release18, test_v2_release18d, test_v2_release18f |
+| The hook: protected paths in shell and file tools | test_protected_paths, test_v2_p0a, test_v2_p0a2, test_v2_p0a3, test_v2_p0a4, test_v2_round8, test_v2_round9, test_v2_round10, test_v2_round11, test_v2_round12, test_v2_round13, test_v2_round14, test_v2_round15, test_v2_round16, test_v2_round17, test_v2_shell_code_paths, test_v2_properties, test_v2_fuzz, test_v2_usability, test_v2_final_review, test_v2_release18, test_v2_release18d, test_v2_release18f |
 | Globs | test_v2_glob_cases |
 | Credentials and other hidden places | test_v2_hidden, test_v2_modes |
-| Claude Code's sandbox settings and confinement | test_install_and_sandbox, test_v2_part2, test_v2_part3, test_v2_part6, test_v2_sandbox_boundary, test_v2_reason_steps, test_v2_steps_match_install, test_v2_excluded_per_call, test_v2_no_phi, test_v2_records_place, test_v2_launch_settings, test_v2_old_settings, test_v2_network, test_v2_file_mentions |
+| Claude Code's sandbox settings and confinement | test_install_and_sandbox, test_v2_part2, test_v2_part3, test_v2_part6, test_v2_sandbox_boundary, test_v2_reason_steps, test_v2_steps_match_install, test_v2_excluded_per_call, test_v2_no_phi, test_v2_records_place, test_v2_launch_settings, test_v2_old_settings, test_v2_network, test_v2_file_mentions, test_v2_sandbox_shell_code |
 | The hooks phiward writes, run from files in the package (the script, its variable list, `entry.py`, the plugin's copies, old entries replaced, doctor's notes, launch's Claude Code floor on macOS) | test_hooks_from_files |
 | Tools other than Bash (MCP tools, Copilot) | test_v2_tool_rule, test_v2_shell_names, test_v2_refusal_words, test_v2_mcp_source |
 | MCP: wrap, list, launch records, launcher | test_v2_mcp_wrap, test_v2_mcp_wrap_cmd, test_v2_wrap_shared, test_v2_backups, test_v2_entry_id, test_v2_one_answer, test_v2_one_wrapped, test_v2_twin_count, test_v2_launch_records, test_v2_launcher_identity, test_v2_launcher_owner, test_v2_launcher_path, test_v2_path_risk, test_v2_attacks, test_v2_review_round3, test_v2_review_round4 |
@@ -61,6 +61,17 @@ says what it holds. By feature:
 | `launch`'s start step for a project folder on `PATH` (an activated `.venv`) | test_v2_launch_path_step |
 | `launch`'s refusal of an empty or relative `PATH` entry (`::`, a leading or trailing `:`, `.`, `bin`), in doctor and for `[launch] write_to` | test_launch_path_relative |
 | The one-line step of each typical refusal, doctor's launch section, the session note's limits, doctor's Mode A notes (package caches, Grep above a root, programs not on the broker's PATH) | test_v2_refusal_next_steps |
+| Each refusal names a step its reader can take: the operator's doctor step for a config problem, the operator's step when the hook cannot run, doctor WARNINGs with their fix, the note's loader keys | test_v2_refusal_reader_steps |
+| phiward's own bubblewrap is the system one: a bwrap on PATH is never the backend, and the gateway runs /usr/bin/bwrap or /bin/bwrap | test_v2_system_bwrap |
+| On Linux without usable Landlock ABI 2 the broker refuses each request at claim, naming `phiward run --remote`, and the gateway never starts | test_v2_gateway_early_refusal |
+| the bwrap and socat Claude Code's sandbox finds on PATH: a folder the agent can write before them is refused; a group-writable prefix is refused unless `[shell] group_writable_ok` lists it | test_v2_sandbox_bwrap_judgement |
+| what this machine can do: the probe of the judged bwrap (does it hide a socket of phiward's own), setup's first screen, doctor's Mode A row and the session note's line; no decision reads it | test_v2_machine_probe |
+| setup's fix: ~/claude-env from a pinned micromamba and pinned packages, its record, the PATH line, never over what setup did not make; the guards on ~/.phiward and tcsh's start files | test_v2_setup_offers |
+| `doctor --json` (its fields, the exit status of the text doctor, no path or name from the user's data, "unknown" where doctor cannot tell) and doctor's warning when the phiward plugin is another release than the package (the step by where the plugin comes from, never other text from its files) | test_v2_doctor_json |
+| setup's first screen: the Mode B and launchers rows; the gateway's questions skipped when it is "no", never looser than Enter | test_v2_setup_rows |
+| setup's socat row (the PATH Mode A reads, managed socatPath unknown) and its socat-only ~/claude-env offer when Mode A is yes | test_v2_setup_socat |
+| setup's real-data program list (only the @genomics programs found on the broker's PATH, never empty) and the plugin's note with no config (type /phiward:setup) | test_v2_setup_programs_note |
+| setup's fix-only path (asked after a fix or with an out-of-date wiring; an existing config kept as it is, no config write), the check again after each fix, no wiring while Mode A is "no" | test_v2_setup_fix_only |
 | Kept transcripts under `launch` (`--resume`, `-c`, `[launch] keep_transcripts`: the folder name, out at the end and in at the start, the merge, the cap, links and left-out names) | test_v2_launch_resume |
 | Unix sockets under `launch` on Linux (Landlock ABI 9; below it Claude Code's seccomp filter for `--tool claude`, and no unix sockets for other tools). `conftest.py` plants a made-up native Claude Code that runs as Python (`helpers.tool_py`) | test_v2_launch_sockets, test_v2_nested_launch |
 | Files that other tools run later (read-only under `launch` for the tool and a wrapped server, at any depth, with link targets; Mode A's nested `.vscode` and `.idea` on macOS; the network limit's exact host list; renv under `launch`, Linux with R) | test_v2_runs_later |
@@ -79,4 +90,5 @@ says what it holds. By feature:
 | The agent harness (AGENTS.md, .agents, .claude) | test_harness |
 | The judge of the real Claude Code check (scripts/sandbox-check: per platform and mode, the facts, the token redaction) | test_sandbox_check_judge |
 | Fixes from the first CI runs on GitHub (bubblewrap mounts, two launches at once, deep scratch folders) | test_v2_github_ci |
-| Sockets of the hidden list on bubblewrap before 0.5 (an HPC node with the KCM socket) | test_v2_old_bwrap_sockets |
+| Sockets of the hidden list where the bubblewrap cannot hide one: in every list unless `[shell] old_bubblewrap` (an HPC node with the KCM socket) | test_v2_old_bwrap_sockets |
+| The sockets stay in every list (no `bwrap --version`); the probe on its own socket; install's machine check; `[shell] old_bubblewrap` and `group_writable_ok`; setup's group-write screen and its old_bubblewrap offers; the session note's settings-only line | test_v2_remove_old_bwrap |

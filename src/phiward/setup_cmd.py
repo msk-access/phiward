@@ -14,7 +14,7 @@ import sys
 import tempfile
 from typing import Tuple, Any, Callable, Dict, List, Optional, TextIO
 
-from phiward import _toml, config, pathid, safeio
+from phiward import _toml, config, hidden, pathid, safeio
 
 USAGE = ("usage: phiward setup [--from TEAM.toml]\n"
          "       phiward setup --first-run --root PATH [--root PATH]... [--remote HOST:/PATH]...\n")
@@ -32,8 +32,30 @@ Options:
 never through an agent tool. It refuses to run without a terminal on stdin and stdout, and
 the hook refuses it as an agent command.
 
-It first asks how you will use phiward: real patient data (a results folder inside your first
-protected folder, the @genomics program list plus your own scripts folder, no network), made-up
+On Linux it first says what works on this machine: Mode A, socat, the gateway, Mode B (launch)
+and your launchers. When Claude Code's sandbox cannot work here (a bubblewrap that cannot hide a
+socket, or none), it offers to make ~/claude-env with newer ones from conda-forge, without admin
+rights (docs/setup.md); when only socat is missing, it offers ~/claude-env with socat alone.
+When a group may write your own bubblewrap folder, it offers one screen: ~/claude-env (the
+default), `chmod -R go-w` on the folder, or accepting that group ([shell] group_writable_ok).
+After each fix it checks again, so a second problem is offered in the same run. When
+~/claude-env is declined or cannot be made and the bubblewrap cannot hide a socket, it offers
+[shell] old_bubblewrap, the last resort (the Docker and Kerberos sockets leave the sandbox's
+lists on every Linux node of this home); on a node whose bubblewrap hides a socket, it offers to
+remove that key. Such keys are written with your config, before the wiring. While Mode A is
+still "no" (and old_bubblewrap is off), setup does not wire Claude Code (every shell command
+would stop) and says which choices remain.
+When the gateway cannot work here, it skips the gateway's questions and says so; your config
+keeps what it has.
+
+When a user config with a program list exists (Linux) and a fix ran in this run, or Claude
+Code's user wiring is out of date for the config, setup then asks once: keep your config as it
+is, and only fix this machine and wire Claude Code? Yes asks no config question and writes no
+config; no asks every question. Otherwise (and when a check fails) it asks every question.
+
+It then asks how you will use phiward: real patient data (a results folder inside your first
+protected folder, the @genomics programs it finds on this PATH plus your own scripts folder,
+no network; it names the ones it leaves out, and keeps an existing program list), made-up
 data (open defaults), or every setting (the protected roots, patterns, write places, programs,
 network and copy remotes, one by one). For real data and every setting, it also asks whether
 the shell commands of Claude Code sessions may reach only hosts you list ([network]). Every
@@ -416,17 +438,346 @@ def _ask_subjects(ask: Ask, san: Dict[str, Any], profile: int) -> None:
         san["packs"] = packs
 
 
+# ~/claude-env/sandbox-bin, once this run of setup has it ready and on PATH in the start file
+_FIXED: List[str] = []
+_MADE: List[bool] = []  # this run of setup made ~/claude-env
+_READY: List[bool] = []  # ~/claude-env is ready after this run's fix (made now or before)
+_FAILED: List[bool] = []  # making ~/claude-env failed in this run (offline, for one)
+# [shell] keys this run's answers set (a value) or remove (None), written with the config
+_PENDING: Dict[str, Any] = {}
+
+
+def _offer_fix(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
+    """When Mode A is no because the bubblewrap here cannot hide a socket or there is none,
+    offer to make ~/claude-env (claude_env), then the PATH line. None: nothing to offer; True:
+    the env is ready."""
+    from phiward import machine
+    if _FAILED or not _env_here() or row is None or not (
+            row.answer == "no" and (machine.is_no_step(row.step) or
+                                    row.step == machine.NEEDS_STEP)):
+        return None  # (making the env failed in this run already: not offered again)
+    ask.say("")
+    ask.say("setup can fix this: it makes ~/claude-env with a bubblewrap that can hide a socket, "
+            "and socat, from conda-forge, without "
+            "admin rights (about 7 MB to download, under a minute). It checks each file against the "
+            "sha256 phiward pins.")
+    return ask.yes("Fix it now?", True) and _make_env(ask, env)
+
+
+def _env_here() -> bool:
+    """Whether setup can make ~/claude-env on this machine (x86_64 only: `claude_env.make`)."""
+    return hidden.arch() == "x86_64"
+
+
+def _offer_socat(ask: Ask, mode_a: Any, socat: Any, env: Dict[str, str]) -> Optional[bool]:
+    """When Mode A is yes and there is no socat on its PATH, offer `~/claude-env` with socat
+    only. Mode A no: `_offer_fix`'s env holds socat already. unknown: nothing to offer."""
+    if mode_a is None or socat is None or mode_a.answer != "yes" or socat.answer != "no":
+        return None
+    ask.say("")
+    ask.say("setup can fix this: it makes ~/claude-env with socat from conda-forge, without admin "
+            "rights (about 7 MB to download, under a minute). It checks each file against the "
+            "sha256 phiward pins. Your bubblewrap stays the one Claude Code runs.")
+    return ask.yes("Add socat now?", True) and _make_env(ask, env, only_socat=True)
+
+
+def _make_env(ask: Ask, env: Dict[str, str], only_socat: bool = False) -> bool:
+    """Make ~/claude-env (claude_env.make), then offer the PATH line. True when something
+    changed: the env made now, or its PATH line added."""
+    from phiward import claude_env
+    home = claude_env.account_home()
+    r = claude_env.make(home, only_socat=only_socat)
+    ask.say(r.text)
+    if not r.ok:
+        _FAILED.append(True)
+        return False
+    _READY.append(True)
+    made = r.text.startswith("Made")
+    if made:
+        _MADE.append(True)
+    shell = env.get("SHELL", "")
+    if ask.yes("Put ~/claude-env/sandbox-bin first on PATH in your shell's start file?", True):
+        done, text = claude_env.add_path_line(home, shell, env)
+        ask.say(text)
+        if done:  # the wiring then judges the PATH the next shell has
+            _FIXED.append(claude_env.sandbox_bin(home))
+            return True
+    else:
+        ask.say("Before you start Claude Code, put ~/claude-env/sandbox-bin first on PATH, for "
+                "example with:\n  " + claude_env.path_line(shell))
+    return made  # an env that was there already, with no new PATH line: nothing changed
+
+
+def _offer_group(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
+    """When Mode A is unknown only because a group may write the operator's own bubblewrap
+    folder, one screen: make ~/claude-env (the default), `chmod -R go-w`, or accept the groups
+    the refusal names (`row.groups`; `[shell] group_writable_ok`, written with the config, and
+    counted by this run's next check). When the env cannot be made, the screen comes again
+    without it. True when a fix ran (the env, no group may write the folder after the chmod, or
+    the groups accepted)."""
+    from phiward import claude_env, claude_settings
+    m = re.search(r"`chmod -R go-w (/[^`]+)`", (row.step or "") if row else "")
+    if row is None or row.answer != "unknown" or not m:
+        return None
+    prefix = m.group(1)
+    try:
+        st = os.stat(prefix)
+    except OSError:
+        return None
+    if st.st_uid != os.getuid():
+        return None
+    groups = tuple(getattr(row, "groups", ()) or ())
+    choices = (["1"] if _env_here() else []) + ["2"] + (["3"] if groups else [])
+    while True:
+        a = _group_screen(ask, prefix, groups, choices)
+        if a == "n":
+            return False
+        if a != "1":
+            break
+        if _make_env(ask, env):
+            return True
+        if not _FAILED:
+            return False
+        choices.remove("1")  # it cannot be made here now: the other ways
+    if a == "3":
+        entries = [f"{g}:{os.path.realpath(prefix)}" for g in groups]
+        _PENDING.setdefault("group_writable_ok", [])
+        _PENDING["group_writable_ok"] += [e for e in entries
+                                          if e not in _PENDING["group_writable_ok"]]
+        claude_settings.PENDING_GROUP_OK[:] = _PENDING["group_writable_ok"]
+        ask.say(f"Noted: [shell] group_writable_ok gets {', '.join(entries)}; it is written "
+                "with your config.")
+        return True
+    left = claude_env.remove_group_write(prefix)
+    if left:
+        ask.say(f"setup could not change {len(left)} place(s) in {prefix}, for example "
+                f"{left[0]} (another account's, or one it cannot read). Making the env "
+                "again with setup is the clean way.")
+        return False
+    ask.say(f"Done: no group may write {prefix} now.")
+    return True
+
+
+def _group_screen(ask: Ask, prefix: str, groups: Tuple[str, ...], choices: List[str]) -> str:
+    """The group-write screen with the ways in `choices`; the answer ("n" for none)."""
+    ask.say("")
+    ask.say(f"A group may write {prefix}, which holds the bubblewrap that confines your shell. "
+            "Choose:")
+    if "1" in choices:
+        ask.say("  1. make ~/claude-env with a bubblewrap only you can write, from conda-forge "
+                "(about a minute; the clean way)")
+    ask.say(f"  2. run `chmod -R go-w {prefix}` now (`chmod` cannot undo a change a group member "
+            "already made)")
+    if "3" in choices:
+        ask.say(f"  3. accept it: a member of group {' or '.join(groups)} could change that "
+                "bubblewrap ([shell] group_writable_ok in your user config)")
+    names = ", ".join(choices[:-1]) + " or " + choices[-1]
+    default = "1" if "1" in choices else "n"  # never a change the operator did not choose
+    while True:
+        a = (ask.line(f"Choose {names}, or n for none [{default}] > ") or default).lower()
+        if a in choices or a == "n":
+            return a
+        ask.say(f"  Type {names} or n.")
+
+
+def _offer_old(ask: Ask, row: Any) -> None:
+    """After ~/claude-env was declined or could not be made, and the bubblewrap here cannot hide
+    a socket (never when there is none): `[shell] old_bubblewrap`, the last resort, where it
+    counts (`hidden.sockets_blocked`)."""
+    from phiward import hidden, machine
+    if row is None or row.answer != "no" or not machine.is_no_step(row.step) or \
+            not hidden.sockets_blocked():
+        return
+    ask.say("")
+    if _FAILED and _env_here():  # elsewhere setup makes no env at all
+        ask.say("First choice: run `phiward setup` on a node with internet that shares this "
+                "home; ~/claude-env made there works here too.")
+    ask.say("The last resort is [shell] old_bubblewrap in your user config: the Docker and "
+            "Kerberos sockets then leave Claude Code's sandbox lists on every Linux node of "
+            "this home, and only Claude Code's filter for new Unix sockets keeps shell commands "
+            "from them. Each session start and doctor say so. The admins' `dnf update "
+            "bubblewrap` ends the need for it.")
+    if ask.yes("Set [shell] old_bubblewrap = true?", False):
+        _PENDING["old_bubblewrap"] = True
+
+
+def _offer_drop_old(ask: Ask, row: Any) -> None:
+    """Where `[shell] old_bubblewrap` counts and this node's bubblewrap hides a socket: offer to
+    remove the key (another node of this home may still need it)."""
+    ask.say("")
+    ask.say("This node's bubblewrap hides a socket, and [shell] old_bubblewrap is on. Remove it "
+            "once every node you use with this home says yes here.")
+    if ask.yes("Remove [shell] old_bubblewrap?", False):
+        _PENDING["old_bubblewrap"] = None
+
+
+def _apply_pending(data: Dict[str, Dict[str, Any]]) -> None:
+    """Put this run's `[shell]` answers into the config data."""
+    sh = data.setdefault("shell", {})
+    if "old_bubblewrap" in _PENDING:
+        if _PENDING["old_bubblewrap"] is None:
+            sh.pop("old_bubblewrap", None)
+        else:
+            sh["old_bubblewrap"] = True
+    have = list(sh.get("group_writable_ok", []))
+    new = [e for e in _PENDING.get("group_writable_ok", []) if e not in have]
+    if new:
+        sh["group_writable_ok"] = have + new
+    if not sh:
+        del data["shell"]
+
+
+def _old_counts(data: Dict[str, Dict[str, Any]]) -> bool:
+    """Whether `[shell] old_bubblewrap` counts with this run's answers (`hidden.old_bubblewrap`)."""
+    from phiward import hidden
+    on = _PENDING.get("old_bubblewrap", bool((data.get("shell") or {}).get("old_bubblewrap")))
+    return bool(on) and hidden.sockets_blocked()
+
+
+def _blocked(row: Any, old: bool) -> bool:
+    """Mode A is no: wired, every shell command would stop. Not when `old` (old_bubblewrap
+    counts) and the bubblewrap here only cannot hide a socket."""
+    from phiward import machine
+    return row is not None and row.answer == "no" and not (old and machine.is_no_step(row.step))
+
+
+def _check_again(home: str) -> Tuple[Any, Any]:
+    """Mode A and socat after a fix, with the PATH `wire()` gives install (sandbox-bin first
+    once the PATH line is in the start file); the PATH is put back after."""
+    from phiward import machine
+    old = os.environ.get("PATH")
+    if _FIXED:
+        os.environ["PATH"] = _FIXED[0] + os.pathsep + (old or "")
+    try:
+        row = machine.mode_a("", home)
+        return row, machine.socat("", home, row.answer if row else None)
+    finally:
+        if old is None:
+            os.environ.pop("PATH", None)
+        else:
+            os.environ["PATH"] = old
+
+
+def _offer_one(ask: Ask, row: Any, so: Any, env: Dict[str, str], offered: List[str]) -> bool:
+    """The first offer that fits and was not made yet in this run. True when its fix ran."""
+    for kind in ("env", "group", "socat"):
+        if kind in offered:
+            continue
+        fixed = (_offer_fix(ask, row, env) if kind == "env" else
+                 _offer_group(ask, row, env) if kind == "group" else
+                 _offer_socat(ask, row, so, env))
+        if fixed is not None:
+            offered.append(kind)
+            return fixed
+    return False
+
+
+def _machine(ask: Ask, home: str, env: Dict[str, str],
+             data: Optional[Dict[str, Dict[str, Any]]] = None) -> Tuple[Any, Any, Any, bool]:
+    """setup's first screen (Linux) and its offers. After each fix that ran, Mode A and socat
+    are checked again, so a second problem is offered in the same run. Each offer is made at
+    most once; a no or a failure ends the offers. Then, from the config `data`: after a declined
+    or failed ~/claude-env, `[shell] old_bubblewrap`; where it counts and the probe says yes,
+    its removal. Returns the last Mode A row, the gateway's and the launchers', and whether a
+    fix ran."""
+    from phiward import machine
+    row = machine.mode_a("", home)
+    so = machine.socat("", home, row.answer if row else None)
+    gw, la = machine.gateway(), machine.launchers()
+    ask.say("")
+    for ln in machine.render([row, so, gw, machine.mode_b(gw, la), la]):
+        ask.say(ln)
+    offered: List[str] = []
+    fixed = False
+    for _round in range(3):
+        if not _offer_one(ask, row, so, env, offered):
+            break
+        fixed = True
+        row, so = _check_again(home)
+        ask.say("")
+        ask.say("Checked again after the fix:")
+        for ln in machine.render([row, so])[1:]:
+            ask.say(ln)
+    data = data or {}
+    if ("env" in offered or _FAILED or not _env_here()) and not _old_counts(data):
+        _offer_old(ask, row)
+    elif row is not None and row.answer == "yes" and _old_counts(data):
+        _offer_drop_old(ask, row)
+    return row, gw, la, fixed
+
+
+def pack_programs(name: str) -> Tuple[List[str], List[str]]:
+    """The programs of the built-in list `name` that the broker would find, and those it would
+    not, in the list's order, on `broker.program_path()`: the running broker's own PATH, as
+    `phiward pin` and doctor read it, else this process's PATH as the broker filters it (no
+    relative folder, none another account or the agent can write, none of a project)."""
+    import shutil
+    from phiward import broker
+    path = broker.program_path()
+    found: List[str] = []
+    missing: List[str] = []
+    for n in config.COMMAND_PRESETS[name]:
+        (found if path and shutil.which(n, path=path) else missing).append(n)
+    return found, missing
+
+
+def _genomics(ask: Ask) -> List[str]:
+    """The program list setup writes for real data: `@genomics` when the broker's PATH has every
+    one of its programs, else the ones it has, with one line on the rest. Never an empty list
+    (that means any program): with none found, or a lookup that fails, `@genomics` stays."""
+    try:
+        found, missing = pack_programs("genomics")
+    except Exception as exc:  # noqa: BLE001 - the closed list stays; setup goes on
+        ask.say(f"  Could not look up the @genomics programs ({type(exc).__name__}); the list "
+                "stays @genomics. `phiward doctor` checks it.")
+        return ["@genomics"]
+    if not missing:
+        return ["@genomics"]
+    if not found:
+        ask.say("  None of @genomics is on the PATH the broker searches; the list stays")
+        ask.say("  @genomics, closed. Install them or activate their environment where the broker")
+        ask.say("  starts, then run `phiward doctor`.")
+        return ["@genomics"]
+    ask.say(f"  Left out of @genomics, not on the PATH the broker searches, so the broker will "
+            f"not run them: {', '.join(missing)}.")
+    ask.say("  To add one: install it where the broker finds it, add its name to [broker]")
+    ask.say("  commands, then run `phiward pin`.")
+    return found
+
+
+def wire(sandbox_bin: str = "") -> bool:
+    """`phiward install claude --user --write --yes`, after the one yes. After the fix, with
+    sandbox-bin first on PATH, as the next shell has it (the PATH line): install then judges the
+    bwrap and socat Claude Code will run."""
+    from phiward import install
+    if sandbox_bin:
+        os.environ["PATH"] = sandbox_bin + os.pathsep + os.environ.get("PATH", "")
+    return install.main(["claude", "--user", "--write", "--yes"]) == 0
+
+
 def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
              team: Optional[Dict[str, Dict[str, Any]]] = None, team_name: str = "") -> int:
+    from phiward import claude_settings
+    claude_settings.PENDING_GROUP_OK.clear()
+    try:
+        return _dialogue(ask, path, home, env, team, team_name)
+    finally:  # this run's acceptances count only within it (they are in the config if written)
+        claude_settings.PENDING_GROUP_OK.clear()
+
+
+def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
+              team: Optional[Dict[str, Dict[str, Any]]], team_name: str) -> int:
     try:
         data = _read_existing(path)
     except (OSError, UnicodeDecodeError, _toml.TomlError) as exc:
         ask.say(f"setup: the config at {path} cannot be read ({type(exc).__name__}); fix or move "
                 "it first.")
         return 3
+    dropped = False
     for sec, key in sorted(config.REMOVED):  # iteration-4 keys: dropped, said so
         if key in data.get(sec, {}):
             del data[sec][key]
+            dropped = True
             ask.say(f"Note: '{sec}.{key}' is no longer used (nothing asks at run time); it is "
                     "dropped from the new file.")
     pp, br, cp = (data.setdefault(s, {}) for s in ("protected_paths", "broker", "copy"))
@@ -435,6 +786,39 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     ask.say(f"User config: {path}")
     ask.say("Answer each question. Nothing is written until you say yes at the end.")
     ask.say("This terminal is yours: what you type here does not reach the agent.")
+    _FIXED.clear()
+    _MADE.clear()
+    _READY.clear()
+    _FAILED.clear()
+    _PENDING.clear()
+    no_gateway = own_modes = False
+    row = None
+    if sys.platform.startswith("linux"):
+        from phiward import selfcheck
+        row, gw, la, fixed = _machine(ask, home, env, data)
+        own_modes = la.answer == "no" and la.step == selfcheck.INSTALL_FIXES
+        if not team and not dropped and os.path.isfile(path):
+            kept = _keep_config(ask, path, env, home, fixed or bool(_PENDING),
+                                _blocked(row, _old_counts(data)))
+            if kept and _PENDING:
+                kept = _write_pending(ask, path, env, data)
+                if kept is None:  # not written: the row must not count this run's answers
+                    row, _so = _check_again(home)
+            if kept:
+                return _finish(ask, path, env, row, own_modes, [], kept)
+        _apply_pending(data)  # shown in the config's diff below, written before the wiring
+        if own_modes:
+            ask.say("")
+            ask.say("Your launchers: the wiring near the end of setup (Wire Claude Code...?) "
+                    "fixes this when it succeeds: it makes phiward's own files writable by you "
+                    "alone.")
+        # a part that cannot work here: its questions are skipped, never on "unknown"
+        no_gateway = gw.answer == "no"
+        if no_gateway:
+            ask.say("")
+            ask.say("Skipped the gateway's questions (write places, programs and their approval, "
+                    "its network, copy remotes, HPC): the gateway cannot run here. Your config "
+                    "keeps what it has.")
     if team:
         ask.say("")
         ask.say(f"Team template {team_name} sets:")
@@ -507,7 +891,9 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             return "it holds a .claude folder (choose a results folder, not a project folder)"
         return config.grant_problem(full, probe, env)
 
-    if profile == 3:
+    if no_gateway:
+        pass  # no write place: a skip never adds a grant
+    elif profile == 3:
         br["write_to"] = ask.many(
             "3. Write places for gateway commands ([broker] write_to)",
             "  Folders where gateway commands may write results; with one, it is the default\n"
@@ -550,13 +936,15 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             return ""
         return "" if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*", a) else "it must be a program name"
 
-    if profile == 1:
-        cmds = list(br.get("commands", [])) or ["@genomics"]
+    if profile != 2 and no_gateway:
+        # the question is skipped, never the list: another node of this home may run the gateway
+        br["commands"] = list(br.get("commands", [])) or _genomics(ask)  # a closed list
+    elif profile == 1:
         ask.say("")
         ask.say("Programs. Gateway commands may run only listed programs, so code the agent")
         ask.say("writes cannot run on your data. @genomics is samtools, bedtools, tabix, mosdepth,")
-        ask.say("seqkit, wc and other tools that run no other code. `phiward doctor` warns about a")
-        ask.say("listed program it cannot find: remove the ones you do not use from [broker] commands.")
+        ask.say("seqkit, wc and other tools that run no other code; setup lists those it finds.")
+        cmds = list(br.get("commands", [])) or _genomics(ask)
         ask.say(f"  Now: {', '.join(cmds)}")
         ask.say("Add a folder of your own scripts, kept outside the projects the agent works in;")
         ask.say("phiward protects it from agent writes. They run by full path, for example")
@@ -574,7 +962,7 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                 cmds.append(entry)
             break
         br["commands"] = cmds
-    elif profile == 3:
+    elif profile == 3 and not no_gateway:
         br["commands"] = ask.many(
             "4. Programs gateway commands may run ([broker] commands)",
             "  Empty: any program (code the agent writes can run on protected data). For real\n"
@@ -583,7 +971,7 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             "  code: list your scripts instead.",
             list(br.get("commands", [])), check_command)
 
-    if profile == 3:
+    if profile == 3 and not no_gateway:
         ask.say("")
         ask.say("5. Network for gateway commands ([broker] net)")
         ask.say("  With yes, `phiward run --net` gets the network. Code that reads protected\n"
@@ -639,7 +1027,8 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
 
     _ask_subjects(ask, data.setdefault("sanitize", {}), profile)
 
-    if profile != 2 and ask.yes("\nDo you work with an HPC cluster (copies, jobs)?", False):
+    if profile != 2 and not no_gateway and \
+            ask.yes("\nDo you work with an HPC cluster (copies, jobs)?", False):
         ask.say("  phiward reaches it only through your own shared SSH connection (you log in;")
         ask.say("  no request can read your key or ticket).")
         rm0 = data.get("remote", {}) or {}
@@ -715,17 +1104,7 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     if os.path.exists(path):
         with open(path, encoding="utf-8") as fh:
             old = fh.read()
-    # the same checks as every later load: a file that would not load is not written. The trial
-    # file is in a new private folder, never next to the config
-    trial = tempfile.mkdtemp(prefix="phiward-setup-")
-    tmp = os.path.join(trial, "config.toml")
-    try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        cfg = config.load("/", env=dict(env, PHIWARD_CONFIG=tmp))
-    finally:
-        safeio.remove_tree(trial)
+    cfg = _trial_load(text, env)
     ask.say("")
     ask.say("The new user config:")
     ask.say("-" * 60)
@@ -737,6 +1116,8 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         ask.say("Changes:" if diff else "No changes.")
         for line in diff:
             ask.say("  " + line)
+    if _PENDING.get("old_bubblewrap"):
+        ask.say(OLD_NOTE)
     if cfg.problem:
         ask.say(f"This file cannot be used: {cfg.problem}")
         ask.say("Nothing was written. Run setup again.")
@@ -769,7 +1150,9 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             pe = dict(env, PHIWARD_CONFIG=path)
             lines = pin.describe(pinned_cfg, pe)
             fresh = [x for x in lines if x.endswith(("(new)", "(changed)"))]
-            if fresh:
+            if fresh and no_gateway:
+                approve = False  # the gateway's question: skipped, nothing new approved
+            elif fresh:
                 before = bool(pin.read_approved(pe))
                 shown, default, found, missing = approval(lines, home_of(env), before)
                 ask.say("")
@@ -798,26 +1181,152 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                         "folders, snapshots, other mounts), so a file planted later cannot hide "
                         "them.")
 
+    return _finish(ask, path, env, row, own_modes, hpc_lines, None)
+
+
+OLD_NOTE = ("Note: [shell] old_bubblewrap lives in your user config, which every node of this "
+            "home reads: it takes the Docker and Kerberos sockets out of the sandbox's lists on "
+            "every Linux node of this home.")
+
+
+def _trial_load(text: str, env: Dict[str, str]) -> config.Config:
+    """The config `text` as every later load reads it: a file that would not load is not
+    written. The trial file is in a new private folder, never next to the config."""
+    trial = tempfile.mkdtemp(prefix="phiward-setup-")
+    tmp = os.path.join(trial, "config.toml")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return config.load("/", env=dict(env, PHIWARD_CONFIG=tmp))
+    finally:
+        safeio.remove_tree(trial)
+
+
+def _write_pending(ask: Ask, path: str, env: Dict[str, str],
+                   data: Dict[str, Dict[str, Any]]) -> Optional[config.Config]:
+    """The fix-only path with `[shell]` answers: the config as it is plus those keys, its diff,
+    and a write after a yes (before the wiring). The loaded config, or None (nothing written:
+    the answers are dropped)."""
+    data = {sec: dict(keys) for sec, keys in data.items()}  # unchanged when nothing is written
+    _apply_pending(data)
+    text = dump(data)
+    with open(path, encoding="utf-8") as fh:
+        old = fh.read()
+    cfg = _trial_load(text, env)
     ask.say("")
-    wired = ask.yes("Wire Claude Code for every session (your user settings) now? It shows the "
-                    "change it makes.", True)
+    ask.say("Changes to your user config:")
+    for line in difflib.unified_diff(old.splitlines(), text.splitlines(), "now", "new",
+                                     lineterm=""):
+        ask.say("  " + line)
+    if _PENDING.get("old_bubblewrap"):
+        ask.say(OLD_NOTE)
+    if cfg.problem:
+        ask.say(f"This file cannot be used: {cfg.problem}")
+    elif ask.yes(f"Write it to {path}? (Comments are kept in the .bak file.)", True):
+        _write(path, text)
+        ask.say(f"Written: {path} (mode 0600, the old file is in .bak)")
+        return cfg
+    ask.say("Nothing was written.")
+    _PENDING.clear()
+    from phiward import claude_settings
+    claude_settings.PENDING_GROUP_OK.clear()
+    return None
+
+
+def _keep_config(ask: Ask, path: str, env: Dict[str, str], home: str, fixed: bool,
+                 blocked: bool) -> Optional[config.Config]:
+    """The fix-only question, when the user config loads with no problem (as install loads it)
+    and lists programs (`[broker] commands`), and either a fix ran in this run or Claude Code's
+    user wiring is out of date for it (`install.user_wiring_current`). Else, or when a check
+    fails, the whole dialogue: a re-run to change the config never meets a default yes that
+    keeps it, and a config with no program list is the one "run setup again and choose 1" leads
+    to. The loaded config after a yes, else None. `blocked`: Mode A is no, so setup will not
+    wire."""
+    from phiward import install
+    try:
+        cfg = config.load("/", env=dict(env, PHIWARD_CONFIG=path))
+        if cfg.problem or not cfg.command_lists:
+            return None
+        # not fixed: with Mode A no, setup does not wire, so the wiring stays out of date and a
+        # yes would do nothing; else only an out-of-date wiring asks
+        if not fixed and (blocked or install.user_wiring_current(cfg, home)):
+            return None
+    except Exception:  # noqa: BLE001 - it cannot tell: the whole dialogue
+        return None
+    ask.say("")
+    if not ask.yes("Keep your config as it is; only fix this machine" +
+                   ("" if blocked else " and wire Claude Code") +
+                   "? (No asks every config question again.)", True):
+        return None
+    if not cfg.roots and not cfg.patterns:
+        ask.say("Note: no protected paths. The guards will do nothing until you add some.")
+    return cfg
+
+
+def _not_wired(ask: Ask, row: Any, own_modes: bool) -> None:
+    """Mode A is no after the offers: wired, every shell command of a session would stop."""
+    if _READY:  # the env is there: Mode A reads a PATH without it first
+        step = ("put ~/claude-env/sandbox-bin first on the PATH Claude Code runs with (your "
+                "shell's start file, and `env.PATH` in Claude Code's settings if they set one), "
+                "open a new shell, and run `phiward setup` again")
+    else:
+        step = row.step or config.DOCTOR_STEP
+    ask.say(f"Not wired: Mode A cannot work on this machine ({row.text}). Wired, every shell "
+            "command of a Claude Code session would stop, so setup does not wire it; a wiring "
+            "from before stays as it is, with the same problem.")
+    ask.say(f"Your choices: {step}; or run the agent on another machine and use "
+            "`phiward run --remote` to reach this one. Once Mode A works here, run "
+            "`phiward setup` again.")
+    if own_modes:
+        ask.say("Your launchers stay as they are until Claude Code is wired.")
+
+
+def _finish(ask: Ask, path: str, env: Dict[str, str], row: Any, own_modes: bool,
+            hpc_lines: List[str], kept: Optional[config.Config]) -> int:
+    """The end of setup: the wiring, the broker, the next steps. `kept`: the fix-only path (the
+    config is as it was: no broker question; the wiring needs no question of its own)."""
+    ask.say("")
+    # Linux only (macOS has no row); with old_bubblewrap as the config now on disk has it
+    try:
+        old = hidden.old_bubblewrap(config.load("/", env=dict(env, PHIWARD_CONFIG=path)))
+    except Exception:  # noqa: BLE001 - it cannot tell: as if it is not on
+        old = False
+    blocked = _blocked(row, old)
+    wired = False
+    if blocked:
+        _not_wired(ask, row, own_modes)
+    else:
+        if own_modes:
+            ask.say("The wiring also makes phiward's own files writable by you alone. `chmod` "
+                    "cannot undo a change a group member already made; reinstalling phiward is "
+                    "the clean way.")
+        wired = kept is not None or ask.yes(
+            "Wire Claude Code for every session (your user settings) now? It shows the change "
+            "it makes.", True)
     if wired:
-        from phiward import install
         if path != config.user_config_path(dict(env, PHIWARD_CONFIG="")):
             os.environ["PHIWARD_CONFIG"] = path  # only a non-default place
         # the yes above is the one answer; wired only when install wrote it
-        wired = install.main(["claude", "--user", "--write", "--yes"]) == 0
-    ask.say("")
-    started = ask.yes("Start the broker at every login now, or restart it so it uses this "
-                      "config? (This runs " + ("launchctl" if sys.platform == "darwin" else
-                                               "systemctl --user") + " now.)", True)
-    if started:
-        from phiward import service
-        service.main(["--write"])
+        wired = wire(_FIXED[0] if _FIXED else "")
+    if own_modes and wired:  # the wiring's fix of phiward's own files: checked again
+        from phiward import machine
+        la = machine.launchers()
+        if la.answer != "yes":
+            ask.say(f"Your launchers still fail: {la.text}. Next: {la.step}")
+    started = False  # the fix-only path: no question (the config is as it was); a next step
+    if kept is None:
+        ask.say("")
+        started = ask.yes("Start the broker at every login now, or restart it so it uses this "
+                          "config? (This runs " + ("launchctl" if sys.platform == "darwin" else
+                                                   "systemctl --user") + " now.)", True)
+        if started:
+            from phiward import service
+            service.main(["--write"])
     ask.say("")
     ask.say("Next steps:")
     step = 1
-    if not wired:
+    if not wired and not blocked:
         ask.say(f"  {step}. Wire Claude Code:  (cd ~ && phiward install claude --user --write)")
         step += 1
     if not started:
@@ -835,6 +1344,9 @@ def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         ask.say(f"  {step}. Your MCP server(s) {', '.join(bare)} run with your full rights, outside "
                 "Claude Code's sandbox. Wrap them in phiward's kernel profile:  "
                 "phiward mcp wrap --all")
+        step += 1
+    if _FIXED:
+        ask.say(f"  {step}. Open a new shell, so ~/claude-env/sandbox-bin comes first on PATH")
         step += 1
     ask.say(f"  {step}. In a project folder:  phiward doctor; then open a new Claude Code session")
     ask.say(f"  {step + 1}. In each project with protected work:  phiward init (docs/quickstart.md)")
@@ -960,5 +1472,6 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     try:
         return dialogue(Ask(fin, fout), config.user_config_path(env), home, env, team, team_name)
     except (EOFError, KeyboardInterrupt):
-        fout.write("\nsetup stopped; nothing more was written.\n")
+        fout.write("\nsetup stopped after it made ~/claude-env; nothing more was written.\n"
+                   if _MADE else "\nsetup stopped; nothing more was written.\n")
         return 1

@@ -37,6 +37,30 @@ def _self_test():
 
 
 CONFINE_WHY = _self_test()
+
+# `phiward setup` in a child process (the pty drivers): with no socat row, as on macOS. CI and
+# the Linux container have bubblewrap but no socat, so the socat offer (PR 6d) would add a
+# question there; it is tested in-process (test_v2_setup_socat). setup_cmd imports `machine`
+# inside its function, so the change is seen at call time.
+SETUP_LAUNCH = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
+                "import phiward.machine as m; m.socat = lambda *a, **k: None; "
+                "from phiward.cli import main; sys.exit(main())")
+# setup's fix-only question (PR 6e), asked on Linux when a user config exists: the pty drivers
+# answer "n" to it (they drive the whole dialogue); it is tested in-process
+# (test_v2_setup_fix_only)
+FIX_ONLY_Q = b"only fix this machine and wire Claude Code?"
+
+
+def answer(seen: bytes, left: list, fix_only_asked: int) -> "tuple":
+    """The pty drivers' next answer for what setup printed so far: "n" to a new fix-only
+    question, else the next of `left` at a prompt. (answer or None, fix-only questions seen)."""
+    if not seen.rstrip().endswith((b"]", b">")):
+        return None, fix_only_asked
+    if seen.count(FIX_ONLY_Q) > fix_only_asked:
+        return "n", fix_only_asked + 1
+    return (left.pop(0) if left else None), fix_only_asked
+
+
 if CONFINE_WHY and os.environ.get("PHIWARD_REQUIRE_CONFINE") == "1":
     raise RuntimeError(f"confinement is required here but does not work: {CONFINE_WHY}")
 needs_confine = pytest.mark.skipif(CONFINE_WHY is not None,
@@ -309,3 +333,18 @@ def records_fd() -> int:
         fh.write(json.dumps([[b"/".hex(), st.st_dev, st.st_ino, False]]).encode("ascii"))
         fh.flush()
         return os.dup(fh.fileno())
+
+
+def pack_bin(home: Path) -> str:
+    """A folder of made-up programs, one for each name of the @genomics list, under the test's
+    home folder: setup writes `@genomics` only when the broker's PATH has every one of them."""
+    import os
+    from phiward import config
+    b = home / "FAKE-tools" / "bin"
+    b.mkdir(parents=True, exist_ok=True)
+    for n in config.COMMAND_PRESETS["genomics"]:
+        (b / n).write_text("#!/bin/sh\nexit 0\n")
+        (b / n).chmod(0o755)
+    for d in (b, b.parent, home):
+        os.chmod(d, 0o755)
+    return str(b)

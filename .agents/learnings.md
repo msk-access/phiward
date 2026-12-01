@@ -5,6 +5,14 @@ top. Causes: **rule** (a rule or skill said the wrong thing), **trigger** (the r
 apply, or the wrong one did), **design** (the code's mechanism was the cause), **environment** (a
 fault outside this repository: nothing here changes).
 
+- **No macOS sandbox check ran between #58 and the 0.2.0b2 candidate**, so a wrapped MCP server's
+  launch inside a session could not start in the check (Mode B INCONCLUSIVE: macOS refused a second
+  Seatbelt profile). Cause:
+  trigger (#58 made the launch look under the account's home, never `HOME`; its tests ran on
+  GitHub's macOS runners with `HOME` = the account's home, and the check runs with a home of its
+  own; the rule asked for the check only before a release). Fixed in:
+  `.agents/rules/review-rounds.md` (a change to `already_confined` gets the check before it
+  merges) and `tests/test_macos_launch_no_helper.py` (the check's own home gives False).
 - **Linux launches failed about one CI run in three** (`bwrap: Can't find source path
   /proc/self/fd/N`, `Can't get type of source ...`) when systemd removed a folder in `/var/tmp`.
   Cause: design (the view bound each entry by descriptor, taking the descriptor to fix the file;

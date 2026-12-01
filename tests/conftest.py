@@ -232,6 +232,7 @@ def broker(tree, monkeypatch):
     import subprocess
     import tempfile
     import time
+    import warnings
 
     spool = tempfile.mkdtemp(prefix="ags-", dir="/tmp")
     os.rmdir(spool)  # the broker makes it, mode 0700
@@ -241,10 +242,29 @@ def broker(tree, monkeypatch):
     monkeypatch.setenv("PHIWARD_DIALOG", "/nonexistent/phiward-test-dialog")
     procs = []
 
+    def stop(p):
+        """Terminate, wait, then kill. The broker acts on SIGTERM within a tenth of a second
+        (measured), so a broker still running after 60 s is news: its output is kept."""
+        p.terminate()
+        try:
+            p.wait(timeout=60)
+            return
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        out = b""
+        if p.stdout:
+            os.set_blocking(p.stdout.fileno(), False)  # a job it left may hold the pipe open
+            try:
+                out = p.stdout.read() or b""
+            except OSError:
+                pass
+        warnings.warn("the broker did not stop within 60 s of SIGTERM and was killed; its "
+                      "output:\n" + out.decode(errors="replace"), stacklevel=2)
+
     def start(args=(), stdin=subprocess.DEVNULL):
         for p in procs:
-            p.terminate()
-            p.wait(timeout=10)
+            stop(p)
         procs.clear()
         env = dict(os.environ, PYTHONPATH=str(SRC))
         p = subprocess.Popen([sys.executable, "-m", "phiward", "broker"] + list(args),
@@ -263,11 +283,7 @@ def broker(tree, monkeypatch):
     start()
     yield start
     for p in procs:
-        p.terminate()
-        try:
-            p.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            p.kill()
+        stop(p)
     shutil.rmtree(spool, ignore_errors=True)
 
 
@@ -294,3 +310,29 @@ def _launch_hashes(project, home):
     env = mcp_config._fill_env(project)
     return [h for h in (mcp_config._hash_of(e.spec, env)
                         for e in mcp_config.entries(project, home) if e.state == "wrapped") if h]
+
+
+@pytest.fixture(autouse=True)
+def _no_real_ipc_socket(monkeypatch):
+    """No IPC socket exists, for what phiward reads of this machine (`hidden.present_sockets`):
+    no test reads whether this machine has a Docker or KCM socket (a Linux container may). The
+    lists keep their real paths, as a phiward run in a subprocess has them. A test that needs a
+    socket makes its own (test_v2_remove_old_bwrap)."""
+    from phiward import hidden
+    monkeypatch.setattr(hidden, "present_sockets", list)
+
+
+@pytest.fixture(autouse=True)
+def short_probe(monkeypatch):
+    """The machine probe's own folder in a fresh, short, made-up /tmp folder, never the real
+    $XDG_RUNTIME_DIR or /dev/shm; short, as a socket path of 100 bytes or more binds only
+    through Linux's /proc/self/fd (the tests of `_probe_parent` call the real one)."""
+    import tempfile
+    from phiward import machine
+    d = tempfile.mkdtemp(prefix="pw-", dir="/tmp")
+    monkeypatch.setattr(machine, "_probe_parent", lambda home: d)
+    yield d
+    try:  # empty: the probe removes its own folder (and a test may stub shutil.rmtree)
+        os.rmdir(d)
+    except OSError:
+        pass

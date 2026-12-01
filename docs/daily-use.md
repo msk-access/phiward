@@ -6,7 +6,7 @@
 
 The setup is in the [quick start](quickstart.md). The agent's own rules are the ones
 `phiward init` adds to your project's `AGENTS.md`
-([the text](https://github.com/msk-access/phiward/blob/v0.2.0b2/src/phiward/data/agents-section.md)),
+([the text](https://github.com/msk-access/phiward/blob/v0.2.0b3/src/phiward/data/agents-section.md)),
 and the skill.
 
 **How to ask the agent.** Ask for counts and summaries of protected data, and let the agent run
@@ -111,7 +111,7 @@ and you read it before it runs ([Run a script the agent wrote](#run-a-script-the
 ## Run a script the agent wrote
 
 With choice 1 of `phiward setup`, gateway commands run only the listed programs: the
-`@genomics` tools, and the scripts in your scripts folder (the entry that ends in `/` in
+`@genomics` tools setup found, and the scripts in your scripts folder (the entry that ends in `/` in
 `[broker] commands`). So `phiward run -- python3 summarize.py` is refused: `python3` is not
 listed, because it runs any code. To use a script that the agent writes:
 
@@ -135,7 +135,8 @@ phiward run -- ~/pipelines/bin/summarize.py ~/data/patients/study-a
 
 A changed script needs steps 2, 5 and 6 again. Until then, the broker refuses gateway requests,
 and `phiward doctor` names the program that is not approved. No scripts folder yet? Run
-`(cd ~ && phiward setup)` again, choose 1, and give one (keep it outside the projects the agent works
+`(cd ~ && phiward setup)` again (on Linux, if it asks "Keep your config as it is", answer no), choose 1,
+and give one (keep it outside the projects the agent works
 in).
 
 ## Copy protected data: `phiward copy`
@@ -412,7 +413,7 @@ anything: the broker's log has the reason.
 | Message | Meaning | What to do |
 |---|---|---|
 | `[... no identifier placeholder in the N lines shown ...]` | 20 or more lines were shown and no rule masked a subject, a sample or a protected name in them. | If the data names subjects or samples, the operator checks `[sanitize] packs` and `patterns` (`phiward doctor`). |
-| `run refused: no phiward broker is running` | No broker, or its heartbeat is older than 10 s. | The operator starts the broker: `phiward broker` in a terminal, or the login service ([setup.md §5](setup.md#5-start-the-broker)). |
+| `run refused: no phiward broker is running` | No broker, or its heartbeat is older than 10 s. | The operator starts the broker: `phiward broker` in a terminal, or the login service ([setup.md §5](setup.md#5-start-the-broker)). If the gateway cannot run on this host, reach it from a machine that can: `phiward run --remote HOST -- CMD`. |
 | `run refused: the request could not be written to the broker's spool folder` | The client cannot write the spool. | The operator adds the spool folder to the tool's sandbox `allowWrite` (`phiward install claude` does it). |
 | `run refused: the phiward config cannot be used` | A bad config. | The operator runs `phiward doctor` (with `--show-paths` for a repo config, in their own terminal) and fixes the file. |
 | `run refused: this program is not in [broker] commands of the config` | The operator lists the programs gateway commands may run. | Use a listed program, or ask the operator to add yours; they restart the broker after. For a script the agent wrote, see [above](#run-a-script-the-agent-wrote). |
@@ -428,6 +429,7 @@ anything: the broker's log has the reason.
 | ``copy refused: a local path holds `..` or starts with `~` `` | A local source or destination was written with `..` or a quoted `~`. | Give the full path. |
 | `copy refused: options are not accepted` | `copy` picks its own options. | Remove the options (only `--dry-run` first is allowed). |
 | `refused: the broker is busy` | Too many requests wait. | Try again later. |
+| `refused: the gateway cannot run on this host: ...` | This Linux host has no usable Landlock ABI 2, so the gateway cannot run here ([refusals.md](refusals.md)). | From a machine that can run the gateway: `phiward run --remote HOST -- CMD`. |
 | `refused: the masking check failed when the broker started` | A value of `[sanitize] examples` is not fully masked by the operator's rules, or a made-up path below a root came out unmasked. | The operator runs `phiward doctor`, which names the entry or the root by number, fixes the config and restarts the broker. |
 | `refused: the phiward config changed since the broker started` | The config, the approved programs or a names file changed while the broker ran. | The operator reads the change and restarts the broker. |
 | `refused: N program(s) of [broker] commands differ from what the operator approved` | A listed program changed, is new, cannot be read or is a link. | The operator runs `phiward doctor`, checks the programs, runs `phiward pin` and restarts the broker. |
