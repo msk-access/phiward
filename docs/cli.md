@@ -186,7 +186,7 @@ usage: phiward doctor [--verbose] [--show-paths | --headless]
 
 After the sanitizer line, doctor prints the masking check: `masking check: ok (...)`, or a
 WARNING for each value of `[sanitize] examples` that is not fully masked and each root whose
-made-up path came out unmasked, and a NOTE for each of your rules that no example tests
+made-up path came out unmasked or is not refused by the hook, and a NOTE for each of your rules that no example tests
 ([configuration.md](configuration.md#sanitize)). It names index numbers only. A failure does
 not change the exit status; `--headless` lists it as a reason.
 

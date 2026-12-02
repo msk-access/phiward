@@ -2076,6 +2076,12 @@ def _native_version(real: str, env: Optional[Dict[str, str]]) -> Optional[Tuple[
     return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
 
 
+def hook_roots(cfg: config.Config) -> str:
+    """`PHIWARD_HOOK_ROOTS`: the roots the fast hook refuses (fasthook), as the masking check
+    hands them to it too."""
+    return json.dumps(sorted(set(cfg.all_roots)))
+
+
 def claude_version_problem(tool: str, places: Sequence[str],
                            env: Optional[Dict[str, str]] = None,
                            ask: Optional[Callable[[str, Optional[Dict[str, str]]],
@@ -2387,7 +2393,7 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         child_env[adapter.config_env] = os.path.join(run, "config")
         if adapter.name == "claude":
             child_env["CLAUDE_CODE_TMPDIR"] = tmp
-    child_env["PHIWARD_HOOK_ROOTS"] = json.dumps(sorted(set(cfg.all_roots)))
+    child_env["PHIWARD_HOOK_ROOTS"] = hook_roots(cfg)
     child_env["PHIWARD_LAUNCH_DEPTH"] = str(int(env.get("PHIWARD_LAUNCH_DEPTH", "0") or 0) + 1)
     if transcripts:  # set last: an operator's own value (it passes CLAUDE_) never wins
         child_env["CLAUDE_CODE_PROJECT_DIR_NAME"] = transcripts

@@ -230,7 +230,10 @@ listed in the
   nothing but placeholders is left of it (`P-<NUM>-T01-IM6` fails), and when the prompt scan
   blocks it. A rule that matches no example is not tested: doctor says so in a NOTE. The check
   also cleans a made-up path below each protected root, each protected pattern and each
-  `[remote] roots` entry. What it says names only index numbers ("examples entry 2", "pack
+  `[remote] roots` entry, and asks the hooks about it: a Read of the made-up path below each
+  protected root and pattern must be refused by the hook of a Claude Code session, and the one
+  below each root by the fast hook of `phiward launch`. A hook that allows it (or asks) fails
+  the check. What it says names only index numbers ("examples entry 2", "pack
   file 1, rule 3", "remote root 1"), never a value, a rule, a pack path or a root. On a
   failure, doctor warns, launch refuses to start, and the broker refuses every request until
   the config is fixed and the broker restarted. phiward never makes examples from a regex:

@@ -546,7 +546,7 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
 
 - <a id="known-masking-check"></a>**The masking check tests only what its examples show.**
   Doctor, launch and the broker's start check that each `[sanitize] examples` value is fully
-  masked, and that a made-up path below each root is
+  masked, and that a made-up path below each root is, and that the hooks refuse a Read of it
   ([configuration.md](configuration.md#sanitize)). It covers the user config's rules, examples
   and roots. Built-in packs that a repo's `.phiward.toml` adds are covered by the self-check,
   which hashes the installed packs, not by the masking check. It builds the sanitizer with no

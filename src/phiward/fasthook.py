@@ -20,6 +20,16 @@ REASON = ("phiward: that path is protected; read it with `phiward run -- CMD` "
 PATH_FIELDS = ("file_path", "path", "notebook_path", "pattern")
 
 
+def roots_of(text: str):
+    """The roots of `PHIWARD_HOOK_ROOTS` (raises ValueError when it is not JSON)."""
+    return [r for r in json.loads(text) if isinstance(r, str) and r.startswith("/")]
+
+
+def keys_of(roots, fold: bool):
+    """The roots as `_protected` compares them (the masking check builds them the same way)."""
+    return [(r.rstrip("/").casefold() if fold else r.rstrip("/")) for r in roots]
+
+
 def _protected(s: str, keys, cwd: str, fold: bool) -> bool:
     cand = s.casefold() if fold else s
     if any(k in cand for k in keys):
@@ -33,8 +43,7 @@ def _protected(s: str, keys, cwd: str, fold: bool) -> bool:
 
 def main() -> int:
     try:
-        roots = [r for r in json.loads(os.environ.get("PHIWARD_HOOK_ROOTS", "[]"))
-                 if isinstance(r, str) and r.startswith("/")]
+        roots = roots_of(os.environ.get("PHIWARD_HOOK_ROOTS", "[]"))
         payload = json.load(sys.stdin)
     except (ValueError, OSError):
         return 0
@@ -47,7 +56,7 @@ def main() -> int:
                          "claude --user --write)` in their own terminal\n")
         return 2
     fold = sys.platform == "darwin"
-    keys = [(r.rstrip("/").casefold() if fold else r.rstrip("/")) for r in roots]
+    keys = keys_of(roots, fold)
     tool = payload.get("tool_name") or payload.get("toolName") or ""
     inp = payload.get("tool_input") or payload.get("toolArgs") or {}
     cwd = payload.get("cwd") or os.getcwd()
