@@ -2160,6 +2160,11 @@ limit: <code>project scan: ok (N files)</code>, or <code>WARNING: project scan: 
 what it did not read. In <code>/</code>, the home folder or above it, it says <code>project scan: skipped (not
 a project folder)</code>; with no rule for subject IDs, <code>project scan: off</code>. A finding does not
 change the exit status; <code>--headless</code> lists it as a reason (it scans for 2 s at most).</p>
+<p>Before the <code>Claude Code:</code> section, doctor warns when the hook layer cannot be on for a reason
+outside the wiring: the phiward plugin is enabled but has no installed copy, or Claude Code is
+older than 2.1.295 (no <code>onFailure</code>, so a hook that fails to start lets the tool call run). Each
+WARNING names one step. <code>--headless</code> lists each as a reason. With phiward wired, <code>--json</code>
+reports <code>layers.hook</code> as <code>"problem"</code> and gives the same step in <code>steps</code>.</p>
 <h4 id="the-object-of-doctor-json">The object of <code>doctor --json</code><a class="headerlink" href="#the-object-of-doctor-json" title="Permanent link">&para;</a></h4>
 <p><code>phiward doctor --json</code> runs the same checks and prints one JSON object. Its exit status is
 doctor's. It holds counts, yes or no, release numbers and fixed words, and never a path, a
