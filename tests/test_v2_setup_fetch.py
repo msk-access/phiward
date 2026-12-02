@@ -1,0 +1,145 @@
+"""setup downloads the pinned micromamba (under the fix's one yes).
+
+`claude_env.fetch` reads the release URL with the standard library, into a new file in a fresh
+work folder (O_EXCL|O_NOFOLLOW), with a socket timeout, an overall deadline and a size cap. The
+file is checked against the pinned sha256 before it is made runnable and moved to
+`~/.phiward/tools/micromamba` (a rename, never through a link). Anything else refuses, with the
+manual steps and the bundle's way, and nothing runs.
+
+A made-up opener stands in for the network: it never reaches it.
+"""
+
+import hashlib
+import io
+import os
+import socket
+import stat
+
+import pytest
+
+from phiward import claude_env
+
+GOOD = b"FAKE-micromamba\n" * 100
+
+
+class Resp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.close()
+
+
+def opener(data=GOOD, seen=None, error=None):
+    def urlopen(url, timeout=None):
+        if seen is not None:
+            seen.append((url, timeout))
+        if error is not None:
+            raise error
+        return Resp(data)
+    return urlopen
+
+
+@pytest.fixture
+def home(tree, monkeypatch):
+    from phiward import selfcheck
+    h = tree / "home"
+    os.chmod(h, 0o755)
+    monkeypatch.setattr(selfcheck, "_home", lambda: str(h))
+    monkeypatch.setattr(claude_env, "MICROMAMBA_SHA256", hashlib.sha256(GOOD).hexdigest())
+    return h
+
+
+def _tool(home):
+    return home / ".phiward" / "tools" / "micromamba"
+
+
+def _left(home):
+    parent = home / ".phiward" / "claude-env-new"
+    return os.listdir(parent) if parent.exists() else []
+
+
+def test_the_pinned_file_is_placed_runnable_and_checked(home):
+    seen = []
+    assert claude_env.fetch(str(home), opener(seen=seen)) is None
+    t = _tool(home)
+    assert t.read_bytes() == GOOD and stat.S_IMODE(t.stat().st_mode) == 0o700
+    assert stat.S_IMODE(t.parent.stat().st_mode) == 0o700
+    assert seen == [(claude_env.MICROMAMBA_URL, claude_env.FETCH_TIMEOUT)], seen
+    assert 0 < claude_env.FETCH_TIMEOUT <= 60
+    assert not _left(home)  # the work folder is gone
+    assert claude_env.tool_problem(str(home)) is None
+
+
+@pytest.mark.parametrize("data", [b"FAKE-other\n", GOOD[:-7]], ids=["wrong", "truncated"])
+def test_bytes_that_are_not_the_pinned_ones_are_refused(home, data):
+    r = claude_env.fetch(str(home), opener(data))
+    assert r is not None and not r.ok, r
+    assert not os.path.lexists(_tool(home)) and not _left(home)
+    assert claude_env.MICROMAMBA_URL in r.text and "--bubblewrap-bundle" in r.text, r.text
+
+
+def test_a_link_at_the_target_is_never_written_through(home, tmp_path):
+    other = tmp_path / "FAKE-elsewhere"
+    other.write_text("FAKE-mine\n")
+    _tool(home).parent.mkdir(parents=True)
+    os.symlink(other, _tool(home))
+    r = claude_env.fetch(str(home), opener())
+    assert r is not None and not r.ok, r
+    assert os.path.islink(_tool(home)) and other.read_text() == "FAKE-mine\n"
+
+
+def test_a_tools_folder_that_is_a_link_is_refused(home, tmp_path):
+    other = tmp_path / "FAKE-tools"
+    other.mkdir()
+    (home / ".phiward").mkdir(mode=0o700)
+    os.symlink(other, home / ".phiward" / "tools")
+    r = claude_env.fetch(str(home), opener())
+    assert r is not None and not r.ok and not os.listdir(other), r
+
+
+def test_a_file_larger_than_the_cap_is_refused(home, monkeypatch):
+    monkeypatch.setattr(claude_env, "FETCH_CAP", len(GOOD) - 1)
+    r = claude_env.fetch(str(home), opener())
+    assert r is not None and not r.ok and "larger" in r.text, r
+    assert not os.path.lexists(_tool(home)) and not _left(home)
+
+
+def test_a_server_that_does_not_answer_is_refused(home):
+    r = claude_env.fetch(str(home), opener(error=socket.timeout("timed out")))
+    assert r is not None and not r.ok and "timeout" in r.text, r
+    assert not os.path.lexists(_tool(home)) and not _left(home)
+
+
+def test_a_download_past_the_deadline_is_refused(home, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(claude_env.time, "monotonic", lambda: clock[0])
+
+    class Slow(Resp):
+        def read(self, n=-1):
+            clock[0] += claude_env.FETCH_DEADLINE / 3
+            return super().read(16)
+    r = claude_env.fetch(str(home), lambda url, timeout=None: Slow(GOOD))
+    assert r is not None and not r.ok and "longer" in r.text, r
+    assert not os.path.lexists(_tool(home)) and not _left(home)
+
+
+def test_a_wrong_file_of_ones_own_is_replaced(home):
+    _tool(home).parent.mkdir(parents=True)
+    _tool(home).write_bytes(b"FAKE-partial")
+    assert claude_env.fetch(str(home), opener()) is None
+    assert _tool(home).read_bytes() == GOOD
+
+
+def test_make_says_when_the_tool_can_be_fetched(home, monkeypatch):
+    from phiward import hidden
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))
+    monkeypatch.setattr(claude_env, "_env_home", lambda: str(home))
+    r = claude_env.make(str(home))
+    assert not r.ok and r.fetch, r
+
+
+def test_tests_never_reach_the_network(home):
+    # conftest replaces the opener for every test: a test that runs setup's real fetch refuses
+    r = claude_env.fetch(str(home))
+    assert r is not None and not r.ok and not os.path.lexists(_tool(home)), r

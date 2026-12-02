@@ -12,7 +12,7 @@ agent works on protected data only through a **gateway** that masks names and id
 (with Claude Code's help or by hand), and check it. In short:
 
 ```bash
-uv tool install --python-preference only-managed phiward==0.2.0b3
+(umask 022; uv tool install --python-preference only-managed phiward==0.2.0b3)
 ```
 
 then in Claude Code, `/plugin marketplace add msk-access/phiward#v0.2.0b3`,

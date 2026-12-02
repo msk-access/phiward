@@ -207,7 +207,9 @@ agent from changing them is that Claude Code's sandbox (Mode A) or the kernel pr
 denies writes to the config, `~/.phiward` and the service file, and hides
 `~/.phiward/backups` (the pseudonymize keys) from every session and gateway command. The hook
 also refuses a file tool's write into `~/.phiward` (setup's micromamba and its work folder are
-there). A plugin-only session, with no sandbox, has only the hook.
+there). setup downloads that micromamba itself, after the operator's yes: a file that is not the
+pinned one (by sha256) is never made runnable or moved into place, and nothing is written through
+a link. A plugin-only session, with no sandbox, has only the hook.
 
 **To make the gateway itself as tight as it can be, set `write_to` empty, `net` false, `remotes`
 empty.** Then the only way out of the gateway is its sanitized output, and the only leak through it

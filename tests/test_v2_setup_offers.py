@@ -437,13 +437,12 @@ def test_an_interrupt_after_the_fix_says_what_was_made(monkeypatch):
             return True
 
     def dialogue(*a, **k):
-        setup_cmd._MADE.append(True)
+        setup_cmd._WRITES.append("made ~/claude-env")
         raise KeyboardInterrupt
     monkeypatch.setattr(setup_cmd, "dialogue", dialogue)
-    monkeypatch.setattr(setup_cmd, "_MADE", [])
     out = Tty()
     assert setup_cmd.main([], Tty(""), out) == 1
-    assert "after it made ~/claude-env" in out.getvalue(), out.getvalue()
+    assert "Before the stop it:\n  - made ~/claude-env\n" in out.getvalue(), out.getvalue()
 
 
 # --- review round on 6a --------------------------------------------------------------------------

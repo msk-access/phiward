@@ -206,8 +206,8 @@ file. A planted bwrap also overrides the text check that
 
 **A bubblewrap that cannot hide a socket** (Linux). `install claude --write` refuses: wired,
 every Bash call of a session would fail. The step depends on the machine. On x86_64 it is
-`phiward setup` in your own terminal: it offers `~/claude-env` with a newer bubblewrap (about a
-minute). setup makes `~/claude-env` on x86_64 only. On aarch64 the step is setup's `[shell]
+`phiward setup` in your own terminal: it offers `~/claude-env` with a newer bubblewrap (a
+minute or two; it downloads what it needs). setup makes `~/claude-env` on x86_64 only. On aarch64 the step is setup's `[shell]
 old_bubblewrap`, `phiward run --remote` from your laptop, or the admins' `dnf update
 bubblewrap`. Elsewhere it is `phiward run --remote` or the admins' update. When `~/claude-env` is made but
 your shell's PATH does not have it yet, the step is `exec $SHELL -l`, then install again. With

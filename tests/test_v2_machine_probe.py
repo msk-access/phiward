@@ -401,7 +401,8 @@ def test_setup_shows_what_works_here_before_any_question(tree, monkeypatch):
     screen = text.index("What works on this machine")
     assert screen < first_question
     assert "FAKE-NO" in text[screen:first_question]
-    assert machine.NO_STEP in text[screen:first_question]
+    # a step that sends the operator to `phiward setup` is left out: setup is running
+    assert "Next: the operator runs `phiward setup`" not in text[screen:first_question]
     # setup has no project: the folder it runs in (often the home folder) is not the agent's
     assert asked == [""]
 

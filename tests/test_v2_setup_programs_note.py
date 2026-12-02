@@ -86,7 +86,8 @@ def test_setup_keeps_only_the_programs_it_finds_and_names_the_rest(mac, monkeypa
     assert "Written:" in text, text
     assert _commands(path) == [["wc", "ls"]], text  # in the pack's order
     assert "Left out of @genomics" in text and "samtools" in text, text
-    assert "the broker will not run them" in text and "Now: wc, ls" in text, text
+    flat = " ".join(text.split())  # setup wraps its text at 80 columns
+    assert "the broker will not run them" in flat and "Now: wc, ls" in text, text
 
 
 def test_setup_keeps_the_pack_name_when_every_program_is_found(mac, monkeypatch):

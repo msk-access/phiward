@@ -105,6 +105,10 @@ def _no_real_claude(monkeypatch):
     monkeypatch.setattr(install, "_claude_folder", lambda: "", raising=False)
     # nor a real login service: `service.load` runs nothing, also in child processes
     monkeypatch.setenv("PHIWARD_SERVICE_RUNNER", "none")
+    # and a user service manager is there unless a test says not (`service.user_bus` is
+    # tested on its own)
+    from phiward import service
+    monkeypatch.setattr(service, "_has_user_bus", lambda: True, raising=False)
 
 
 @pytest.fixture()
@@ -173,6 +177,17 @@ def tree(tmp_path, monkeypatch):
         monkeypatch.undo()
         from phiward import safeio
         safeio.remove_tree(str(t))
+
+
+@pytest.fixture(autouse=True)
+def _no_download(monkeypatch):
+    """setup's download of micromamba never reaches the network in a test: the opener refuses
+    (a test of the download passes an opener of its own)."""
+    from phiward import claude_env
+
+    def refuse(url, timeout=None):
+        raise OSError("FAKE: no network in tests")
+    monkeypatch.setattr(claude_env, "_urlopen", refuse)
 
 
 @pytest.fixture(autouse=True)

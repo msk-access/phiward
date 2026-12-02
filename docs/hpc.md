@@ -284,7 +284,8 @@ What the node needs:
   it. Where it cannot, install writes nothing and names `phiward setup`. Your ways, best first:
   1. the admins run `dnf update bubblewrap`;
   2. `phiward setup` makes `~/claude-env` with a newer bubblewrap from conda-forge, without
-     admin rights, on x86_64 only (about a minute; [setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
+     admin rights, on x86_64 only (a minute or two; it downloads the pinned micromamba itself
+     when it is missing; [setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
      One `~/claude-env` serves every node that shares the home folder. A node with no
      internet gets it from a bundle ([below](#no-internet-on-the-node-the-bundle));
   3. the last resort, when neither works (no internet, for one): setup offers `[shell]
@@ -396,7 +397,8 @@ it over, and install it:
    phiward setup --bubblewrap-bundle ~/claude-env.tar.gz
    ```
 
-   It makes the same env as setup's online fix (the pinned micromamba and packages), packs it
+   It makes the same env as setup's online fix (the pinned micromamba and packages; here it
+   prints the three commands that fetch micromamba when it is missing), packs it
    into one file of regular files and folders (about 17 MB), and prints a code of 24
    characters, in groups of four. Write the code down. It never writes over a file, or into a place a session can
    write.
