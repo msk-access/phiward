@@ -110,7 +110,7 @@ OLD_BUBBLEWRAP = ("phiward: [shell] old_bubblewrap is on: the sandbox's file lis
                   "shell commands from the Docker and Kerberos sockets here; only Claude Code's "
                   "filter for new Unix sockets does (phiward doctor says more).")
 CHANGED = ("phiward changed: before you work here, run `phiward setup` in your own terminal "
-           "(about a minute): quit Claude Code, run `phiward setup`, then `exec $SHELL -l` and "
+           "(a minute or two): quit Claude Code, run `phiward setup`, then `exec $SHELL -l` and "
            "`claude --continue`. `! phiward setup` inside Claude Code is refused (it needs your "
            "terminal).")
 

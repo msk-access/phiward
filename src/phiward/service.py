@@ -318,6 +318,7 @@ def main(argv: List[str]) -> int:
     from phiward import safeio
     safeio.write_new(path, text, mode=0o644)  # through a fresh name, never a link
     sys.stdout.write(f"phiward broker --service: wrote {path}\n")
+    loaded = True  # or there is nothing to load here (it says so)
     missing = no_manager_text()
     if missing:
         sys.stdout.write(missing)
@@ -329,6 +330,7 @@ def main(argv: List[str]) -> int:
             sys.stdout.write("It could not be loaded here. Load it yourself:\n")
             for c in load_commands(path):
                 sys.stdout.write(f"  {c}\n")
+            loaded = False
     else:
         sys.stdout.write("Load it now (and at every login it starts by itself):\n")
         for c in load_commands(path):
@@ -337,4 +339,4 @@ def main(argv: List[str]) -> int:
     for c in unload_commands(path):
         sys.stdout.write(f"  {c}\n")
     sys.stdout.write(f"  rm {path}\n")
-    return 0
+    return 0 if loaded else 1  # 1: written, but it could not be loaded in your terminal

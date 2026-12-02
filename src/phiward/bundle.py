@@ -418,7 +418,7 @@ def install_bundle(home: str, path: str, cwd: str, ask_code: Callable[[], str]) 
 # --- `phiward setup --bubblewrap-bundle / --bubblewrap-from` --------------------------------------
 
 def main(argv: List[str], fin: TextIO, fout: TextIO) -> int:
-    from phiward.setup_cmd import USAGE, Ask
+    from phiward.setup_cmd import USAGE, Ask, _tell
     if len(argv) != 2 or argv[0] not in ("--bubblewrap-bundle", "--bubblewrap-from"):
         sys.stderr.write(USAGE)
         return 2
@@ -435,17 +435,17 @@ def main(argv: List[str], fin: TextIO, fout: TextIO) -> int:
     cwd = os.getcwd()
     if argv[0] == "--bubblewrap-bundle":
         r = make_bundle(home, argv[1], cwd)
-        ask.say(r.text)
+        _tell(ask, "", r.text)
         return 0 if r.ok else 1
     r = install_bundle(home, argv[1], cwd, lambda: ask.line(
         "Type the code that `phiward setup --bubblewrap-bundle` printed: "))
-    ask.say(r.text)
+    _tell(ask, "", r.text)
     if not r.ok:
         return 1
     shell = os.environ.get("SHELL", "")
     if ask.yes("Put ~/claude-env/sandbox-bin first on PATH in your shell's start file?", True):
         _done, text = claude_env.add_path_line(home, shell)
-        ask.say(text)
+        _tell(ask, "", text)
     else:
         ask.say("Before you start Claude Code, put ~/claude-env/sandbox-bin first on PATH, for "
                 "example with:\n  " + claude_env.path_line(shell))

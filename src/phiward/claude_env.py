@@ -277,11 +277,15 @@ def work_parent(home: str) -> Tuple[str, Optional[Result]]:
     refusal when another account can change it or it is not on the home folder's file system
     (the env is moved into place with one rename)."""
     parent = new_parent(home)
+    why = ""
     for d in (os.path.dirname(parent), parent):  # 700 whatever the umask (`mkdir -p` is not)
+        if os.path.islink(d):  # never through a link (safe_path follows one): nothing made
+            why = f"{d} is a link"
+            break
         if not os.path.lexists(d):
             os.mkdir(d, 0o700)
             os.chmod(d, 0o700)
-    why = selfcheck.safe_path(parent)
+    why = why or selfcheck.safe_path(parent)
     if why or os.path.islink(parent):
         return parent, Result(False, f"setup does not use {parent}: {why or 'it is a link'}. "
                                      "Next: run `chmod go-w ~/.phiward ~/.phiward/claude-env-new` "
@@ -359,12 +363,17 @@ def fetch(home: str, opener=None) -> Optional[Result]:
         with os.fdopen(fd, "wb") as out:
             try:
                 with (opener or _urlopen)(MICROMAMBA_URL, timeout=FETCH_TIMEOUT) as resp:
+                    # read1: what one receive gives, so the deadline also holds against a server
+                    # that sends a byte at a time (read waits until the whole chunk is there)
+                    read = getattr(resp, "read1", resp.read)
                     while True:
                         if time.monotonic() > end:
                             return no(f"it took longer than {FETCH_DEADLINE} s")
-                        chunk = resp.read(1 << 16)
+                        chunk = read(1 << 16)
                         if not chunk:
                             break
+                        if time.monotonic() > end:
+                            return no(f"it took longer than {FETCH_DEADLINE} s")
                         size += len(chunk)
                         if size > FETCH_CAP:
                             return no(f"the file is larger than {FETCH_CAP >> 20} MB")

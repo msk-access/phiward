@@ -12,7 +12,6 @@ import os
 import re
 import sys
 import tempfile
-import textwrap
 import threading
 import time
 from typing import Tuple, Any, Callable, Dict, List, Optional, TextIO
@@ -248,9 +247,17 @@ class Ask:
             m = re.match(r"\s*(\d+\. |- )?", ln)
             # a command in backticks stays on one line, to be copied whole
             kept = re.sub(r"`[^`]*`", lambda c: c.group(0).replace(" ", "\0"), ln)
-            out += [x.replace("\0", " ") for x in textwrap.wrap(
-                kept, WIDTH, subsequent_indent=" " * (hang or m.end()),
-                break_long_words=False, break_on_hyphens=False)] or [ln]
+            indent = " " * (hang or m.end())
+            cur, gap = "", ""
+            for tok in re.findall(r" +|[^ ]+", kept):
+                if tok.startswith(" "):
+                    gap = tok  # the spaces before the next word (an aligned row keeps them)
+                    continue
+                if cur.strip() and len(_shown(cur + gap + tok)) > WIDTH:
+                    out.append(cur.replace("\0", " "))
+                    cur, gap = indent, ""
+                cur, gap = cur + gap + tok, ""
+            out.append(cur.replace("\0", " "))
         return out
 
     def say(self, msg: str = "") -> None:
@@ -569,6 +576,16 @@ _PENDING: Dict[str, Any] = {}
 _WRITES: List[str] = []
 
 
+def _doing(what: str, run: Callable[[], Any]) -> Any:
+    """`run()`, a step that writes; a stop (Ctrl-C) during it goes into the stop list, as it may
+    have written in part."""
+    try:
+        return run()
+    except KeyboardInterrupt:
+        _WRITES.append(f"began to {what}, and was stopped during it (it may be done in part)")
+        raise
+
+
 def _done(ask: Ask, text: str) -> None:
     """One thing setup did, with its mark."""
     ask.items([f"{ask.mark('ok')} {text}"], hang=len(_shown(ask.mark("ok"))) + 1)
@@ -637,7 +654,7 @@ def _make_env(ask: Ask, env: Dict[str, str], only_socat: bool = False) -> bool:
             _WRITES.append(f"downloaded micromamba to {claude_env.tool_path(home)}")
             r = claude_env.make(home, only_socat=only_socat)
         return r
-    r, _secs = ask.timed("Making ~/claude-env", build)
+    r, _secs = _doing("make ~/claude-env", lambda: ask.timed("Making ~/claude-env", build))
     if got:
         ask.say(f"{ask.mark('ok')} Downloaded micromamba {claude_env.MICROMAMBA_VERSION} (its "
                 "sha256 checked).")
@@ -652,7 +669,8 @@ def _make_env(ask: Ask, env: Dict[str, str], only_socat: bool = False) -> bool:
         _WRITES.append("made ~/claude-env")
     shell = env.get("SHELL", "")
     if ask.yes("Put ~/claude-env/sandbox-bin first on PATH in your start file?", True):
-        done, text = claude_env.add_path_line(home, shell, env)
+        done, text = _doing("add the PATH line",
+                            lambda: claude_env.add_path_line(home, shell, env))
         _tell(ask, "", text)
         if done and text.startswith("Added"):
             _WRITES.append("added the PATH line to "
@@ -706,8 +724,10 @@ def _offer_group(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
         ask.say(f"Noted: [shell] group_writable_ok gets {', '.join(entries)}; it is written "
                 "with your config. setup runs that bubblewrap only after the write.")
         return True
-    left = claude_env.remove_group_write(prefix)
+    left = _doing(f"remove group write in {prefix}",
+                  lambda: claude_env.remove_group_write(prefix))
     if left:
+        _WRITES.append(f"removed group write in {prefix} in part ({len(left)} place(s) left)")
         ask.say(f"setup could not change {len(left)} place(s) in {prefix}, for example "
                 f"{left[0]} (another account's, a link, or one it cannot read). Making the env "
                 "again with setup is the clean way.")
@@ -746,6 +766,12 @@ def _offer_old(ask: Ask, row: Any) -> None:
     if row is None or row.answer != "no" or not machine.is_no_step(row.step) or \
             not hidden.sockets_blocked():
         return
+    from phiward import claude_env
+    try:
+        if claude_env.state(claude_env.account_home()) == "ours":
+            return
+    except OSError:
+        pass  # it cannot tell: the offer, as before
     ask.say("")
     if _FAILED and _env_here():  # elsewhere setup makes no env at all
         ask.say("First choice: run `phiward setup` on a node with internet that shares this "
@@ -1297,7 +1323,7 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         os.makedirs(folder, mode=0o700, exist_ok=True)
         _WRITES.append(f"made the results folder {folder}")
         _done(ask, f"Made the results folder: {folder}")
-    _write(path, text)
+    _doing(f"write {path}", lambda: _write(path, text))
     _WRITES.append(f"wrote {path}" + (" (the old file is in .bak)" if old else ""))
     _done(ask, f"Written: {path} (mode 0600" + (", the old file is in .bak)" if old else ")"))
     if ssh_file:
@@ -1339,7 +1365,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                             "Nothing is approved yet: gateway commands refuse every program "
                             "until you run `phiward pin`.")
         try:
-            pin.write_pins(pinned_cfg, env=dict(env, PHIWARD_CONFIG=path), approve=approve)
+            _doing("record the pins", lambda: pin.write_pins(
+                pinned_cfg, env=dict(env, PHIWARD_CONFIG=path), approve=approve))
         except OSError as exc:
             ask.say(f"Not pinned ({type(exc).__name__}); run `phiward pin` later")
         else:
@@ -1452,7 +1479,7 @@ def _not_wired(ask: Ask, row: Any, own_modes: bool) -> None:
 
 
 WIRE_STEP = "(cd ~ && phiward install claude --user --write)"
-BROKER_STEP = ("(cd ~ && phiward broker --service --write), or `phiward broker` in a terminal of "
+BROKER_STEP = ("`(cd ~ && phiward broker --service --write)`, or `phiward broker` in a terminal of "
                "its own; restart it after every config change")
 NO_MANAGER_STEP = ("`phiward broker` in a terminal of its own; restart it after every config "
                    "change")
@@ -1494,7 +1521,7 @@ def _finish(ask: Ask, path: str, home: str, env: Dict[str, str], row: Any, own_m
         if path != config.user_config_path(dict(env, PHIWARD_CONFIG="")):
             os.environ["PHIWARD_CONFIG"] = path  # only a non-default place
         # the yes above is the one answer; wired only when install wrote it
-        wired = wire(_FIXED[0] if _FIXED else "")
+        wired = _doing("wire Claude Code", lambda: wire(_FIXED[0] if _FIXED else ""))
         if wired:
             _WRITES.append("wired Claude Code (your user settings)")
     if own_modes and wired:  # the wiring's fix of phiward's own files: checked again
@@ -1502,30 +1529,34 @@ def _finish(ask: Ask, path: str, home: str, env: Dict[str, str], row: Any, own_m
         la = machine.launchers()
         if la.answer != "yes":
             ask.say(f"Your launchers still fail: {la.text}. Next: {la.step}")
-    started = False  # the fix-only path: no question (the config is as it was); a next step
-    broker_step = BROKER_STEP
-    if kept is None:
-        ask.header("Broker")
-        from phiward import service
-        if service.no_manager_text():
-            # no service manager for this login (an HPC login node): nothing to ask
-            broker_step = NO_MANAGER_STEP
-            ask.say(f"{ask.mark('skip')} No service manager for your login here, so the broker "
-                    "cannot start by itself. Run `phiward broker` in a terminal of its own.")
-    if kept is None and broker_step == BROKER_STEP:
-        started = ask.yes("Start the broker at every login now, or restart it so it uses this "
-                          "config? (This runs " + ("launchctl" if sys.platform == "darwin" else
-                                                   "systemctl --user") + " now.)", True)
-        if started:
-            service.main(["--write"])
-            _WRITES.append("set the broker to start at every login")
-    _summary(ask, row, kept, blocked, wired, tried, started, hpc_lines, broker_step)
+    # the Broker step: (its mark, its summary text)
+    broker = ("skip", f"not started. Next: {BROKER_STEP}")
+    ask.header("Broker")
+    from phiward import service
+    if kept is not None:  # the fix-only path: the config is as it was, nothing to restart for it
+        ask.say(f"{ask.mark('skip')} Your config did not change, so setup leaves the broker as "
+                "it is (after an upgrade, restart it).")
+    elif service.no_manager_text():
+        # no service manager for this login (an HPC login node): nothing to ask
+        broker = ("skip", f"not started. Next: {NO_MANAGER_STEP}")
+        ask.say(f"{ask.mark('skip')} No service manager for your login here, so the broker "
+                "cannot start by itself. Run `phiward broker` in a terminal of its own.")
+    elif ask.yes("Start the broker at every login now, or restart it so it uses this config? "
+                 "(This runs " + ("launchctl" if sys.platform == "darwin" else
+                                  "systemctl --user") + " now.)", True):
+        # 0: written and running; 1: written, not loaded; 2: nothing written
+        rc = _doing("write the broker's login service", lambda: service.main(["--write"]))
+        if rc in (0, 1):
+            _WRITES.append("wrote the broker's login service" + ("" if rc == 0 else
+                                                                 " (it did not start)"))
+        broker = (("ok", "starts at every login") if rc == 0 else
+                  ("fail", f"the service did not start. Next: {BROKER_STEP}"))
+    _summary(ask, row, kept, blocked, wired, tried, broker, hpc_lines)
     return 0
 
 
 def _summary(ask: Ask, row: Any, kept: Optional[config.Config], blocked: bool, wired: bool,
-             tried: bool, started: bool, hpc_lines: List[str],
-             broker_step: str = BROKER_STEP) -> None:
+             tried: bool, broker: Tuple[str, str], hpc_lines: List[str]) -> None:
     """The last part: each part done (ok), skipped (-) or failed (FAIL), with its Next; the
     other steps; and last, the new shell."""
     ask.header("Summary")
@@ -1548,11 +1579,10 @@ def _summary(ask: Ask, row: Any, kept: Optional[config.Config], blocked: bool, w
         rows.append(("fail", "Wiring", f"not wired. Next: {_not_wired_step(row)}; or run the "
                                        "agent elsewhere with `phiward run --remote`"))
     elif tried:
-        rows.append(("fail", "Wiring", f"the wiring did not finish. Next: {WIRE_STEP}"))
+        rows.append(("fail", "Wiring", f"the wiring did not finish. Next: `{WIRE_STEP}`"))
     else:
-        rows.append(("skip", "Wiring", f"not wired. Next: {WIRE_STEP}"))
-    rows.append(("ok", "Broker", "starts at every login") if started else
-                ("skip", "Broker", f"not started. Next: {broker_step}"))
+        rows.append(("skip", "Wiring", f"not wired. Next: `{WIRE_STEP}`"))
+    rows.append((broker[0], "Broker", broker[1]))
     shown = {k: _shown(ask.mark(k)) for k in ("ok", "skip", "fail")}
     width = max(len(v) for v in shown.values())
     ask.items([f"  {ask.mark(k)}{' ' * (width - len(shown[k]) + 2)}{part:<8} {text}"
@@ -1560,14 +1590,14 @@ def _summary(ask: Ask, row: Any, kept: Optional[config.Config], blocked: bool, w
     also: List[str] = []
     if hpc_lines:
         also.append(f"HPC: add the lines above to ~/.ssh/config; before each session that uses "
-                    f"it, run kinit, then ssh -fN {hpc_lines[0].split()[1]}")
+                    f"it, run `kinit`, then `ssh -fN {hpc_lines[0].split()[1]}`")
     from phiward import mcp_config
     bare = sorted(s.name for s in mcp_config.servers(os.getcwd(), pathid.home()).values()
                   if not s.wrapped)
     if bare:
         also.append(f"Your MCP server(s) {', '.join(bare)} run with your full rights, outside "
                     "Claude Code's sandbox. Wrap them in phiward's kernel profile: "
-                    "phiward mcp wrap --all")
+                    "`phiward mcp wrap --all`")
     if also:
         ask.say("")
         ask.items([f"  Also: {x}" for x in also])

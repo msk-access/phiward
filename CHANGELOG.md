@@ -35,6 +35,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   not lingering), setup asked to start the broker at every login and could not. It now says so in
   one line, asks nothing, and names `phiward broker` in a terminal of its own; `phiward broker
   --service --write` says the same.
+- setup's summary said the broker "starts at every login" when the service could not be loaded.
+  `phiward broker --service --write` now exits with 1 when it wrote the service but could not load
+  it, and setup marks the step failed.
 
 ## [0.2.0b3] - 2026-12-01
 

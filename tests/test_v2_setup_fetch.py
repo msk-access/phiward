@@ -14,6 +14,9 @@ import io
 import os
 import socket
 import stat
+import threading
+import time
+import urllib.request
 
 import pytest
 
@@ -116,9 +119,9 @@ def test_a_download_past_the_deadline_is_refused(home, monkeypatch):
     monkeypatch.setattr(claude_env.time, "monotonic", lambda: clock[0])
 
     class Slow(Resp):
-        def read(self, n=-1):
+        def read1(self, n=-1):
             clock[0] += claude_env.FETCH_DEADLINE / 3
-            return super().read(16)
+            return super().read1(16)
     r = claude_env.fetch(str(home), lambda url, timeout=None: Slow(GOOD))
     assert r is not None and not r.ok and "longer" in r.text, r
     assert not os.path.lexists(_tool(home)) and not _left(home)
@@ -143,3 +146,44 @@ def test_tests_never_reach_the_network(home):
     # conftest replaces the opener for every test: a test that runs setup's real fetch refuses
     r = claude_env.fetch(str(home))
     assert r is not None and not r.ok and not os.path.lexists(_tool(home)), r
+
+
+def test_a_slow_drip_is_cut_off_by_the_deadline(home, monkeypatch):
+    # a read of 64 KiB can wait for its bytes one by one, each under the socket timeout: the
+    # deadline must hold inside it too (a local made-up server, no network)
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+
+    def serve():
+        c, _ = srv.accept()
+        c.recv(4096)
+        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+        try:
+            for _ in range(25):
+                c.sendall(b"x")
+                time.sleep(0.2)
+        except OSError:
+            pass
+        finally:
+            c.close()
+            srv.close()
+    threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setattr(claude_env, "FETCH_TIMEOUT", 2)
+    monkeypatch.setattr(claude_env, "FETCH_DEADLINE", 1)
+    start = time.monotonic()
+    r = claude_env.fetch(str(home), lambda url, timeout: urllib.request.urlopen(
+        f"http://127.0.0.1:{port}/", timeout=timeout))
+    assert r is not None and not r.ok and "longer" in r.text, r
+    assert time.monotonic() - start < 2.5
+    assert not os.path.lexists(_tool(home)) and not _left(home)
+
+
+def test_a_phiward_folder_that_is_a_link_is_refused(home):
+    other = home / "FAKE-elsewhere"
+    other.mkdir(mode=0o700)
+    os.symlink(other, home / ".phiward")
+    r = claude_env.fetch(str(home), opener())
+    assert r is not None and not r.ok, r
+    assert not os.listdir(other), os.listdir(other)

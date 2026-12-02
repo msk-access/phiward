@@ -11,6 +11,7 @@ Made-up trees and stub rows only. The Linux tests patch `sys.platform`, so they 
 """
 
 import ast
+import inspect
 import io
 import os
 import re
@@ -301,7 +302,7 @@ def test_the_summary_marks_a_failed_wiring_and_a_skipped_broker(fresh, tree, mon
     _code, out = _run(fresh, tree, FRESH[:-1] + ["n"])
     summary = out.split("Step 5 of 5 - Summary", 1)[1]
     assert re.search(r"^  FAIL\s+Wiring\b", summary, re.M), summary
-    assert "Next: (cd ~ && phiward install claude --user --write)" in " ".join(summary.split())
+    assert any(f"`{setup_cmd.WIRE_STEP}`" in ln for ln in summary.splitlines()), summary
     assert re.search(r"^  -\s+Broker\b", summary, re.M), summary
     assert "phiward broker --service --write" in summary, summary
     assert out.rstrip().splitlines()[-1] == "Next: exec $SHELL -l", out
@@ -451,6 +452,16 @@ def test_old_bubblewrap_is_still_offered_after_a_declined_env(fresh, tree, monke
     assert "Set [shell] old_bubblewrap" in out, out
 
 
+def test_no_old_bubblewrap_offer_when_an_earlier_run_made_the_env(fresh, tree, monkeypatch):
+    # ~/claude-env from an earlier run (setup's record), the fix declined now: what is left is
+    # the PATH, never the last resort
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, "no", "FAKE-cannot hide a socket", machine.NO_STEP))
+    monkeypatch.setattr(claude_env, "state", lambda h: "ours")
+    _code, out = _run(fresh, tree, ["n"])
+    assert "Set [shell] old_bubblewrap" not in out, out
+
+
 def _text(node):
     """The text of a string expression in the source, each value it formats as `X`; None when
     it is not made of literals."""
@@ -477,3 +488,98 @@ def test_every_paragraph_setup_says_is_3_lines_or_fewer():
             if t is not None and len(ask.wrap(t)) > 3:
                 long.append((n.lineno, t))
     assert not long, long
+
+
+# --- lines to copy stay whole (review of the first draft) ----------------------------------------
+
+def test_the_summary_keeps_each_next_command_whole(monkeypatch):
+    monkeypatch.setattr(mcp_config, "servers", lambda cwd, home: {})
+    out = io.StringIO()
+    setup_cmd._summary(setup_cmd.Ask(io.StringIO(), out),
+                       machine.Row(machine.MODE_A, "yes", "", ""), None, False, False, True,
+                       ("skip", f"not started. Next: {setup_cmd.BROKER_STEP}"),
+                       ["Host FAKE-hpc", "  HostName FAKE-hpc.example"])
+    lines = out.getvalue().splitlines()
+    for cmd in (setup_cmd.WIRE_STEP, "(cd ~ && phiward broker --service --write)",
+                "ssh -fN FAKE-hpc"):
+        assert any(cmd in ln for ln in lines), (cmd, out.getvalue())
+
+
+def test_a_result_with_commands_keeps_each_command_line_whole(tmp_path):
+    # the bundle's way prints claude_env's texts too: the curl line is copied as it is
+    from phiward import bundle
+    out = io.StringIO()
+    text = claude_env.tool_problem(str(tmp_path)).text
+    setup_cmd._tell(setup_cmd.Ask(io.StringIO(), out), "", text)
+    want = f"curl -fsSL -o ~/.phiward/tools/micromamba {claude_env.MICROMAMBA_URL}"
+    assert any(want in ln for ln in out.getvalue().splitlines()), out.getvalue()
+    src = inspect.getsource(bundle.main)
+    assert "ask.say(r.text)" not in src and "ask.say(text)" not in src
+
+
+def test_escape_codes_are_not_counted_in_the_width():
+    ask = setup_cmd.Ask(io.StringIO(), io.StringIO(), style="styled")
+    msg = f"{ask.mark('fail')} " + "x" * 70 + " " + "y" * 7 + " FAKE-more"
+    assert [setup_cmd._shown(x) for x in ask.wrap(msg)] == ask.wrap(setup_cmd._shown(msg))
+
+
+def test_wrapping_keeps_the_spaces_that_align_a_row():
+    ask = setup_cmd.Ask(io.StringIO(), io.StringIO())
+    row = "  ok    Wiring   " + " ".join(["FAKE-word"] * 12)
+    got = ask.wrap(row, hang=17)
+    assert got[0].startswith("  ok    Wiring   FAKE-word") and len(got) == 2, got
+    assert got[1].startswith(" " * 17 + "FAKE-word"), got
+    assert all(len(x) <= setup_cmd.WIDTH for x in got), got
+
+
+# --- the summary and the stop list say what really happened (review of the first draft) -------
+
+@pytest.mark.parametrize("rc,written", [(1, True), (2, False)],
+                         ids=["written-not-loaded", "no-launcher"])
+def test_a_broker_service_that_did_not_start_is_not_ok(fresh, tree, monkeypatch, rc, written):
+    # service.main: 1 when it wrote the service but could not load it, 2 when it wrote nothing
+    monkeypatch.setattr(service, "main", lambda argv: rc)
+    _code, out = _run(fresh, tree)
+    summary = out.split("Step 5 of 5 - Summary", 1)[1]
+    assert "starts at every login" not in summary, summary
+    assert re.search(r"^  FAIL\s+Broker\b", summary, re.M), summary
+    assert ("login service" in " ".join(setup_cmd._WRITES)) is written, setup_cmd._WRITES
+
+
+def test_the_service_says_when_it_wrote_but_could_not_load(tree, monkeypatch):
+    from helpers import installed_site
+    from phiward import selfcheck
+    _record, _pkg, exe = installed_site(tree)
+    monkeypatch.setattr(mcp_config, "installed_launcher", lambda: str(exe))
+    monkeypatch.setattr(selfcheck, "launcher_scripts",
+                        lambda record=None, package_dir=None: frozenset({os.path.realpath(exe)}))
+    monkeypatch.setenv("HOME", str(tree / "home"))
+    for k in ("PHIWARD_CONFIG", "PHIWARD_SPOOL"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(service, "no_manager_text", lambda: "")
+    monkeypatch.setattr(service, "load", lambda path, runner=None: False)
+    monkeypatch.setattr(sys, "stdin", TtyOut(""))
+    import contextlib
+    with contextlib.redirect_stdout(io.StringIO()) as got:
+        assert service.main(["--write"]) == 1
+    assert "could not be loaded" in got.getvalue(), got.getvalue()
+
+
+def test_a_chmod_that_failed_halfway_is_listed(tmp_path, monkeypatch):
+    prefix = tmp_path / "FAKE-bwrap-prefix"
+    (prefix / "bin").mkdir(parents=True)
+    monkeypatch.setattr(claude_env, "remove_group_write", lambda p: [str(prefix / "FAKE-left")])
+    monkeypatch.setattr(setup_cmd, "_env_here", lambda: False)
+    row = machine.Row(machine.MODE_A, "unknown", "FAKE", f"run `chmod -R go-w {prefix}`")
+    del setup_cmd._WRITES[:]
+    setup_cmd._offer_group(setup_cmd.Ask(io.StringIO("2\n"), io.StringIO()), row, {})
+    assert any(str(prefix) in w and "part" in w for w in setup_cmd._WRITES), setup_cmd._WRITES
+
+
+def test_a_stop_during_a_write_lists_it(fresh, tree, monkeypatch):
+    def main(argv):
+        raise KeyboardInterrupt  # while systemctl runs: the service file may be written
+    monkeypatch.setattr(service, "main", main)
+    with pytest.raises(KeyboardInterrupt):
+        _run(fresh, tree)
+    assert "broker" in setup_cmd.stopped() and "stopped during it" in setup_cmd.stopped()

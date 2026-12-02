@@ -70,11 +70,11 @@ on a cluster): phiward's self-check refuses a folder a group may write.
 Or with `pipx`:
 
 ```bash
-pipx install phiward==0.2.0b3
+(umask 022; pipx install phiward==0.2.0b3)
 ```
 
 Name the version: a beta is not chosen without it. The same release from its GitHub tag, without
-PyPI: `uv tool install git+https://github.com/msk-access/phiward@v0.2.0b3`. Pin a version or a tag;
+PyPI: `(umask 022; uv tool install git+https://github.com/msk-access/phiward@v0.2.0b3)`. Pin a version or a tag;
 do not install a branch. Use `uv tool` or `pipx`: they give phiward a Python folder of its own.
 phiward protects the folder of the Python that runs it (the agent may not write there, or it could
 change what the broker runs), so an install into a shared environment (a conda base, a project's
@@ -786,7 +786,9 @@ runs; the agent cannot start, stop or change it (the service file is a guard fil
 It writes a LaunchAgent (macOS) or a systemd user service (Linux) that starts the broker at
 login and again if it stops, with the `PHIWARD_*` and `XDG_*` variables of the terminal you run
 it in. Run in your own terminal, it then loads the service, or restarts it when it runs already
-(`launchctl` or `systemctl --user`); without a terminal it only prints those commands. Where
+(`launchctl` or `systemctl --user`); without a terminal it only prints those commands. When it
+wrote the service but could not load it, it exits with 1 (setup's summary then marks the Broker
+step failed). Where
 `systemctl --user` reaches no service manager (no `$XDG_RUNTIME_DIR` with a user bus, as on many
 HPC login nodes), it says so: run `phiward broker` in a terminal of its own there. It also
 prints the commands that remove it. Its log is in `~/Library/Logs/phiward` (macOS) or

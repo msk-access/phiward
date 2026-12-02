@@ -8,7 +8,7 @@
 
 | Step | Where | What you type | You see |
 |---|---|---|---|
-| 1. Install | Terminal | `uv tool install ... phiward==0.2.0b3` | `phiward --version` prints the version |
+| 1. Install | Terminal | `(umask 022; uv tool install ... phiward==0.2.0b3)` | `phiward --version` prints the version |
 | 2. Set up | Terminal (or the plugin) | `cd ~ && phiward setup` | its questions, then the config it wrote |
 | 3. Check | the project folder | `phiward init`, then `phiward doctor` | no `PROBLEM` or `WARNING` line |
 
