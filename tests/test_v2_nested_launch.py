@@ -11,7 +11,8 @@ errno), or a Mode A-shaped bubblewrap builds the full profile as before.
 
 On macOS the launch inside looks for the session's run folder under the account's home folder,
 never `HOME`, so the tests of a launch inside a session run there with `HOME` set to the
-account's home: on GitHub Actions only, never on a maintainer's machine. Made-up trees only."""
+account's home: only where GITHUB_ACTIONS is set (CI, or the throwaway VM of
+scripts/mac-check/vm.sh), never on a maintainer's own machine. Made-up trees only."""
 
 import json
 import os

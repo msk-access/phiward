@@ -35,19 +35,15 @@ main() {
   pydir=$(uv python dir)
   pys=""
   for v in $versions; do
-    p=$(cd "$pydir" && ls -d "cpython-$v".[0-9]*-macos-aarch64-none 2>/dev/null |
+    p=$(cd "$pydir" && ls -d "cpython-$v".[0-9]*-macos-aarch64-none 2>/dev/null | grep -v '+' |
       grep -Ev '[0-9](a|b|rc)[0-9]' | sort -t. -k3,3n | tail -1 || true)
     [ -n "$p" ] || fail "no uv Python $v (a release, not a pre-release). Next: uv python install $v"
     pys="$pys $p"
   done
 
-  # one run at a time: an atomic lock, and a lock left by a run that is gone is taken over
+  # one run at a time: an atomic lock, never taken over (a killed run leaves it: remove it by hand)
   lock="${TMPDIR:-/tmp}/phiward-mac-check.lock"
-  if ! mkdir "$lock" 2>/dev/null; then
-    old=$(cat "$lock/pid" 2>/dev/null || true)
-    if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then fail "another run is going (pid $old)"; fi
-    rm -rf "$lock" && mkdir "$lock" || fail "cannot take the lock $lock"
-  fi
+  mkdir "$lock" 2>/dev/null || fail "another run holds $lock (pid $(cat "$lock/pid" 2>/dev/null || echo unknown)). If no run is going: rm -r $lock"
   echo $$ > "$lock/pid"
   vm=""
   cleanup() {
@@ -103,14 +99,23 @@ main() {
     for f in "log-$v.txt" "junit-$v.xml" "skips-$v.txt"; do
       tart exec "$vm" sh -c "cat ~/$f" > "$work/$f" 2>/dev/null || true
     done
-    summary=$(grep -E '[0-9]+ (passed|failed)' "$work/log-$v.txt" | tail -1 || true)
-    # a test that runs only where GITHUB_ACTIONS is set must not have skipped
-    gated=$(grep -c 'GITHUB_ACTIONS' "$work/junit-$v.xml" 2>/dev/null || true)
-    if [ "$(tail -1 "$work/log-$v.txt")" = "exit 0" ] && echo "$summary" | grep -q ' passed' &&
-        ! echo "$summary" | grep -Eq 'failed|error' && [ "${gated:-1}" -eq 0 ]; then
+    summary=$(grep -E '[0-9]+ (passed|failed)' "$work/log-$v.txt" | tail -1 || true)  # shown only
+    # pass: the guest's last line says exit 0 (a VM that stopped early leaves none), and a whole
+    # junit file shows no skip naming GITHUB_ACTIONS (a test that runs only where it is set)
+    last=$(tail -1 "$work/log-$v.txt" 2>/dev/null || true)
+    if ! grep -q '</testsuites>' "$work/junit-$v.xml" 2>/dev/null; then
+      why="no whole junit file"
+    elif grep -q 'GITHUB_ACTIONS' "$work/junit-$v.xml"; then
+      why="a test that needs GITHUB_ACTIONS skipped"
+    elif [ "$last" != "exit 0" ]; then
+      why="${last:-no exit line}"
+    else
+      why=""
+    fi
+    if [ -z "$why" ]; then
       echo "== $v: $summary"
     else
-      echo "== $v: FAILED: ${summary:-no summary} ($(tail -1 "$work/log-$v.txt"); skips naming GITHUB_ACTIONS: ${gated:-no junit})"
+      echo "== $v: FAILED ($why): ${summary:-no summary}"
       status=1
     fi
   done
