@@ -96,7 +96,8 @@ phiward --help
    commands no network, asks whether shell commands may reach only hosts you list (`[network]`;
    yes is suggested; with yes, `git push` and `pip install` fail until you list their hosts),
    and asks about HPC.
-2. **Made-up data**: your folders and a results folder; any program may run.
+2. **Made-up data**: your folders and a results folder; any program may run. A program list you
+   already have (`[broker] commands`, even an empty one) stays as it is.
 
 Every profile also asks which rules mask subject and sample identifiers ([Question
 8](#question-8-subject-and-sample-identifiers-sanitize)).
