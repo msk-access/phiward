@@ -1569,8 +1569,8 @@ it. Doctor warns about each listed program it does not find there. Start the bro
 terminal where the program works (after <code>conda activate</code>), or list the program by its full path.
 A program you do not use (setup's <code>@genomics</code> lists several): remove it from <code>[broker] commands</code>.</p>
 <p><strong>The config changed.</strong> The broker refuses requests after any change to the config, the pins or
-the listed programs. Restart the broker. Doctor does not compare the config's content with the
-broker's yet.</p>
+the listed programs. Restart the broker. <code>phiward doctor</code> warns when the running broker's config
+is not the current one, and says when it cannot tell (an older broker).</p>
 <p><strong>A copy out of a root.</strong> A copy may not take protected data out of the protected folders:
 the destination is not inside a protected path of the user config; results leave a root only as <code>phiward run</code> output (counts and summaries)</p>
 <p><strong>Linux below Landlock ABI 2.</strong> The gateway uses Landlock as a second layer for its writes and

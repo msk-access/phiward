@@ -2252,6 +2252,10 @@ objects in every case: their values are <code>"unknown"</code> then (but <code>v
 <td><code>"ok"</code>, <code>"problem"</code>, <code>"no_protected_paths"</code>, or <code>"unknown"</code> (the object could not be built, above). With <code>"problem"</code>, these fields are the string <code>"unknown"</code>: <code>protected</code>, <code>mode</code>, <code>layers</code>, <code>packs</code>, <code>pinned_programs</code>, <code>network_limit</code>, <code>grants</code>, <code>weakenings</code>. When a Claude Code settings file cannot be read, what the settings decide (<code>mode</code>, <code>hook</code>, <code>isolated_hook</code>, <code>plugin</code>, <code>shell_sandboxed</code>, <code>file_mentions_off</code>, <code>network_limit</code>) is <code>"unknown"</code>.</td>
 </tr>
 <tr>
+<td><code>broker_config</code></td>
+<td>Whether the running broker uses the current config: <code>"current"</code>, <code>"changed"</code> (it refuses every request until it restarts), <code>"unknown"</code> (an older broker, a broker on another host, or doctor cannot compute it), or <code>null</code> when no broker runs. With <code>"changed"</code> or <code>"unknown"</code>, a step says to restart the broker.</td>
+</tr>
+<tr>
 <td><code>protected</code></td>
 <td>How many protected <code>roots</code> and <code>patterns</code>.</td>
 </tr>
