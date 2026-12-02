@@ -25,6 +25,7 @@ Guide: [Set up](quickstart.md#2-set-it-up). Detail: [setup.md](setup.md#3-the-us
 ```text
 usage: phiward setup [--from TEAM.toml]
        phiward setup --first-run --root PATH [--root PATH]... [--remote HOST:/PATH]...
+       phiward setup --bubblewrap-bundle FILE | --bubblewrap-from FILE
 ```
 
 | Option | What it does |
@@ -33,6 +34,8 @@ usage: phiward setup [--from TEAM.toml]
 | `--first-run` | Write the first user config without questions. Only when none exists. |
 | `--root PATH` | With `--first-run`: a protected root. |
 | `--remote HOST:/PATH` | With `--first-run`: a copy remote. |
+| `--bubblewrap-bundle FILE` | On x86_64 Linux with internet: make `~/claude-env`'s bubblewrap and socat into a bundle file, and print its code ([hpc.md](hpc.md#no-internet-on-the-node-the-bundle)). |
+| `--bubblewrap-from FILE` | On a node with no internet: make `~/claude-env` from the bundle, after you type its code. |
 | `-h`, `--help` | Show the help. |
 
 ### phiward pin

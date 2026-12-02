@@ -364,7 +364,9 @@ def _imports(f):
 
 def test_only_setup_imports_the_fix():
     mods = {f.stem: _imports(f) for f in SRC.rglob("*.py") if "__pycache__" not in f.parts}
-    assert {m for m, i in mods.items() if "claude_env" in i} == {"setup_cmd"}
+    # the offline bundle (bundle.py) makes the same env; only setup imports it
+    assert {m for m, i in mods.items() if "claude_env" in i} == {"setup_cmd", "bundle"}
+    assert {m for m, i in mods.items() if "bundle" in i} == {"setup_cmd"}
 
 
 def test_machines_steps_name_setup_first():

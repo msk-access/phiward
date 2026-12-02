@@ -208,8 +208,9 @@ micromamba's sha256 and each package's sha256. micromamba first only downloads t
 setup checks each one, and only then makes the env from them, offline, with no install
 scripts. Run setup from a shell whose `HOME` is your own home folder: otherwise it makes
 nothing. If the
-network or the proxy fails, setup names the error and the other way: run the agent on your
-laptop and use `phiward run --remote`.
+network or the proxy fails, setup names the error and the other ways: run the agent on your
+laptop and use `phiward run --remote`, or, on a node with no internet, the bundle: make it on a
+machine with internet and carry it over ([hpc.md](hpc.md#no-internet-on-the-node-the-bundle)).
 
 A socat-only env does not become a full one: when Mode A later needs the newer bubblewrap (a
 home folder shared with a node whose bubblewrap cannot hide a socket), setup asks you to move it
