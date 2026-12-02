@@ -452,6 +452,36 @@ def test_setup_offers_one_screen_for_group_write_and_writes_the_acceptance(tree,
     assert wired, text
 
 
+def _probe_runs(tree, monkeypatch):
+    """Each run of the accepted bubblewrap (the probe), with whether the user config held the
+    acceptance at that moment. The judgement is the real one (`machine.mode_a`)."""
+    runs = []
+
+    def probe(bwrap, home, run=None, sysctl=""):
+        runs.append("group_writable_ok" in (tree / "home" / "phiward.toml").read_text())
+        return "yes", "FAKE-probe", ""
+    monkeypatch.setattr(machine, "own_socket_probe", probe)
+    return runs
+
+
+def test_the_accepted_bubblewrap_runs_only_after_the_write_is_confirmed(tree, lin, monkeypatch):
+    _keepable(tree)
+    (lin / "bin").chmod(0o775)
+    runs = _probe_runs(tree, monkeypatch)
+    text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)  # accept, keep, write
+    assert runs and all(runs), (runs, text)  # checked, and only once the write was confirmed
+    assert wired, text
+
+
+def test_a_declined_write_never_runs_the_accepted_bubblewrap(tree, lin, monkeypatch):
+    _keepable(tree)
+    (lin / "bin").chmod(0o775)
+    runs = _probe_runs(tree, monkeypatch)
+    text, wired = _dialogue(tree, ["3", "y", "n"], monkeypatch)  # accept, keep, no write
+    assert runs == [], text
+    assert "group_writable_ok" not in (tree / "home" / "phiward.toml").read_text()
+
+
 def test_setup_offers_old_bubblewrap_after_the_env_is_declined(tree, lin, monkeypatch):
     _keepable(tree)
     monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
@@ -590,30 +620,38 @@ def test_setup_accepts_the_group_of_a_lib_whose_group_is_not_the_prefixs(tree, l
     assert text.count("Choose 1, 2 or 3") == 1 and wired, text
 
 
-def test_after_the_acceptance_setup_checks_again_and_offers_the_env_then_old_bubblewrap(
+def test_after_the_acceptance_mode_a_is_checked_after_the_write_and_the_next_run_offers_the_env(
         tree, lin, monkeypatch):
     _keepable(tree)
     (lin / "bin").chmod(0o775)
     monkeypatch.setattr(machine, "mode_a", _judging_mode_a(tree, lin, "no", machine.NO_STEP))
-    text, wired = _dialogue(tree, ["3", "n", "y", "y", "y"], monkeypatch)
-    assert "Checked again" in text and "Fix it now?" in text, text
+    text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)  # accept, keep, write
+    # the check that runs the accepted bubblewrap comes after the write, so no offer in between
+    assert "Fix it now?" not in text and "Checked again after the fix" not in text, text
+    assert "Checked now that your config holds the acceptance" in text, text
+    assert config.load(str(tree / "repo")).shell_group_writable_ok, text
+    assert not wired and "Not wired" in text, text  # Mode A is no after the write
+    # the next run counts the written acceptance: the env, then old_bubblewrap
+    text, wired = _dialogue(tree, ["n", "y", "y", "y"], monkeypatch)
+    assert "Fix it now?" in text, text
     cfg = config.load(str(tree / "repo"))
     assert cfg.shell_old_bubblewrap and cfg.shell_group_writable_ok, text
     assert wired, text
 
 
-def test_when_the_env_of_the_group_screen_fails_the_other_ways_and_old_bubblewrap_follow(
-        tree, lin, monkeypatch):
+def test_when_the_env_of_the_group_screen_fails_the_other_ways_follow(tree, lin, monkeypatch):
     from phiward import claude_env
     _keepable(tree)
     (lin / "bin").chmod(0o775)
     monkeypatch.setattr(claude_env, "make", lambda h, only_socat=False: claude_env.Result(
         False, "FAKE: the env could not be made"))
     monkeypatch.setattr(machine, "mode_a", _judging_mode_a(tree, lin, "no", machine.NO_STEP))
-    text, _wired = _dialogue(tree, ["1", "3", "y", "y", "y"], monkeypatch)
+    text, _wired = _dialogue(tree, ["1", "3", "y", "y"], monkeypatch)
     assert "Choose 2 or 3, or n for none" in text, text   # the screen again, without the env
     assert "Fix it now?" not in text, text                 # not offered again
-    assert config.load(str(tree / "repo")).shell_old_bubblewrap, text
+    # old_bubblewrap needs the probe's no, and the probe runs only after the write
+    assert "old_bubblewrap" not in text.split("Written:")[0], text
+    assert config.load(str(tree / "repo")).shell_group_writable_ok, text
 
 
 def test_a_root_owned_group_writable_item_stays_refused_even_when_listed(tree, lin, monkeypatch):

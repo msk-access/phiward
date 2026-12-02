@@ -305,3 +305,29 @@ def test_after_the_wiring_setup_says_what_is_left(lin, monkeypatch):
     _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "", "", "n", "1", "n",
                                       "y", "y", "y", "n"])
     assert "Your launchers still fail: FAKE-launchers" in text, text
+
+
+def test_an_empty_answer_on_profile_3_with_a_working_gateway_writes_a_closed_list(lin,
+                                                                                  monkeypatch):
+    # roots, patterns, write places, programs (empty), --net, remotes, [network], identifiers,
+    # HPC, the write, then the approval, the wiring and the broker
+    _rows(monkeypatch)
+    _code, text, path = _dialogue(lin, ["3", str(lin.parent / "phi"), "", "", "", "", "", "",
+                                        "", "1", "n", "y", "n", "n", "n"])
+    assert "Written:" in text, text
+    data = path.read_text()
+    # no list would mean any program: the empty answer gets the @genomics programs setup finds
+    assert "commands" in data and "commands = []" not in data, data
+    assert "Empty: any program" not in text, text
+
+
+def test_a_hand_written_empty_list_is_still_offered_keep_and_stays_closed(lin, monkeypatch):
+    # `commands = []` by hand, with an out-of-date wiring: Keep is offered, and it stays closed
+    from phiward import install
+    _rows(monkeypatch)
+    monkeypatch.setattr(install, "user_wiring_current", lambda cfg, home: False)
+    _code, text, path = _dialogue(lin, ["y"], "[broker]\ncommands = []\n")
+    assert "Keep your config as it is" in text, text
+    assert path.read_text() == "[broker]\ncommands = []\n"
+    cfg = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
+    assert cfg.command_lists == [[]], cfg.command_lists

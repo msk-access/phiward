@@ -275,7 +275,7 @@ def test_setup_makes_each_copy_remote_a_remote_root(tree, tmp_path):
                "n",                           # network for gateway commands
                "hpc-test:/work/me", "",       # copy remotes
                "n", "1", "n",                 # shell network, subject identifiers, HPC
-               "y", "n", "n"]                 # write, wire, service
+               "y", "n", "n", "n"]            # write, approve programs, wire, service
     code, out = _drive_setup(tree, answers, cfg_path)
     assert code == 0, out[-800:]
     cfg = config.load(str(tree / "repo"), env=dict(os.environ, PHIWARD_CONFIG=str(cfg_path)))
@@ -293,7 +293,7 @@ def test_a_rerun_keeps_a_narrower_remote_root(tree, tmp_path):
                "n",                # network for gateway commands
                "n", "",            # copy remotes: keep them, add none
                "n", "1", "n",      # shell network, subject identifiers, HPC
-               "y", "n", "n"]      # write, wire, service
+               "y", "n", "n", "n"] # write, approve programs, wire, service
     code, out = _drive_setup(tree, answers, cfg_path)
     assert code == 0, out[-800:]
     cfg = config.load(str(tree / "repo"), env=dict(os.environ, PHIWARD_CONFIG=str(cfg_path)))
