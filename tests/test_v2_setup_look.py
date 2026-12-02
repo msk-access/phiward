@@ -452,16 +452,6 @@ def test_old_bubblewrap_is_still_offered_after_a_declined_env(fresh, tree, monke
     assert "Set [shell] old_bubblewrap" in out, out
 
 
-def test_no_old_bubblewrap_offer_when_an_earlier_run_made_the_env(fresh, tree, monkeypatch):
-    # ~/claude-env from an earlier run (setup's record), the fix declined now: what is left is
-    # the PATH, never the last resort
-    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
-        machine.MODE_A, "no", "FAKE-cannot hide a socket", machine.NO_STEP))
-    monkeypatch.setattr(claude_env, "state", lambda h: "ours")
-    _code, out = _run(fresh, tree, ["n"])
-    assert "Set [shell] old_bubblewrap" not in out, out
-
-
 def _text(node):
     """The text of a string expression in the source, each value it formats as `X`; None when
     it is not made of literals."""
@@ -583,3 +573,26 @@ def test_a_stop_during_a_write_lists_it(fresh, tree, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         _run(fresh, tree)
     assert "broker" in setup_cmd.stopped() and "stopped during it" in setup_cmd.stopped()
+
+
+# --- the last resort stays where only it helps (review of the fixes) -----------------------------
+
+@pytest.mark.parametrize("arch,step", [("aarch64", "NO_STEP_ARM"), ("x86_64", "NO_STEP")])
+def test_an_env_from_another_run_does_not_hide_the_last_resort(monkeypatch, arch, step):
+    # a shared home with an env made on an x86_64 node (no use on aarch64), or one made for
+    # socat only: only this run's made env means "what is left is the PATH"
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", arch))
+    monkeypatch.setattr(hidden, "sockets_blocked", lambda: True)
+    monkeypatch.setattr(claude_env, "state", lambda h: "ours")
+    monkeypatch.setattr(claude_env, "account_home", lambda: "/nonexistent/FAKE-home")
+    monkeypatch.setattr(setup_cmd, "_READY", [])
+    out = io.StringIO()
+    row = machine.Row(machine.MODE_A, "no", "FAKE-cannot hide a socket", getattr(machine, step))
+    setup_cmd._offer_old(setup_cmd.Ask(io.StringIO("n\n"), out), row)
+    assert "Set [shell] old_bubblewrap" in out.getvalue(), out.getvalue()
+
+
+def test_the_bundle_prints_the_path_line_whole_when_declined():
+    from phiward import bundle
+    src = inspect.getsource(bundle.main)
+    assert 'ask.code("  " + claude_env.path_line(shell))' in src, src

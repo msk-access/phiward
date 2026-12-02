@@ -448,6 +448,7 @@ def main(argv: List[str], fin: TextIO, fout: TextIO) -> int:
         _tell(ask, "", text)
     else:
         ask.say("Before you start Claude Code, put ~/claude-env/sandbox-bin first on PATH, for "
-                "example with:\n  " + claude_env.path_line(shell))
+                "example with:")
+        ask.code("  " + claude_env.path_line(shell))
     ask.say("Then run `phiward setup` again to wire Claude Code.")
     return 0

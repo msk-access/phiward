@@ -231,7 +231,8 @@ default to **Yes**: Enter downloads what is missing and makes the env. After you
 It runs micromamba from `~/.phiward/tools/micromamba`. When that is missing (or is not the pinned
 one), setup downloads it under the same yes, from its GitHub release, with the standard library:
 into a new file in a fresh folder of its own, with a 30 s timeout for each read, a 10-minute
-limit and a 64 MB cap. Only when the file's sha256 is the pinned one does setup make it runnable
+limit on the file's data and a 64 MB cap. (A server that sends the HTTP framing a byte at a time
+can keep it waiting past that limit; Ctrl-C stops it, and the sha256 still decides.) Only when the file's sha256 is the pinned one does setup make it runnable
 and move it into place; it never writes through a link. When the download fails (no internet, a
 proxy), setup prints the three commands that fetch it (`mkdir`, `curl`, `chmod`) and the bundle's
 way. phiward pins micromamba's sha256 and each package's sha256. micromamba first only downloads the packages;

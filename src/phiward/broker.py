@@ -84,7 +84,7 @@ The login service:
   nothing.
 - `--service --write` writes the file. In your own terminal it then loads the service, or
   restarts it when it runs already (launchctl or systemctl --user); without a terminal it only
-  prints those commands.
+  prints those commands. It exits with 1 when it wrote the file but could not load it.
 - The service gets the PATH of the terminal you install it from (only folders that no one
   else can write). Install it from a terminal where your tools are found, and again after
   your PATH changes.

@@ -766,12 +766,6 @@ def _offer_old(ask: Ask, row: Any) -> None:
     if row is None or row.answer != "no" or not machine.is_no_step(row.step) or \
             not hidden.sockets_blocked():
         return
-    from phiward import claude_env
-    try:
-        if claude_env.state(claude_env.account_home()) == "ours":
-            return
-    except OSError:
-        pass  # it cannot tell: the offer, as before
     ask.say("")
     if _FAILED and _env_here():  # elsewhere setup makes no env at all
         ask.say("First choice: run `phiward setup` on a node with internet that shares this "
@@ -1534,6 +1528,7 @@ def _finish(ask: Ask, path: str, home: str, env: Dict[str, str], row: Any, own_m
     ask.header("Broker")
     from phiward import service
     if kept is not None:  # the fix-only path: the config is as it was, nothing to restart for it
+        broker = ("skip", f"left as it is. After an upgrade: {BROKER_STEP}")
         ask.say(f"{ask.mark('skip')} Your config did not change, so setup leaves the broker as "
                 "it is (after an upgrade, restart it).")
     elif service.no_manager_text():
