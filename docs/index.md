@@ -31,7 +31,8 @@ summaries, not records.
 
 | You want to | Read |
 |---|---|
-| Set phiward up | [Quick start](quickstart.md), then [daily use](daily-use.md) |
+| Set phiward up | [Quick start](quickstart.md), then [daily use](daily-use.md); [your first week](first-week.md) day by day |
 | Work on an HPC cluster | [HPC](hpc.md) |
 | Decide whether it is enough for your data | [Why phiward](why.md), [the two modes](modes.md), [the threat model](threat-model.md), [for IT and security teams](endpoint-security.md) |
+| Review a project that uses it (IRB, compliance) | [For reviewers](reviewers.md) |
 | Change phiward's code | [For contributors](developer.md) |

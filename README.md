@@ -93,6 +93,7 @@ newer; 2.1.299 or newer for `@` mentions off (`phiward doctor` warns below it).
 
 **Use phiward**
 - [Quick start](https://github.com/msk-access/phiward/blob/v0.2.0b3/docs/quickstart.md): install, set up, check (start here).
+- [Your first week](https://github.com/msk-access/phiward/blob/v0.2.0b3/docs/first-week.md): what to do on days 1 to 5.
 - [Daily use](https://github.com/msk-access/phiward/blob/v0.2.0b3/docs/daily-use.md): working with the agent on protected data; what to do when a
   command is refused.
 - [HPC](https://github.com/msk-access/phiward/blob/v0.2.0b3/docs/hpc.md), [plugins](https://github.com/msk-access/phiward/blob/v0.2.0b3/docs/plugins.md),
@@ -105,6 +106,8 @@ newer; 2.1.299 or newer for `@` mentions off (`phiward doctor` warns below it).
 - [The two modes](https://github.com/msk-access/phiward/blob/v0.2.0b3/docs/modes.md): what each one confines.
 - [The threat model](https://github.com/msk-access/phiward/blob/v0.2.0b3/docs/threat-model.md): what is protected, what is not, every known
   limit (a summary for reviewers comes first).
+- [For IRB and compliance reviewers](https://github.com/msk-access/phiward/blob/v0.2.0b3/docs/reviewers.md): what phiward stops, what it does not,
+  and where the evidence is.
 
 **Change phiward**
 - [CONTRIBUTING.md](https://github.com/msk-access/phiward/blob/v0.2.0b3/CONTRIBUTING.md) and [the developer guide](https://github.com/msk-access/phiward/blob/v0.2.0b3/docs/developer.md): set up,
