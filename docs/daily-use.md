@@ -431,7 +431,7 @@ anything: the broker's log has the reason.
 | `refused: the broker is busy` | Too many requests wait. | Try again later. |
 | `refused: the gateway cannot run on this host: ...` | This Linux host has no usable Landlock ABI 2, so the gateway cannot run here ([refusals.md](refusals.md)). | From a machine that can run the gateway: `phiward run --remote HOST -- CMD`. |
 | `refused: the masking check failed when the broker started` | A value of `[sanitize] examples` is not fully masked by the operator's rules, or a made-up path below a root came out unmasked. | The operator runs `phiward doctor`, which names the entry or the root by number, fixes the config and restarts the broker. |
-| `refused: the phiward config changed since the broker started` | The config, the approved programs or a names file changed while the broker ran. | The operator reads the change and restarts the broker. |
+| `refused: the phiward config changed since the broker started` | The config, the approved programs or a names file changed while the broker ran. `phiward doctor` warns about it too. | The operator reads the change and restarts the broker. |
 | `refused: N program(s) of [broker] commands differ from what the operator approved` | A listed program changed, is new, cannot be read or is a link. | The operator runs `phiward doctor`, checks the programs, runs `phiward pin` and restarts the broker. |
 | `run refused: the sanitizer cannot start` | A pack, a names file or the entry limit is wrong. | The operator runs `phiward doctor`. |
 | `copy refused: the destination is not under [remote] roots of the user config ...` | A push goes only under a remote root, where remote output is masked. | Ask the operator to add the folder to `[remote] roots` (`phiward setup` does it). |

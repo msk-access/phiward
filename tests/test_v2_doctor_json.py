@@ -8,8 +8,9 @@ import os
 from helpers import protect, user_settings
 from phiward import __version__, doctor
 
-KEYS = {"schema", "kind", "exit", "versions", "config", "protected", "mode", "layers", "packs",
-        "pinned_programs", "network_limit", "grants", "weakenings", "report", "steps"}
+KEYS = {"schema", "kind", "exit", "versions", "config", "broker_config", "protected", "mode",
+        "layers", "packs", "pinned_programs", "network_limit", "grants", "weakenings", "report",
+        "steps"}
 SERVER = "fake-srv-9137"
 HOST = "fake-host-4421.example"
 

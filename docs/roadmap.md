@@ -48,7 +48,6 @@ The plan can change. What is built is in the CHANGELOG. What is not protected is
   `allowed_domains` as Mode A.
 - **Tokens in the environment kept from the sandboxed shell,** where Claude Code supports it.
 - **The last typical refusals,** each with a clear next step:
-  - doctor says when the config changed since the broker started;
   - a write to a file that runs later gets a one-line answer;
   - "don't ask again" and similar answers can stay under launch;
   - a linked file that phiward should allow (from a dotfile manager, for example) works, or is

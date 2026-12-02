@@ -985,6 +985,9 @@ def main(argv: List[str]) -> int:
     old = broker.version_problem(st) if where else ""
     if old:
         print(f"WARNING: {old}")
+    state = broker.config_state(st, where) if where else ""
+    if state in broker.CONFIG_PROBLEM:
+        print(("WARNING: " if state == "changed" else "NOTE: ") + broker.CONFIG_PROBLEM[state])
     for line in broker_path_lines(cfg, st):
         print(line)
     from phiward import fsinfo, pin
@@ -1425,8 +1428,11 @@ def headless_problems(project: str, home: str) -> List[str]:
         out.append("the broker is not running (gateway calls would fail)")
     else:
         # a reason, not a note: its old code may lack this version's fixes to the masking
-        old = broker.version_problem(broker.read_status(config.spool_dir()))
+        st = broker.read_status(config.spool_dir())
+        old = broker.version_problem(st)
         out += [old] if old else []
+        if broker.config_state(st, broker.running(config.spool_dir())) == "changed":
+            out.append(broker.CONFIG_PROBLEM["changed"])
     from phiward import phicheck
     out += [f"masking check: {f}" for f in phicheck.check(cfg, project).failed]
     out += project_scan_problems(cfg, project)
@@ -1539,12 +1545,17 @@ def _subjects_unmasked(cfg: config.Config) -> bool:
 
 def headless_notes(project: str) -> List[str]:
     """What an unattended run should know but that does not stop it."""
+    from phiward import broker
+    notes = []
+    where = broker.running(config.spool_dir())
+    if where and broker.config_state(broker.read_status(config.spool_dir()), where) == "unknown":
+        notes.append("NOTE: " + broker.CONFIG_PROBLEM["unknown"])
     cfg = config.load(project)
     if cfg.problem or not _subjects_unmasked(cfg):
-        return []
-    return ["NOTE: your user config enables no pack that masks subject or sample identifiers "
-            "inside files; `phiward doctor` says how to add one, or record [sanitize] subjects = "
-            "\"none\". It does not stop the run."]
+        return notes
+    return notes + ["NOTE: your user config enables no pack that masks subject or sample "
+                    "identifiers inside files; `phiward doctor` says how to add one, or record "
+                    "[sanitize] subjects = \"none\". It does not stop the run."]
 
 
 def headless(project: str, home: str) -> int:
@@ -1919,6 +1930,11 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
     out["versions"] = {"phiward": __version__,
                        "plugin": check[0] if isinstance(check, tuple) else UNKNOWN,
                        "claude_code": _version_text(claude_ver)}
+    def broker_config() -> Any:
+        where = broker.running(config.spool_dir())
+        return broker.config_state(broker.read_status(config.spool_dir()), where) if where \
+            else None
+    out["broker_config"] = _field(broker_config)
     rest = ("protected", "mode", "layers", "packs", "pinned_programs", "network_limit", "grants",
             "weakenings")
     if cfg.problem:
@@ -2038,6 +2054,10 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         if out["layers"]["broker"] == "not_running":
             steps.append("start the broker: `(cd ~ && phiward broker --service --write)` in your "
                          "own terminal, or `phiward broker` in a terminal outside the agent")
+    if out["broker_config"] in ("changed", "unknown"):
+        steps.append("restart the broker, so it uses the current config: `(cd ~ && phiward "
+                     "broker --service --write)` in your own terminal, or stop and start "
+                     "`phiward broker`")
     if not isinstance(check, tuple):
         steps.append(UNKNOWN)
     elif check[3]:
@@ -2053,7 +2073,7 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
 def _unknown_report(code: int) -> Dict[str, Any]:
     """`doctor --json`'s object when doctor could not finish: every field UNKNOWN; `versions`
     and `report` stay objects (their values UNKNOWN, but phiward's own release)."""
-    keys = ("config", "protected", "mode", "layers", "packs", "pinned_programs",
+    keys = ("config", "broker_config", "protected", "mode", "layers", "packs", "pinned_programs",
             "network_limit", "grants", "weakenings")
     return dict({"schema": SCHEMA, "kind": "doctor", "exit": code,
                  "versions": {"phiward": __version__, "plugin": UNKNOWN,

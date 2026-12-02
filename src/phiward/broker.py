@@ -473,12 +473,14 @@ def listed_programs(cfg: "config.Config", path: str) -> List[str]:
     return out
 
 
-def config_print() -> str:
+def config_print(path: Optional[str] = None) -> str:
     """A fingerprint of what decides what the gateway may do and what it masks: the user config,
     the pins, and the names and pack files the config names. Content and resolved place only
     (an editor's same-content save, or `phiward setup` writing the same text, changes nothing).
     The broker takes it at start and refuses requests when it changes, so a change that the
-    agent manages to make has no effect until the operator restarts the broker."""
+    agent manages to make has no effect until the operator restarts the broker. `path` is the
+    PATH on which listed programs are found (doctor passes the running broker's); by default
+    this process's command PATH. Only the hash leaves this function, never a path or a value."""
     import hashlib
     from phiward import pin
     h = hashlib.sha256()
@@ -489,8 +491,8 @@ def config_print() -> str:
         files += list(cfg.names_from) + [p for p in cfg.packs if "/" in p]
     except Exception:  # noqa: BLE001 - a config that cannot be loaded is fingerprinted as text
         pass
-    for path in files:
-        real = os.path.realpath(os.path.expanduser(path))
+    for f in files:
+        real = os.path.realpath(os.path.expanduser(f))
         h.update(real.encode("utf-8", "surrogateescape") + b"\0")
         try:
             with open(real, "rb") as fh:
@@ -501,7 +503,9 @@ def config_print() -> str:
     # program replaced or rewritten (its inode or change time, which no one can set back), or a
     # new one of a listed name earlier on PATH, stops the broker until the operator restarts it
     try:
-        progs = listed_programs(cfg, command_env().get("PATH", "")) if cfg else []
+        if path is None:
+            path = command_env().get("PATH", "")
+        progs = listed_programs(cfg, path) if cfg else []
     except Exception:  # noqa: BLE001
         progs = ["unreadable"]
     for prog in progs:
@@ -573,7 +577,7 @@ class Broker:
         from phiward import confine
         if confine.prune_profiles():
             self.say("removed profile files an earlier broker left")
-        status = write_status()
+        status = write_status(None, self.config_print)
         for _ in range(self.max_jobs):
             threading.Thread(target=self.worker, daemon=True).start()
         self.say(self.ready_line())
@@ -585,7 +589,7 @@ class Broker:
                 self.spool.heartbeat()
                 last_beat = time.time()
             if time.time() - last_status >= STATUS_SECONDS:
-                status = write_status(status)
+                status = write_status(status, self.config_print)
                 last_status = time.time()
             if time.time() - last_gc > 60:
                 self.spool.collect_garbage()
@@ -722,7 +726,7 @@ class Broker:
         return code
 
 
-def _status() -> Dict[str, Any]:
+def _status(fingerprint: Optional[str] = None) -> Dict[str, Any]:
     cfg = config.load("/")
     import socket as _socket
     from phiward import procinfo
@@ -732,12 +736,15 @@ def _status() -> Dict[str, Any]:
             "host": _socket.gethostname(), "config": config.user_config_path(), "cache": config.cache_dir(),
             "spool": config.spool_dir(),
             "roots": cfg.user_roots, "patterns": cfg.user_patterns,
-            "path": command_env().get("PATH", "")}
+            "path": command_env().get("PATH", ""),
+            # the config fingerprint the broker took at start (config_print): a hash only
+            "config_print": fingerprint}
 
 
-def write_status(last: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def write_status(last: Optional[Dict[str, Any]] = None,
+                 fingerprint: Optional[str] = None) -> Dict[str, Any]:
     """Write the status file when it differs from `last`; return what is in force."""
-    status = _status()
+    status = _status(fingerprint)
     if status == last:
         return status
     path = config.status_path()
@@ -797,6 +804,36 @@ def version_problem(status: Dict[str, Any]) -> str:
             "`(cd ~ && phiward broker --service --write)`, or stop and start `phiward broker`")
 
 
+def config_state(status: Dict[str, Any], where: str) -> str:
+    """For doctor, `--headless` and `--json`, only while a broker runs (`running` gives
+    `where`): "current" when the running broker's config fingerprint is the current config's,
+    "changed" when it is not (the broker refuses every request until it restarts), "unknown"
+    when doctor cannot tell: a status file without the fingerprint (an older broker), a broker
+    on another host, whose programs doctor cannot see, or a fingerprint doctor cannot compute.
+    The programs are found on the PATH the broker wrote (`path_written`), as it found them."""
+    theirs = status.get("config_print")
+    path = status.get("path_written")
+    if where != "here" or not isinstance(theirs, str) or not isinstance(path, str):
+        return "unknown"
+    try:
+        return "current" if config_print(path) == theirs else "changed"
+    except Exception:  # noqa: BLE001 - what doctor cannot compute it cannot tell
+        return "unknown"
+
+
+CONFIG_RESTART = ("Restart the broker: `(cd ~ && phiward broker --service --write)`, or stop "
+                  "and start `phiward broker`")
+CONFIG_PROBLEM = {
+    "changed": "the phiward config changed since the running broker started (the config, the "
+               "pins, a names or pack file, or a listed program): it refuses every request "
+               "until it restarts. " + CONFIG_RESTART,
+    "unknown": "doctor cannot tell whether the running broker uses the current config (an "
+               "older broker writes no config fingerprint, and a broker on another host finds "
+               "its programs there). "
+               + CONFIG_RESTART + " to be sure",
+}
+
+
 def other_spool(spool: str) -> Optional[str]:
     """The spool of a broker that runs with another spool than `spool`, or None. Only to say
     where the broker is (`doctor`, a refused request): nothing else is taken from the file."""
@@ -832,6 +869,9 @@ def _read_status_file() -> Dict[str, Any]:
         # and only from the broker's own private file
         from phiward import service
         out["path"] = ":".join(service._safe_path_entries(data["path"]))
+        # the PATH as the broker wrote it, only to compute its config fingerprint again
+        # (config_state): the filter above depends on the folder doctor runs in
+        out["path_written"] = data["path"]
     for key in ("roots", "patterns"):
         v = data.get(key)
         out[key] = [x for x in v if isinstance(x, str) and os.path.isabs(x)] if isinstance(v, list) else []
@@ -840,6 +880,9 @@ def _read_status_file() -> Dict[str, Any]:
             v = data.get(key)
             if isinstance(v, kind) and not isinstance(v, bool):
                 out[key] = v
+        v = data.get("config_print")
+        if isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v):
+            out["config_print"] = v
     return out
 
 

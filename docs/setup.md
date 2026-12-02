@@ -763,6 +763,13 @@ missing), and `doctor --headless` gives it as a reason it
 is not ready. Run `(cd ~ && phiward broker --service --write)` again, or stop `phiward broker`
 and start it again.
 
+**After a config change, restart the broker.** The broker refuses requests once the config, the
+pins, a names or pack file, or a listed program changed since it started. Its status file holds a
+fingerprint of these (a hash, no path or value). `doctor` warns when the running broker's
+fingerprint is not the current one, and `doctor --headless` gives it as a reason it is not ready.
+When the status file holds no fingerprint (a broker older than this change), or the broker runs on
+another host, doctor says it cannot tell.
+
 ## 6. Pin the derived folders
 
 `phiward setup` does this each time it writes the config. After the
