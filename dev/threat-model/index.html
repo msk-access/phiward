@@ -1679,7 +1679,8 @@
   The WebFetch tool, MCP servers and commands a project excludes from the sandbox stay open.
   In Mode B the tool has no direct outbound network: every connection goes through phiward's proxy, which allows
   only public addresses (not this machine, its link or private ranges, unless the user config
-  lists a private range). Each host that can be reached is itself a way out (a push, a gist, a
+  lists a private range). With <code>[network] limit</code> the proxy also allows only the listed hosts
+  and the model provider's host. Each host that can be reached is itself a way out (a push, a gist, a
   host behind a shared CDN).</li>
 <li><strong>Trusted:</strong> the operator, the operator's terminal, the user config, the broker, the operating
   system and its sandbox (Seatbelt on macOS; bubblewrap, seccomp and Landlock on Linux), and Claude
@@ -1730,7 +1731,7 @@
 <tr>
 <td>It sends out what it can read</td>
 <td>nothing by default; <code>[network] limit</code> for shell commands only</td>
-<td>its proxy: public addresses only, not this machine's services</td>
+<td>its proxy: public addresses only, not this machine's services; with <code>[network] limit</code>, only the listed hosts</td>
 <td>each host that can be reached is itself a way out</td>
 </tr>
 <tr>
@@ -3097,9 +3098,12 @@ test</code>), or read the change before you run it outside.</p>
   looks a name up once, judges every address it gets (an embedded IPv4 address unwrapped first),
   and connects to the checked address. It refuses this machine (its names, and its addresses
   read again for each connection), the local link and the private ranges. What stays open:
-  - any public host: the agent cannot read protected data under <code>launch</code>, so this matters for
-    credentials and for gateway output (<code>[network] limit</code> covers Mode A's shell commands only;
-    a list of hosts for the proxy is not built yet);
+  - any public host, unless the user config sets <code>[network] limit</code>: the agent cannot read
+    protected data under <code>launch</code>, so this matters for credentials and for gateway output.
+    With the limit, the proxy allows only the hosts of <code>[network] allowed_domains</code>, read as
+    Mode A reads them, and, for Claude Code, its model provider's host (<code>ANTHROPIC_BASE_URL</code>'s
+    host and port, else <code>api.anthropic.com:443</code>). A name that is not listed is refused before
+    it is looked up. Each listed host, and the provider's, is still a way out;
   - a private range you list in <code>[launch] private_networks</code> (user config only): every service
     of another machine there is reachable (this machine's own addresses stay refused);
   - a service on this machine reached through another machine (a public host or listed private

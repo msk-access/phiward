@@ -1390,7 +1390,8 @@ checks of <code>phiward launch</code> without starting anything, and its Claude 
 <li>Edits, builds and tests in the project: <code>pytest</code>, <code>npm run dev</code>, <code>git status</code>, <code>git commit</code>.</li>
 <li>Package installs into the project (<code>.venv</code>, <code>node_modules</code>), with the caches below.</li>
 <li>Work with protected data through the gateway: <code>phiward run -- CMD</code>, <code>phiward copy SRC DST</code>.</li>
-<li>Under <code>phiward launch</code>: HTTPS to public hosts through phiward's proxy, private ranges you list,
+<li>Under <code>phiward launch</code>: HTTPS to public hosts through phiward's proxy (with <code>[network] limit</code>,
+  only the hosts you list), private ranges you list,
   and <code>--resume</code> and <code>-c</code> (this project's transcripts are kept).</li>
 </ul>
 <h2 id="phiward-launch-mode-b"><code>phiward launch</code> (Mode B)<a class="headerlink" href="#phiward-launch-mode-b" title="Permanent link">&para;</a></h2>

@@ -1534,8 +1534,9 @@ agreement.</p>
 <li>It filters the network in two places. With <code>[network] limit</code>, the shell commands of a Mode A
   session reach only the hosts you list; the WebFetch tool and MCP servers stay open. In Mode B,
   <code>phiward launch</code> sends the tool's network through a loopback proxy of its own, which refuses
-  this machine and private addresses. Public hosts stay open in both: an agent can still send
-  what it can read there.</li>
+  this machine and private addresses, and, with <code>[network] limit</code>, every host you have not
+  listed. Without the limit public hosts stay open in both: an agent can still send what it can
+  read there.</li>
 <li>Masking hides names and identifiers, not other content in a record. Gateway commands should
   print counts and summaries.</li>
 </ul>

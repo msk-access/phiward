@@ -2039,7 +2039,7 @@ what a repo config may do with it. Each key links to its section below.</p>
 <td>true or false</td>
 <td>false</td>
 <td>ignored</td>
-<td>Shell commands in Claude Code sessions reach only the listed hosts (Mode A).</td>
+<td>Shell commands in Claude Code sessions (Mode A), and <code>phiward launch</code> sessions (Mode B), reach only the listed hosts.</td>
 </tr>
 <tr>
 <td><a href="#network"><code>[network] allowed_domains</code></a></td>
@@ -2437,7 +2437,9 @@ wildcard forms. List only the hosts you need, and as narrowly as you can.</p>
 <ul>
 <li><strong><code>limit</code></strong> (true or false, default false). <code>setup</code> asks, and suggests yes for real data.</li>
 <li><strong><code>allowed_domains</code></strong> (list): the hosts shell commands may reach, for example <code>github.com</code>,
-  <code>*.pypi.org</code> (every subdomain) or <code>github.com:443</code> (one port). Not <code>*</code>, not a URL, and not a
+  <code>*.pypi.org</code> (every subdomain) or <code>github.com:443</code> (one port). An IPv4 address is written
+  as it is (<code>203.0.113.5</code>), an IPv6 address in brackets (<code>[2001:db8::1]</code>). Not a name that ends
+  in a number (<code>*.4.4</code>), not <code>*</code>, not a URL, and not a
   wildcard over a top-level or two-part public suffix (<code>*.com</code>, <code>*.co.uk</code>) or over, or below, a
   common shared hosting name where anyone can have a site (<code>*.github.io</code>, <code>*.amazonaws.com</code>,
   <code>*.s3.amazonaws.com</code>, <code>*.vercel.app</code>, ...). This is a short list, not the whole public suffix list: check a
@@ -2446,9 +2448,16 @@ wildcard forms. List only the hosts you need, and as narrowly as you can.</p>
   rules count too, at every level (managed, user and project settings): <code>phiward doctor</code> warns
   for each level that has one.</li>
 </ul>
-<p>What it does not limit: Claude Code's own connection to the model provider, the WebFetch and
-WebSearch tools, MCP servers, hooks, and Mode B (<code>phiward launch</code>, whose own proxy allows only
-public addresses: <a href="../launch/#the-network">launch.md</a>). With <code>limit = true</code>,
+<p>What it does not limit in Mode A: Claude Code's own connection to the model provider, the
+WebFetch and WebSearch tools, MCP servers and hooks.</p>
+<p>In Mode B (<code>phiward launch</code>) the same two keys limit the session's proxy, and so everything the
+session sends: the tool, its shell commands, MCP servers and hooks. The proxy reads each entry as
+Mode A does and refuses every other host. It adds the model provider's host for Claude Code
+(<code>ANTHROPIC_BASE_URL</code>'s host and port, else <code>api.anthropic.com:443</code>). An empty list then leaves
+only that host. That host is still a way out: what the session sends the model, and the
+WebSearch tool's queries, which the provider runs. <code>install</code> is not needed for this: <code>launch</code> reads the user config each time
+(<a href="../launch/#the-network">launch.md</a>).</p>
+<p>With <code>limit = true</code>,
 <code>install</code> replaces <code>sandbox.network.allowedDomains</code> in your user settings with exactly
 <code>allowed_domains</code>, and prints each host it removes. To open the network again, set
 <code>limit = false</code> and edit <code>sandbox.network</code> in <code>~/.claude/settings.json</code> yourself. <code>phiward

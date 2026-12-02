@@ -1695,7 +1695,7 @@ So, before the tool starts, <code>launch</code> reads the project for subject an
 </tr>
 <tr>
 <td>Network</td>
-<td>tunnels (CONNECT) to public addresses, through phiward's proxy (<a href="#the-network">below</a>)</td>
+<td>tunnels (CONNECT) to public addresses, through phiward's proxy; with <code>[network] limit</code>, only to the listed hosts (<a href="#the-network">below</a>)</td>
 <td>reach this machine's own services, its link or private ranges; use plain HTTP, UDP, or tools that ignore the proxy variables; reach outside unix sockets (the SSH agent, your shared SSH connection, docker); on Linux before 7.1, see Limits for what stays outside Claude Code's sandbox</td>
 </tr>
 <tr>
@@ -1774,6 +1774,20 @@ this session only; <code>NO_PROXY</code> is empty. Claude Code, git, pip, npm an
   <code>127.0.0.1</code> in any spelling, <code>[::1]</code>, this machine's names and addresses, which it reads again
   for each connection), the local link (<code>169.254.x</code>, <code>fe80::</code>) and the private ranges (<code>10.x</code>,
   <code>172.16-31.x</code>, <code>192.168.x</code>, <code>100.64.x</code>, <code>fc00::/7</code>).</li>
+<li><strong>Only the hosts you list, with <code>[network] limit</code>.</strong> When your user config sets <code>[network]
+  limit = true</code>, the proxy also refuses every host that <code>[network] allowed_domains</code> does not
+  list. It reads each entry as Mode A does: <code>github.com</code> (that name only, any case),
+  <code>*.pypi.org</code> (every name below it, not <code>pypi.org</code> itself), <code>github.com:443</code> (one port), and an
+  IP address only when it is listed (<code>203.0.113.5</code>, <code>[2001:db8::1]</code>). A name that is not listed
+  is not even looked up. For <code>--tool claude</code> the model provider's host is allowed too:
+  <code>ANTHROPIC_BASE_URL</code>'s host and port, else <code>api.anthropic.com:443</code>. <code>launch</code> reads
+  <code>ANTHROPIC_BASE_URL</code> from the terminal it starts in, not from Claude Code's settings. Other
+  hosts Claude Code uses (the login and token refresh of a subscription login, update checks,
+  Bedrock or Vertex) are refused until you list them; with <code>CLAUDE_CODE_OAUTH_TOKEN</code> no
+  refresh is needed. The
+  address rules above still apply to a listed host. A refusal reads <code>other.example.org:443 is not
+  in [network] allowed_domains; the operator adds it to [network] allowed_domains (user
+  config)</code>. Without <code>limit</code>, the proxy allows every public host.</li>
 <li><strong>Private ranges you need</strong> (an HPC web service, an internal Git server): list them in
   <code>[launch] private_networks</code> in your user config (<a href="../configuration/#launch">configuration.md</a>).
   A project's <code>.phiward.toml</code> cannot.</li>
@@ -2020,7 +2034,8 @@ when in doubt, reinstall: the step names the command for the tool that installed
 <p>Read <a href="../threat-model/">threat-model.md</a> (Mode B, <a href="../threat-model/#l1">limits L1–L10</a>). In short:
 - <strong>The network goes only to public addresses, through phiward's proxy</strong> (<a href="#the-network">above</a>).
   A session cannot read protected data, so it cannot send it. But it can carry out what it can
-  read, to any public host: gateway output (masked), the login token, the project.
+  read, to any public host (with <code>[network] limit</code>, to each listed host and the model
+  provider's): gateway output (masked), the login token, the project.
 - <strong>macOS:</strong> a process that leaves the tool's process tree keeps running after the session
   (L5). It can no longer change what a later session reads, but it can write the project, and
   it keeps its session's one allowed port after the proxy is gone. Close the terminal after a
