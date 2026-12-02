@@ -842,3 +842,30 @@ def test_a_declined_write_checks_the_machine_again_without_the_acceptance(tree, 
     text, _wired = _dialogue(tree, ["3", "y", "n"], monkeypatch)
     assert "Nothing was written." in text, text
     assert rows[-1].answer == "unknown", (rows, text)
+
+
+def test_a_home_another_account_may_write_gets_no_probe_folder(tree, monkeypatch):
+    # a group that may write the home folder could put a folder of its own in place of
+    # ~/.phiward between the check and the probe's folder: the probe is then unknown
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(machine, "SHM", str(tree / "FAKE-no-shm"), raising=False)
+    home = tree / "home"
+    home.chmod(0o775)
+    with pytest.raises(OSError):
+        REAL_PROBE_PARENT(str(home))
+    home.chmod(0o755)
+    assert REAL_PROBE_PARENT(str(home)) == str(home / ".phiward")
+
+
+def test_setup_never_offers_old_bubblewrap_once_the_env_is_made(tree, lin, monkeypatch):
+    # the env is there; only the PATH line was declined: the clean fix is one line away
+    from phiward import claude_env
+    _keepable(tree)
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, "no", "FAKE-cannot hide", machine.NO_STEP))
+    monkeypatch.setattr(claude_env, "make", lambda h, only_socat=False: claude_env.Result(
+        True, "Made FAKE-env"))
+    text, _wired = _dialogue(tree, ["y", "n", "y", "y", "y"], monkeypatch)
+    assert "Before you start Claude Code" in text, text
+    assert "old_bubblewrap" not in text, text

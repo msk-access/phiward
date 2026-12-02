@@ -200,7 +200,9 @@ default to **Yes**: Enter downloads the packages and makes the env. After your y
 2. It asks to add one line to your shell's start file (`.bashrc`, `.zshrc`, or `.tcshrc` /
    `.cshrc`) that puts `~/claude-env/sandbox-bin` first on PATH. The default is **Yes**: Enter
    edits the start file. It never creates a start file, and never writes one that is a link:
-   then it prints the line for you.
+   then it prints the line for you. When the line goes into `.bashrc` and your login file
+   (the first of `.bash_profile`, `.bash_login`, `.profile`) does not read `.bashrc`, it says so: a login shell then does not get the
+   PATH.
 3. Open a new shell before you start Claude Code.
 
 It runs micromamba from `~/.phiward/tools/micromamba`. When that is missing, setup prints the
@@ -241,7 +243,8 @@ the acceptance counted, and wires Claude Code only when Mode A is not "no". When
 fixes. When you do not confirm the write, the acceptance is dropped and nothing runs that
 bubblewrap.
 
-When ~/claude-env is declined or cannot be made, and the bubblewrap here cannot hide a socket
+When ~/claude-env is declined or cannot be made (not when it is made and only the PATH line is
+declined), and the bubblewrap here cannot hide a socket
 (never when there is no `bwrap`), setup offers the last resort, `[shell] old_bubblewrap`
 ([configuration.md](configuration.md#shell)), default No. When the download failed on x86_64,
 it first says to run `phiward setup` on a node with internet that shares this home folder.

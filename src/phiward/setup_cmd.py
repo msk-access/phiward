@@ -564,7 +564,7 @@ def _offer_group(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
     left = claude_env.remove_group_write(prefix)
     if left:
         ask.say(f"setup could not change {len(left)} place(s) in {prefix}, for example "
-                f"{left[0]} (another account's, or one it cannot read). Making the env "
+                f"{left[0]} (another account's, a link, or one it cannot read). Making the env "
                 "again with setup is the clean way.")
         return False
     ask.say(f"Done: no group may write {prefix} now.")
@@ -714,7 +714,7 @@ def _machine(ask: Ask, home: str, env: Dict[str, str],
         for ln in machine.render([row, so])[1:]:
             ask.say(ln)
     data = data or {}
-    if ("env" in offered or _FAILED or not _env_here()) and not _old_counts(data):
+    if ("env" in offered or _FAILED or not _env_here()) and not _READY and not _old_counts(data):
         _offer_old(ask, row)
     elif row is not None and row.answer == "yes" and _old_counts(data):
         _offer_drop_old(ask, row)

@@ -74,8 +74,10 @@ def write_new(path: str, text: str, mode: int = 0o600) -> None:
 
 def append_line(path: str, text: str) -> None:
     """Add `text` at the end of the operator's own file `path` (a shell start file): never
-    through a link in its last part, and only to a regular file with one name."""
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
+    through a link in its last part, and only to a regular file with one name. A FIFO is
+    refused without waiting for a reader (O_NONBLOCK)."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+                 | getattr(os, "O_CLOEXEC", 0))
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:

@@ -209,7 +209,10 @@ def _pinned_tool(path: str) -> bool:
 
 def remove_group_write(root: str) -> List[str]:
     """`chmod -R go-w root`, never through a link. What it could not change or look at (a file
-    another account owns, a folder it cannot read): [] when all is done."""
+    another account owns, a folder it cannot read): [] when all is done. A `root` that is a
+    link is not followed: it is what is left."""
+    if os.path.islink(root):
+        return [root]
     left: List[str] = []
     for d, _dirs, files in os.walk(root, onerror=lambda e: left.append(str(e.filename))):
         for p in [d] + [os.path.join(d, f) for f in files]:
@@ -384,17 +387,20 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
     target = env_dir(home)
     if os.path.lexists(target):
         return Result(False, f"~/claude-env appeared while setup made it. Next: {MOVE_STEP}")
+    # the record first: an interrupt then leaves no env (made again next time) or one that is
+    # ours, never one with no record
+    rec = record_path(home)
+    os.makedirs(os.path.dirname(rec), mode=0o700, exist_ok=True)
+    safeio.write_new(rec, first)
     os.rename(new, target)
     try:
         again = manifest(target)
     except ValueError:
         again = ""
     if again != first:
+        os.unlink(rec)
         return Result(False, "~/claude-env changed while setup moved it into place; setup "
-                             f"wrote no record. Next: {MOVE_STEP}")
-    rec = record_path(home)
-    os.makedirs(os.path.dirname(rec), mode=0o700, exist_ok=True)
-    safeio.write_new(rec, first)
+                             f"kept no record. Next: {MOVE_STEP}")
     return Result(True, f"Made ~/claude-env in {time.monotonic() - start:.0f} s: {made} in "
                          "~/claude-env/sandbox-bin.")
 
@@ -483,8 +489,28 @@ def add_path_line(home: str, shell: str, env=None) -> Tuple[bool, str]:
                 or selfcheck.safe_path(os.path.dirname(f))):
             return False, show
         if MARK in safeio.read_text(f):
-            return True, f"{f} has the PATH line already. Open a new shell."
+            return True, f"{f} has the PATH line already. Open a new shell." + _login_note(f)
         safeio.append_line(f, f"\n{MARK}\n{line}\n")
     except (OSError, UnicodeDecodeError):
         return False, show
-    return True, f"Added the PATH line to {f}. Open a new shell."
+    return True, f"Added the PATH line to {f}. Open a new shell." + _login_note(f)
+
+
+def _login_note(f: str) -> str:
+    """When the line is in `.bashrc` and bash's login file (the first of .bash_profile,
+    .bash_login, .profile that is a readable file, as bash picks it) does not name `.bashrc`:
+    a login shell does not get the line. Nothing when that file cannot be read here."""
+    if os.path.basename(f) != ".bashrc":
+        return ""
+    home = os.path.dirname(f)
+    for n in (".bash_profile", ".bash_login", ".profile"):
+        p = os.path.join(home, n)
+        if os.path.isfile(p) and os.access(p, os.R_OK):
+            try:
+                if ".bashrc" in safeio.read_text(p, follow=True):
+                    return ""
+            except (OSError, UnicodeDecodeError):
+                return ""
+            return (f"\nNote: {p} does not read ~/.bashrc, so a login shell (ssh) does not get "
+                    "this PATH. Add the two lines there too, or have it read ~/.bashrc.")
+    return ""

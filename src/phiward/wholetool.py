@@ -2239,10 +2239,10 @@ def _scan_tops(cfg: config.Config, project: str, listed: Sequence[str]) -> None:
     done: Dict[str, List[projectscan.Result]] = {t: [] for t in tops}
 
     def judged(top: str, r: projectscan.Result) -> projectscan.Result:
+        where = "" if top == project else f" in {top}"
         if r.error:
-            raise LaunchError("the project scan could not run; run phiward doctor")
+            raise LaunchError(f"the project scan could not run{where}; run phiward doctor")
         if r.hits:
-            where = "" if top == project else f" in {top}"
             raise LaunchError(f"the project scan found {projectscan.found_text(r)}{where}: "
                               + SCAN_FIX)
         done[top].append(r)
