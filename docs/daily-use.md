@@ -467,7 +467,7 @@ anything: the broker's log has the reason.
   Fix the rule (often an edit that narrowed it), or the example if it is not in the rule's form;
   then restart the broker ([configuration.md](configuration.md#sanitize)). When the hook is the
   part that fails, write that root as it is on disk (its full path, no link); if it still fails,
-  report it privately ([SECURITY.md](../SECURITY.md)): the hook would let a tool read below it.
+  report it privately ([SECURITY.md](https://github.com/msk-access/phiward/blob/main/SECURITY.md)): the hook would let a tool read below it.
   The `[network] limit` self-test tests phiward's own code with your list: a failure there is
   also a bug to report privately.
 - **`launch` refuses: `the project scan found <SUBJECT> in 3 files`.** A project file, or a
