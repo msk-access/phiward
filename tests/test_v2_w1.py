@@ -147,7 +147,7 @@ def test_w1_shared_tmp_is_not_a_write_place(tree):
 # macOS: the launch inside looks for the session's run folder under the account's home folder,
 # never HOME, so the test runs there with HOME set to it: on GitHub Actions only
 @pytest.mark.skipif(sys.platform == "darwin" and not os.environ.get("GITHUB_ACTIONS"),
-                    reason="macOS on GitHub Actions only: a launch inside a session uses the "
+                    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a launch inside a session uses the "
                            "account's home")
 def test_w1_launch_inside_launch_runs_directly(tree, monkeypatch):
     if sys.platform == "darwin":

@@ -32,7 +32,7 @@ linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux")
 # macOS: these use the account's home folder, which only a CI runner may give a test
 inside_a_session = pytest.mark.skipif(
     sys.platform == "darwin" and not os.environ.get("GITHUB_ACTIONS"),
-    reason="macOS on GitHub Actions only: a launch inside a session uses the account's home")
+    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a launch inside a session uses the account's home")
 
 PROBE_NR, PROBE_ERRNO = 360, 3917
 ID = "0123456789abcdef"

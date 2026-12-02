@@ -357,7 +357,7 @@ def test_the_tool_profile_denies_reading_the_folder_the_gateway_writes(tree, sea
 
 
 @pytest.mark.skipif(sys.platform != "darwin" or not os.environ.get("GITHUB_ACTIONS"),
-                    reason="macOS on GitHub Actions only: no sandbox is started on a "
+                    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): no sandbox is started on a "
                            "maintainer's machine")
 def test_a_launch_session_cannot_read_a_pending_profile(tree, seatbelt):
     argv, _ = _argv()

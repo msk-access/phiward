@@ -26,7 +26,7 @@ NAME = re.compile(r"[0-9a-f]{32}\.sb")
 RUN_ID = "20261122-101010-0a1b2c3d"
 ci_macos = pytest.mark.skipif(
     sys.platform != "darwin" or not os.environ.get("GITHUB_ACTIONS"),
-    reason="macOS on GitHub Actions only: no sandbox is started on a maintainer's machine")
+    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): no sandbox is started on a maintainer's machine")
 
 
 @pytest.fixture()
