@@ -429,6 +429,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../first-week/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first week
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../daily-use/" class="md-nav__link">
         
   
@@ -863,6 +891,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#agreements-baa-irb-and-dua" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agreements: BAA, IRB and DUA
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-phiward-reuses-and-what-it-does-not-do" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -964,6 +1003,34 @@
     
   
     For IT and security teams
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reviewers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    For IRB and compliance reviewers
   
 
     
@@ -1302,6 +1369,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#agreements-baa-irb-and-dua" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agreements: BAA, IRB and DUA
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-phiward-reuses-and-what-it-does-not-do" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1430,6 +1508,24 @@ the machine (<a href="../threat-model/#for-reviewers-the-summary">threat model</
 <li><strong>Local and deterministic.</strong> No cloud service, no language model in the masking, no
    network. Python's standard library only.</li>
 </ol>
+<h2 id="agreements-baa-irb-and-dua">Agreements: BAA, IRB and DUA<a class="headerlink" href="#agreements-baa-irb-and-dua" title="Permanent link">&para;</a></h2>
+<p>phiward is a technical control on your own machine. It is not an agreement, and it changes no
+agreement.</p>
+<ul>
+<li><strong>A business associate agreement (BAA) with the model provider.</strong> phiward is not one, and it
+  does not replace one. If your rules need a BAA before PHI may reach a provider, phiward does
+  not make that allowed. It reduces what reaches the provider; it does not make the provider an
+  allowed recipient.</li>
+<li><strong>What still reaches the provider.</strong> Your prompts, the files and output the agent reads
+  outside your protected folders, and the masked output of gateway commands. Masking hides names
+  and identifiers, not other content (<a href="../threat-model/#for-reviewers-the-summary">threat model</a>).</li>
+<li><strong>An IRB protocol or a data use agreement (DUA).</strong> They say who may use the data, where, and
+  for what. phiward changes none of that. It gives no one access, and it does not make an AI
+  coding agent an allowed use of the data.</li>
+<li><strong>What phiward can add.</strong> A described safeguard, with its limits written down: what it stops,
+  what it does not, and what has been tested (<a href="../reviewers/">for reviewers</a>, <a href="../status/">status</a>).
+  Whether that is enough is for your IRB, privacy office or data provider to decide.</li>
+</ul>
 <h2 id="what-phiward-reuses-and-what-it-does-not-do">What phiward reuses, and what it does not do<a class="headerlink" href="#what-phiward-reuses-and-what-it-does-not-do" title="Permanent link">&para;</a></h2>
 <ul>
 <li>It reuses the operating system's sandboxes (Seatbelt on macOS; bubblewrap, seccomp and
