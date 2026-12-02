@@ -1594,9 +1594,9 @@ team.</p>
   (<a href="#when-a-session-ends">When a session ends</a>).</li>
 <li><code>launch</code> refuses to start when the masking check fails: <code>the masking check failed: ...; run
   phiward doctor</code>. A value of <code>[sanitize] examples</code> is not fully masked by your own rules, or a
-  made-up path below a root came out unmasked
-  (<a href="../configuration/#sanitize">configuration.md</a>). Fix the rule, the example or the root, then
-  start again. A wrapped MCP server (<code>--entry</code>) is not checked.</li>
+  made-up path below a root came out unmasked or is not refused by the hook, or the
+  <code>[network] limit</code> self-test failed (<a href="../configuration/#sanitize">configuration.md</a>). Fix the
+  rule, the example or the root, then start again. A wrapped MCP server (<code>--entry</code>) is not checked.</li>
 <li><code>launch</code> refuses to start when the project scan finds a subject or sample ID in a project
   file or a file name (<a href="#the-project-scan">The project scan</a>).</li>
 <li>Several <code>launch</code> sessions may run side by side, also in one project (see limit L8 of the
