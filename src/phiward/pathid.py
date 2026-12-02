@@ -13,11 +13,13 @@ case-folded; on Linux the path itself). A walk that blocks on a stale network mo
 caller (a known limit: docs/threat-model.md).
 """
 
+import contextlib
 import os
 import stat
 import sys
+import threading
 import unicodedata
-from typing import List, NamedTuple, Optional, Tuple
+from typing import Iterator, List, NamedTuple, Optional, Tuple
 
 _F_GETPATH = 50  # <sys/fcntl.h>
 _O_EVTONLY = 0x8000  # macOS: open for event notification only (no read access needed)
@@ -339,12 +341,33 @@ def canon_new(path: str) -> str:
     c = canon(head)
     return os.path.join(c, rest) if rest else c
 
+_MEMO = threading.local()
+
+
+@contextlib.contextmanager
+def memo() -> Iterator[None]:
+    """Within the block, on this thread only, `spellings` answers each path once: for the
+    masking check, which asks the hook once per root and so would canonicalise the same
+    credential list each time. Off everywhere else: a guard always looks again. Not nested (an
+    inner block's end turns it off: slower, never less safe)."""
+    _MEMO.d = {}
+    try:
+        yield
+    finally:
+        _MEMO.d = None
+
+
 def spellings(path: str) -> List[str]:
     """The path as written (normalized), resolved, and canonical, without duplicates."""
+    d = getattr(_MEMO, "d", None)
+    if d is not None and path in d:
+        return list(d[path])
     out: List[str] = []
     for v in (os.path.normpath(path), os.path.realpath(path), canon(path)):
         if v not in out:
             out.append(v)
+    if d is not None:
+        d[path] = list(out)
     return out
 
 

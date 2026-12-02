@@ -74,9 +74,9 @@ phiward launch --tool claude
   ([When a session ends](#when-a-session-ends)).
 - `launch` refuses to start when the masking check fails: `the masking check failed: ...; run
   phiward doctor`. A value of `[sanitize] examples` is not fully masked by your own rules, or a
-  made-up path below a root came out unmasked
-  ([configuration.md](configuration.md#sanitize)). Fix the rule, the example or the root, then
-  start again. A wrapped MCP server (`--entry`) is not checked.
+  made-up path below a root came out unmasked or is not refused by the hook, or the
+  `[network] limit` self-test failed ([configuration.md](configuration.md#sanitize)). Fix the
+  rule, the example or the root, then start again. A wrapped MCP server (`--entry`) is not checked.
 - `launch` refuses to start when the project scan finds a subject or sample ID in a project
   file or a file name ([The project scan](#the-project-scan)).
 - Several `launch` sessions may run side by side, also in one project (see limit L8 of the

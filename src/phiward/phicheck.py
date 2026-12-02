@@ -6,6 +6,15 @@ no check. This one finds rules and roots that load but no longer mask: a pattern
 it misses its IDs, a pack file whose rules were weakened, a root the sanitizer does not match as
 written. Doctor warns, launch refuses, and the broker refuses every request while it fails.
 
+The made-up path below each protected root and pattern must also be refused by the hook of a
+Claude Code session (a Read of it), and the one below each root by the fast hook of
+`phiward launch`: a hook that allows it fails the check like an unmasked path.
+
+With `[network] limit`, the check also decides, with the decision code Mode A uses
+(config.domain_allows), a made-up host of each `[network] allowed_domains` entry (allowed) and
+a made-up unlisted host (refused), over the list phiward writes into Claude Code's user settings
+and the one launch's proxy gets. No connection is made.
+
 The examples come from `[sanitize] examples` in the user config, never from the regex (such an
 example only proves that the regex matches itself). The built-in packs are not tested here: the
 self-check covers phiward's installed files. What the check says names indexes, counts and
@@ -14,13 +23,15 @@ placeholders only, never an example, a pattern, a pack path, a root or matched t
 
 import dataclasses
 import re
-from typing import List, NamedTuple, Tuple
+import sys
+from typing import List, NamedTuple, Optional, Tuple
 
-from phiward import config, pathmatch, promptscan, sanitize
+from phiward import config, pathid, pathmatch, promptscan, sanitize
 from phiward.projectscan import plural
 
 CANARY = "FAKE-CANARY-0001.txt"
 WILD = "fakecanary"
+UNLISTED_HOST = "fakecanary-unlisted.invalid"  # a reserved name (RFC 2606): never a real host
 
 
 class Result(NamedTuple):
@@ -65,6 +76,51 @@ def _user_rules(cfg: config.Config) -> List[Tuple[str, "re.Pattern[str]"]]:
     return rules
 
 
+def _listed_host(entry: str) -> Tuple[str, int]:
+    """A made-up host and port that `entry` of `[network] allowed_domains` allows: the name
+    itself, or one below a `*.` entry; the entry's port, else 443. ("", 0) for an entry that is
+    not of that form (the config refuses one)."""
+    if not config.DOMAIN.fullmatch(entry):
+        return "", 0
+    if entry.startswith("["):
+        name, _, rest = entry[1:].partition("]")
+        port = rest[1:]
+    else:
+        name, _, port = entry.partition(":")
+    if name.startswith("*."):
+        name = WILD + name[1:]
+    return name, int(port) if port else 443
+
+
+def _network(cfg: config.Config) -> List[str]:
+    """`[network] limit`, decided as Mode A decides (config.domain_allows) over the lists phiward
+    hands on: the Claude Code user settings it writes, and launch's proxy."""
+    from phiward import install, wholetool
+    failed: List[str] = []
+    lists: List[Tuple[str, List[str]]] = []
+    net = install.wiring(cfg).get("sandbox", {}).get("network") or {}
+    if net.get("strictAllowlist") is not True or not isinstance(net.get("allowedDomains"), list):
+        failed.append("network limit: the Claude Code settings phiward writes do not limit the "
+                      "network")
+    else:
+        lists.append(("", [e for e in net["allowedDomains"] if isinstance(e, str)]))
+    hosts = wholetool.proxy_hosts(cfg, {}, False)
+    if hosts is None:
+        failed.append("network limit: the proxy of `phiward launch` does not limit the network")
+    else:
+        lists.append((" by the proxy of `phiward launch`", hosts))
+    for where, entries in lists:
+        for i, e in enumerate(cfg.allowed_domains, 1):
+            host, port = _listed_host(e)
+            if host and not config.domain_allows(host, port, entries):
+                failed.append(f"network limit: [network] allowed_domains entry {i} is not "
+                              f"allowed{where}")
+        if config.domain_allows(UNLISTED_HOST, 443, entries):
+            failed.append("network limit: a host not in [network] allowed_domains is not "
+                          f"refused{where}")
+    return failed
+
+
 def _check(cfg: config.Config, cwd: str) -> Result:
     from phiward.run import add_remote_roots
     try:
@@ -97,26 +153,55 @@ def _check(cfg: config.Config, cwd: str) -> Result:
             tested += 1
         else:
             notes.append(f"{label} matches no entry of [sanitize] examples, so it is not tested")
-    places: List[Tuple[str, str]] = [(f"protected root {i}", r)
-                                     for i, r in enumerate(cfg.roots, 1)]
+    # each place: its label, the folder, and the root or pattern alone (for the hook; None for
+    # a remote root: a path on another host, which no hook of this machine reads)
+    places: List[Tuple[str, str, Optional[Tuple[List[str], List[str]]]]] = [
+        (f"protected root {i}", r, ([r], [])) for i, r in enumerate(cfg.roots, 1)]
     for i, p in enumerate(cfg.patterns, 1):
         folder = p.replace("*", WILD)
         if pathmatch.match_path(p, folder):
-            places.append((f"protected pattern {i}", folder))
+            places.append((f"protected pattern {i}", folder, ([], [p])))
         else:
             notes.append(f"protected pattern {i} is not tested")
-    places += [(f"remote root {i}", r) for i, r in enumerate(cfg.remote_roots, 1)]
-    for label, folder in places:
-        path = f"{folder}/{CANARY}"
-        # positions are text mode only, so a path is checked in text mode only
-        if not value_masked(gate, path, table=False) or not blocked(path):
-            hint = (" (write the remote's absolute path)"
-                    if label.startswith("remote") and not folder.startswith("/") else "")
-            failed.append(f"a made-up path below {label} came out unmasked{hint}")
+    places += [(f"remote root {i}", r, None) for i, r in enumerate(cfg.remote_roots, 1)]
+    from phiward import fasthook, wholetool
+    from phiward.adapters import GUARDS, claude
+    from phiward.core import DENY, dispatch
+    fold = sys.platform == "darwin"
+    try:  # the roots `launch` gives the fast hook, in the form it gives them
+        fast_keys = fasthook.keys_of(fasthook.roots_of(wholetool.hook_roots(cfg)), fold)
+    except (TypeError, ValueError):
+        fast_keys = []
+    with pathid.memo():  # the hook canonicalises the same credential list on each call
+        for label, folder, alone in places:
+            path = f"{folder}/{CANARY}"
+            # positions are text mode only, so a path is checked in text mode only
+            if not value_masked(gate, path, table=False) or not blocked(path):
+                hint = (" (write the remote's absolute path)"
+                        if label.startswith("remote") and not folder.startswith("/") else "")
+                failed.append(f"a made-up path below {label} came out unmasked{hint}")
+            if alone is None:
+                continue
+            # the hook's answer to a Read of it, the action built as the hook builds it, in a
+            # session that can ask: a refusal, never an allow or an ask. With only this root or
+            # pattern in the config: more roots only add refusals, and each answer would
+            # canonicalise every root
+            read, _camel = claude.to_action({"tool_name": "Read", "tool_input": {
+                "file_path": path}, "cwd": cwd, "permission_mode": "default"})
+            one = dataclasses.replace(cfg, roots=alone[0], patterns=alone[1], derived_roots=[])
+            if dispatch(read, one, GUARDS).verdict != DENY:
+                failed.append(f"a made-up path below {label} is not refused by the hook")
+            if alone[0] and not fasthook._protected(path, fast_keys, cwd, fold):
+                failed.append(f"a made-up path below {label} is not refused by the hook of "
+                              "`phiward launch`")
+    if cfg.network_limit:
+        failed += _network(cfg)
     if failed:
         return Result(failed, notes, f"masking check: {plural(len(failed), 'problem')}")
     what = ([plural(len(cfg.sanitize_examples), "example")] if cfg.sanitize_examples else []) \
-        + [plural(len(places), "root")]
+        + [plural(len(places), "root")] \
+        + ([f"the network limit: {plural(len(cfg.allowed_domains), 'host')} allowed, 1 refused"]
+           if cfg.network_limit else [])
     mine = f"{tested} of {len(rules)} rules tested" if rules else "no rules of your own"
     return Result([], notes, f"masking check: ok ({', '.join(what)}; {mine})")
 

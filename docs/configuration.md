@@ -230,7 +230,13 @@ listed in the
   nothing but placeholders is left of it (`P-<NUM>-T01-IM6` fails), and when the prompt scan
   blocks it. A rule that matches no example is not tested: doctor says so in a NOTE. The check
   also cleans a made-up path below each protected root, each protected pattern and each
-  `[remote] roots` entry. What it says names only index numbers ("examples entry 2", "pack
+  `[remote] roots` entry, and asks the hooks about it: a Read of the made-up path below each
+  protected root and pattern must be refused by the hook of a Claude Code session, and the one
+  below each root by the fast hook of `phiward launch`. A hook that allows it (or asks) fails
+  the check. With `[network] limit`, it also decides a made-up host of each `allowed_domains`
+  entry (allowed) and a made-up unlisted host (refused), as Mode A decides, over the list
+  phiward writes into Claude Code's user settings and the one launch's proxy gets
+  ([`[network]`](#network)). No connection is made. What it says names only index numbers ("examples entry 2", "pack
   file 1, rule 3", "remote root 1"), never a value, a rule, a pack path or a root. On a
   failure, doctor warns, launch refuses to start, and the broker refuses every request until
   the config is fixed and the broker restarted. phiward never makes examples from a regex:
@@ -433,7 +439,7 @@ wildcard forms. List only the hosts you need, and as narrowly as you can.
 - **`allowed_domains`** (list): the hosts shell commands may reach, for example `github.com`,
   `*.pypi.org` (every subdomain) or `github.com:443` (one port). An IPv4 address is written
   as it is (`203.0.113.5`), an IPv6 address in brackets (`[2001:db8::1]`). Not a name that ends
-  in a number (`*.4.4`), not `*`, not a URL, and not a
+  in a number (`*.4.4`), not an address in another spelling (`0x7f000001`), not `*`, not a URL, and not a
   wildcard over a top-level or two-part public suffix (`*.com`, `*.co.uk`) or over, or below, a
   common shared hosting name where anyone can have a site (`*.github.io`, `*.amazonaws.com`,
   `*.s3.amazonaws.com`, `*.vercel.app`, ...). This is a short list, not the whole public suffix list: check a
@@ -452,6 +458,12 @@ Mode A does and refuses every other host. It adds the model provider's host for 
 only that host. That host is still a way out: what the session sends the model, and the
 WebSearch tool's queries, which the provider runs. `install` is not needed for this: `launch` reads the user config each time
 ([launch.md](launch.md#the-network)).
+
+The masking check ([`[sanitize]`](#sanitize)) tests the limit without a connection: in the
+list phiward writes into Claude Code's user settings and the one launch's proxy gets, a made-up
+host of each entry must be allowed, and a made-up host of no entry refused, by phiward's own
+reading of the entries (the one launch's proxy uses). It does not read the settings file
+written earlier (`phiward doctor` checks that file), and it cannot test Claude Code's own matcher.
 
 With `limit = true`,
 `install` replaces `sandbox.network.allowedDomains` in your user settings with exactly

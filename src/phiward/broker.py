@@ -701,7 +701,9 @@ class Broker:
             self.say(f"request {rid[:8]} refused: the masking check failed")
             out.write("refused: the masking check failed when the broker started: a rule of the "
                       "phiward config does not mask its example, or a made-up path below a root "
-                      "came out unmasked. The operator runs `phiward doctor`, fixes the config "
+                      "came out unmasked or is not refused by the hook, or the network limit's "
+                      "self-test failed. The operator runs "
+                      "`phiward doctor`, fixes the config "
                       f"and restarts the broker: {restart_hint()}.\n")
             return 3
         if config_print() != self.config_print:
