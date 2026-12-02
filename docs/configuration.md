@@ -64,7 +64,7 @@ what a repo config may do with it. Each key links to its section below.
 | [`[broker] net`](#broker) | true or false | false | ignored | Whether `phiward run --net` gets the network. |
 | [`[broker] commands`](#broker) | list | not set: any program may run | narrows: a program must be in every list that is set | The programs gateway commands may run. **Set it for real patient data.** |
 | [`[broker] max_output_lines`](#broker) | whole number | 2000 | only lower | The most lines of a gateway command's output that the agent sees. |
-| [`[network] limit`](#network) | true or false | false | ignored | Shell commands in Claude Code sessions reach only the listed hosts (Mode A). |
+| [`[network] limit`](#network) | true or false | false | ignored | Shell commands in Claude Code sessions (Mode A), and `phiward launch` sessions (Mode B), reach only the listed hosts. |
 | [`[network] allowed_domains`](#network) | list | none | ignored | The hosts they may reach. Each one is a way out. |
 | [`[git] protected_branches`](#git) | list | none | adds | Branches that the pre-push hook keeps from a push. |
 | [`[shell] best_effort`](#shell) | true or false | false | ignored | The hook's text check, in place of a refusal, for a shell that no kernel confines. |
@@ -431,7 +431,9 @@ wildcard forms. List only the hosts you need, and as narrowly as you can.
 
 - **`limit`** (true or false, default false). `setup` asks, and suggests yes for real data.
 - **`allowed_domains`** (list): the hosts shell commands may reach, for example `github.com`,
-  `*.pypi.org` (every subdomain) or `github.com:443` (one port). Not `*`, not a URL, and not a
+  `*.pypi.org` (every subdomain) or `github.com:443` (one port). An IPv4 address is written
+  as it is (`203.0.113.5`), an IPv6 address in brackets (`[2001:db8::1]`). Not a name that ends
+  in a number (`*.4.4`), not `*`, not a URL, and not a
   wildcard over a top-level or two-part public suffix (`*.com`, `*.co.uk`) or over, or below, a
   common shared hosting name where anyone can have a site (`*.github.io`, `*.amazonaws.com`,
   `*.s3.amazonaws.com`, `*.vercel.app`, ...). This is a short list, not the whole public suffix list: check a
@@ -440,9 +442,18 @@ wildcard forms. List only the hosts you need, and as narrowly as you can.
   rules count too, at every level (managed, user and project settings): `phiward doctor` warns
   for each level that has one.
 
-What it does not limit: Claude Code's own connection to the model provider, the WebFetch and
-WebSearch tools, MCP servers, hooks, and Mode B (`phiward launch`, whose own proxy allows only
-public addresses: [launch.md](launch.md#the-network)). With `limit = true`,
+What it does not limit in Mode A: Claude Code's own connection to the model provider, the
+WebFetch and WebSearch tools, MCP servers and hooks.
+
+In Mode B (`phiward launch`) the same two keys limit the session's proxy, and so everything the
+session sends: the tool, its shell commands, MCP servers and hooks. The proxy reads each entry as
+Mode A does and refuses every other host. It adds the model provider's host for Claude Code
+(`ANTHROPIC_BASE_URL`'s host and port, else `api.anthropic.com:443`). An empty list then leaves
+only that host. That host is still a way out: what the session sends the model, and the
+WebSearch tool's queries, which the provider runs. `install` is not needed for this: `launch` reads the user config each time
+([launch.md](launch.md#the-network)).
+
+With `limit = true`,
 `install` replaces `sandbox.network.allowedDomains` in your user settings with exactly
 `allowed_domains`, and prints each host it removes. To open the network again, set
 `limit = false` and edit `sandbox.network` in `~/.claude/settings.json` yourself. `phiward

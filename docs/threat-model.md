@@ -15,7 +15,8 @@ This page says what is protected, against whom, and where the limits are.
   The WebFetch tool, MCP servers and commands a project excludes from the sandbox stay open.
   In Mode B the tool has no direct outbound network: every connection goes through phiward's proxy, which allows
   only public addresses (not this machine, its link or private ranges, unless the user config
-  lists a private range). Each host that can be reached is itself a way out (a push, a gist, a
+  lists a private range). With `[network] limit` the proxy also allows only the listed hosts
+  and the model provider's host. Each host that can be reached is itself a way out (a push, a gist, a
   host behind a shared CDN).
 - **Trusted:** the operator, the operator's terminal, the user config, the broker, the operating
   system and its sandbox (Seatbelt on macOS; bubblewrap, seccomp and Landlock on Linux), and Claude
@@ -35,7 +36,7 @@ This page says what is protected, against whom, and where the limits are.
 | A file tool (Read, Grep, Glob, Edit) reads them | the hook and Claude Code's permission rules, not the kernel | the kernel | a spelling that both miss ([Mode A](#mode-a-a-claude-code-session)) |
 | An MCP server or a hook of the tool reads them | nothing, unless the server is wrapped in `phiward launch --` | the kernel | not wrapped, they run with your rights ([gaps of the hook alone](#gaps-of-the-hook-alone)) |
 | A gateway command prints protected data | masking of names and identifiers | the same | other content, and a command written to leak ([the gateway](#the-gateway-a-controlled-opening)) |
-| It sends out what it can read | nothing by default; `[network] limit` for shell commands only | its proxy: public addresses only, not this machine's services | each host that can be reached is itself a way out |
+| It sends out what it can read | nothing by default; `[network] limit` for shell commands only | its proxy: public addresses only, not this machine's services; with `[network] limit`, only the listed hosts | each host that can be reached is itself a way out |
 | It uses credentials that are not files (the Keychain, tokens in the environment) | nothing: a file list does not hide them | Linux: the kernel keyrings are blocked; macOS: the Keychain stays reachable. Only a short list of environment variables is passed | [Mode A](#mode-a-a-claude-code-session), [Mode B](#mode-b-phiward-launch) |
 
 - **What was tested**, on made-up data:
@@ -1351,9 +1352,12 @@ test`), or read the change before you run it outside.
   looks a name up once, judges every address it gets (an embedded IPv4 address unwrapped first),
   and connects to the checked address. It refuses this machine (its names, and its addresses
   read again for each connection), the local link and the private ranges. What stays open:
-  - any public host: the agent cannot read protected data under `launch`, so this matters for
-    credentials and for gateway output (`[network] limit` covers Mode A's shell commands only;
-    a list of hosts for the proxy is not built yet);
+  - any public host, unless the user config sets `[network] limit`: the agent cannot read
+    protected data under `launch`, so this matters for credentials and for gateway output.
+    With the limit, the proxy allows only the hosts of `[network] allowed_domains`, read as
+    Mode A reads them, and, for Claude Code, its model provider's host (`ANTHROPIC_BASE_URL`'s
+    host and port, else `api.anthropic.com:443`). A name that is not listed is refused before
+    it is looked up. Each listed host, and the provider's, is still a way out;
   - a private range you list in `[launch] private_networks` (user config only): every service
     of another machine there is reachable (this machine's own addresses stay refused);
   - a service on this machine reached through another machine (a public host or listed private

@@ -100,7 +100,9 @@ What the session can do:
   other apps.
 - Network: only through phiward's proxy, which launch runs outside the profile, and only to
   public addresses (not this machine, its link or private ranges; private ranges you list in
-  [launch] private_networks in the user config). It takes HTTPS (CONNECT) only, and chains to
+  [launch] private_networks in the user config). With [network] limit in the user config, only
+  to the hosts of [network] allowed_domains, read as Mode A reads them, and with --tool claude
+  to the model provider's host. It takes HTTPS (CONNECT) only, and chains to
   the HTTPS_PROXY of your own environment by checked address. Tools that ignore the proxy
   variables, and UDP, have no network. On Linux the session has a network of its own (launch
   refuses where network namespaces are not available); on macOS it cannot reach servers on
@@ -2180,9 +2182,43 @@ def base_url_refusal(url: str, allow: Sequence[str]) -> str:
             f"on public addresses and listed private ranges: {step}")
 
 
-def _start_proxy(cfg: config.Config, env: Dict[str, str], pair: bool = False) -> "netproxy.Proxy":
+MODEL_HOST = "api.anthropic.com:443"  # Claude Code's model provider without ANTHROPIC_BASE_URL
+
+
+def proxy_hosts(cfg: config.Config, env: Dict[str, str], claude: bool) -> Optional[List[str]]:
+    """The hosts the session's proxy allows, as `[network] allowed_domains` entries: None without
+    `[network] limit` (no list); else the user config's list, the same one Mode A writes, and
+    for Claude Code its model provider's host (ANTHROPIC_BASE_URL's host and port, else
+    MODEL_HOST)."""
+    if not cfg.network_limit:
+        return None
+    hosts = list(cfg.allowed_domains)
+    if claude:
+        from urllib.parse import urlsplit  # parsing only
+        model = MODEL_HOST
+        try:
+            u = urlsplit((env.get("ANTHROPIC_BASE_URL") or "").strip())
+            host = (u.hostname or "").lower().rstrip(".")
+            if host:
+                host = f"[{host}]" if ":" in host else host
+                model = f"{host}:{u.port or 443}"
+        except ValueError:
+            pass  # base_url_refusal stops such a start
+        if config.domain_problem(model):
+            raise LaunchError(f"ANTHROPIC_BASE_URL ({_shown_url(env.get('ANTHROPIC_BASE_URL', ''))}) "
+                              "names a host that [network] allowed_domains cannot hold, so "
+                              "under [network] limit the session could not reach its model: "
+                              "use the host's DNS name, or run Claude Code in Mode A")
+        if model not in hosts:
+            hosts.append(model)
+    return hosts
+
+
+def _start_proxy(cfg: config.Config, env: Dict[str, str], claude: bool,
+                 pair: bool = False) -> "netproxy.Proxy":
     try:
-        return netproxy.start(env, cfg.launch_private_networks, pair)
+        return netproxy.start(env, cfg.launch_private_networks, pair,
+                              proxy_hosts(cfg, env, claude))
     except netproxy.ProxyError as exc:
         raise LaunchError(f"the session's network proxy cannot start: {exc}") from None
 
@@ -2382,7 +2418,7 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         # the session's own run folder: a launch inside the session checks it (already_confined)
         child_env["PHIWARD_RUN"] = run
         _make_folders(project, [".claude"])
-        proxy = _start_proxy(cfg, env)
+        proxy = _start_proxy(cfg, env, claude)
         try:
             child_env.update(_proxy_env(proxy.url()))
             child_env.pop("PHIWARD_PROXY_RELAY", None)  # no relay on macOS
@@ -2449,7 +2485,7 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
             unix = "deny"
         # the session reaches the proxy through the relay on its own 127.0.0.1, which asks for
         # each connection on its end of the proxy's socket pair (no socket with a path)
-        proxy = _start_proxy(cfg, env, pair=True)
+        proxy = _start_proxy(cfg, env, claude, pair=True)
         opened: List[int] = []  # every descriptor made here: closed with the proxy on a refusal
         try:
             relay = netproxy.random_port()

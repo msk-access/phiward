@@ -232,8 +232,8 @@ nothing from quarantine without reading it (`phiward carryover show`).
   happen. phiward still keeps it from reading protected data, but what it can read it can send: the
   network is open by default. In Mode A, `[network] limit` keeps shell commands to the hosts you
   list ([configuration.md](configuration.md)); the WebFetch tool and MCP servers stay open. In
-  Mode B, `phiward launch`'s proxy refuses this machine and private addresses; public hosts stay
-  open.
+  Mode B, `phiward launch`'s proxy refuses this machine and private addresses, and with
+  `[network] limit` every host you have not listed; without it, public hosts stay open.
 - **Masked output is still content.** Gateway output hides names and identifiers, not other
   content. Write the gateway commands an agent may run so that they print counts and summaries,
   and limit them with `[broker] commands`.

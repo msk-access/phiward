@@ -44,8 +44,6 @@ The plan can change. What is built is in the CHANGELOG. What is not protected is
     need it when you have one;
   - a page on the usual rules HPC centres set for AI agents;
   - a page for your first week.
-- **A host allow list for `phiward launch`.** Launch's proxy uses the same `[network] limit` and
-  `allowed_domains` as Mode A.
 - **Tokens in the environment kept from the sandboxed shell,** where Claude Code supports it.
 - **The last typical refusals,** each with a clear next step:
   - doctor says when the config changed since the broker started;

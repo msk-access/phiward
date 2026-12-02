@@ -14,7 +14,8 @@ checks of `phiward launch` without starting anything, and its Claude Code sectio
 - Edits, builds and tests in the project: `pytest`, `npm run dev`, `git status`, `git commit`.
 - Package installs into the project (`.venv`, `node_modules`), with the caches below.
 - Work with protected data through the gateway: `phiward run -- CMD`, `phiward copy SRC DST`.
-- Under `phiward launch`: HTTPS to public hosts through phiward's proxy, private ranges you list,
+- Under `phiward launch`: HTTPS to public hosts through phiward's proxy (with `[network] limit`,
+  only the hosts you list), private ranges you list,
   and `--resume` and `-c` (this project's transcripts are kept).
 
 ## `phiward launch` (Mode B)
