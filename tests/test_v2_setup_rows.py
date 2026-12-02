@@ -331,3 +331,18 @@ def test_a_hand_written_empty_list_is_still_offered_keep_and_stays_closed(lin, m
     assert path.read_text() == "[broker]\ncommands = []\n"
     cfg = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
     assert cfg.command_lists == [[]], cfg.command_lists
+
+
+@pytest.mark.parametrize("gateway", ["yes", "no"])
+def test_made_up_data_keeps_a_hand_written_empty_list_closed(lin, monkeypatch, gateway):
+    # `commands = []` by hand means no program; choice 2 (made-up data) asks no program question,
+    # and its cleanup of empty lists must not drop the key: no key means any program
+    from phiward import install
+    _rows(monkeypatch, gateway=gateway)
+    monkeypatch.setattr(install, "user_wiring_current", lambda cfg, home: True)  # no Keep
+    _code, text, path = _dialogue(lin, ["2", str(lin.parent / "phi"), "", "", "1", "y", "n",
+                                        "n", "n"],
+                                  "[broker]\ncommands = []\n")
+    assert "Written:" in text, text
+    cfg = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
+    assert cfg.command_lists == [[]], (cfg.command_lists, path.read_text())

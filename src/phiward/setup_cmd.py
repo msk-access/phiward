@@ -57,9 +57,9 @@ config; no asks every question. Otherwise (and when a check fails) it asks every
 It then asks how you will use phiward: real patient data (a results folder inside your first
 protected folder, the @genomics programs it finds on this PATH plus your own scripts folder,
 no network; it names the ones it leaves out, and keeps an existing program list), made-up
-data (open defaults), or every setting (the protected roots, patterns, write places, programs,
-network and copy remotes, one by one; an empty program list gets the @genomics programs it
-finds, never any program). For real data and every setting, it also asks whether
+data (open defaults; an existing program list stays as it is), or every setting (the
+protected roots, patterns, write places, programs, network and copy remotes, one by one; an
+empty program list gets the @genomics programs it finds, never any program). For real data and every setting, it also asks whether
 the shell commands of Claude Code sessions may reach only hosts you list ([network]). Every
 profile asks which rules mask subject and sample identifiers ([sanitize]): none ("none" is never
 the default), the msk example pack, or your own patterns. Then, if you like, the HPC questions. Each answer is
@@ -1097,7 +1097,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
 
     for sec in ("protected_paths", "broker", "copy", "sanitize"):
         for key in [k for k, v in data.setdefault(sec, {}).items() if v in ([], False)]:
-            del data[sec][key]
+            if (sec, key) != ("broker", "commands"):  # [] runs no program; no key runs any
+                del data[sec][key]
     if data.get("network", {}).get("allowed_domains") == []:
         del data["network"]["allowed_domains"]  # limit = true with no host: none at all
     text = dump(data)
