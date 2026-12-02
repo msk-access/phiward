@@ -367,13 +367,14 @@ def test_setup_writes_a_config_that_loads(tree, tmp_path):
                str(tree / "phi"), "",          # roots
                "",                             # patterns
                str(tree / "pub" / "out"), "",  # write places
-               "",                             # programs (none: any)
+               "",                             # programs (empty: the @genomics found)
                "n",                            # network
                "",                             # remotes
                "n",                            # the shell's network
                "1",                            # subject identifiers: none
                "n",                            # HPC
                "y",                            # write the file
+               "n",                            # approve the programs now
                "n",                            # wire Claude Code now
                "n"]                            # start the broker service now
     code, out = _drive(tree, answers, cfg_path)
@@ -382,6 +383,7 @@ def test_setup_writes_a_config_that_loads(tree, tmp_path):
     assert not cfg.problem, cfg.problem
     assert cfg.roots == [str(tree / "phi")] and cfg.write_to == [str(tree / "pub" / "out")]
     assert cfg.net is False
+    assert cfg.command_lists and cfg.command_lists[0], cfg.command_lists  # never any program
     assert oct(cfg_path.stat().st_mode & 0o777) == "0o600"
     assert "phiward broker" in out and "doctor" in out
 

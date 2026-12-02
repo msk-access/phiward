@@ -232,10 +232,12 @@ When a group may write your own bubblewrap folder (its folder, `bin/`, `lib/`, a
 
 setup makes `~/claude-env` on x86_64 only; elsewhere the screen has no 1. When the env cannot
 be made from this screen, the screen comes again without it. Without 1, Enter means none: setup
-changes nothing you did not choose. After 3, setup checks Mode A again with the acceptance
-counted: it runs the accepted bubblewrap once, before you confirm the config write. Then it
-goes on with the other offers. When you do not confirm the write, it checks again without the
-acceptance.
+changes nothing you did not choose. After 3, setup runs that bubblewrap only once you have
+confirmed the config write: it makes no other offer before the write, then checks Mode A with
+the acceptance counted, and wires Claude Code only when Mode A is not "no". When Mode A is
+"no", run `phiward setup` again: it counts the acceptance in your config and offers the other
+fixes. When you do not confirm the write, the acceptance is dropped and nothing runs that
+bubblewrap.
 
 When ~/claude-env is declined or cannot be made, and the bubblewrap here cannot hide a socket
 (never when there is no `bwrap`), setup offers the last resort, `[shell] old_bubblewrap`
@@ -250,7 +252,11 @@ Mode A's "no" no longer stops the wiring.
 After each fix that ran, setup checks Mode A and socat again (with `~/claude-env/sandbox-bin`
 first on PATH, once the line is in your start file) and shows the two rows. A second problem is
 then offered in the same run: for example the `chmod` after the env, or socat after the
-`chmod`. Each offer comes at most once; a no, or a fix that fails, ends the offers.
+`chmod`. Each offer comes at most once; a no, or a fix that fails, ends the offers. An
+acceptance (choice 3 of the group screen) also ends them: its check runs that bubblewrap, so it
+comes only after the write. Then old_bubblewrap is not offered in that run either; the next
+run of `phiward setup` offers it, and the env, when they fit. A "Keep your config as it is"
+after an acceptance wires Claude Code only when that check does not say "no".
 
 ### When Mode A is still "no", setup does not wire
 
@@ -370,15 +376,18 @@ folder inside one. Use this for result folders, for example `~/projects/study-a/
 
 ### Question 4: programs (`[broker] commands`)
 
-The programs gateway commands may run. Empty means any program: then code the agent writes can
-run on protected data. For real data, list them: `@genomics` or `@counts` (built-in lists),
-program names, your own scripts by full path, or a folder of your scripts as a path ending in
-`/`. Interpreters and shells (`python3`, `bash`) run any code: list your scripts instead.
+The programs gateway commands may run. In the config, no list means any program: then code the
+agent writes can run on protected data. So setup never writes that: with choice 3, an empty
+answer gets the `@genomics` programs setup finds, as choice 1 does (below). (A `commands = []`
+you wrote by hand allows no program; "Keep your config as it is" keeps it, and choice 3's
+empty answer replaces it with the `@genomics` programs.) List them:
+`@genomics` or `@counts` (built-in lists), program names, your own scripts by full path, or a
+folder of your scripts as a path ending in `/`. Interpreters and shells (`python3`, `bash`) run any code: list your scripts instead.
 Choice 1 sets the `@genomics` programs and asks for a folder of your own scripts; how a script
 gets there is in [daily-use.md](daily-use.md#run-a-script-the-agent-wrote).
 
-Choice 1 looks up each `@genomics` program on the running broker's PATH, or with no broker
-running, on your PATH as the broker searches it (no folder that another account or the agent
+Choice 1 (and choice 3 with an empty answer) looks up each `@genomics` program on the running
+broker's PATH, or with no broker running, on your PATH as the broker searches it (no folder that another account or the agent
 can write, none inside a project). It keeps the programs it finds, and says in one line which
 it left out: the broker does not run those until you install them where it finds them, add
 their names to `[broker] commands` and run `phiward pin`. When it finds every one, it writes `@genomics`. When

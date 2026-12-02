@@ -38,7 +38,8 @@ socket, or none), it offers to make ~/claude-env with newer ones from conda-forg
 rights (docs/setup.md); when only socat is missing, it offers ~/claude-env with socat alone.
 When a group may write your own bubblewrap folder, it offers one screen: ~/claude-env (the
 default), `chmod -R go-w` on the folder, or accepting that group ([shell] group_writable_ok).
-After each fix it checks again, so a second problem is offered in the same run. When
+After each fix it checks again, so a second problem is offered in the same run; after an
+acceptance it checks only once the config is written, since that check runs the bubblewrap. When
 ~/claude-env is declined or cannot be made and the bubblewrap cannot hide a socket, it offers
 [shell] old_bubblewrap, the last resort (the Docker and Kerberos sockets leave the sandbox's
 lists on every Linux node of this home); on a node whose bubblewrap hides a socket, it offers to
@@ -57,7 +58,8 @@ It then asks how you will use phiward: real patient data (a results folder insid
 protected folder, the @genomics programs it finds on this PATH plus your own scripts folder,
 no network; it names the ones it leaves out, and keeps an existing program list), made-up
 data (open defaults), or every setting (the protected roots, patterns, write places, programs,
-network and copy remotes, one by one). For real data and every setting, it also asks whether
+network and copy remotes, one by one; an empty program list gets the @genomics programs it
+finds, never any program). For real data and every setting, it also asks whether
 the shell commands of Claude Code sessions may reach only hosts you list ([network]). Every
 profile asks which rules mask subject and sample identifiers ([sanitize]): none ("none" is never
 the default), the msk example pack, or your own patterns. Then, if you like, the HPC questions. Each answer is
@@ -512,10 +514,10 @@ def _offer_group(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
     """When Mode A is unknown only because a group may write the operator's own bubblewrap
     folder, one screen: make ~/claude-env (the default), `chmod -R go-w`, or accept the groups
     the refusal names (`row.groups`; `[shell] group_writable_ok`, written with the config, and
-    counted by this run's next check). When the env cannot be made, the screen comes again
-    without it. True when a fix ran (the env, no group may write the folder after the chmod, or
+    counted only once it is written: `_finish`). When the env cannot be made, the screen comes
+    again without it. True when a fix ran (the env, no group may write the folder after the chmod, or
     the groups accepted)."""
-    from phiward import claude_env, claude_settings
+    from phiward import claude_env
     m = re.search(r"`chmod -R go-w (/[^`]+)`", (row.step or "") if row else "")
     if row is None or row.answer != "unknown" or not m:
         return None
@@ -544,9 +546,8 @@ def _offer_group(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
         _PENDING.setdefault("group_writable_ok", [])
         _PENDING["group_writable_ok"] += [e for e in entries
                                           if e not in _PENDING["group_writable_ok"]]
-        claude_settings.PENDING_GROUP_OK[:] = _PENDING["group_writable_ok"]
         ask.say(f"Noted: [shell] group_writable_ok gets {', '.join(entries)}; it is written "
-                "with your config.")
+                "with your config. setup runs that bubblewrap only after the write.")
         return True
     left = claude_env.remove_group_write(prefix)
     if left:
@@ -678,8 +679,8 @@ def _machine(ask: Ask, home: str, env: Dict[str, str],
     are checked again, so a second problem is offered in the same run. Each offer is made at
     most once; a no or a failure ends the offers. Then, from the config `data`: after a declined
     or failed ~/claude-env, `[shell] old_bubblewrap`; where it counts and the probe says yes,
-    its removal. Returns the last Mode A row, the gateway's and the launchers', and whether a
-    fix ran."""
+    its removal. After an accepted group no check runs here: `_finish` checks after the write.
+    Returns the last Mode A row, the gateway's and the launchers', and whether a fix ran."""
     from phiward import machine
     row = machine.mode_a("", home)
     so = machine.socat("", home, row.answer if row else None)
@@ -693,6 +694,8 @@ def _machine(ask: Ask, home: str, env: Dict[str, str],
         if not _offer_one(ask, row, so, env, offered):
             break
         fixed = True
+        if _PENDING.get("group_writable_ok"):  # a check runs that bubblewrap: after the write
+            break
         row, so = _check_again(home)
         ask.say("")
         ask.say("Checked again after the fix:")
@@ -802,10 +805,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                                 _blocked(row, _old_counts(data)))
             if kept and _PENDING:
                 kept = _write_pending(ask, path, env, data)
-                if kept is None:  # not written: the row must not count this run's answers
-                    row, _so = _check_again(home)
             if kept:
-                return _finish(ask, path, env, row, own_modes, [], kept)
+                return _finish(ask, path, home, env, row, own_modes, [], kept)
         _apply_pending(data)  # shown in the config's diff below, written before the wiring
         if own_modes:
             ask.say("")
@@ -965,11 +966,11 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     elif profile == 3 and not no_gateway:
         br["commands"] = ask.many(
             "4. Programs gateway commands may run ([broker] commands)",
-            "  Empty: any program (code the agent writes can run on protected data). For real\n"
-            "  data, list them: @genomics or @counts (built-in lists), program names, your own\n"
-            "  scripts by path, or a folder of them ending in /. Interpreters and shells run any\n"
-            "  code: list your scripts instead.",
-            list(br.get("commands", [])), check_command)
+            "  Empty: the @genomics programs setup finds (never any program). List them:\n"
+            "  @genomics or @counts (built-in lists), program names, your own scripts by path,\n"
+            "  or a folder of them ending in /. Interpreters and shells run any code: list your\n"
+            "  scripts instead.",
+            list(br.get("commands", [])), check_command) or _genomics(ask)  # a closed list
 
     if profile == 3 and not no_gateway:
         ask.say("")
@@ -1181,7 +1182,7 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                         "folders, snapshots, other mounts), so a file planted later cannot hide "
                         "them.")
 
-    return _finish(ask, path, env, row, own_modes, hpc_lines, None)
+    return _finish(ask, path, home, env, row, own_modes, hpc_lines, None)
 
 
 OLD_NOTE = ("Note: [shell] old_bubblewrap lives in your user config, which every node of this "
@@ -1229,8 +1230,6 @@ def _write_pending(ask: Ask, path: str, env: Dict[str, str],
         return cfg
     ask.say("Nothing was written.")
     _PENDING.clear()
-    from phiward import claude_settings
-    claude_settings.PENDING_GROUP_OK.clear()
     return None
 
 
@@ -1282,10 +1281,20 @@ def _not_wired(ask: Ask, row: Any, own_modes: bool) -> None:
         ask.say("Your launchers stay as they are until Claude Code is wired.")
 
 
-def _finish(ask: Ask, path: str, env: Dict[str, str], row: Any, own_modes: bool,
+def _finish(ask: Ask, path: str, home: str, env: Dict[str, str], row: Any, own_modes: bool,
             hpc_lines: List[str], kept: Optional[config.Config]) -> int:
-    """The end of setup: the wiring, the broker, the next steps. `kept`: the fix-only path (the
-    config is as it was: no broker question; the wiring needs no question of its own)."""
+    """The end of setup, after the config was written (or kept): the wiring, the broker, the
+    next steps. `kept`: the fix-only path (the config is as it was: no broker question; the
+    wiring needs no question of its own). A group accepted in this run is in the written config
+    now: only here does it count, and Mode A is checked with it (that runs the bubblewrap)."""
+    if _PENDING.get("group_writable_ok"):
+        from phiward import claude_settings, machine
+        claude_settings.PENDING_GROUP_OK[:] = _PENDING["group_writable_ok"]
+        row, so = _check_again(home)
+        ask.say("")
+        ask.say("Checked now that your config holds the acceptance:")
+        for ln in machine.render([row, so])[1:]:
+            ask.say(ln)
     ask.say("")
     # Linux only (macOS has no row); with old_bubblewrap as the config now on disk has it
     try:
