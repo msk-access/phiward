@@ -218,13 +218,18 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   second header leaked; the mechanism was removed. Cost: a first line of data is read as a
   header, stated in the threat model.)
 - **When `--table` finds no header, one fixed note says so** (no count).
-- **Which CI cells run when.** A pull request runs Python 3.9 and 3.14 on Ubuntu 24.04 and macOS,
-  and 3.14 on the newest Ubuntu (5 cells); a push to develop and a release run every version from
-  3.9 to 3.14 (13 cells). The short list is chosen only for a `pull_request` event, never by the
-  branch or ref. A push to main runs nothing: its tag runs the suite before publishing. (Every
-  cell runs the whole suite. The reason is the queue: macOS runners are shared and few, and runs
-  waited 11 to 47 minutes for them. What it costs: a bug only on 3.10 to 3.13 is found at the
-  merge into develop, not on the pull request.)
+- **Which CI cells run when.** A pull request runs Python 3.9 and 3.14 on Ubuntu 24.04 and 3.14
+  on the newest Ubuntu (3 cells); a push to develop runs every version from 3.9 to 3.14 on Ubuntu
+  (7 cells). macOS joins (13 cells) for every other event: a release or hotfix branch push, the
+  tag (through `workflow_call`), a manual run. The short Python list is chosen only for a
+  `pull_request` event, and macOS is left out only for a `pull_request` or a push to develop,
+  never by any other branch or ref, so a new event gets the most. A push to main runs nothing:
+  its tag runs the suite before publishing. Each pull request gets the macOS suite on 3.9 and
+  3.14 in a fresh Tart VM on a maintainer's Mac (`scripts/mac-check/vm.sh`, with
+  `GITHUB_ACTIONS=1`, so the runner-only tests run too). (Every cell runs the whole suite. The
+  reason is the queue: GitHub's macOS runners are shared and few; runs waited 11 to 47 minutes,
+  and jobs were cancelled unstarted, each a manual re-run. What it costs: a bug only on macOS
+  with 3.10 to 3.13 is found at the release branch, or by `vm.sh --all`.)
 - **A program list entry is the file that runs.** Under `[broker] commands`, a bare name runs what
   the broker's `PATH` finds, called by that name alone; a path entry is a real file (no link, no
   `..` on it) and runs as itself; a folder entry runs a name in that folder. A repository's list
@@ -296,7 +301,7 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 - **Regrouping the test files by feature:** helpers of the same name differ from file to file, so a
   move can change what a test checks. `tests/README.md` indexes the files instead.
 - **A separate quick CI matrix:** CI runs the whole suite on every cell. (A pull request runs
-  fewer cells, never fewer tests: see "Which CI cells run when".)
+  fewer cells, never fewer tests on a system it runs: see "Which CI cells run when".)
 - **A supervisor that kills a gateway command's leftover processes on macOS:** the command can kill
   the supervisor first; the limit is stated in the threat model.
 - **Generic /proc signals for "inside a session" on Linux** (`NoNewPrivs`, `Seccomp: 2`, a user
