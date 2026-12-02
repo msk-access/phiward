@@ -82,7 +82,7 @@ newer; 2.1.299 or newer for `@` mentions off (`phiward doctor` warns below it).
   (suggested by `phiward setup`) limits shell commands to listed hosts, so `git push` and `pip
   install` fail until you list their hosts; WebFetch and MCP servers stay open. In Mode B,
   `phiward launch` sends the tool's network through a loopback proxy that refuses this machine
-  and private addresses; public hosts stay open.
+  and private addresses, and with `[network] limit` every host you have not listed.
 - Protection follows the path: protected data moved out of a protected folder is not protected.
   `phiward copy` writes only inside a protected root of your user config, or under a remote root
   you listed; data you move another way (your own `cp`, a download) is not protected there.

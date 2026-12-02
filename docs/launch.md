@@ -156,7 +156,7 @@ So, before the tool starts, `launch` reads the project for subject and sample ID
 | Files | read and write the project and the [`[launch] write_to`](#more-folders-to-write) folders (user config); write its own session folder and the spool | read protected roots, patterns or derived folders (`.git`, snapshots, and on Linux other mounts of the same data); read credentials (`~/.ssh`, `~/.aws`, `~/.claude`, other agent tools' logins, browser profiles, Kerberos tickets and keytabs, SSH keys your SSH config names, research-data and registry logins), shell histories, the Trash, or the gateway's `write_to` folders; write anywhere else |
 | Files that run later | | write, at any depth in the project and in each `[launch] write_to` folder, the `.claude`, `.vscode`, `.idea`, `.cursor`, `.gemini` and `.codex` folders (each as a whole), `.mcp.json`, `.gitmodules`, `.ripgreprc`, `.Rprofile` or `.Renviron`, or what a link inside them leads to; or git control files (hooks, config). On Linux `launch` makes `.claude`, `.vscode` and `.idea` in the project if there are none and `.mcp.json` as a `{}` placeholder; the others, a git control file missing at the start (`commondir`), and one of these made in a subfolder during the session can be made there, and the report at the end names them. In a `[launch] write_to` folder launch makes nothing; one missing at the start can be made there, and the report at the end names it. A wrapped MCP server (`--entry`) has the same profile, and cannot write the project's `.git` folders at all (on macOS also a new `.git`) |
 | Processes | run any program in the profile | read other terminals, signal processes outside, inject keystrokes, open or script other apps; on macOS also mount file systems or create launchd jobs |
-| Network | tunnels (CONNECT) to public addresses, through phiward's proxy ([below](#the-network)) | reach this machine's own services, its link or private ranges; use plain HTTP, UDP, or tools that ignore the proxy variables; reach outside unix sockets (the SSH agent, your shared SSH connection, docker); on Linux before 7.1, see Limits for what stays outside Claude Code's sandbox |
+| Network | tunnels (CONNECT) to public addresses, through phiward's proxy; with `[network] limit`, only to the listed hosts ([below](#the-network)) | reach this machine's own services, its link or private ranges; use plain HTTP, UDP, or tools that ignore the proxy variables; reach outside unix sockets (the SSH agent, your shared SSH connection, docker); on Linux before 7.1, see Limits for what stays outside Claude Code's sandbox |
 | Protected data | `phiward run -- CMD` (masked output), `phiward copy` (no names printed) | anything else |
 
 ## More folders to write
@@ -233,6 +233,20 @@ this session only; `NO_PROXY` is empty. Claude Code, git, pip, npm and curl use 
   `127.0.0.1` in any spelling, `[::1]`, this machine's names and addresses, which it reads again
   for each connection), the local link (`169.254.x`, `fe80::`) and the private ranges (`10.x`,
   `172.16-31.x`, `192.168.x`, `100.64.x`, `fc00::/7`).
+- **Only the hosts you list, with `[network] limit`.** When your user config sets `[network]
+  limit = true`, the proxy also refuses every host that `[network] allowed_domains` does not
+  list. It reads each entry as Mode A does: `github.com` (that name only, any case),
+  `*.pypi.org` (every name below it, not `pypi.org` itself), `github.com:443` (one port), and an
+  IP address only when it is listed (`203.0.113.5`, `[2001:db8::1]`). A name that is not listed
+  is not even looked up. For `--tool claude` the model provider's host is allowed too:
+  `ANTHROPIC_BASE_URL`'s host and port, else `api.anthropic.com:443`. `launch` reads
+  `ANTHROPIC_BASE_URL` from the terminal it starts in, not from Claude Code's settings. Other
+  hosts Claude Code uses (the login and token refresh of a subscription login, update checks,
+  Bedrock or Vertex) are refused until you list them; with `CLAUDE_CODE_OAUTH_TOKEN` no
+  refresh is needed. The
+  address rules above still apply to a listed host. A refusal reads `other.example.org:443 is not
+  in [network] allowed_domains; the operator adds it to [network] allowed_domains (user
+  config)`. Without `limit`, the proxy allows every public host.
 - **Private ranges you need** (an HPC web service, an internal Git server): list them in
   `[launch] private_networks` in your user config ([configuration.md](configuration.md#launch)).
   A project's `.phiward.toml` cannot.
@@ -492,7 +506,8 @@ when in doubt, reinstall: the step names the command for the tool that installed
 Read [threat-model.md](threat-model.md) (Mode B, [limits L1–L10](threat-model.md#l1)). In short:
 - **The network goes only to public addresses, through phiward's proxy** ([above](#the-network)).
   A session cannot read protected data, so it cannot send it. But it can carry out what it can
-  read, to any public host: gateway output (masked), the login token, the project.
+  read, to any public host (with `[network] limit`, to each listed host and the model
+  provider's): gateway output (masked), the login token, the project.
 - **macOS:** a process that leaves the tool's process tree keeps running after the session
   (L5). It can no longer change what a later session reads, but it can write the project, and
   it keeps its session's one allowed port after the proxy is gone. Close the terminal after a

@@ -13,6 +13,9 @@ How one CONNECT is decided:
   a tunnel to the checked address and nothing in it is read as a request;
 - the target: brackets and one trailing dot taken off; no name is refused by its text
   (`localhost`, `*.localhost` and this machine's names are refused by their addresses below);
+- under the user config's `[network] limit`, the target's name and port must be allowed by
+  `[network] allowed_domains` as Mode A reads it (config.domain_allows), before any lookup; the
+  launcher adds the model provider's host for Claude Code. The address check below still applies;
 - one lookup (getaddrinfo), and only the addresses it returns are judged, never the text
   (`0177.1`, `2130706433` and `0` are loopback or unspecified once parsed). An embedded IPv4 is
   unwrapped first (mapped, compatible, NAT64, 6to4). Each form must be global and not one of
@@ -43,6 +46,8 @@ import sys
 import threading
 import time
 from typing import Callable, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
+
+from phiward import config
 
 PRIVATE = tuple(ipaddress.ip_network(n) for n in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
@@ -122,6 +127,8 @@ def address_problem(text: str, own: Set[Address], allow: Sequence[Network] = ())
 
 PRIVATE_WHY = "a private address"  # the one refusal the operator can lift ([launch] private_networks)
 PRIVATE_STEP = "the operator lists its range in [launch] private_networks (user config)"
+NOT_LISTED_WHY = "not in [network] allowed_domains"  # the host list, under [network] limit
+NOT_LISTED_STEP = "the operator adds it to [network] allowed_domains (user config)"
 ONLY_CONNECT = ("only CONNECT (HTTPS) goes through phiward's proxy; use an https:// URL for the "
                 "index or mirror")
 
@@ -262,7 +269,8 @@ def target(authority: str) -> Tuple[str, int]:
     host = host.lower()
     if host.endswith("."):
         host = host[:-1]
-    if not host or len(host) > 253 or not set(host) <= _HOST_CHARS:
+    if not host or len(host) > 253 or not set(host) <= _HOST_CHARS or host.startswith(".") \
+            or ".." in host:
         raise ValueError("not a host name")
     return host, port
 
@@ -350,9 +358,12 @@ class Proxy:
                  dial: Optional[Callable[[str, int, float], socket.socket]] = None,
                  limit: int = MAX_CONNECTIONS, header_timeout: float = HEADER_TIMEOUT,
                  connect_timeout: float = CONNECT_TIMEOUT,
-                 idle_timeout: float = IDLE_TIMEOUT) -> None:
+                 idle_timeout: float = IDLE_TIMEOUT,
+                 hosts: Optional[Sequence[str]] = None) -> None:
         self.token = token
         self.allow = list(allow)
+        # [network] limit: the allowed_domains entries a target must match; None: no list
+        self.hosts = None if hosts is None else list(hosts)
         self.upstream = upstream
         self.resolver = resolver or _resolve
         self.own_addresses = own_addresses or _own_addresses
@@ -464,6 +475,8 @@ class Proxy:
             line += ", ..."
         if any(w == PRIVATE_WHY for _, w in got):
             line += "; private ranges go in [launch] private_networks (user config)"
+        if any(w == NOT_LISTED_WHY for _, w in got):
+            line += "; hosts go in [network] allowed_domains (user config)"
         return line
 
     # serving
@@ -606,6 +619,11 @@ class Proxy:
             host, port = target(parts[1])
         except ValueError:
             raise _Refuse(400, "not a host:port target") from None
+        if self.hosts is not None and not config.domain_allows(host, port, self.hosts):
+            # before any lookup: a name that is not listed is not even looked up
+            shown = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            self._note_refusal(shown, NOT_LISTED_WHY)
+            raise _Refuse(403, f"{shown} is {NOT_LISTED_WHY}; {NOT_LISTED_STEP}")
         try:
             addrs = list(dict.fromkeys(self.resolver(host, port)))
         except Exception:  # noqa: BLE001 - any lookup failure refuses
@@ -704,12 +722,14 @@ class Proxy:
             sel.close()
 
 
-def start(env, allow: Sequence[str] = (), pair: bool = False) -> Proxy:
+def start(env, allow: Sequence[str] = (), pair: bool = False,
+          hosts: Optional[Sequence[str]] = None) -> Proxy:
     """The proxy for one launch, serving: on a socket pair for the session's relay (`pair`,
     Linux; its end is `session_end`), otherwise on a random loopback port held on both addresses
-    (macOS). Raises ProxyError."""
+    (macOS). `hosts`: the allowed_domains entries under [network] limit, or None. Raises
+    ProxyError."""
     nets = [ipaddress.ip_network(n) for n in allow]
-    p = Proxy(secrets.token_hex(16), nets, upstream_from(env))
+    p = Proxy(secrets.token_hex(16), nets, upstream_from(env), hosts=hosts)
     try:
         if pair:
             p.listen_pair()

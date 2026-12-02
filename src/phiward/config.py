@@ -154,6 +154,16 @@ def domain_problem(d: str) -> str:
     if not DOMAIN.fullmatch(d):
         return ("is not a host name (for example github.com, *.example.org or github.com:443; "
                 "no http://, no path, not *)")
+    if d.startswith("["):
+        inner = _ip(d[1:].partition("]")[0])
+        if inner is None or inner.version != 6:
+            return ("holds no IPv6 address in its brackets (an IPv4 address goes without them: "
+                    "203.0.113.5)")
+    else:
+        host = d.partition(":")[0]
+        if host.rsplit(".", 1)[-1].isdigit() and _ip(host) is None:
+            return ("ends in a number but is not an IPv4 address (203.0.113.5); no top-level "
+                    "domain is a number")
     if d.startswith("*."):
         labels = d[2:].split(":")[0].lower().split(".")
         name = ".".join(labels)
@@ -162,6 +172,63 @@ def domain_problem(d: str) -> str:
             return ("is a wildcard over a whole public or shared hosting suffix; name a "
                     "domain below it")
     return ""
+
+
+def _ip(text: str) -> Any:
+    """The address `text` spells, or None. IPv4 only in its one dotted form: Python before
+    3.9.5 reads `010.0.0.1` as 10.0.0.1, where the system's lookup reads 8.0.0.1."""
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(text)
+    except ValueError:
+        return None
+    return a if a.version == 6 or str(a) == text else None
+
+
+def _numeric(host: str) -> bool:
+    """Whether the system may read `host` as an IPv4 address (inet_aton: hex, octal, fewer
+    parts) or it ends in a number, as no name does."""
+    import socket
+    if host.rsplit(".", 1)[-1].isdigit():
+        return True
+    try:
+        socket.inet_aton(host)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def domain_allows(host: str, port: int, entries: List[str]) -> bool:
+    """Whether an `[network] allowed_domains` entry allows a connection to `host`:`port`, read
+    as Claude Code's sandbox reads it in Mode A (sandbox-runtime's matchesDomainPatternWithPort):
+    an exact name, case aside; `*.name` for every name below it, never the name itself and never
+    an IP address; an address only when it is listed (a bracketed IPv6 entry by its value);
+    `:port` limits an entry to that port. `host` comes without brackets or a trailing dot. An
+    entry that is not of that form allows nothing."""
+    h = host.lower()
+    h_ip = _ip(h)
+    if h_ip is None and _numeric(h):
+        return False  # an address in another spelling (0x7f.0.0.1, 1.2.3): never a name
+    for e in entries:
+        if not DOMAIN.fullmatch(e):
+            continue
+        if e.startswith("["):
+            name, _, rest = e[1:].partition("]")
+            want = rest[1:]
+        else:
+            name, _, want = e.partition(":")
+        if want and int(want) != port:
+            continue
+        name = name.lower()
+        if name.startswith("*."):
+            if h_ip is None and h.endswith(name[1:]):
+                return True
+        elif _ip(name) is not None:
+            if h_ip is not None and _ip(name) == h_ip:
+                return True
+        elif h_ip is None and h == name:
+            return True
+    return False
 
 
 @dataclass
