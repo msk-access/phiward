@@ -632,8 +632,9 @@ def sandbox_program_lines(project: str, home: str, path: str, src: str = "") -> 
     """doctor's lines for the bwrap and socat Claude Code's sandbox finds on `path` (from settings
     `src`, or "" for Claude Code's own; Linux): the hook's refusal with its step, or a warning
     for each thing a group may write (accepted in `[shell] group_writable_ok`, else refused).
-    doctor walks every file in the prefix's `bin/` and `lib/`; the hook, only the prefix, those
-    two folders and the program."""
+    The judgment (`_sandbox_program`) covers the prefix, the program, and the libraries in its
+    lib folders (`lib_dirs`: `lib/` and `lib64/`; their top-level entries, their links, and the
+    loader's own folders). doctor also walks every file under the prefix's `bin/` and `lib/`."""
     out: List[str] = []
     accepted = claude_settings.group_writable_ok()
     for name in claude_settings.SANDBOX_PROGRAMS:
@@ -1090,9 +1091,14 @@ def main(argv: List[str]) -> int:
     for line in no_phi_lines(cfg, project, home, cwd):
         print(line)
     SELFCHECK.clear()  # filled by the self-check: the launch section asks no second time
-    for line in install_lines() + plugin_version_lines(project, home):
+    shown = install_lines() + plugin_version_lines(project, home)
+    for line in shown:
         print(line)
     claude_ver = claude_settings.claude_version()  # read once, for mentions and launch
+    for why, step in hook_layer_warnings(project, home, claude_ver):
+        line = f"WARNING: {why}. Next: {step}"
+        if line not in shown:  # the plugin's own line (plugin_version_lines) says the same
+            print(line)
     show_paths = show  # `show` is a printer further down
     print("Claude Code:")
     # before Claude Code is wired, each part's fix is the same command: one next step (each
@@ -1384,6 +1390,7 @@ def headless_problems(project: str, home: str) -> List[str]:
     out += [GIT_REDIRECT.format(r) for r in claude_settings.git_redirects(project, home)]
     wiring = wiring_state(project, home)
     out += wiring.problems
+    out += [f"{why} (to fix it: {step})" for why, step in hook_layer_warnings(project, home)]
     out += [ln.strip()[len("WARNING: "):] for ln in code_root_lines(project, home)]
     out += [ln.strip()[len("WARNING: "):] for ln in settings_script_lines(project, home)
             if ln.strip().startswith("WARNING: ")]
@@ -1810,6 +1817,11 @@ def plugin_step(project: str, home: str) -> str:
             "(docs/plugins.md)")
 
 
+NO_COPY_WHY = ("the phiward plugin is enabled but has no installed copy that applies here (or "
+               "its install record cannot be read), so its hooks do not run and doctor cannot "
+               "tell its version")
+
+
 def plugin_check(project: str, home: str) -> Tuple[Optional[str], str, str, str]:
     """(release, cause, why, step) of the phiward plugin here: `release` and `cause` as
     `_plugin_release`; `why` and `step` empty when there is nothing to do, else the reason and
@@ -1822,9 +1834,7 @@ def plugin_check(project: str, home: str) -> Tuple[Optional[str], str, str, str]
                    "cannot be read (the text doctor names it)"), (
                    "make that settings file valid JSON, then run `phiward doctor` again")
     if cause == "no_copy":
-        return v, cause, ("doctor cannot tell the phiward plugin's version: the plugin is enabled, but "
-                   "no installed copy of it applies here (or its install record cannot be "
-                   "read)"), (
+        return v, cause, NO_COPY_WHY, (
                    "install the plugin in your own terminal: `claude plugin marketplace add "
                    f"{_REPO}#v{__version__}` (when the marketplace is not added yet), then "
                    "`claude plugin install phiward@phiward` (docs/plugins.md)")
@@ -1844,6 +1854,31 @@ def plugin_version_lines(project: str, home: str) -> List[str]:
         return [f"WARNING: doctor cannot tell the phiward plugin's version "
                 f"({type(exc).__name__}): run `phiward doctor` again"]
     return [f"WARNING: {why}. Next: {step}"] if why else []
+
+
+ONFAILURE_STEP = "update Claude Code to 2.1.295 or newer"
+
+
+def hook_layer_warnings(project: str, home: str, version: Any = _UNREAD,
+                        check: Any = _UNREAD) -> List[Tuple[str, str]]:
+    """[(why, step)]: what keeps the hook layer from being on beyond the wiring itself, for the
+    text doctor, `--headless` and `--json` alike: the phiward plugin is enabled with no installed
+    copy, or Claude Code is older than MENTIONS_PROBLEM_BELOW (no `onFailure`: a hook that fails
+    lets the call run). `version` and `check` (`plugin_check`) are the caller's, when it has
+    read them; a version doctor cannot read gives no warning."""
+    if check is _UNREAD:
+        check = _field(lambda: plugin_check(project, home))
+    if version is _UNREAD:
+        version = _field(claude_settings.claude_version)
+    out: List[Tuple[str, str]] = []
+    if isinstance(check, tuple) and check[1] == "no_copy":
+        out.append((check[2], check[3]))
+    if isinstance(version, tuple) and version < MENTIONS_PROBLEM_BELOW:
+        out.append((f"Claude Code {claude_settings.version_text(version)} is older than "
+                    f"{claude_settings.version_text(MENTIONS_PROBLEM_BELOW)} and has no "
+                    "`onFailure` for hooks: a hook that fails to start lets the tool call run",
+                    ONFAILURE_STEP))
+    return out
 
 
 # `doctor --json`: the format a later configuration report reuses. A breaking change (a key
@@ -1902,16 +1937,17 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         # on only when it works: wired with a problem (disableAllHooks, a project's env.PATH,
         # ...) is "problem", never on
         no_copy = isinstance(check, tuple) and check[1] == "no_copy"
+        hook_warnings = hook_layer_warnings(project, home, claude_ver, check)
         if wiring == UNKNOWN:
             hook: Any = UNKNOWN
         elif not wiring.wired:
             hook = False
-        elif wiring.problems or no_copy:
+        elif wiring.problems or hook_warnings:
             hook = "problem"
         elif not isinstance(claude_ver, tuple):
             hook = UNKNOWN  # below MENTIONS_PROBLEM_BELOW a hook that fails lets the tool run
         else:
-            hook = "problem" if claude_ver < MENTIONS_PROBLEM_BELOW else True
+            hook = True
 
         def through_hook(on: Any) -> Any:
             """A layer that runs through phiward's hook: on only when the hook is."""
@@ -1997,6 +2033,8 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
     else:
         if out["layers"]["hook"] is False:
             steps.append(f"run `{_INSTALL}` in your own terminal")
+        steps += [step for _why, step in hook_layer_warnings(project, home, claude_ver, check)
+                  if step not in steps]
         if out["layers"]["broker"] == "not_running":
             steps.append("start the broker: `(cd ~ && phiward broker --service --write)` in your "
                          "own terminal, or `phiward broker` in a terminal outside the agent")
