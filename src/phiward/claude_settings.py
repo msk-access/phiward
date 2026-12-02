@@ -38,6 +38,8 @@ treated as confined. Settings passed with `--settings` cannot be seen at all (a 
 import glob
 import json
 import os
+import re
+import struct
 import sys
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
@@ -1545,7 +1547,9 @@ def _sandbox_program(name: str, path: str, project: str, home: str, src: str = "
     shell walks it. Refused, for each entry before or at the one that holds `name`: an empty or
     relative one; one whose way the agent can change (`_agent_can_change`: also one that does
     not exist yet, and a link inside the project); one that cannot be looked at (fail closed).
-    For the found file: a way the agent can change, also to its lib folders (`lib_dirs`).
+    For the found file: a way the agent can change, also to its lib folders (`lib_dirs`, and
+    those its ELF headers name, `elf_lib_dirs`: refused when they cannot be known; their way,
+    `selfcheck.safe_path`, the nearest folder there for one that is not).
     Outside SYSTEM_PREFIXES also: a second name of the file; a prefix (above its `bin/`), bin
     folder, lib folder, library in a lib folder (`_lib_entries`) or file that another account
     owns or that a group or every account may write; and a link in a lib folder that leads out
@@ -1604,6 +1608,11 @@ def _sandbox_program(name: str, path: str, project: str, home: str, src: str = "
         return (Reason(f"phiward cannot look at {real} ({e.strerror})", config.DOCTOR_STEP),
                 [], prefix, bindir)
     libs = lib_dirs(prefix, bindir)
+    more, why = elf_lib_dirs(real, libs)
+    if why:
+        return (Reason(f"{why}, so phiward cannot tell which libraries the {name} on Claude "
+                       "Code's PATH loads", _reinstall_step(name)), [], prefix, bindir)
+    libs = libs + more
     for lib in libs:
         try:
             w = _agent_can_change(lib, roots)
@@ -1619,6 +1628,18 @@ def _sandbox_program(name: str, path: str, project: str, home: str, src: str = "
     if above:
         return (Reason(f"the way to {prefix}, which holds the {name} on Claude Code's PATH: "
                        f"{above}", _reinstall_step(name)), [], prefix, bindir)
+    for d in more:  # a folder the program names: its way (the nearest folder there, for one
+        if inside(project, [os.path.realpath(d)]) or inside(home, [os.path.realpath(d)]):
+            return (Reason(f"{d}, from which the {name} on Claude Code's PATH may load "
+                           "libraries, holds the project or the home folder, where a file tool "
+                           "may write", _reinstall_step(name)), [], prefix, bindir)
+        top = d  # that is not: whoever can make it decides what loads)
+        while not os.path.lexists(top):
+            top = os.path.dirname(top)
+        bad = selfcheck.safe_path(top)
+        if bad:
+            return (Reason(f"the way to {d}, from which the {name} on Claude Code's PATH may "
+                           f"load libraries: {bad}", _reinstall_step(name)), [], prefix, bindir)
     warnings: List[str] = []
     fix = os.path.dirname(bindir) if prefix == bindir else prefix  # what `chmod` must cover
     try:
@@ -1673,6 +1694,225 @@ def lib_dirs(prefix: str, bindir: str) -> List[str]:
     `~/claude-env/sandbox-bin`), also those beside it."""
     tops = [prefix] + ([os.path.dirname(bindir)] if prefix == bindir else [])
     return [os.path.join(t, sub) for t in tops for sub in ("lib", "lib64")]
+
+
+# the system's own lib folders, which the loader searches when nothing names another one (its
+# trusted folders): a folder a program names inside one is not judged further (as
+# SYSTEM_PREFIXES); a file there is not read
+SYSTEM_LIB_DIRS = ("/lib", "/lib64", "/lib32", "/libx32", "/usr/lib", "/usr/lib64", "/usr/lib32",
+                   "/usr/libx32")
+ELF_MAX_OBJECTS = 256  # more programs and libraries to read than this: refused (fail closed)
+_ELF_FOLDERS = (15, 29)  # DT_RPATH, DT_RUNPATH: folders, `:` between them
+_ELF_LISTS = (0x6ffffefb, 0x6ffffefc)  # DT_DEPAUDIT, DT_AUDIT: libraries, `:` between them
+_ELF_NAMES = (1, 0x7ffffffd, 0x7fffffff)  # DT_NEEDED, DT_AUXILIARY, DT_FILTER: one library
+_ORIGIN = re.compile(r"\$(?:ORIGIN\b|\{ORIGIN\})")
+
+
+def _in_system_lib(p: str) -> bool:
+    real = os.path.realpath(p)
+    return any(real == r or real.startswith(r + os.sep)
+               for r in {os.path.realpath(d) for d in SYSTEM_LIB_DIRS})
+
+
+def _elf_read(path: str) -> Optional[Tuple[str, List[Tuple[int, str]]]]:
+    """(its PT_INTERP or "", (tag, text) for each dynamic entry that names a library or a
+    folder of them) for the ELF file `path`, read from its program headers as the loader reads
+    it; None when it is not one (a script). ValueError when it starts as one but cannot be read
+    that way; OSError when it cannot be opened or read."""
+    with open(path, "rb") as f:
+        head = f.read(64)
+        if head[:4] != b"\x7fELF":
+            return None
+        if len(head) < 52 or head[4] not in (1, 2) or head[5] not in (1, 2):
+            raise ValueError("an ELF header phiward does not know")
+        e = "<" if head[5] == 1 else ">"
+        if head[4] == 2:
+            if len(head) < 64:
+                raise ValueError("a short ELF header")
+            (phoff,) = struct.unpack_from(e + "Q", head, 32)
+            phentsize, phnum = struct.unpack_from(e + "HH", head, 54)
+            ph, order, dyn = e + "IIQQQQQQ", (0, 2, 3, 5), e + "qQ"
+        else:
+            (phoff,) = struct.unpack_from(e + "I", head, 28)
+            phentsize, phnum = struct.unpack_from(e + "HH", head, 42)
+            ph, order, dyn = e + "IIIIIIII", (0, 1, 2, 4), e + "iI"
+        if phentsize < struct.calcsize(ph) or phnum in (0, 0xFFFF):
+            raise ValueError("program headers phiward cannot read")
+
+        def read(off: int, size: int) -> bytes:
+            if size > 16 * 1024 * 1024 or off > 1 << 48:
+                raise ValueError("a part too large or too far to read")
+            f.seek(off)
+            b = f.read(size)
+            if len(b) != size:
+                raise ValueError("the file ends before a part it names")
+            return b
+        table = read(phoff, phentsize * phnum)
+        loads, interp, dynamic = [], [], []
+        for i in range(phnum):
+            v = struct.unpack_from(ph, table, i * phentsize)
+            kind, off, vaddr, size = (v[j] for j in order)
+            if kind == 1:  # PT_LOAD: (vaddr, offset, file size, memory size)
+                loads.append((vaddr, off, size, v[order[3] + 1]))
+            elif kind == 3:  # PT_INTERP
+                interp.append(read(off, size))
+            elif kind == 2:  # PT_DYNAMIC
+                dynamic.append((off, vaddr, size))
+        if len(interp) > 1 or len(dynamic) > 1:
+            raise ValueError("more than one PT_INTERP or PT_DYNAMIC")
+        for (a, _o, _f, m), (b, _p, _g, _n) in zip(loads, loads[1:]):
+            if b < a + m:  # a later load mapped over an earlier one: the later bytes win
+                raise ValueError("PT_LOAD entries that overlap or are out of order")
+
+        def at(vaddr: int, size: int) -> int:
+            """The file offset the loader maps [vaddr, vaddr + size) from: all of it from
+            the file part of one PT_LOAD (the rest of memory is not what the file holds)."""
+            for start, off, fsize, _m in loads:
+                if start <= vaddr and vaddr + size <= start + fsize:
+                    return vaddr - start + off
+            raise ValueError("a part outside what one PT_LOAD maps from the file")
+        ld = ""
+        if interp:
+            if not interp[0].endswith(b"\0"):
+                raise ValueError("a PT_INTERP without its end")
+            ld = os.fsdecode(interp[0].split(b"\0", 1)[0])
+        if not dynamic:
+            return ld, []  # static: no library
+        off, vaddr, size = dynamic[0]
+        if at(vaddr, size) != off:
+            raise ValueError("a PT_DYNAMIC the loader would read elsewhere")
+        step = struct.calcsize(dyn)
+        raw = read(off, size - size % step)
+        strtab, strsz, named = [], [], []
+        for i in range(0, len(raw), step):
+            tag, val = struct.unpack_from(dyn, raw, i)
+            if tag == 0:  # DT_NULL
+                break
+            if tag == 5:  # DT_STRTAB
+                strtab.append(val)
+            elif tag == 10:  # DT_STRSZ
+                strsz.append(val)
+            elif tag in _ELF_FOLDERS + _ELF_LISTS + _ELF_NAMES:
+                named.append((tag, val))
+        else:
+            raise ValueError("a dynamic section without its end")
+        if not named:
+            return ld, []
+        if len(strtab) != 1 or len(strsz) != 1:
+            raise ValueError("a dynamic section without one string table")
+        strs = read(at(strtab[0], strsz[0]), strsz[0])  # each name ends inside it, below
+        out = []
+        for tag, val in named:
+            end = strs.find(b"\0", val)
+            if val >= len(strs) or end < 0:
+                raise ValueError("a name outside the string table")
+            out.append((tag, os.fsdecode(strs[val:end])))
+        return ld, out
+
+
+def elf_lib_dirs(program: str, known: Sequence[str]) -> Tuple[List[str], str]:
+    """(the folders, other than `known` and the system's own lib folders, from which the
+    loader may load a library for the ELF file `program`; the first reason they cannot be
+    known, or ""). The folders the program and each library it loads name (DT_RUNPATH,
+    DT_RPATH; `$ORIGIN` as the folder the object was found in and the one it resolves to), the
+    folder of a library named with a `/` (DT_NEEDED, the audit and filter entries, the
+    program's PT_INTERP). A library named without a `/` is looked for in every known folder
+    (not only the first that has it, as the loader takes it), and each one found outside the
+    system's lib folders is read in turn: a superset of what the loader loads, without its
+    search order. Unknown, fail closed: a file that starts as ELF but cannot be read
+    (`_elf_read`), an empty or relative folder (the working folder, which the agent picks), a
+    `$` other than `$ORIGIN` (`$LIB`, `$PLATFORM`), a relative name with a `/`, more than
+    ELF_MAX_OBJECTS objects. Not known: what a library opens with `dlopen` by a full path. A
+    `program` that is not ELF (a script) names none."""
+    real_known = {os.path.realpath(k) for k in known}
+    out: List[str] = []
+    names: List[str] = []
+    seen: set = set()
+    todo = [program]
+
+    def add(d: str) -> None:
+        if d not in out and os.path.realpath(d) not in real_known and not _in_system_lib(d):
+            out.append(d)
+    while todo:
+        f = todo.pop(0)
+        rf = os.path.realpath(f)
+        if f in seen:  # by the path opened: the loader takes `$ORIGIN` from it, not the target
+            continue
+        seen.add(f)
+        if len(seen) > ELF_MAX_OBJECTS:
+            return out, f"more than {ELF_MAX_OBJECTS} programs and libraries to read"
+        try:
+            got = _elf_read(f)
+        except ValueError as e:
+            return out, f"phiward cannot read {f} as the loader does ({e})"
+        except OSError as e:
+            return out, f"phiward cannot read {f} ({e.strerror})"
+        if got is None:
+            continue
+        ld, entries = got
+        found = [ld] if ld and f == program else []
+        origins = list(dict.fromkeys([os.path.dirname(f), os.path.dirname(rf)]))
+        for tag, text in entries:
+            if tag in _ELF_NAMES:
+                found.append(text)
+                continue
+            for part in text.split(":"):
+                if tag in _ELF_LISTS:
+                    found.append(part)
+                    continue
+                if not part:
+                    return out, (f"{f} names an empty folder of libraries, which is the folder it "
+                                 "runs in (the agent picks it)")
+                for o in origins:
+                    d = _ORIGIN.sub(lambda _m, o=o: o, part)
+                    if "$" in d:
+                        return out, (f"{f} names the folder of libraries {part!r}, whose `$` "
+                                     "phiward does not resolve")
+                    if not d.startswith("/"):
+                        return out, (f"{f} names the folder of libraries {part!r}, relative to "
+                                     "the folder it runs in (the agent picks it)")
+                    add(d)
+        for n in found:
+            if "/" not in n:
+                if n and n not in names:
+                    names.append(n)
+                continue
+            if not n.startswith("/"):
+                return out, (f"{f} names the library {n!r}, relative to the folder it runs in "
+                             "(the agent picks it)")
+            add(os.path.dirname(n))
+            if os.path.isfile(n) and not _in_system_lib(os.path.dirname(n)):
+                todo.append(n)
+        if not todo:  # every name, in every folder known now (the next round may add some)
+            for d in list(known) + out:
+                if _in_system_lib(d):
+                    continue
+                for c in _candidates(d, names):
+                    if c not in seen and os.path.isfile(c):
+                        todo.append(c)
+    return out, ""
+
+
+def _candidates(folder: str, names: Sequence[str]) -> List[str]:
+    """Where the loader may find each of `names` for the search folder `folder`: in it, and
+    anywhere in its loader subfolders (`LOADER_SUBDIRS`: glibc-hwcaps/<level>/, tls/x86_64/,
+    ...), as `_lib_entries` walks them."""
+    out = [os.path.join(folder, n) for n in names]
+    for sub in LOADER_SUBDIRS:
+        top = os.path.join(folder, sub)
+        if os.path.isdir(top):
+            for root, _dirs, files in os.walk(top):
+                out += [os.path.join(root, n) for n in names if n in files]
+    return out
+
+
+def _found(name: str, path: str) -> str:
+    """The `name` on `path` as `_sandbox_program` finds it, resolved, or ""."""
+    for d in path.split(":"):
+        f = os.path.join(d, name)
+        if d.startswith("/") and os.path.isfile(f) and os.access(f, os.X_OK):
+            return os.path.realpath(f)
+    return ""
 
 
 def _lib_entries(libs: Sequence[str], fix: str) -> Tuple[List[str], List[Tuple[str, str]]]:
@@ -1926,7 +2166,8 @@ def sandbox_prefixes(home: str) -> List[str]:
     """For the file tools' guard list (never `config.guard_files`, which also feeds the sandbox's
     own lists): `~/claude-env`; for each bwrap and socat on `sandbox_paths` outside
     SYSTEM_PREFIXES whose prefix `_sandbox_program` names, passed or refused (a library put
-    there would load once the refusal is fixed), its bin folder and lib folders (`lib_dirs`;
+    there would load once the refusal is fixed), its bin folder and lib folders (`lib_dirs`
+    and the `elf_lib_dirs` read before an unknown one;
     not the whole prefix, which may hold the home folder or a project; for a refused one, none
     that holds the home folder or the project); and `bwrap` and
     `socat` in every absolute folder of each of those PATHs (one put before the found one
@@ -1939,7 +2180,11 @@ def sandbox_prefixes(home: str) -> List[str]:
         for name in SANDBOX_PROGRAMS:
             r, _w, prefix, bindir = _sandbox_program(name, path, project, home, src)
             if prefix:
-                keep = [bindir] + lib_dirs(prefix, bindir)
+                libs = lib_dirs(prefix, bindir)
+                more, _why = elf_lib_dirs(_found(name, path), libs)  # the folders read before
+                more = [os.path.realpath(d) for d in more]  # an unknown one; none that holds
+                more = [d for d in more if not (inside(project, [d]) or inside(home, [d]))]
+                keep = [bindir] + libs + more  # the project or the home folder
                 if r is not None:  # a refused one's bin folder may be the home folder (one
                     # that holds the project): only its bwrap and socat, below, then
                     keep = [k for k in keep if not (inside(project, [os.path.realpath(k)])

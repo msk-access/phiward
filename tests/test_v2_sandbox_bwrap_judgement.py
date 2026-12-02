@@ -13,6 +13,7 @@ Made-up trees and stubs only. The Linux tests patch `sys.platform`, so they run 
 
 import json
 import os
+import struct
 import sys
 
 import pytest
@@ -682,3 +683,285 @@ def test_a_refused_bwrap_in_the_home_folder_does_not_guard_the_project(tree, lin
     assert _problem(tree, _path(home)) is not None
     places = claude_settings.sandbox_prefixes(str(home))
     assert str(home) not in places and str(home / "bwrap") in places, places
+
+
+# --- the folders the program itself names: RUNPATH, RPATH, its loader (threat-model gap 14) ---
+# A Homebrew-on-Linux bwrap is in Cellar/bubblewrap/<v>/bin, and loads from the folder its
+# RUNPATH names (brew's lib), not from Cellar/.../lib. Fake ELF files, built here.
+
+DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_AUDIT = 1, 15, 29, 0x6ffffefc
+
+
+def _elf(p, needed=(), runpath=None, rpath=None, interp=None, audit=None, mode=0o755):
+    """A minimal 64-bit little-endian ELF file at `p`: the program headers the loader reads
+    (PT_INTERP, PT_LOAD, PT_DYNAMIC) and a dynamic section with those entries."""
+    import struct
+    base = 0x400000
+    strs = bytearray(b"\0")
+
+    def s(text):
+        strs.extend(text.encode() + b"\0")
+        return len(strs) - len(text) - 1
+    dyn = [(DT_NEEDED, s(n)) for n in needed]
+    for tag, val in ((DT_RUNPATH, runpath), (DT_RPATH, rpath), (DT_AUDIT, audit)):
+        if val is not None:
+            dyn.append((tag, s(val)))
+    ib = interp.encode() + b"\0" if interp else b""
+    phnum = 3 if interp else 2
+    interp_off = 64 + 56 * phnum
+    str_off = interp_off + len(ib)
+    dyn_off = (str_off + len(strs) + 7) & ~7
+    dyn += [(5, base + str_off), (10, len(strs)), (0, 0)]
+    dynb = b"".join(struct.pack("<qQ", t, v) for t, v in dyn)
+    total = dyn_off + len(dynb)
+    ph = b""
+    if interp:
+        ph += struct.pack("<IIQQQQQQ", 3, 4, interp_off, base + interp_off, 0, len(ib),
+                          len(ib), 1)
+    ph += struct.pack("<IIQQQQQQ", 1, 5, 0, base, 0, total, total, 0x1000)
+    ph += struct.pack("<IIQQQQQQ", 2, 6, dyn_off, base + dyn_off, 0, len(dynb), len(dynb), 8)
+    head = b"\x7fELF" + bytes([2, 1, 1]) + bytes(9)
+    head += struct.pack("<HHIQQQIHHHHHH", 2, 62, 1, base, 64, 0, 0, 64, 56, phnum, 64, 0, 0)
+    data = bytearray(head + ph + ib + bytes(strs))
+    data += bytes(dyn_off - len(data)) + dynb
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(bytes(data))
+    p.chmod(mode)
+    return p
+
+
+def _brew(tree, **kw):
+    """home/brew, laid out as Homebrew on Linux: bin/bwrap -> ../Cellar/bubblewrap/1/bin/bwrap,
+    an ELF file whose RUNPATH is brew's lib (unless `kw` says otherwise). The PATH entry."""
+    brew = tree / "home" / "brew"
+    kw.setdefault("runpath", str(brew / "lib"))
+    kw.setdefault("needed", ("libcap.so.2", "libc.so.6"))
+    _elf(brew / "Cellar" / "bubblewrap" / "1" / "bin" / "bwrap", **kw)
+    (brew / "bin").mkdir(parents=True, exist_ok=True)
+    os.symlink("../Cellar/bubblewrap/1/bin/bwrap", brew / "bin" / "bwrap")
+    (brew / "lib").mkdir(exist_ok=True)
+    return _path(brew / "bin")
+
+
+REINSTALL = "installs bwrap again"
+
+
+def test_a_group_writable_library_in_the_runpath_folder_is_refused(tree, lin):
+    path = _brew(tree)
+    _file(tree / "home" / "brew" / "lib" / "libcap.so.2", 0o664)
+    r = _problem(tree, path)
+    assert r is not None and "libcap.so.2" in r.text, r
+
+
+def test_a_safe_runpath_folder_passes(tree, lin):
+    path = _brew(tree)
+    _file(tree / "home" / "brew" / "lib" / "libcap.so.2")
+    assert _problem(tree, path) is None
+
+
+def test_a_runpath_folder_a_group_may_write_is_refused(tree, lin):
+    path = _brew(tree)
+    (tree / "home" / "brew" / "lib").chmod(0o775)
+    r = _problem(tree, path)
+    assert r is not None and str(tree / "home" / "brew" / "lib") in r.text, r
+
+
+def test_an_origin_runpath_is_judged_from_the_programs_folder(tree, lin):
+    path = _brew(tree, runpath="$ORIGIN/../private:${ORIGIN}/../other")
+    _file(tree / "home" / "brew" / "Cellar" / "bubblewrap" / "1" / "other" / "libcap.so.2",
+          0o664)
+    r = _problem(tree, path)
+    assert r is not None and "libcap.so.2" in r.text, r
+
+
+def test_an_rpath_is_judged_as_a_runpath_is(tree, lin):
+    path = _brew(tree, runpath=None, rpath=str(tree / "home" / "brew" / "lib"))
+    _file(tree / "home" / "brew" / "lib" / "libcap.so.2", 0o664)
+    assert _problem(tree, path) is not None
+
+
+def test_a_runpath_folder_in_the_project_is_refused(tree, lin):
+    path = _brew(tree, runpath=str(tree / "repo" / "FAKE-lib"))
+    r = _problem(tree, path)
+    assert r is not None and REINSTALL in r.step, r
+
+
+def test_a_runpath_folder_that_is_not_there_is_judged_by_the_folder_above(tree, lin):
+    # whoever can make the folder decides what bwrap loads: here the operator only
+    shared = tree / "FAKE-shared"
+    shared.mkdir()
+    path = _brew(tree, runpath=f"{tree / 'home' / 'FAKE-gone' / 'lib'}:{shared / 'gone'}")
+    assert _problem(tree, path) is None
+    shared.chmod(0o775)  # a group may make shared/gone
+    r = _problem(tree, path)
+    assert r is not None and str(shared / "gone") in r.text, r
+
+
+@pytest.mark.parametrize("runpath", ["lib", "/opt/FAKE::/opt/FAKE2", "", "$LIB/x",
+                                     "/opt/$PLATFORM", "/opt/$FAKE"])
+def test_a_runpath_phiward_cannot_resolve_is_refused(tree, lin, runpath):
+    # relative and empty entries are the working folder, which the agent picks
+    path = _brew(tree, runpath=runpath)
+    r = _problem(tree, path)
+    assert r is not None and REINSTALL in r.step, r
+
+
+def test_a_needed_librarys_own_runpath_is_followed(tree, lin):
+    path = _brew(tree)
+    deep = tree / "home" / "brew" / "opt" / "libcap" / "lib"
+    _elf(tree / "home" / "brew" / "lib" / "libcap.so.2", needed=("libattr.so.1",),
+         runpath=str(deep), mode=0o644)
+    _file(deep / "libattr.so.1", 0o664)
+    r = _problem(tree, path)
+    assert r is not None and "libattr.so.1" in r.text, r
+
+
+def test_the_programs_own_loader_is_judged(tree, lin):
+    ld = tree / "home" / "brew" / "lib" / "ld.so"
+    path = _brew(tree, interp=str(ld))
+    _file(ld, 0o664)
+    r = _problem(tree, path)
+    assert r is not None and "ld.so" in r.text, r
+
+
+def test_a_relative_needed_path_is_refused(tree, lin):
+    path = _brew(tree, needed=("./libFAKE.so",))
+    r = _problem(tree, path)
+    assert r is not None and REINSTALL in r.step, r
+
+
+def test_an_audit_library_is_judged(tree, lin):
+    other = tree / "home" / "other"
+    path = _brew(tree, audit=str(other / "libFAKE-audit.so"))
+    _file(other / "libFAKE-audit.so", 0o664)
+    assert _problem(tree, path) is not None
+
+
+def test_a_file_that_starts_as_elf_but_cannot_be_read_is_refused(tree, lin):
+    path = _brew(tree)
+    real = tree / "home" / "brew" / "Cellar" / "bubblewrap" / "1" / "bin" / "bwrap"
+    real.write_bytes(b"\x7fELF\x02\x01\x01" + b"\xff" * 40)
+    r = _problem(tree, path)
+    assert r is not None and REINSTALL in r.step, r
+
+
+def test_too_many_libraries_is_refused(tree, lin, monkeypatch):
+    path = _brew(tree, needed=("libcap.so.2",))
+    _elf(tree / "home" / "brew" / "lib" / "libcap.so.2", needed=("libattr.so.1",), mode=0o644)
+    _elf(tree / "home" / "brew" / "lib" / "libattr.so.1", mode=0o644)
+    monkeypatch.setattr(claude_settings, "ELF_MAX_OBJECTS", 2)
+    r = _problem(tree, path)
+    assert r is not None and REINSTALL in r.step, r
+
+
+def test_a_runpath_in_the_systems_lib_folders_is_not_judged_further(tree, lin):
+    path = _brew(tree, runpath="/usr/lib:/lib64")
+    assert _problem(tree, path) is None
+
+
+def test_runpath_folders_are_guarded_from_the_file_tools(tree, lin, monkeypatch):
+    other = tree / "home" / "FAKE-runpath"
+    path = _brew(tree, runpath=str(other))
+    monkeypatch.setenv("PATH", path)
+    places = claude_settings.sandbox_prefixes(str(tree / "home"))
+    assert str(other) in places, places
+    d = adapters.decide(Action(FILE_WRITE, str(tree / "repo"),
+                               paths=(str(other / "libcap.so.2"),), tool="Write"))
+    assert d.verdict == DENY, d
+
+
+# review of the change: the loader's view, not the file's; $ORIGIN by the path opened; hwcaps
+def _two_loads(p, loads, dyn_vaddr, dyn_off, dyn_size, blobs):
+    """64-bit LE ELF with the given PT_LOADs [(off, vaddr, filesz)], one PT_DYNAMIC and raw
+    bytes put at file offsets `blobs` {off: bytes}."""
+    phs = [struct.pack("<IIQQQQQQ", 1, 5, o, v, 0, s, s, 0x1000) for o, v, s in loads]
+    phs.append(struct.pack("<IIQQQQQQ", 2, 6, dyn_off, dyn_vaddr, 0, dyn_size, dyn_size, 8))
+    head = b"\x7fELF" + bytes([2, 1, 1]) + bytes(9)
+    head += struct.pack("<HHIQQQIHHHHHH", 3, 62, 1, 0, 64, 0, 0, 64, 56, len(phs), 64, 0, 0)
+    size = max(o + s for o, v, s in loads)
+    data = bytearray(size)
+    data[:len(head)] = head
+    ph = b"".join(phs)
+    data[64:64 + len(ph)] = ph
+    for off, b in blobs.items():
+        data[off:off + len(b)] = b
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(bytes(data))
+    return p
+
+
+def _dyn(*entries):
+    return b"".join(struct.pack("<qQ", t, v) for t, v in entries)
+
+
+def test_dynamic_section_that_crosses_into_another_segment(tmp_path):
+    # memory: 0xff0 from file 0xff0 (LOAD1), 0x1000.. from file 0x2000 (LOAD2).
+    # The loader reads DT_STRTAB, DT_RUNPATH, DT_STRSZ, DT_NULL; the file has DT_STRSZ, DT_NULL
+    # right after DT_STRTAB, so a contiguous read of the file sees no RUNPATH.
+    hidden = b"/FAKE-hidden\0"
+    prog = _two_loads(
+        tmp_path / "bwrap",
+        loads=[(0, 0, 0x1000), (0x2000, 0x1000, 0x1000)],
+        dyn_vaddr=0xff0, dyn_off=0xff0, dyn_size=0x40,
+        blobs={0x400: b"\0" + hidden,
+               0xff0: _dyn((5, 0x400)),
+               0x1000: _dyn((10, 0x100), (0, 0)),
+               0x2000: _dyn((29, 1), (10, 0x100), (0, 0))})
+    more, why = claude_settings.elf_lib_dirs(str(prog), [])
+    assert why or "/FAKE-hidden" in more, (more, why)
+
+
+def test_overlapping_loads_the_later_one_wins(tmp_path):
+    # LOAD2 is mapped over LOAD1's second page (MAP_FIXED, later wins); `at` takes LOAD1.
+    hidden = b"/FAKE-hidden\0"
+    prog = _two_loads(
+        tmp_path / "bwrap",
+        loads=[(0, 0, 0x2000), (0x3000, 0x1000, 0x1000)],
+        dyn_vaddr=0x1000, dyn_off=0x1000, dyn_size=0x30,
+        blobs={0x400: b"\0" + hidden,
+               0x1000: _dyn((5, 0x400), (10, 0x100), (0, 0)),
+               0x3000: _dyn((5, 0x400), (29, 1), (10, 0x100))})
+    # the loader reads l_ld until DT_NULL; add one after the 3 entries in LOAD2
+    with open(prog, "r+b") as f:
+        f.seek(0x3030)
+        f.write(_dyn((0, 0)))
+    more, why = claude_settings.elf_lib_dirs(str(prog), [])
+    assert why or "/FAKE-hidden" in more, (more, why)
+
+
+def test_origin_of_a_library_reached_through_two_links(tree, lin):
+    brew = tree / "home" / "brew"
+    a, b = brew / "one" / "a", brew / "two" / "deep" / "b"
+    _brew(tree, runpath=f"{a}:{b}")
+    real = _elf(brew / "real" / "libcap.so.2", runpath="$ORIGIN/../plug", mode=0o644)
+    for d in (a, b):
+        d.mkdir(parents=True)
+        os.symlink(real, d / "libcap.so.2")
+    prog = brew / "Cellar" / "bubblewrap" / "1" / "bin" / "bwrap"
+    more, why = claude_settings.elf_lib_dirs(str(prog), [])
+    # the loader takes $ORIGIN from the path it opened (b/..), not the link's target
+    assert not why and str(brew / "two" / "deep" / "plug") in map(os.path.realpath, more), more
+
+
+def test_a_library_found_only_in_a_hwcaps_subfolder_is_read(tree, lin):
+    brew = tree / "home" / "brew"
+    _brew(tree)  # RUNPATH brew/lib
+    hidden = tree / "home" / "FAKE-hidden"
+    _elf(brew / "lib" / "glibc-hwcaps" / "x86-64-v3" / "libcap.so.2", runpath=str(hidden),
+         mode=0o644)
+    prog = brew / "Cellar" / "bubblewrap" / "1" / "bin" / "bwrap"
+    more, why = claude_settings.elf_lib_dirs(str(prog), [])
+    assert why or str(hidden) in more, more
+
+
+def test_a_runpath_above_the_project_is_refused_and_does_not_guard_the_project(tree, lin,
+                                                                              monkeypatch):
+    # a file tool could put a library there, and guarding it would guard the user's work
+    path = _brew(tree, runpath=str(tree))  # a folder that holds the project and home
+    r = _problem(tree, path)
+    assert r is not None and REINSTALL in r.step, r
+    monkeypatch.setenv("PATH", path)
+    places = claude_settings.sandbox_prefixes(str(tree / "home"))
+    d = adapters.decide(Action(FILE_WRITE, str(tree / "repo"),
+                               paths=(str(tree / "repo" / "notes.txt"),), tool="Write"))
+    assert str(tree) not in places and d.verdict != DENY, (places, d)
