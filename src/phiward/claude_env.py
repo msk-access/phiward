@@ -27,7 +27,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from typing import List, NamedTuple, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from phiward import claude_settings, config, machine, pathid, safeio, selfcheck
 
@@ -69,6 +69,10 @@ CREATE_TIMEOUT = 1800
 MARK = "# phiward: claude-env (Claude Code's sandbox finds bwrap and socat here)"
 REMOTE_STEP = ("run the agent on your laptop and use `phiward run --remote` to reach this "
                "machine")
+BUNDLE_STEP = ("on a machine with internet (x86_64 Linux, such as a research node), run "
+               "`phiward setup --bubblewrap-bundle ~/claude-env.tar.gz`; copy the file to your "
+               "home folder here, then run `phiward setup --bubblewrap-from "
+               "~/claude-env.tar.gz` and type the code it printed (docs/hpc.md)")
 MOVE_STEP = ("run `mv ~/claude-env ~/claude-env.old` in your own terminal (setup never writes "
              "over a folder it did not make), then `phiward setup` again")
 
@@ -232,10 +236,10 @@ def _last_line(text: str) -> str:
     return (errors or lines or ["no output"])[-1]
 
 
-def make(home: str, only_socat: bool = False) -> Result:
-    """Make `~/claude-env` (module docstring). (ok, what to tell the operator, with the step
-    when not ok). Its work folder is removed on every way out, an interrupt included."""
-    start = time.monotonic()
+def preflight(home: str) -> Optional[Result]:
+    """Why setup may not make ~/claude-env here, with the step; None when it may (on x86_64,
+    HOME is the account's, a safe home folder, and no ~/claude-env yet: one setup made is ok,
+    with its text)."""
     from phiward import hidden
     if hidden.arch() != "x86_64":
         return Result(False, f"setup makes ~/claude-env only on x86_64 Linux (this is "
@@ -251,18 +255,17 @@ def make(home: str, only_socat: bool = False) -> Result:
         return Result(False, f"setup does not make ~/claude-env here: {why}. Next: {step}")
     now = state(home)
     if now == "ours":
-        if not only_socat and not os.path.lexists(os.path.join(sandbox_bin(home), "bwrap")):
-            return Result(False, "~/claude-env was made for socat only, and now bubblewrap is "
-                                 f"needed too. Next: {MOVE_STEP}")
         return Result(True, "~/claude-env is there already (setup made it).")
     if now != "none":
         what = "has no record" if now == "foreign" else "changed since setup made it"
         return Result(False, f"~/claude-env is there and {what}. Next: {MOVE_STEP}")
-    tool = tool_path(home)
-    if not _pinned_tool(tool):
-        what = "is not there" if not os.path.lexists(tool) else "is not the pinned one"
-        return Result(False, f"the micromamba setup runs ({tool}) {what}. Next: "
-                             + fetch_step(home))
+    return None
+
+
+def work_parent(home: str) -> Tuple[str, Optional[Result]]:
+    """`~/.phiward/claude-env-new`, made 0700 where missing, for the fresh work folders; with the
+    refusal when another account can change it or it is not on the home folder's file system
+    (the env is moved into place with one rename)."""
     parent = new_parent(home)
     for d in (os.path.dirname(parent), parent):  # 700 whatever the umask (`mkdir -p` is not)
         if not os.path.lexists(d):
@@ -270,65 +273,100 @@ def make(home: str, only_socat: bool = False) -> Result:
             os.chmod(d, 0o700)
     why = selfcheck.safe_path(parent)
     if why or os.path.islink(parent):
-        return Result(False, f"setup does not use {parent}: {why or 'it is a link'}. Next: run "
-                             "`chmod go-w ~/.phiward ~/.phiward/claude-env-new` in your own "
-                             "terminal (or move a link aside), then `phiward setup` again")
+        return parent, Result(False, f"setup does not use {parent}: {why or 'it is a link'}. "
+                                     "Next: run `chmod go-w ~/.phiward ~/.phiward/claude-env-new` "
+                                     "in your own terminal (or move a link aside), then "
+                                     "`phiward setup` again")
     if not _same_fs(parent, home):
-        return Result(False, f"{parent} and {home} are on different file systems, so setup "
-                             f"cannot move the env into place in one step. Next: {REMOTE_STEP}")
-    work = tempfile.mkdtemp(dir=parent)
-    sock_dir = ""
-    try:
-        mm = os.path.join(work, "micromamba")
-        shutil.copyfile(tool, mm)
-        os.chmod(mm, 0o700)
-        if _sha256(mm) != MICROMAMBA_SHA256:
-            return Result(False, f"{tool} changed while setup copied it. Next: "
+        return parent, Result(False, f"{parent} and {home} are on different file systems, so "
+                                     "setup cannot move the env into place in one step. Next: "
+                                     + REMOTE_STEP)
+    return parent, None
+
+
+def tool_problem(home: str) -> Optional[Result]:
+    """The refusal when the pinned micromamba is not in `~/.phiward/tools`, with the steps that
+    fetch it and the bundle's way for a node with no internet; None when it is there."""
+    tool = tool_path(home)
+    if _pinned_tool(tool):
+        return None
+    what = "is not there" if not os.path.lexists(tool) else "is not the pinned one"
+    return Result(False, f"the micromamba setup runs ({tool}) {what}. Next: " + fetch_step(home)
+                  + "\nNo internet on this node: " + BUNDLE_STEP)
+
+
+def build(home: str, work: str, only_socat: bool = False, extra: Tuple[str, ...] = (),
+          extra_env: Optional[Dict[str, str]] = None) -> Tuple[str, Optional[Result]]:
+    """Make the env in `work/env` with the pinned micromamba (module docstring, steps 1 to 3 up
+    to the manifest): (its path, None), or ("", the refusal). `extra` arguments and `extra_env`
+    go to each micromamba run (the bundle's `--platform linux-64`)."""
+    stop = tool_problem(home)
+    if stop is not None:
+        return "", stop
+    tool = tool_path(home)
+    mm = os.path.join(work, "micromamba")
+    shutil.copyfile(tool, mm)
+    os.chmod(mm, 0o700)
+    if _sha256(mm) != MICROMAMBA_SHA256:
+        return "", Result(False, f"{tool} changed while setup copied it. Next: "
                                  + fetch_step(home))
-        explicit = os.path.join(work, "explicit.txt")
-        with open(explicit, "w", encoding="utf-8") as fh:
-            fh.write("@EXPLICIT\n" + "".join(f"{u}#{md5}\n" for u, md5, _s in PACKAGES))
-        new = os.path.join(work, "env")
-        os.mkdir(os.path.join(work, "home"), 0o700)
-        base = [mm, "create", "--no-rc", "--always-copy", "--yes", "--skip-run-link-scripts",
-                "--prefix", new, "--file", explicit]
-        r = subprocess.run(base + ["--download-only"], env=_clean_env(home, work),
-                           capture_output=True, text=True, timeout=CREATE_TIMEOUT)
-        if r.returncode != 0:
-            return Result(False, "micromamba could not download the packages ("
+    explicit = os.path.join(work, "explicit.txt")
+    with open(explicit, "w", encoding="utf-8") as fh:
+        fh.write("@EXPLICIT\n" + "".join(f"{u}#{md5}\n" for u, md5, _s in PACKAGES))
+    new = os.path.join(work, "env")
+    os.mkdir(os.path.join(work, "home"), 0o700)
+    base = [mm, "create", "--no-rc", "--always-copy", "--yes", "--skip-run-link-scripts",
+            "--prefix", new, "--file", explicit] + list(extra)
+    env = dict(_clean_env(home, work), **(extra_env or {}))
+    r = subprocess.run(base + ["--download-only"], env=env,
+                       capture_output=True, text=True, timeout=CREATE_TIMEOUT)
+    if r.returncode != 0:
+        return "", Result(False, "micromamba could not download the packages ("
                           + _last_line((r.stdout or "") + "\n" + (r.stderr or ""))
-                          + "). Next: check the network or the proxy, or " + REMOTE_STEP)
-        for url, _md5, sha in PACKAGES:
-            got = os.path.join(work, "pkgs", "https", url.split("://", 1)[1])
-            try:
-                ok = _sha256(got) == sha
-            except OSError:
-                ok = False
-            if not ok:
-                return Result(False, f"the archive {os.path.basename(url)} is not the one "
+                          + "). Next: check the network or the proxy, or " + REMOTE_STEP
+                          + ". No internet on this node: " + BUNDLE_STEP)
+    for url, _md5, sha in PACKAGES:
+        got = os.path.join(work, "pkgs", "https", url.split("://", 1)[1])
+        try:
+            ok = _sha256(got) == sha
+        except OSError:
+            ok = False
+        if not ok:
+            return "", Result(False, f"the archive {os.path.basename(url)} is not the one "
                                      f"phiward pins; nothing was made. Next: {REMOTE_STEP}")
-        r = subprocess.run(base + ["--offline"], env=_clean_env(home, work),
-                           capture_output=True, text=True, timeout=CREATE_TIMEOUT)
-        if r.returncode != 0 or not os.path.isdir(new):
-            return Result(False, "micromamba could not make the env from the checked packages ("
+    r = subprocess.run(base + ["--offline"], env=env,
+                       capture_output=True, text=True, timeout=CREATE_TIMEOUT)
+    if r.returncode != 0 or not os.path.isdir(new):
+        return "", Result(False, "micromamba could not make the env from the checked packages ("
                           + _last_line((r.stdout or "") + "\n" + (r.stderr or ""))
                           + "). Next: " + REMOTE_STEP)
-        names = ("socat",) if only_socat else ("bwrap", "socat")
-        sb = os.path.join(new, "sandbox-bin")
-        os.mkdir(sb)
-        for name in names:
-            shutil.copyfile(os.path.join(new, "bin", name), os.path.join(sb, name))
-            os.chmod(os.path.join(sb, name), 0o755)
-        remove_group_write(new)
-        try:
-            first = manifest(new)
-        except ValueError as exc:
-            return Result(False, f"the new env cannot be recorded ({exc}). Next: {REMOTE_STEP}")
-        for name in names:
-            bad = claude_settings.sandbox_program_problem(name, sb, "", home)
-            if bad is not None:
-                return Result(False, f"the new {name} is refused: {bad.text}. Next: {bad.step}")
-        if not only_socat:
+    names = ("socat",) if only_socat else ("bwrap", "socat")
+    sb = os.path.join(new, "sandbox-bin")
+    os.mkdir(sb)
+    for name in names:
+        shutil.copyfile(os.path.join(new, "bin", name), os.path.join(sb, name))
+        os.chmod(os.path.join(sb, name), 0o755)
+    remove_group_write(new)
+    return new, None
+
+
+def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
+          made: str) -> Result:
+    """Take the manifest of the env in `new`, judge `names` in its sandbox-bin, probe its bwrap
+    (when it has one), move it to ~/claude-env, and write the manifest as its record. `made`
+    says what it holds, for the operator."""
+    sb = os.path.join(new, "sandbox-bin")
+    try:
+        first = manifest(new)
+    except ValueError as exc:
+        return Result(False, f"the new env cannot be recorded ({exc}). Next: {REMOTE_STEP}")
+    for name in names:
+        bad = claude_settings.sandbox_program_problem(name, sb, "", home)
+        if bad is not None:
+            return Result(False, f"the new {name} is refused: {bad.text}. Next: {bad.step}")
+    sock_dir = ""
+    try:
+        if "bwrap" in names:
             sock_dir = work if len(work) < 80 else tempfile.mkdtemp(prefix="phiward-")
             sock = os.path.join(sock_dir, "FAKE.sock")
             s = socket.socket(socket.AF_UNIX)
@@ -340,30 +378,56 @@ def make(home: str, only_socat: bool = False) -> Result:
             if answer != "yes":
                 return Result(False, "the new bubblewrap did not pass the check ("
                               + (reason or answer) + "); nothing was made. Next: " + REMOTE_STEP)
-        target = env_dir(home)
-        if os.path.lexists(target):
-            return Result(False, f"~/claude-env appeared while setup made it. Next: {MOVE_STEP}")
-        os.rename(new, target)
-        try:
-            again = manifest(target)
-        except ValueError:
-            again = ""
-        if again != first:
-            return Result(False, "~/claude-env changed while setup moved it into place; setup "
-                                 f"wrote no record. Next: {MOVE_STEP}")
-        rec = record_path(home)
-        os.makedirs(os.path.dirname(rec), mode=0o700, exist_ok=True)
-        safeio.write_new(rec, first)
+    finally:
+        if sock_dir and sock_dir != work:
+            safeio.remove_tree(sock_dir)
+    target = env_dir(home)
+    if os.path.lexists(target):
+        return Result(False, f"~/claude-env appeared while setup made it. Next: {MOVE_STEP}")
+    os.rename(new, target)
+    try:
+        again = manifest(target)
+    except ValueError:
+        again = ""
+    if again != first:
+        return Result(False, "~/claude-env changed while setup moved it into place; setup "
+                             f"wrote no record. Next: {MOVE_STEP}")
+    rec = record_path(home)
+    os.makedirs(os.path.dirname(rec), mode=0o700, exist_ok=True)
+    safeio.write_new(rec, first)
+    return Result(True, f"Made ~/claude-env in {time.monotonic() - start:.0f} s: {made} in "
+                         "~/claude-env/sandbox-bin.")
+
+
+def make(home: str, only_socat: bool = False) -> Result:
+    """Make `~/claude-env` (module docstring). (ok, what to tell the operator, with the step
+    when not ok). Its work folder is removed on every way out, an interrupt included."""
+    start = time.monotonic()
+    stop = preflight(home)
+    if stop is not None:
+        if stop.ok and not only_socat and not os.path.lexists(
+                os.path.join(sandbox_bin(home), "bwrap")):
+            return Result(False, "~/claude-env was made for socat only, and now bubblewrap is "
+                                 f"needed too. Next: {MOVE_STEP}")
+        return stop
+    stop = tool_problem(home)
+    if stop is None:
+        parent, stop = work_parent(home)
+    if stop is not None:
+        return stop
+    work = tempfile.mkdtemp(dir=parent)
+    try:
+        new, stop = build(home, work, only_socat)
+        if stop is not None:
+            return stop
+        names = ("socat",) if only_socat else ("bwrap", "socat")
         what = "socat" if only_socat else "bubblewrap 0.13.1 and socat 1.8.1.3"
-        return Result(True, f"Made ~/claude-env in {time.monotonic() - start:.0f} s: {what} in "
-                             "~/claude-env/sandbox-bin.")
+        return place(home, work, new, names, start, what)
     except (OSError, subprocess.SubprocessError) as exc:
         return Result(False, f"setup could not make ~/claude-env ({type(exc).__name__}: {exc}). "
                              f"Next: {REMOTE_STEP}")
     finally:
         safeio.remove_tree(work)
-        if sock_dir and sock_dir != work:
-            safeio.remove_tree(sock_dir)
 
 
 # --- the PATH line -------------------------------------------------------------------------------

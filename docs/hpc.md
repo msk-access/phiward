@@ -285,7 +285,8 @@ What the node needs:
   1. the admins run `dnf update bubblewrap`;
   2. `phiward setup` makes `~/claude-env` with a newer bubblewrap from conda-forge, without
      admin rights, on x86_64 only (about a minute; [setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
-     One `~/claude-env` serves every node that shares the home folder;
+     One `~/claude-env` serves every node that shares the home folder. A node with no
+     internet gets it from a bundle ([below](#no-internet-on-the-node-the-bundle));
   3. the last resort, when neither works (no internet, for one): setup offers `[shell]
      old_bubblewrap` in your user config ([configuration.md](configuration.md#shell)). The
      sockets then leave the sandbox's lists and the permission rules on every Linux node of
@@ -376,6 +377,41 @@ as an interactive job:
    `api.anthropic.com` directly. There is no SBX_ variable for a proxy yet. Without SBX_WHEEL
    the check builds the wheel itself and needs a package index too.
 5. Put the names back.
+
+### No internet on the node: the bundle
+
+The clinical nodes have no public internet and do not share the home folder with the research
+cluster, so setup cannot fetch `~/claude-env` there. Make it once where there is internet, carry
+it over, and install it:
+
+1. On an x86_64 Linux machine with internet (a research node, or an x86_64 Linux container on
+   your laptop), with phiward installed, in your own terminal:
+
+   ```bash
+   phiward setup --bubblewrap-bundle ~/claude-env.tar.gz
+   ```
+
+   It makes the same env as setup's online fix (the pinned micromamba and packages), packs it
+   into one file of regular files and folders (about 17 MB), and prints a code of 24
+   characters, in groups of four. Write the code down. It never writes over a file, or into a place a session can
+   write.
+2. Copy the file to your home folder on the node, your usual way (for example one `scp`).
+3. On the node, in your own terminal:
+
+   ```bash
+   phiward setup --bubblewrap-from ~/claude-env.tar.gz
+   ```
+
+   Type the code when it asks. setup reads the file once and checks the code against what it
+   read. It then makes `~/claude-env` from it, as the online fix does: it checks and probes the
+   new bubblewrap before it moves it into place, and writes the same record. It offers the
+   PATH line. Then run `phiward setup` again to wire Claude Code.
+
+setup refuses a bundle in a place a session can write (a project, a temp folder) or that
+another account can change: copy it to a folder only you can write, such as your home folder.
+It refuses a wrong code, and a bundle that holds anything but regular files and folders under
+`claude-env/` (a link, a `..`, a setuid bit), or more than `bwrap` and `socat` in
+`claude-env/sandbox-bin`. It never writes over an existing `~/claude-env`.
 
 ## Rules for the operator
 

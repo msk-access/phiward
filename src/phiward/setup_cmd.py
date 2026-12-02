@@ -17,7 +17,8 @@ from typing import Tuple, Any, Callable, Dict, List, Optional, TextIO
 from phiward import _toml, config, hidden, pathid, safeio
 
 USAGE = ("usage: phiward setup [--from TEAM.toml]\n"
-         "       phiward setup --first-run --root PATH [--root PATH]... [--remote HOST:/PATH]...\n")
+         "       phiward setup --first-run --root PATH [--root PATH]... [--remote HOST:/PATH]...\n"
+         "       phiward setup --bubblewrap-bundle FILE | --bubblewrap-from FILE\n")
 HELP = USAGE + """
 Options:
   --from FILE       start from a team template: a config file with shared settings (the
@@ -26,6 +27,11 @@ Options:
   --first-run       write the first user config without questions (see below)
   --root PATH       with --first-run: a protected root (a folder with protected data)
   --remote HOST:/PATH  with --first-run: a copy remote (a host and an absolute path prefix)
+  --bubblewrap-bundle FILE  on x86_64 Linux with internet: make ~/claude-env's bubblewrap and
+                    socat into the file FILE (a bundle), for a node with no internet; it
+                    prints the bundle's code
+  --bubblewrap-from FILE  on the node with no internet: make ~/claude-env from the bundle FILE,
+                    after you type its code
   -h, --help        show this help
 
 `phiward setup` asks you questions and writes the user config. Run it in your own terminal,
@@ -46,6 +52,12 @@ lists on every Linux node of this home); on a node whose bubblewrap hides a sock
 remove that key. Such keys are written with your config, before the wiring. While Mode A is
 still "no" (and old_bubblewrap is off), setup does not wire Claude Code (every shell command
 would stop) and says which choices remain.
+When ~/claude-env cannot be made because there is no internet here, it names the offline way:
+`phiward setup --bubblewrap-bundle FILE` on a machine with internet (x86_64 Linux) makes a
+bundle and prints its code; copy the file to your home folder on this node, then
+`phiward setup --bubblewrap-from FILE` asks for the code, checks the file, and makes ~/claude-env
+from it as the online way does. A bundle in a place a session can write (a project, a temp
+folder) is refused (docs/hpc.md).
 When the gateway cannot work here, it skips the gateway's questions and says so; your config
 keeps what it has.
 
@@ -1426,6 +1438,9 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
         return 0
     if argv[:1] == ["--first-run"]:
         return first_run(argv[1:], fout)
+    if argv[:1] in (["--bubblewrap-bundle"], ["--bubblewrap-from"]):
+        from phiward import bundle
+        return bundle.main(argv, fin, fout)
     team: Optional[Dict[str, Dict[str, Any]]] = None
     team_name = ""
     if argv[:1] == ["--from"] and len(argv) == 2:
