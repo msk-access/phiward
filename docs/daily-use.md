@@ -430,7 +430,7 @@ anything: the broker's log has the reason.
 | `copy refused: options are not accepted` | `copy` picks its own options. | Remove the options (only `--dry-run` first is allowed). |
 | `refused: the broker is busy` | Too many requests wait. | Try again later. |
 | `refused: the gateway cannot run on this host: ...` | This Linux host has no usable Landlock ABI 2, so the gateway cannot run here ([refusals.md](refusals.md)). | From a machine that can run the gateway: `phiward run --remote HOST -- CMD`. |
-| `refused: the masking check failed when the broker started` | A value of `[sanitize] examples` is not fully masked by the operator's rules, or a made-up path below a root came out unmasked or is not refused by the hook. | The operator runs `phiward doctor`, which names the entry or the root by number, fixes the config and restarts the broker. |
+| `refused: the masking check failed when the broker started` | A value of `[sanitize] examples` is not fully masked by the operator's rules, or a made-up path below a root came out unmasked or is not refused by the hook, or the `[network] limit` self-test failed. | The operator runs `phiward doctor`, which names the entry or the root by number, fixes the config and restarts the broker. |
 | `refused: the phiward config changed since the broker started` | The config, the approved programs or a names file changed while the broker ran. `phiward doctor` warns about it too. | The operator reads the change and restarts the broker. |
 | `refused: N program(s) of [broker] commands differ from what the operator approved` | A listed program changed, is new, cannot be read or is a link. | The operator runs `phiward doctor`, checks the programs, runs `phiward pin` and restarts the broker. |
 | `run refused: the sanitizer cannot start` | A pack, a names file or the entry limit is wrong. | The operator runs `phiward doctor`. |
@@ -462,11 +462,14 @@ anything: the broker's log has the reason.
   environment.
 - **`doctor` warns that the masking check failed, and `launch` refuses.** A value of
   `[sanitize] examples` is not fully masked, or a made-up path below a root came out unmasked
-  or is not refused by the hook. The warning names the entry, the rule or the root by number.
+  or is not refused by the hook, or the `[network] limit` self-test failed. The warning names
+  the entry, the rule, the root or the host entry by number where there is one.
   Fix the rule (often an edit that narrowed it), or the example if it is not in the rule's form;
   then restart the broker ([configuration.md](configuration.md#sanitize)). When the hook is the
   part that fails, write that root as it is on disk (its full path, no link); if it still fails,
   report it privately ([SECURITY.md](../SECURITY.md)): the hook would let a tool read below it.
+  The `[network] limit` self-test tests phiward's own code with your list: a failure there is
+  also a bug to report privately.
 - **`launch` refuses: `the project scan found <SUBJECT> in 3 files`.** A project file, or a
   file name, holds a subject or sample ID outside the protected roots. Run `phiward doctor
   --show-paths` in your own terminal: it lists the files (masked) and line numbers. Move the

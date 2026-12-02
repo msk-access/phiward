@@ -34,8 +34,6 @@ The plan can change. What is built is in the CHANGELOG. What is not protected is
 - **A configuration report.** `phiward doctor` writes a report that a machine can read, for an IRB or
   a security review. It lists the version, the mode, the layers that are on, the packs, the pinned
   programs, the network limit and the limits that apply.
-- **A wider masking check.** It also tests what the hook answers for a made-up path, and tests the
-  network limit with one allowed host and one refused host.
 - **Check results with each release.** The release notes say which sandbox checks passed, and on
   which platform.
 - **Pages for reviewers:**

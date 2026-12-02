@@ -164,6 +164,10 @@ def domain_problem(d: str) -> str:
         if host.rsplit(".", 1)[-1].isdigit() and _ip(host) is None:
             return ("ends in a number but is not an IPv4 address (203.0.113.5); no top-level "
                     "domain is a number")
+        if _ip(host) is None and _numeric(host):
+            # the system reads it as an address (hex, octal, fewer parts): domain_allows then
+            # never takes it as a name, so it would allow nothing
+            return "is an IPv4 address in another spelling; write it as 203.0.113.5"
     if d.startswith("*."):
         labels = d[2:].split(":")[0].lower().split(".")
         name = ".".join(labels)
