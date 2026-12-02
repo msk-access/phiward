@@ -1,6 +1,7 @@
 # Tests that skip on macOS (CI fails on any other skip: PHIWARD_CHECK_SKIPS=1, tests/conftest.py).
 # Linux-only tests, two that skip by design, and the tabix check (no tabix on GitHub's macOS
-# runners). Remake with PHIWARD_WRITE_SKIPS=FILE. On GitHub Actions only: the two mount-and-job
+# runners). Remake with PHIWARD_WRITE_SKIPS=FILE. Only where GITHUB_ACTIONS is set (CI,
+# scripts/mac-check/vm.sh, which fails when one of them skips): the two mount-and-job
 # tests, the profile-read test, the three launch tests with a real sandbox
 # (test_macos_launch_no_helper) and the four launch-inside-a-session tests
 # (test_v2_nested_launch, test_v2_w1, test_v2_launch_network).

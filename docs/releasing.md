@@ -36,7 +36,9 @@ works from a private repository.
 The repository uses git-flow (`gitflow.prefix.versiontag` is `v`): start with
 `git flow release start 0.2.0b3` from `develop`, make the changes below on that branch, and
 `git flow release finish 0.2.0b3` merges it into `main` and `develop` and makes the tag `v0.2.0b3`.
-Then push `main`, `develop` and the tag.
+Then push `main`, `develop` and the tag. Before the finish, push the release branch
+(`git push origin release/0.2.0b3`): CI runs the whole suite on it, macOS included (a pull request
+and develop run Linux only), and the finish waits until it passes. A hotfix branch does the same.
 
 1. Set the version. PyPI's form has no `v` (`0.2.0b3`); the tag has it (`v0.2.0b3`).
    - `__version__` in `src/phiward/__init__.py` (the package and `phiward --version` take it
@@ -58,7 +60,8 @@ Then push `main`, `develop` and the tag.
    It does not check the release notes link or the mkdocs.yml nav entry: grep for them.
 2. In `CHANGELOG.md`, replace "unreleased" with the date (UTC), and write the release notes in
    `docs/release-notes/`, linked from the CHANGELOG entry.
-3. Run the full test suite on macOS ([tests/README.md](https://github.com/msk-access/phiward/blob/v0.2.0b3/tests/README.md) says how) and on
+3. Run the full test suite on macOS (`sh scripts/mac-check/vm.sh --all`, a fresh VM; see
+   CONTRIBUTING.md, "macOS tests in a VM") and on
    Linux (`sh scripts/linux-check/check.sh`, needs Docker: Python 3.12 and 3.9, two layouts,
    on a `git archive` of HEAD), and the quickstart in clean Linux containers
    (`sh scripts/quickstart-check/check.sh`, needs Docker; its image is built fresh, and
@@ -190,7 +193,8 @@ Then push `main`, `develop` and the tag.
    INCONCLUSIVE. On macOS, in Mode B, it cannot start in this check: a launch inside a session
    looks for its proof under the account's home folder, never HOME, and the check runs with a
    home folder of its own. Mode B there is INCONCLUSIVE with only that line; every other line
-   must pass. The tests cover that path on GitHub's macOS runners (`test_v2_nested_launch`).
+   must pass. The tests cover that path where `GITHUB_ACTIONS` is set: CI's macOS runners and
+   `scripts/mac-check/vm.sh` (`test_v2_nested_launch`).
    What the session writes in its project folder (`results.txt`, `server.out`) a model could
    forge, line by line. The checks made outside the session are harder to forge: a probe's file
    on the host, the settings file's hash, the marker or the token in the stream, and the

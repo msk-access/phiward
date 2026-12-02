@@ -1,6 +1,6 @@
 ---
 name: qa-check
-description: "For work on phiward's own code: the checks before a commit or a release (ruff, the suite with the skip check, the Linux suites, build and twine, and for a release the quickstart and install checks), every exit code read."
+description: "For work on phiward's own code: the checks before a commit or a release (ruff, the suite with the skip check, the Linux suites, the macOS VM suites, build and twine, and for a release the quickstart and install checks), every exit code read."
 ---
 
 # qa-check
@@ -21,11 +21,17 @@ uv run --quiet --with pytest --with pytest-timeout python -m pytest --timeout=30
 - A new test file goes into the index in `tests/README.md` (a test checks it).
 - After an edit, run the checks again: they cover the tree they ran on.
 
-## Before a merge (a maintainer's machine; CI covers Linux and macOS for others)
+## Before a merge (a maintainer's machine; CI covers Linux on a pull request, not macOS)
 
 ```bash
 sh scripts/linux-check/check.sh                     # Python 3.12 and 3.9, two layouts, in Docker
+sh scripts/mac-check/vm.sh                          # macOS VM, Python 3.9 and 3.14, CI's gated tests
 ```
+
+- One at a time each (linux-check: `docker ps --filter label=phiward-linux-check`; mac-check
+  holds a lock). Both test a `git archive` of HEAD: commit first.
+- The pull request says "macOS VM: 3.9 and 3.14 passed at SHA"; before a merge, that SHA must
+  be the pull request's head.
 
 ## Before a release (a maintainer's machine)
 
