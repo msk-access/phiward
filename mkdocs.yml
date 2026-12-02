@@ -53,6 +53,7 @@ nav:
   - Roadmap: roadmap.md
   - Use phiward:
       - Quick start: quickstart.md
+      - Your first week: first-week.md
       - Daily use: daily-use.md
       - "Refusals and the way around": refusals.md
       - HPC: hpc.md
@@ -68,6 +69,7 @@ nav:
       - The two modes: modes.md
       - Threat model and limits: threat-model.md
       - "For IT and security teams": endpoint-security.md
+      - "For IRB and compliance reviewers": reviewers.md
   - Change phiward:
       - For contributors: developer.md
       - Releasing: releasing.md

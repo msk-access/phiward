@@ -55,6 +55,25 @@ the machine ([threat model](threat-model.md#for-reviewers-the-summary)).
 5. **Local and deterministic.** No cloud service, no language model in the masking, no
    network. Python's standard library only.
 
+## Agreements: BAA, IRB and DUA
+
+phiward is a technical control on your own machine. It is not an agreement, and it changes no
+agreement.
+
+- **A business associate agreement (BAA) with the model provider.** phiward is not one, and it
+  does not replace one. If your rules need a BAA before PHI may reach a provider, phiward does
+  not make that allowed. It reduces what reaches the provider; it does not make the provider an
+  allowed recipient.
+- **What still reaches the provider.** Your prompts, the files and output the agent reads
+  outside your protected folders, and the masked output of gateway commands. Masking hides names
+  and identifiers, not other content ([threat model](threat-model.md#for-reviewers-the-summary)).
+- **An IRB protocol or a data use agreement (DUA).** They say who may use the data, where, and
+  for what. phiward changes none of that. It gives no one access, and it does not make an AI
+  coding agent an allowed use of the data.
+- **What phiward can add.** A described safeguard, with its limits written down: what it stops,
+  what it does not, and what has been tested ([for reviewers](reviewers.md), [status](status.md)).
+  Whether that is enough is for your IRB, privacy office or data provider to decide.
+
 ## What phiward reuses, and what it does not do
 
 - It reuses the operating system's sandboxes (Seatbelt on macOS; bubblewrap, seccomp and
