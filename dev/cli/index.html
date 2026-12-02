@@ -1894,6 +1894,7 @@ the parser.</p>
 Guide: <a href="../quickstart/#2-set-it-up">Set up</a>. Detail: <a href="../setup/#3-the-user-config-phiward-setup">setup.md</a>.</p>
 <div class="highlight"><pre><span></span><code>usage: phiward setup [--from TEAM.toml]
        phiward setup --first-run --root PATH [--root PATH]... [--remote HOST:/PATH]...
+       phiward setup --bubblewrap-bundle FILE | --bubblewrap-from FILE
 </code></pre></div>
 <table>
 <thead>
@@ -1918,6 +1919,14 @@ Guide: <a href="../quickstart/#2-set-it-up">Set up</a>. Detail: <a href="../setu
 <tr>
 <td><code>--remote HOST:/PATH</code></td>
 <td>With <code>--first-run</code>: a copy remote.</td>
+</tr>
+<tr>
+<td><code>--bubblewrap-bundle FILE</code></td>
+<td>On x86_64 Linux with internet: make <code>~/claude-env</code>'s bubblewrap and socat into a bundle file, and print its code (<a href="../hpc/#no-internet-on-the-node-the-bundle">hpc.md</a>).</td>
+</tr>
+<tr>
+<td><code>--bubblewrap-from FILE</code></td>
+<td>On a node with no internet: make <code>~/claude-env</code> from the bundle, after you type its code.</td>
 </tr>
 <tr>
 <td><code>-h</code>, <code>--help</code></td>

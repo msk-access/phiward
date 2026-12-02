@@ -649,6 +649,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Claude Code on the login node">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#no-internet-on-the-node-the-bundle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        No internet on the node: the bundle
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1432,6 +1449,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Claude Code on the login node">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#no-internet-on-the-node-the-bundle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        No internet on the node: the bundle
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1738,7 +1772,8 @@ its login nodes.</p>
 <li>the admins run <code>dnf update bubblewrap</code>;</li>
 <li><code>phiward setup</code> makes <code>~/claude-env</code> with a newer bubblewrap from conda-forge, without
      admin rights, on x86_64 only (about a minute; <a href="../setup/#setup-can-fix-mode-a-linux-no-admin-rights">setup.md</a>).
-     One <code>~/claude-env</code> serves every node that shares the home folder;</li>
+     One <code>~/claude-env</code> serves every node that shares the home folder. A node with no
+     internet gets it from a bundle (<a href="#no-internet-on-the-node-the-bundle">below</a>);</li>
 <li>the last resort, when neither works (no internet, for one): setup offers <code>[shell]
      old_bubblewrap</code> in your user config (<a href="../configuration/#shell">configuration.md</a>). The
      sockets then leave the sandbox's lists and the permission rules on every Linux node of
@@ -1830,6 +1865,33 @@ as an interactive job:</p>
    the check builds the wheel itself and needs a package index too.</li>
 <li>Put the names back.</li>
 </ol>
+<h3 id="no-internet-on-the-node-the-bundle">No internet on the node: the bundle<a class="headerlink" href="#no-internet-on-the-node-the-bundle" title="Permanent link">&para;</a></h3>
+<p>The clinical nodes have no public internet and do not share the home folder with the research
+cluster, so setup cannot fetch <code>~/claude-env</code> there. Make it once where there is internet, carry
+it over, and install it:</p>
+<ol>
+<li>On an x86_64 Linux machine with internet (a research node, or an x86_64 Linux container on
+   your laptop), with phiward installed, in your own terminal:</li>
+</ol>
+<div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>setup<span class="w"> </span>--bubblewrap-bundle<span class="w"> </span>~/claude-env.tar.gz
+</code></pre></div>
+<p>It makes the same env as setup's online fix (the pinned micromamba and packages), packs it
+   into one file of regular files and folders (about 17 MB), and prints a code of 24
+   characters, in groups of four. Write the code down. It never writes over a file, or into a place a session can
+   write.
+2. Copy the file to your home folder on the node, your usual way (for example one <code>scp</code>).
+3. On the node, in your own terminal:</p>
+<div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>setup<span class="w"> </span>--bubblewrap-from<span class="w"> </span>~/claude-env.tar.gz
+</code></pre></div>
+<p>Type the code when it asks. setup reads the file once and checks the code against what it
+   read. It then makes <code>~/claude-env</code> from it, as the online fix does: it checks and probes the
+   new bubblewrap before it moves it into place, and writes the same record. It offers the
+   PATH line. Then run <code>phiward setup</code> again to wire Claude Code.</p>
+<p>setup refuses a bundle in a place a session can write (a project, a temp folder) or that
+another account can change: copy it to a folder only you can write, such as your home folder.
+It refuses a wrong code, and a bundle that holds anything but regular files and folders under
+<code>claude-env/</code> (a link, a <code>..</code>, a setuid bit), or more than <code>bwrap</code> and <code>socat</code> in
+<code>claude-env/sandbox-bin</code>. It never writes over an existing <code>~/claude-env</code>.</p>
 <h2 id="rules-for-the-operator">Rules for the operator<a class="headerlink" href="#rules-for-the-operator" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Start the shared connection yourself; phiward never logs in.</li>
