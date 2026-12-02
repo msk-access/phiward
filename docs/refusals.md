@@ -231,8 +231,8 @@ terminal where the program works (after `conda activate`), or list the program b
 A program you do not use (setup's `@genomics` lists several): remove it from `[broker] commands`.
 
 **The config changed.** The broker refuses requests after any change to the config, the pins or
-the listed programs. Restart the broker. Doctor does not compare the config's content with the
-broker's yet.
+the listed programs. Restart the broker. `phiward doctor` warns when the running broker's config
+is not the current one, and says when it cannot tell (an older broker).
 
 **A copy out of a root.** A copy may not take protected data out of the protected folders:
 the destination is not inside a protected path of the user config; results leave a root only as `phiward run` output (counts and summaries)
