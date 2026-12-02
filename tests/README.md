@@ -68,6 +68,7 @@ says what it holds. By feature:
 | what this machine can do: the probe of the judged bwrap (does it hide a socket of phiward's own), setup's first screen, doctor's Mode A row and the session note's line; no decision reads it | test_v2_machine_probe |
 | setup's fix: ~/claude-env from a pinned micromamba and pinned packages, its record, the PATH line, never over what setup did not make; the guards on ~/.phiward and tcsh's start files | test_v2_setup_offers |
 | `doctor --json` (its fields, the exit status of the text doctor, no path or name from the user's data, "unknown" where doctor cannot tell) and doctor's warning when the phiward plugin is another release than the package (the step by where the plugin comes from, never other text from its files) | test_v2_doctor_json |
+| The two reasons the hook layer is not on (the plugin enabled with no installed copy, Claude Code older than 2.1.295) in doctor's text, `--headless` and `--json`, each with one step | test_v2_doctor_hook_layer |
 | setup's first screen: the Mode B and launchers rows; the gateway's questions skipped when it is "no", never looser than Enter | test_v2_setup_rows |
 | setup's socat row (the PATH Mode A reads, managed socatPath unknown) and its socat-only ~/claude-env offer when Mode A is yes | test_v2_setup_socat |
 | setup's real-data program list (only the @genomics programs found on the broker's PATH, never empty) and the plugin's note with no config (type /phiward:setup) | test_v2_setup_programs_note |

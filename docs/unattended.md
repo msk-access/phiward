@@ -31,6 +31,7 @@ subject identifiers) does not change the exit status. It checks that:
 - the permission deny rules for protected and hidden paths are there;
 - Claude Code's sandbox confines the shell (on Linux, bubblewrap and socat are installed);
 - the broker is running, with the same phiward version as `doctor` (restart it after an upgrade).
+- the phiward plugin, when enabled, has an installed copy, and the Claude Code that doctor can read is 2.1.295 or newer.
 
 For a script or a status page, `phiward doctor --json` gives the same checks as one JSON object
 with the same exit status ([cli.md](cli.md#phiward-doctor)).
