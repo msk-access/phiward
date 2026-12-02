@@ -192,9 +192,14 @@ bwrap again in a folder only they can write". One that every account may write e
 default), the `chmod -R go-w`, or to accept that group for that folder (`[shell]
 group_writable_ok`; then it is a doctor warning, "a member of group G could change the bwrap
 that confines your shell"). For a bin folder with another name (setup's
-`~/claude-env/sandbox-bin`), the `lib/` beside it is judged too. A file tool may not write that
-bwrap's `bin/`, `lib/` and `lib64/` folders, also while the bwrap is refused, nor a `bwrap` or
-`socat` into any PATH folder, nor anything in `~/.phiward`, nor a bash, zsh or tcsh start
+`~/claude-env/sandbox-bin`), the `lib/` beside it is judged too. So is each folder the program
+or a library it loads names (its RUNPATH or RPATH, as with Homebrew on Linux, and the folder of
+its own loader), with the way to it. A bwrap whose folders phiward cannot read this way (an ELF
+file it cannot read, a relative or empty RUNPATH entry, `$LIB` or `$PLATFORM`), or that names
+a folder holding the project or the home folder, ends with
+"installs bwrap again in a folder only they can write". A file tool may not write that
+bwrap's `bin/`, `lib/` and `lib64/` folders or the folders it names, also while the bwrap is refused, nor a `bwrap` or `socat` into any
+PATH folder, nor anything in `~/.phiward`, nor a bash, zsh or tcsh start
 file. A planted bwrap also overrides the text check that
 `excludedCommands` and a no-PHI folder would give: no Bash call counts as confined.
 
