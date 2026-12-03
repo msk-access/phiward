@@ -2570,8 +2570,8 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
   A group may not write the bubblewrap the sandbox runs (the hook refuses), unless <code>[shell]
   group_writable_ok</code> lists that folder and group: then a member of the group could change it.
   Then you trust conda-forge's build of the packages phiward pins by sha256, and your own
-  account: the agent can write neither <code>~/.phiward</code>, nor the record in <code>~/.config/phiward</code>, nor
-  a shell start file (bash, zsh and tcsh).</li>
+  account: the agent can write neither <code>~/.phiward</code>, nor <code>~/claude-env</code> (also before setup
+  makes it), nor the record in <code>~/.config/phiward</code>, nor a shell start file (bash, zsh and tcsh).</li>
 <li><a id="known-unconfined-shell"></a><strong>A shell that no kernel confines</strong> (Claude Code's sandbox off or not there): the hook refuses its
   commands, except a phiward command written whole (the gateway, <code>doctor</code>, <code>check</code>). This covers
   GitHub Copilot, which runs the hook without a sandbox. With <code>[shell] best_effort</code> (user config

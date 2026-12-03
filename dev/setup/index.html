@@ -2230,6 +2230,8 @@ aside first (<code>mv ~/claude-env ~/claude-env.old</code>).</p>
 <p>setup writes a record of every file it made (<code>~/.config/phiward/claude-env.sha256</code>). It never
 writes over a <code>~/claude-env</code> it did not make, or one that changed since: it asks you to move
 it aside (<code>mv ~/claude-env ~/claude-env.old</code>).</p>
+<p>The wiring protects <code>~/claude-env</code> like phiward's own files: Claude Code's sandbox and file
+tools cannot write it, also before setup makes it.</p>
 <p>When a group may write your own bubblewrap folder (its folder, <code>bin/</code>, <code>lib/</code>, a library in <code>lib/</code> or
 <code>lib64/</code>, or the file: a umask of 002 does this), the hook refuses it, and setup shows one screen with three choices:</p>
 <ol>
@@ -2282,14 +2284,14 @@ Once Mode A works, run setup again. "Unknown" wires as before.</p>
 for your config (what <code>phiward install claude --user --write</code> would write in your user settings
 differs from what they hold: a new root, say, or an upgrade that changed what install writes),
 setup asks once, right after the first screen and
-its offers: <strong>"Keep your config as it is; only fix this machine and wire Claude Code?"</strong> (default
+its offers: <strong>"Keep your config as it is; only fix this machine?"</strong> (default
 Yes). A re-run to change your config, with nothing to fix and the wiring up to date, does not
 ask: you get every question, so Enter never keeps a config you meant to change.</p>
 <ul>
 <li><strong>Yes:</strong> setup asks no config question and writes no file of its own: no config (except the
   <code>[shell]</code> keys of this run's offers, above, which it shows and writes after a yes), no ssh
-  file, no pins, no approval of programs. It wires Claude Code (unless Mode A is "no",
-  above; then the question does not mention the wiring) and prints the next steps. It does not
+  file, no pins, no approval of programs. Then the Wiring step shows the change and asks, as on a
+  first run (unless Mode A is "no", above), and setup prints the next steps. It does not
   ask about the broker: your config did not change. The next steps name the broker's restart,
   which a running broker needs after an upgrade.</li>
 <li><strong>No:</strong> every question, as on a first run (it starts from your current file).</li>
@@ -2300,8 +2302,8 @@ file, and Mode A is not "no" with nothing fixed (setup would not wire, so a yes 
 nothing); otherwise, and when a check cannot tell (a settings file that cannot be read), you get
 every question. (A config with no program list, such as the one
 <code>setup --first-run</code> writes, gets every question: choose 1 there to add the list.) This is the
-short way after an upgrade: on a node with an old bubblewrap it is three questions ("Fix it
-now?", the PATH line, and this one).</p>
+short way after an upgrade: on a node with an old bubblewrap it is four questions ("Fix it
+now?", the PATH line, this one, and the wiring's).</p>
 <h3 id="the-guided-first-run">The guided first run<a class="headerlink" href="#the-guided-first-run" title="Permanent link">&para;</a></h3>
 <p><strong>We recommend that you run <code>phiward setup</code> yourself</strong>, as above. The guided setup
 (<code>/phiward:setup</code>) recommends it too, and gives you the commands.</p>
@@ -2441,16 +2443,33 @@ lines to add to your own <code>~/.ssh/config</code> (<a href="../hpc/#one-time-s
      until you run <code>phiward pin</code> and restart it.</li>
 <li>A program not installed here is approved when you run <code>phiward pin</code> from a terminal where
      it is found.</li>
-<li>It asks whether to wire Claude Code for every session (step 4). One yes is enough: it shows
-   the change and writes it.</li>
-<li>It asks whether to start the broker at every login, or restart it (step 5). Where your login
+<li>Step 3, the Wiring, shows what it would change in your user settings, in a few lines,
+   before it writes anything:</li>
+</ol>
+<div class="highlight"><pre><span></span><code>~/.claude/settings.json
++ 3 hooks (PreToolUse, SessionStart, UserPromptSubmit)
++ 14 deny rules
++ 22 sandbox paths (denyRead, denyWrite, allowWrite)
+~ sandbox: enabled on, failIfUnavailable on, allowUnsandboxedCommands off
+~ env: CLAUDE_CODE_SHELL set, CLAUDE_CODE_DISABLE_FILE_MENTIONS set
+! env.CLAUDE_CODE_SHELL was 'zsh'; it becomes '/bin/bash' (the hook reads commands as bash)
+It also writes the file for `claude --settings` and phiward's state folders.
+Write these changes? (? shows the full diff) [y/N]
+</code></pre></div>
+<p>A <code>!</code> line is a value of your own that the wiring replaces or removes (or a note on the
+   protected patterns it leaves out of the sandbox). When the file already has the wiring, setup
+   says so and still asks, since the <code>--settings</code> file and the state folders come with the yes. <code>?</code> shows the whole change as a
+   diff, and the notes. The default is <strong>No</strong>: Enter writes nothing; type <code>y</code> to write. When a
+   change has no line of its own, or your file names a key twice, setup shows the whole diff
+   before the question. If the file changes after setup shows it (another program writes it),
+   setup writes nothing and shows the new change again.
+5. It asks whether to start the broker at every login, or restart it (step 5). Where your login
    has no service manager (no <code>systemctl --user</code>, as on many HPC login nodes), it asks nothing
    and says in one line to run <code>phiward broker</code> in a terminal of its own; the summary marks the
-   step skipped.</li>
-<li>Step 5, the summary: each step done (✓, <code>ok</code>), skipped (–, <code>-</code>) or failed (✗, <code>FAIL</code>), with
+   step skipped.
+6. Step 5, the summary: each step done (✓, <code>ok</code>), skipped (–, <code>-</code>) or failed (✗, <code>FAIL</code>), with
    its next step; then <code>phiward doctor</code> in a project folder; and last, <code>Next: exec $SHELL -l</code>
-   (a new login shell reads the PATH line and your new settings).</li>
-</ol>
+   (a new login shell reads the PATH line and your new settings).</p>
 <p><code>setup</code> keeps the other sections of an existing file (<code>[git]</code>, <code>unresolved</code>) and the other
 <code>[sanitize]</code> keys; it writes <code>[sanitize] subjects</code>, <code>packs</code> or <code>patterns</code> from Question 8. It
 does not keep comments; the <code>.bak</code> file of this run has them. To set those other keys, edit the file by hand; see
@@ -2526,8 +2545,9 @@ contributor (it can be committed) and puts the personal part into <code>.claude/
    <code>[sanitize] patterns</code>, or a path below a protected root. The message names the kind, never
    the value. What it does not see: <a href="../threat-model/#known-prompt-scan">threat-model.md</a>.
 4. <code>permissions.deny</code>: <code>Read(...)</code> and <code>Edit(...)</code> rules for every protected root and every entry
-   of the hidden list (credentials, tickets, histories). They are a second check on the file
-   tools, inside Claude Code.
+   of the hidden list (credentials, tickets, histories), and <code>Edit(...)</code> rules for phiward's own
+   files and folders (<code>~/.phiward</code>, <code>~/claude-env</code>). They are a second check on the file tools,
+   inside Claude Code.
 5. The sandbox block (shortened here; the real one also lists the hidden list):</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
 <span class="w">  </span><span class="nt">"sandbox"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
@@ -2539,6 +2559,7 @@ contributor (it can be committed) and puts the personal part into <code>.claude/
 <span class="w">      </span><span class="nt">"denyWrite"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"/data/patients"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/.cache/phiward"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/Users/me/.config/phiward/config.toml"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/.config/phiward"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/path/to/site-packages/phiward"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/.phiward/broker.json"</span><span class="p">,</span>
+<span class="w">                    </span><span class="s2">"/Users/me/.phiward"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/claude-env"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/Users/me/.local/share/uv/tools/phiward"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/Users/me/.local/bin/phiward"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/Users/me/.local/lib/python3.12/site-packages"</span><span class="p">],</span>
@@ -2573,7 +2594,7 @@ contributor (it can be committed) and puts the personal part into <code>.claude/
 </tr>
 <tr>
 <td><code>denyWrite</code></td>
-<td>The same roots, the phiward config and code, the broker's status file, the Python folder that runs phiward, the <code>phiward</code> launcher, the user site folder, and <code>[copy] ssh_config</code> when set. An agent that can change these can turn the guard off or change what the broker runs. Run <code>install</code> again after you set <code>ssh_config</code>.</td>
+<td>The same roots, the phiward config and code, <code>~/.phiward</code>, <code>~/claude-env</code>, the broker's status file, the Python folder that runs phiward, the <code>phiward</code> launcher, the user site folder, and <code>[copy] ssh_config</code> when set. An agent that can change these can turn the guard off or change what the broker runs. Run <code>install</code> again after you set <code>ssh_config</code>.</td>
 </tr>
 <tr>
 <td><code>allowWrite</code></td>
