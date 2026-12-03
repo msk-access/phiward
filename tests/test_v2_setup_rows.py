@@ -247,8 +247,9 @@ def test_own_modes_are_fixed_by_the_wiring_and_setup_says_so(lin, monkeypatch):
     _rows(monkeypatch, launchers="no", launchers_step=selfcheck.INSTALL_FIXES)
     _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "", "", "n", "1", "n",
                                      "y", "y", "y", "n"])
-    assert "the wiring near the end of setup" in text, text
-    assert "cannot undo a change a group member already made" in text, text
+    flat = " ".join(text.split())  # setup wraps its text at 80 columns
+    assert "the wiring in step 3" in flat, text
+    assert "cannot undo a change a group member already made" in flat, text
 
 
 def test_a_skipped_gateway_approves_no_program(lin, monkeypatch):

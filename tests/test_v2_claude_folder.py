@@ -149,6 +149,9 @@ def test_setup_says_it_in_the_machine_part(tree, home, real_lookup, monkeypatch)
         def say(self, text):
             said.append(text)
 
+        def header(self, name):  # setup's fixed step header
+            pass
+
     row = machine.Row("Mode A", "yes", "", "")
     monkeypatch.setattr(machine, "mode_a", lambda *a, **k: row)
     monkeypatch.setattr(machine, "socat", lambda *a, **k: row)

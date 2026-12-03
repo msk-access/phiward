@@ -127,7 +127,8 @@ def test_a_yes_keeps_the_config_and_wires(lin, tree, wired, monkeypatch):
     assert wired == [""], wired
     assert "only fix this machine and wire Claude Code?" in text, text
     assert WIRE_Q not in text and "Start the broker at every login" not in text, text
-    assert "phiward broker --service --write" in text.split("Next steps:")[1], text  # a step
+    # a step, in the summary (step 5)
+    assert "phiward broker --service --write" in text.split("Step 5 of 5 - Summary")[1], text
     assert "phiward doctor" in text, text
 
 
@@ -242,7 +243,8 @@ def test_fix_only_with_mode_a_still_no_does_not_wire(lin, monkeypatch, wired, tr
     assert FIX_ONLY + "?" in text, text  # no "and wire": it will not wire
     assert text.count("Not wired") == 1, text
     assert "phiward run --remote" in text, text
-    assert "phiward install claude --user --write)" not in text.split("Next steps:")[1], text
+    assert "phiward install claude --user --write)" not in \
+        text.split("Step 5 of 5 - Summary")[1], text
 
 
 def test_the_whole_dialogue_with_mode_a_no_does_not_wire(lin, monkeypatch, wired, tree):
@@ -293,6 +295,8 @@ def test_macos_runs_to_the_end_as_before(lin, tree, monkeypatch, wired):
     monkeypatch.setattr(machine, "mode_a", never)
     started = []
     monkeypatch.setattr(service, "main", lambda argv: started.append(argv) or 0)
+    # a Mac has launchctl; a Linux CI host running this test as macOS has none
+    monkeypatch.setattr(service, "no_manager_text", lambda: "")
     code, text, _p = _dialogue(lin, ["1", "", "", "", "", "n", "1", "n", "y", "y", "y", "y"],
                                cfg_text=GOOD % (tree / "phi"))
     assert code == 0 and FIX_ONLY not in text, text

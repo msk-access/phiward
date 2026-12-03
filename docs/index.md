@@ -8,7 +8,7 @@ protected data only through a **gateway** that masks names and identifiers.
 - **Status:** v0.2.0b3, a beta. See the [release notes](release-notes/v0.2.0b3.md).
 - **Needs:** macOS or Linux, and Claude Code 2.1.295 or newer; 2.1.299 or newer for `@`
   mentions off.
-- **Install:** `uv tool install --python-preference only-managed phiward==0.2.0b3`, then the
+- **Install:** `(umask 022; uv tool install --python-preference only-managed phiward==0.2.0b3)`, then the
   [quick start](quickstart.md).
 
 ## How it works

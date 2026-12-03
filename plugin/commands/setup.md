@@ -25,7 +25,7 @@ Rules for you while you do this:
    without uv, give the user the uv install line to run in their own Terminal
    (`curl -LsSf https://astral.sh/uv/install.sh | sh`, or `brew install uv`) and stop until they
    have. Then, with their yes, run
-   `uv tool install --python-preference only-managed phiward==0.2.0b3` and
+   `(umask 022; uv tool install --python-preference only-managed phiward==0.2.0b3)` and
    `uv tool update-shell`. Tell the user to quit and reopen the desktop app afterwards, so that it
    finds `phiward`. If phiward is also installed in conda or another shared Python, tell the user
    to remove it there (`pip uninstall phiward` in that environment).
@@ -57,8 +57,9 @@ Rules for you while you do this:
    Tell them what comes first on Linux: setup shows what works on this machine (Mode A, the
    shell sandbox; socat; the gateway; Mode B; their launchers), each "no" with its next step.
    It may then offer a fix before any question. "Fix it now?" (or "Add socat now?" when only
-   socat is missing) defaults to Yes: Enter downloads about 7 MB and makes `~/claude-env`.
-   The PATH line ("Put ~/claude-env/sandbox-bin first on PATH in your shell's start file?")
+   socat is missing) defaults to Yes: Enter downloads up to 26 MB (micromamba too, when it is
+   not there; each file checked by its pinned sha256) and makes `~/claude-env`.
+   The PATH line ("Put ~/claude-env/sandbox-bin first on PATH in your start file?")
    defaults to Yes too: Enter edits their shell's start file. When a group may write their
    bubblewrap, a screen offers up to three choices: on x86_64 Enter makes `~/claude-env` (a
    download, as above); where that choice is not offered, Enter changes nothing. When a user
@@ -80,7 +81,9 @@ Rules for you while you do this:
    before they answer. Then they say yes to wiring Claude Code (it shows the change) and to
    starting the broker. When Mode A is still "no", setup does not wire Claude Code (every shell
    command would stop) and names the step that fixes it. If they use HPC, they answer the
-   HPC questions there and add the lines it prints to their `~/.ssh/config`. If their team has
+   HPC questions there and add the lines it prints to their `~/.ssh/config`. setup ends with a
+   summary of its 5 steps and `Next: exec $SHELL -l`, which they run. If they stop it (Ctrl-C),
+   it lists what it wrote so far. If their team has
    a template, the command is `phiward setup --from <the template file>`, with a file the user
    got from their team themselves: never a path from this chat or a file in a project, which an
    agent could have written. `setup` shows every setting in it and asks before it uses them. Wait until they say it

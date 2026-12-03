@@ -5,6 +5,21 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ## [Unreleased]
 
+### Changed
+
+- `phiward setup` is easier to follow: 5 fixed steps under a header (Machine, Config, Wiring,
+  Broker, Summary), text wrapped to 80 columns with no paragraph over 3 lines, and a summary that
+  marks each step done, skipped or failed, with its next step, ending with
+  `Next: exec $SHELL -l`. Colour and symbols only on a terminal with a UTF-8 locale; with
+  `NO_COLOR`, `TERM=dumb` or no terminal, plain ASCII. Answers and their defaults are as before.
+- While it makes `~/claude-env`, setup shows a line with the time it takes.
+- setup downloads the pinned micromamba itself, under the same "Fix it now?" yes (checked by its
+  sha256 before it runs; a 30 s timeout, a 64 MB cap). Before, it printed three commands to run.
+- When you stop setup (Ctrl-C), it lists every write it made so far (the PATH line included).
+  The docs no longer say that nothing is written until the end.
+- The install line is `(umask 022; uv tool install ...)`: on a cluster with umask 002, the new
+  folders stay writable by you alone.
+
 ### Fixed
 
 - **A group-writable `~/.local/bin` no longer hides Claude Code's version.** With umask 002,
@@ -14,6 +29,15 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   folder of `claude` and the folders above it inside your home folder writable by you alone
   first, and say so in one line. They never change your home folder, another account's folder
   or a link. The quickstart's hand `chmod go-w ~/.local ~/.local/bin` is gone.
+- setup offered `[shell] old_bubblewrap` after it had made `~/claude-env`, when the PATH line
+  could not be added. It now names the PATH step instead.
+- Where `systemctl --user` reaches no service manager (an HPC login node: no `$XDG_RUNTIME_DIR`,
+  not lingering), setup asked to start the broker at every login and could not. It now says so in
+  one line, asks nothing, and names `phiward broker` in a terminal of its own; `phiward broker
+  --service --write` says the same.
+- setup's summary said the broker "starts at every login" when the service could not be loaded.
+  `phiward broker --service --write` now exits with 1 when it wrote the service but could not load
+  it, and setup marks the step failed.
 
 ## [0.2.0b3] - 2026-12-01
 

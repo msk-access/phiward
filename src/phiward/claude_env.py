@@ -27,6 +27,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import urllib.request
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from phiward import claude_settings, config, machine, pathid, safeio, selfcheck
@@ -66,6 +67,11 @@ PACKAGES = (
 PASS_VARS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY",
              "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")
 CREATE_TIMEOUT = 1800
+# the download of micromamba: the socket timeout of each read, the whole download's deadline and
+# the most it reads (the file is about 19 MB)
+FETCH_TIMEOUT = 30
+FETCH_DEADLINE = 600
+FETCH_CAP = 64 << 20
 MARK = "# phiward: claude-env (Claude Code's sandbox finds bwrap and socat here)"
 REMOTE_STEP = ("run the agent on your laptop and use `phiward run --remote` to reach this "
                "machine")
@@ -80,6 +86,7 @@ MOVE_STEP = ("run `mv ~/claude-env ~/claude-env.old` in your own terminal (setup
 class Result(NamedTuple):
     ok: bool
     text: str
+    fetch: bool = False  # the pinned micromamba is missing: `fetch` can get it
 
 
 def account_home() -> str:
@@ -270,11 +277,15 @@ def work_parent(home: str) -> Tuple[str, Optional[Result]]:
     refusal when another account can change it or it is not on the home folder's file system
     (the env is moved into place with one rename)."""
     parent = new_parent(home)
+    why = ""
     for d in (os.path.dirname(parent), parent):  # 700 whatever the umask (`mkdir -p` is not)
+        if os.path.islink(d):  # never through a link (safe_path follows one): nothing made
+            why = f"{d} is a link"
+            break
         if not os.path.lexists(d):
             os.mkdir(d, 0o700)
             os.chmod(d, 0o700)
-    why = selfcheck.safe_path(parent)
+    why = why or selfcheck.safe_path(parent)
     if why or os.path.islink(parent):
         return parent, Result(False, f"setup does not use {parent}: {why or 'it is a link'}. "
                                      "Next: run `chmod go-w ~/.phiward ~/.phiward/claude-env-new` "
@@ -295,7 +306,96 @@ def tool_problem(home: str) -> Optional[Result]:
         return None
     what = "is not there" if not os.path.lexists(tool) else "is not the pinned one"
     return Result(False, f"the micromamba setup runs ({tool}) {what}. Next: " + fetch_step(home)
-                  + "\nNo internet on this node: " + BUNDLE_STEP)
+                  + "\nNo internet on this node: " + BUNDLE_STEP, fetch=True)
+
+
+def _urlopen(url: str, timeout: float):
+    return urllib.request.urlopen(url, timeout=timeout)  # noqa: S310 - a fixed https URL
+
+
+def fetch(home: str, opener=None) -> Optional[Result]:
+    """Download the pinned micromamba to `~/.phiward/tools/micromamba` (setup, after the
+    operator's yes to the fix): None when it is there now, else the refusal with the manual
+    steps. The file is new in a fresh work folder (O_EXCL|O_NOFOLLOW), read with a socket
+    timeout, a deadline and a size cap, checked against the pinned sha256, and only then made
+    runnable and moved into place by a rename. A link, or a file that is not the operator's,
+    at the target or as the tools folder is refused. The hash is the control: a redirect to
+    GitHub's file host is normal."""
+    def no(why: str) -> Result:
+        return Result(False, f"setup could not download micromamba ({why}); nothing was run. "
+                             "Next: " + fetch_step(home) + "\nNo internet on this node: "
+                             + BUNDLE_STEP)
+    target = tool_path(home)
+    tools = os.path.dirname(target)
+    try:
+        parent, stop = work_parent(home)
+        if stop is not None:
+            return stop
+        if not os.path.lexists(tools):
+            os.mkdir(tools, 0o700)
+            os.chmod(tools, 0o700)
+    except OSError as exc:
+        return no(f"{type(exc).__name__}: {exc}")
+    why = selfcheck.safe_path(tools)
+    if why or os.path.islink(tools):
+        return no(f"{tools}: {why or 'it is a link'}")
+
+    def foreign() -> str:
+        """Why the target may not be replaced: a link, or not a file of the operator's."""
+        try:
+            st = os.lstat(target)
+        except FileNotFoundError:
+            return ""
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1:
+            return (f"{target} is a link or not a file of yours; move it aside in your own "
+                    "terminal")
+        return ""
+    if foreign():
+        return no(foreign())
+    work = ""
+    try:
+        work = tempfile.mkdtemp(dir=parent)
+        part = os.path.join(work, "micromamba")
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        h = hashlib.sha256()
+        size = 0
+        end = time.monotonic() + FETCH_DEADLINE
+        with os.fdopen(fd, "wb") as out:
+            try:
+                with (opener or _urlopen)(MICROMAMBA_URL, timeout=FETCH_TIMEOUT) as resp:
+                    # read1: what one receive gives, so the deadline also holds against a server
+                    # that sends a byte at a time (read waits until the whole chunk is there)
+                    read = getattr(resp, "read1", resp.read)
+                    while True:
+                        if time.monotonic() > end:
+                            return no(f"it took longer than {FETCH_DEADLINE} s")
+                        chunk = read(1 << 16)
+                        if not chunk:
+                            break
+                        if time.monotonic() > end:
+                            return no(f"it took longer than {FETCH_DEADLINE} s")
+                        size += len(chunk)
+                        if size > FETCH_CAP:
+                            return no(f"the file is larger than {FETCH_CAP >> 20} MB")
+                        h.update(chunk)
+                        out.write(chunk)
+            except socket.timeout:
+                return no(f"no answer within the {FETCH_TIMEOUT} s timeout")
+            except Exception as exc:  # noqa: BLE001 - the network, TLS, HTTP: all refuse
+                return no(f"{type(exc).__name__}: {exc}")
+        if h.hexdigest() != MICROMAMBA_SHA256 or _sha256(part) != MICROMAMBA_SHA256:
+            return no(f"the file is not micromamba {MICROMAMBA_VERSION} that phiward pins "
+                      "(its sha256 differs)")
+        os.chmod(part, 0o700)
+        if foreign():  # it appeared while the download ran
+            return no(foreign())
+        os.rename(part, target)
+    except OSError as exc:
+        return no(f"{type(exc).__name__}: {exc}")
+    finally:
+        if work:
+            safeio.remove_tree(work)
+    return None if _pinned_tool(target) else no("it changed while setup moved it into place")
 
 
 def build(home: str, work: str, only_socat: bool = False, extra: Tuple[str, ...] = (),

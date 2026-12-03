@@ -19,7 +19,7 @@ operator's own terminal it then loads the service, or restarts it when it runs a
 import os
 import shutil
 import sys
-from typing import List, Tuple
+from typing import List, Mapping, Tuple
 
 from phiward import pathid
 
@@ -237,14 +237,32 @@ def _manager() -> str:
     return "launchctl" if sys.platform == "darwin" else "systemctl"
 
 
+def user_bus(env: Mapping[str, str]) -> bool:
+    """True when `systemctl --user` can reach a user service manager: $XDG_RUNTIME_DIR names an
+    absolute folder that holds the user bus or systemd's private socket. An HPC login node often
+    has systemctl but no user manager (no XDG_RUNTIME_DIR, not lingering)."""
+    run = env.get("XDG_RUNTIME_DIR", "")
+    if not os.path.isabs(run):
+        return False
+    return any(os.path.exists(os.path.join(run, f)) for f in ("bus", "systemd/private"))
+
+
+def _has_user_bus() -> bool:
+    return user_bus(os.environ)
+
+
 def no_manager_text() -> str:
     """What to say when this system has no service manager to start the broker at login (a
     container, WSL without systemd, an HPC node); "" when it has one."""
-    if shutil.which(_manager()):
-        return ""
-    return (f"This system has no {_manager()} (no service manager for your login), so the broker "
-            "cannot start by itself. Start it yourself in a terminal that stays open: `phiward "
-            "broker`.\n")
+    if not shutil.which(_manager()):
+        return (f"This system has no {_manager()} (no service manager for your login), so the "
+                "broker cannot start by itself. Start it yourself in a terminal that stays open: "
+                "`phiward broker`.\n")
+    if sys.platform != "darwin" and not _has_user_bus():
+        return ("`systemctl --user` reaches no service manager here (as on many HPC login "
+                "nodes), so the broker cannot start by itself. Start it yourself in a terminal "
+                "that stays open: `phiward broker`.\n")
+    return ""
 
 
 def load_commands(path: str) -> List[str]:
@@ -300,6 +318,7 @@ def main(argv: List[str]) -> int:
     from phiward import safeio
     safeio.write_new(path, text, mode=0o644)  # through a fresh name, never a link
     sys.stdout.write(f"phiward broker --service: wrote {path}\n")
+    loaded = True  # or there is nothing to load here (it says so)
     missing = no_manager_text()
     if missing:
         sys.stdout.write(missing)
@@ -311,6 +330,7 @@ def main(argv: List[str]) -> int:
             sys.stdout.write("It could not be loaded here. Load it yourself:\n")
             for c in load_commands(path):
                 sys.stdout.write(f"  {c}\n")
+            loaded = False
     else:
         sys.stdout.write("Load it now (and at every login it starts by itself):\n")
         for c in load_commands(path):
@@ -319,4 +339,4 @@ def main(argv: List[str]) -> int:
     for c in unload_commands(path):
         sys.stdout.write(f"  {c}\n")
     sys.stdout.write(f"  rm {path}\n")
-    return 0
+    return 0 if loaded else 1  # 1: written, but it could not be loaded in your terminal

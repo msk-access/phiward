@@ -8,7 +8,7 @@
 
 | Step | Where | What you type | You see |
 |---|---|---|---|
-| 1. Install | Terminal | `uv tool install ... phiward==0.2.0b3` | `phiward --version` prints the version |
+| 1. Install | Terminal | `(umask 022; uv tool install ... phiward==0.2.0b3)` | `phiward --version` prints the version |
 | 2. Set up | Terminal (or the plugin) | `cd ~ && phiward setup` | its questions, then the config it wrote |
 | 3. Check | the project folder | `phiward init`, then `phiward doctor` | no `PROBLEM` or `WARNING` line |
 
@@ -45,7 +45,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 ```bash
-uv tool install --python-preference only-managed phiward==0.2.0b3
+(umask 022; uv tool install --python-preference only-managed phiward==0.2.0b3)
 ```
 
 ```bash
@@ -134,9 +134,10 @@ safe defaults for you:
 - if you use an HPC cluster: its short name, login host, your user name and work folder.
   `setup` writes phiward's ssh config and prints the lines to add to your `~/.ssh/config`.
 
-At the end it shows the whole config. Nothing is written until you say yes; then it writes the
-config and records the folders it protects with your roots (`phiward pin`). Then it asks three
-more questions:
+It goes in 5 steps (Machine on Linux, Config, Wiring, Broker, Summary), and each says what it
+changes before it does. At the end of step 2 it shows the whole config; after your yes it writes
+the config and records the folders it protects with your roots (`phiward pin`). If you stop it
+(Ctrl-C), it lists what it wrote so far. Then it asks three more questions:
 
 1. **"Approve these N program(s) as they are now?"** It first lists each program of your
    program list with its path. The broker runs only the programs you approve. On a first run,
@@ -146,10 +147,12 @@ more questions:
 2. **Wire Claude Code for every session?** One yes: it shows the change to your user settings
    (a long list: every protected path and credential, twice) and writes it (`(cd ~ && phiward install claude --user --write)`).
 3. **Start the broker at every login?** (A system without a service manager for your login,
-   such as a container or WSL without systemd, cannot: `setup` says so, and you run
+   such as a container, WSL without systemd or an HPC login node, cannot: `setup` says so in one
+   line, asks nothing, and you run
    `phiward broker` yourself in a terminal that stays open.)
 
-Say yes to each. The wiring ends with an `alias claude='claude --settings ...'` line. Add it to
+Say yes to each. The summary marks each step done, skipped or failed, with its next step, and
+ends with `Next: exec $SHELL -l`: run it, so your shell reads the new settings. The wiring ends with an `alias claude='claude --settings ...'` line. Add it to
 your shell startup file (for example `~/.zshrc`) yourself, if you start `claude` in Terminal:
 then a repository's settings cannot turn the sandbox off. Without it phiward still works; the
 hook checks the project's settings itself ([setup.md](setup.md#claude-code)).
