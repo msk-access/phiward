@@ -254,6 +254,9 @@ setup writes a record of every file it made (`~/.config/phiward/claude-env.sha25
 writes over a `~/claude-env` it did not make, or one that changed since: it asks you to move
 it aside (`mv ~/claude-env ~/claude-env.old`).
 
+The wiring protects `~/claude-env` like phiward's own files: Claude Code's sandbox and file
+tools cannot write it, also before setup makes it.
+
 When a group may write your own bubblewrap folder (its folder, `bin/`, `lib/`, a library in `lib/` or
 `lib64/`, or the file: a umask of 002 does this), the hook refuses it, and setup shows one screen with three choices:
 
