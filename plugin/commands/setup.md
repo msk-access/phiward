@@ -63,8 +63,8 @@ Rules for you while you do this:
    defaults to Yes too: Enter edits their shell's start file. When a group may write their
    bubblewrap, a screen offers up to three choices: on x86_64 Enter makes `~/claude-env` (a
    download, as above); where that choice is not offered, Enter changes nothing. When a user
-   config already exists, setup may ask "Keep your config as it is; only fix this machine and
-   wire Claude Code?": yes asks no config question, no gives every question.
+   config already exists, setup may ask "Keep your config as it is; only fix this machine?": yes asks no
+   config question, no gives every question.
 
    Then: choose **1** (real patient data) unless they only try it on made-up data; type
    their protected folders; press Enter to accept the results folder; say yes to limiting the
@@ -78,7 +78,9 @@ Rules for you while you do this:
    now?": the broker runs only approved programs. On a first run with nothing marked, Enter
    says yes. When a program is marked `(changed)`, or a program in their home folder shadows a
    system program (`(shadows /usr/bin/NAME)`), the default is No: they read those lines
-   before they answer. Then they say yes to wiring Claude Code (it shows the change) and to
+   before they answer. Then setup shows, in a few lines, what the wiring changes in their
+   user settings and asks "Write these changes? (? shows the full diff) [y/N]": Enter writes
+   nothing, so they type `y` (after `?`, if they want the whole diff). Then they say yes to
    starting the broker. When Mode A is still "no", setup does not wire Claude Code (every shell
    command would stop) and names the step that fixes it. If they use HPC, they answer the
    HPC questions there and add the lines it prints to their `~/.ssh/config`. setup ends with a

@@ -48,7 +48,27 @@ SETUP_LAUNCH = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('',
 # setup's fix-only question (PR 6e), asked on Linux when a user config exists: the pty drivers
 # answer "n" to it (they drive the whole dialogue); it is tested in-process
 # (test_v2_setup_fix_only)
-FIX_ONLY_Q = b"only fix this machine and wire Claude Code?"
+FIX_ONLY_Q = b"only fix this machine?"
+
+
+def stub_wiring(monkeypatch, seen=None, ok=True):
+    """setup's Wiring step without the real install: a made-up screen (one line) and a write
+    that says `ok`. `seen` gets, for each write (a yes), the sandbox-bin its screen was read
+    with. The question is real: a test answers it ("y" writes; Enter is No)."""
+    from phiward import install, setup_cmd
+    last = [""]
+
+    def preview(sandbox_bin=""):
+        last[0] = sandbox_bin
+        return install.Preview("/FAKE-home/.claude/settings.json", {}, "", ["+ 3 hooks (FAKE)"],
+                               [], ["--- FAKE (now)\n", "+++ FAKE (new)\n"], [])
+
+    def wire(pv):
+        if seen is not None:
+            seen.append(last[0])
+        return ok
+    monkeypatch.setattr(setup_cmd, "preview_wiring", preview)
+    monkeypatch.setattr(setup_cmd, "wire", wire)
 
 
 def answer(seen: bytes, left: list, fix_only_asked: int) -> "tuple":

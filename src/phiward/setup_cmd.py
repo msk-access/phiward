@@ -41,8 +41,10 @@ never through an agent tool. It refuses to run without a terminal on stdin and s
 the hook refuses it as an agent command.
 
 It goes in 5 steps (Machine, on Linux; Config; Wiring; Broker; Summary), and each says what it
-changes before it does. The summary marks each step done, skipped or failed, with its next
-step, and ends with `Next: exec $SHELL -l`. Colour and symbols only on a terminal with a UTF-8
+changes before it does. The Wiring step shows in a few lines what it changes in your user
+settings (`?` shows the whole diff) and writes only after you type y: Enter is No. The summary
+marks each step done, skipped or failed, with its next step, and ends with
+`Next: exec $SHELL -l`. Colour and symbols only on a terminal with a UTF-8
 locale; with NO_COLOR set, TERM=dumb or no terminal, plain text. Ctrl-C stops it, and it lists
 what it wrote so far.
 
@@ -72,8 +74,8 @@ keeps what it has.
 
 When a user config with a program list exists (Linux) and a fix ran in this run, or Claude
 Code's user wiring is out of date for the config, setup then asks once: keep your config as it
-is, and only fix this machine and wire Claude Code? Yes asks no config question and writes no
-config; no asks every question. Otherwise (and when a check fails) it asks every question.
+is, and only fix this machine? Yes asks no config question and writes no config (the Wiring
+step then asks as usual); no asks every question. Otherwise (and when a check fails) it asks every question.
 
 It then asks how you will use phiward: real patient data (a results folder inside your first
 protected folder, the @genomics programs it finds on this PATH plus your own scripts folder,
@@ -819,7 +821,7 @@ def _blocked(row: Any, old: bool) -> bool:
 
 
 def _check_again(home: str) -> Tuple[Any, Any]:
-    """Mode A and socat after a fix, with the PATH `wire()` gives install (sandbox-bin first
+    """Mode A and socat after a fix, with the PATH `preview_wiring()` gives install (sandbox-bin first
     once the PATH line is in the start file); the PATH is put back after."""
     from phiward import machine
     old = os.environ.get("PATH")
@@ -940,14 +942,81 @@ def _genomics(ask: Ask) -> List[str]:
     return found
 
 
-def wire(sandbox_bin: str = "") -> bool:
-    """`phiward install claude --user --write --yes`, after the one yes. After the fix, with
+def preview_wiring(sandbox_bin: str = "") -> Any:
+    """What `phiward install claude --user --write` would change (`install.preview`), with
+    nothing written; the refusal's code when install refuses (it says why). After the fix, with
     sandbox-bin first on PATH, as the next shell has it (the PATH line): install then judges the
     bwrap and socat Claude Code will run."""
     from phiward import install
-    if sandbox_bin:
+    if sandbox_bin and sandbox_bin not in os.environ.get("PATH", "").split(os.pathsep):
         os.environ["PATH"] = sandbox_bin + os.pathsep + os.environ.get("PATH", "")
-    return install.main(["claude", "--user", "--write", "--yes"]) == 0
+    p = install.prepare(["claude", "--user", "--write"])
+    return install.preview(p) if isinstance(p, install.Prepared) else p
+
+
+def wire(pv: Any) -> Optional[bool]:
+    """The write of the wiring the operator was shown (`pv`), after their yes: True when it is
+    written, None when the file changed after the screen (nothing written), False when it
+    failed."""
+    from phiward import install
+    # a file that already has the wiring is not written again (no new backup)
+    code = 0 if pv.unchanged else install._write_shown(pv.target, pv.want, pv.before_text)
+    if code == install.CHANGED:
+        return None
+    return code == 0 and install.after_write(False) == 0
+
+
+def _wiring_screen(ask: Ask, pv: Any, home: str) -> None:
+    """The Wiring step's screen: the file, a line for each kind of change (or the full diff when
+    a change is one no line names), the operator's own values it overwrites, the other writes."""
+    target = pv.target
+    if target.startswith(home.rstrip("/") + "/"):
+        target = "~" + target[len(home.rstrip("/")):]
+    ask.code(f"  {target}")
+    if pv.lines is None:
+        ask.say("  Not every change here has a line of its own, so the whole change:")
+        ask.code("".join(pv.diff).rstrip("\n"))
+    else:
+        ask.items([f"  {ln}" for ln in pv.lines], hang=4)
+    ask.items([f"  ! {w}" for w in pv.warn], hang=4)
+    ask.say("  It also writes the file for `claude --settings` and phiward's state folders.")
+
+
+def _ask_wiring(ask: Ask, pv: Any) -> bool:
+    """The Wiring question: No unless the operator types y; `?` shows the full diff and the
+    notes, then asks again."""
+    while True:
+        a = ask.line("Write these changes? (? shows the full diff) [y/N] ").lower() or "n"
+        if a == "?":
+            ask.code("".join(pv.diff).rstrip("\n"))
+            ask.items([f"Note: {n}" for n in pv.notes], hang=6)
+            continue
+        if a in ("y", "yes", "n", "no"):
+            return a.startswith("y")
+        ask.say("  Type y, n or ?.")
+
+
+def _wiring(ask: Ask, home: str) -> Tuple[bool, bool]:
+    """The screen, the question, the write: (asked or tried, wired). The screen comes again when
+    the file changed after it was shown."""
+    while True:
+        pv = preview_wiring(_FIXED[0] if _FIXED else "")
+        if isinstance(pv, int):  # install refused (it said why)
+            return True, False
+        if pv.unchanged:
+            _done(ask, "Claude Code already has the phiward wiring.")
+            # the rest of the write (the --settings file, phiward's own files, the folders)
+            return True, bool(_doing("wire Claude Code", lambda: wire(pv)))
+        _wiring_screen(ask, pv, home)
+        if not _ask_wiring(ask, pv):
+            return False, False
+        # the yes above is the one answer; wired only when install wrote it
+        got = _doing("wire Claude Code", lambda: wire(pv))
+        if got is None:
+            ask.say("The file changed after it was shown, so nothing was written. Here it is "
+                    "again:")
+            continue
+        return True, bool(got)
 
 
 def dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
@@ -1003,7 +1072,7 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         _apply_pending(data)  # shown in the config's diff below, written before the wiring
         if own_modes:
             ask.say("")
-            ask.say("Your launchers: the wiring in step 3 (Wire Claude Code...?) fixes this when "
+            ask.say("Your launchers: the wiring in step 3 fixes this when "
                     "it succeeds: it makes phiward's own files writable by you alone.")
         # a part that cannot work here: its questions are skipped, never on "unknown"
         no_gateway = gw.answer == "no"
@@ -1446,8 +1515,7 @@ def _keep_config(ask: Ask, path: str, env: Dict[str, str], home: str, fixed: boo
         return None
     ask.say("")
     ask.say("Your user config can stay as it is. No asks every config question again.")
-    if not ask.yes("Keep your config as it is; only fix this machine" +
-                   ("" if blocked else " and wire Claude Code") + "?", True):
+    if not ask.yes("Keep your config as it is; only fix this machine?", True):
         return None
     if not cfg.roots and not cfg.patterns:
         ask.say("Note: no protected paths. The guards will do nothing until you add some.")
@@ -1484,8 +1552,8 @@ NO_MANAGER_STEP = ("`phiward broker` in a terminal of its own; restart it after 
 def _finish(ask: Ask, path: str, home: str, env: Dict[str, str], row: Any, own_modes: bool,
             hpc_lines: List[str], kept: Optional[config.Config]) -> int:
     """The end of setup, after the config was written (or kept): the wiring, the broker, the
-    summary. `kept`: the fix-only path (the config is as it was: no broker question; the
-    wiring needs no question of its own). A group accepted in this run is in the written config
+    summary. `kept`: the fix-only path (the config is as it was: no broker question).
+    The wiring is shown first and written only after a yes (Enter is No). A group accepted in this run is in the written config
     now: only here does it count, and Mode A is checked with it (that runs the bubblewrap)."""
     if _PENDING.get("group_writable_ok"):
         from phiward import claude_settings, machine
@@ -1501,7 +1569,7 @@ def _finish(ask: Ask, path: str, home: str, env: Dict[str, str], row: Any, own_m
     except Exception:  # noqa: BLE001 - it cannot tell: as if it is not on
         old = False
     blocked = _blocked(row, old)
-    wired = False
+    tried = wired = False
     if blocked:
         _not_wired(ask, row, own_modes)
     else:
@@ -1509,15 +1577,9 @@ def _finish(ask: Ask, path: str, home: str, env: Dict[str, str], row: Any, own_m
             ask.say("The wiring also makes phiward's own files writable by you alone. `chmod` "
                     "cannot undo a change a group member already made; reinstalling phiward is "
                     "the clean way.")
-        wired = kept is not None or ask.yes(
-            "Wire Claude Code for every session (your user settings) now? It shows the change "
-            "it makes.", True)
-    tried = wired  # a yes (or the fix-only path): a wiring that does not finish failed
-    if wired:
         if path != config.user_config_path(dict(env, PHIWARD_CONFIG="")):
             os.environ["PHIWARD_CONFIG"] = path  # only a non-default place
-        # the yes above is the one answer; wired only when install wrote it
-        wired = _doing("wire Claude Code", lambda: wire(_FIXED[0] if _FIXED else ""))
+        tried, wired = _wiring(ask, home)  # tried: a yes; a wiring that does not finish failed
         if wired:
             _WRITES.append("wired Claude Code (your user settings)")
     if own_modes and wired:  # the wiring's fix of phiward's own files: checked again

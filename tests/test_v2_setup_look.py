@@ -80,6 +80,9 @@ DEFAULTS = sorted([
     ("line", "Your scripts folder Enter for", ""),
     ("line", "Your user name there as", "udflt"),
     ("line", "Your work folder there absolute", "wdflt"),
+    # the wiring's question (it replaced "Wire Claude Code for every ... now? [Y/n]"): its
+    # default moved from Yes to No, so Enter writes nothing to the user's Claude Code settings
+    ("line", "Write these changes? ? shows", "'n'"),
     ("yes", "Add socat now?", "True"),
     ("yes", "Allow --net?", "bool(br.get('net', False))"),
     ("yes", "Approve these found program s", "default"),
@@ -93,7 +96,6 @@ DEFAULTS = sorted([
     ("yes", "Set [shell] old_bubblewrap = true?", "False"),
     ("yes", "Start the broker at every", "True"),
     ("yes", "Use these team settings?", "False"),
-    ("yes", "Wire Claude Code for every", "True"),
     ("yes", "Write it to path ?", "False"),
     ("yes", "Write it to path ?", "True"),
 ])
@@ -140,7 +142,8 @@ def fresh(tree, home, monkeypatch):
         True, f"Added the PATH line to {h}/.bashrc. Open a new shell."))
     monkeypatch.setattr(pin, "describe", lambda cfg, env: ["/usr/bin/FAKE-tool  (new)"])
     monkeypatch.setattr(pin, "write_pins", lambda *a, **k: None)
-    monkeypatch.setattr(install, "main", lambda argv: 0)
+    from helpers import stub_wiring
+    stub_wiring(monkeypatch)  # a made-up screen; the write says it worked
     monkeypatch.setattr(service, "main", lambda argv: 0)
     monkeypatch.setattr(service, "no_manager_text", lambda: "")  # a user manager is there
     monkeypatch.setattr(mcp_config, "servers", lambda cwd, home: {})
@@ -298,7 +301,8 @@ def test_the_summary_marks_each_part_and_ends_with_a_new_shell(fresh, tree):
 
 
 def test_the_summary_marks_a_failed_wiring_and_a_skipped_broker(fresh, tree, monkeypatch):
-    monkeypatch.setattr(install, "main", lambda argv: 1)
+    from helpers import stub_wiring
+    stub_wiring(monkeypatch, ok=False)  # the write fails
     _code, out = _run(fresh, tree, FRESH[:-1] + ["n"])
     summary = out.split("Step 5 of 5 - Summary", 1)[1]
     assert re.search(r"^  FAIL\s+Wiring\b", summary, re.M), summary

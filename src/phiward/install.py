@@ -789,45 +789,221 @@ def _network_notes(current: Dict[str, Any], after: Dict[str, Any]) -> List[str]:
             "allowed_domains)" for h in dict.fromkeys(hosts(current)) if h not in keep]
 
 
-def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str]) -> int:
-    """Merge `want` into `target` after a yes. Read and written never through a link (a project's
-    `.claude` folder is one the agent can write): the target is read only as a regular file, and
-    the backup and the target are written through fresh names (`safeio.write_new`)."""
+# `_write_shown`'s answer when the file is no longer the one the operator was shown: nothing written
+CHANGED = 4
+
+
+class _Dup(ValueError):
+    """A JSON object names a key twice: what Claude Code keeps of it is not sure."""
+
+
+def _no_dup(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise _Dup(k)
+        out[k] = v
+    return out
+
+
+def _read(target: str) -> "Tuple[int, str, Dict[str, Any], bool]":
+    """(0, the text, the object, a key named twice) of the settings file; a missing file is
+    empty. (3, ...) after the refusal is printed: a link, or not a JSON object. A key named twice
+    is read as `json` reads it (the last one wins)."""
     from phiward import safeio
     try:
-        before_text = safeio.read_text(target)
-        current = json.loads(before_text) if before_text.strip() else {}
+        text = safeio.read_text(target)
+        current = json.loads(text) if text.strip() else {}
         if not isinstance(current, dict):
             raise ValueError("not an object")
     except FileNotFoundError:
-        before_text, current = "", {}
+        return 0, "", {}, False
     except safeio.UnsafeFile as exc:
         print(f"install refused: {target}: {exc}; make it a plain file, then run install again",
               file=sys.stderr)
-        return 3
+        return 3, "", {}, False
     except (OSError, ValueError) as exc:
         print(f"install refused: {target} cannot be read as JSON ({type(exc).__name__})",
               file=sys.stderr)
-        return 3
+        return 3, "", {}, False
+    try:
+        json.loads(text, object_pairs_hook=_no_dup) if text.strip() else None
+        dup = False
+    except _Dup:
+        dup = True
+    return 0, text, current, dup
+
+
+def _diff(target: str, before_text: str, after_text: str) -> List[str]:
+    return list(difflib.unified_diff(before_text.splitlines(True), after_text.splitlines(True),
+                                     fromfile=f"{target} (now)", tofile=f"{target} (new)"))
+
+
+def _text(data: Dict[str, Any]) -> str:
+    return json.dumps(data, indent=2) + "\n"
+
+
+_MISSING = object()
+
+
+def _canon(x: Any) -> str:
+    return json.dumps(x, sort_keys=True)
+
+
+def changes(current: Any, after: Any, path: Tuple[str, ...] = ()) -> List[Tuple[Tuple[str, ...], str, Any]]:
+    """Every change from `current` to `after`, walked generically: (path, op, value). An object
+    is walked key by key; a list item added ("+") or removed ("-") is one change, matched by its
+    canonical JSON (a count: the same item twice is two); any other difference is one "~" (the
+    new value, or `_MISSING` when the key goes)."""
+    a_obj = isinstance(current, dict) or current is _MISSING
+    b_obj = isinstance(after, dict) or after is _MISSING
+    if (isinstance(current, dict) or isinstance(after, dict)) and a_obj and b_obj:
+        a = current if isinstance(current, dict) else {}
+        b = after if isinstance(after, dict) else {}
+        out: List[Tuple[Tuple[str, ...], str, Any]] = []
+        for k in dict.fromkeys(list(a) + list(b)):
+            out += changes(a.get(k, _MISSING), b.get(k, _MISSING), path + (k,))
+        return out
+    a_list = isinstance(current, list) or current is _MISSING
+    b_list = isinstance(after, list) or after is _MISSING
+    if (isinstance(current, list) or isinstance(after, list)) and a_list and b_list:
+        a_items = current if isinstance(current, list) else []
+        b_items = after if isinstance(after, list) else []
+        left = [_canon(x) for x in a_items]
+        out = []
+        for x in b_items:
+            c = _canon(x)
+            if c in left:
+                left.remove(c)
+            else:
+                out.append((path, "+", x))
+        out += [(path, "-", json.loads(c)) for c in left]
+        if not out and [_canon(x) for x in a_items] != [_canon(x) for x in b_items]:
+            out.append((path, "~", after))  # the same items in another order
+        return out
+    if current is _MISSING and after is _MISSING:
+        return []
+    if current is not _MISSING and after is not _MISSING and _canon(current) == _canon(after):
+        return []
+    return [(path, "~", after)]
+
+
+# the sandbox switches the wiring sets, as the screen names them
+_SWITCHES = {("sandbox", "enabled"), ("sandbox", "failIfUnavailable"),
+             ("sandbox", "allowUnsandboxedCommands"), ("sandbox", "network", "strictAllowlist")}
+
+
+def claim(change: Tuple[Tuple[str, ...], str, Any]) -> str:
+    """The line of the screen that names `change`; "" when no line does (the screen then shows
+    the full diff: fail-closed)."""
+    path, op, _v = change
+    if len(path) == 2 and path[0] == "hooks" and op in "+-":
+        return "hooks"
+    if path == ("permissions", "deny") and op in "+-":
+        return "deny"
+    if len(path) == 2 and path[0] == "permissions" and path[1] != "deny" and op == "~":
+        return "permissions"
+    if len(path) == 3 and path[:2] == ("sandbox", "filesystem") and op in "+-":
+        return "paths"
+    if path == ("sandbox", "excludedCommands") and op == "-":
+        return "excluded"
+    if path == ("sandbox", "network", "allowedDomains") and op in "+-":
+        return "hosts"
+    if path in _SWITCHES and op == "~":
+        return "sandbox"
+    if len(path) == 2 and path[0] == "env" and op == "~":
+        return "env"
+    return ""
+
+
+def _on(v: Any) -> str:
+    return "gone" if v is _MISSING else "on" if v is True else "off" if v is False else repr(v)
+
+
+def summary(current: Dict[str, Any], after: Dict[str, Any]) -> Optional[List[str]]:
+    """What the merge changes, in a few lines ("+" added, "-" removed, "~" changed). None when a
+    change is one no line names: the caller shows the full diff."""
+    got: Dict[str, List[Tuple[Tuple[str, ...], str, Any]]] = {}
+    for c in changes(current, after):
+        key = claim(c)
+        if not key:
+            return None
+        got.setdefault(key, []).append(c)
+    lines: List[str] = []
+
+    def counted(key: str, one: str, many: str, by: int = 0) -> None:
+        for op in "+-":
+            cs = [c for c in got.get(key, []) if c[1] == op]
+            if cs:
+                names = list(dict.fromkeys(c[0][by] for c in cs)) if by else []
+                lines.append(f"{op} {len(cs)} {one if len(cs) == 1 else many}"
+                             + (f" ({', '.join(names)})" if names else ""))
+    counted("hooks", "hook", "hooks", by=1)
+    counted("deny", "deny rule", "deny rules")
+    counted("paths", "sandbox path", "sandbox paths", by=2)
+    counted("excluded", "sandbox.excludedCommands entry", "sandbox.excludedCommands entries")
+    counted("hosts", "network host", "network hosts")
+    if got.get("sandbox"):
+        lines.append("~ sandbox: " + ", ".join(f"{'.'.join(c[0][1:])} {_on(c[2])}"
+                                               for c in got["sandbox"]))
+    if got.get("permissions"):
+        lines.append("~ permissions: " + ", ".join(f"{c[0][1]} {_on(c[2])}"
+                                                   for c in got["permissions"]))
+    if got.get("env"):
+        lines.append("~ env: " + ", ".join(c[0][1] + (" removed" if c[2] is _MISSING else " set")
+                                           for c in got["env"]))
+    return lines
+
+
+class Prepared:
+    """What `--write` would write, after every check: the targets (path, want), the notes, and
+    the notes the screen keeps (the protected patterns left out). Nothing is written yet."""
+
+    def __init__(self, targets: List[Tuple[str, Dict[str, Any]]], notes: List[str],
+                 project: bool, kept: List[str]):
+        self.targets, self.notes, self.project, self.kept = targets, notes, project, kept
+
+
+class Preview:
+    """The user target as the wiring would change it: the text it was read with (`_write_shown`
+    writes only while the file still holds it), the summary lines (None: the full diff is shown
+    instead), the notes of the operator's own values it overwrites, and the full diff."""
+
+    def __init__(self, target: str, want: Dict[str, Any], before_text: str,
+                 lines: Optional[List[str]], warn: List[str], diff: List[str], notes: List[str]):
+        self.target, self.want, self.before_text = target, want, before_text
+        self.lines, self.warn, self.diff, self.notes = lines, warn, diff, notes
+        self.unchanged = not diff
+
+
+def preview(p: Prepared) -> "Preview | int":
+    """The first target of `p` as it would change; the refusal's code when it cannot be read."""
+    target, want = p.targets[0]
+    code, before_text, current, dup = _read(target)
+    if code:
+        return code
     after = merge(current, want)
-    after_text = json.dumps(after, indent=2) + "\n"
-    if after_text == before_text or after == current:
-        print(f"{target} already has the phiward wiring.")
-        return 0
-    notes = notes + _env_notes(current, after) + _network_notes(current, after)
-    diff = difflib.unified_diff(before_text.splitlines(True), after_text.splitlines(True),
-                                fromfile=f"{target} (now)", tofile=f"{target} (new)")
-    sys.stdout.writelines(diff)
-    for n in notes:
-        print(f"Note: {n}")
-    if "--yes" not in argv:
-        if not sys.stdin.isatty():
-            print("install: not written. Run it on a terminal to answer, or add --yes.")
-            return 1
-        answer = input(f"Write these changes to {target}? [y/N] ").strip().lower()
-        if answer not in ("y", "yes"):
-            print("install: not written.")
-            return 1
+    after_text = _text(after)
+    same = after_text == before_text or after == current
+    warn = _env_notes(current, after) + _network_notes(current, after)
+    return Preview(target, want, before_text, None if dup else summary(current, after),
+                   warn + p.kept, [] if same else _diff(target, before_text, after_text),
+                   [n for n in p.notes if n not in p.kept])
+
+
+def _write_shown(target: str, want: Dict[str, Any], before_text: str) -> int:
+    """Merge `want` into `target`, only while the file still holds `before_text`, the text the
+    operator was shown (else CHANGED, nothing written). Read and written never through a link (a
+    project's `.claude` folder is one the agent can write): the target is read only as a regular
+    file, and the backup and the target are written through fresh names (`safeio.write_new`)."""
+    from phiward import safeio
+    code, now_text, current, _dup = _read(target)
+    if code:
+        return code
+    if now_text != before_text:
+        print(f"install: {target} changed after it was shown; nothing was written.")
+        return CHANGED
+    after_text = _text(merge(current, want))
     os.makedirs(os.path.dirname(target), exist_ok=True)
     try:
         if before_text:
@@ -838,6 +1014,49 @@ def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str])
         return 3
     print(f"install: wrote {target}" + (" (backup: .phiward.bak)" if before_text else ""))
     return 0
+
+
+def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str]) -> int:
+    """`install --write` by hand: the full diff and the notes, then the question (or --yes)."""
+    code, before_text, current, _dup = _read(target)
+    if code:
+        return code
+    after = merge(current, want)
+    after_text = _text(after)
+    if after_text == before_text or after == current:
+        print(f"{target} already has the phiward wiring.")
+        return 0
+    notes = notes + _env_notes(current, after) + _network_notes(current, after)
+    sys.stdout.writelines(_diff(target, before_text, after_text))
+    for n in notes:
+        print(f"Note: {n}")
+    if "--yes" not in argv:
+        if not sys.stdin.isatty():
+            print("install: not written. Run it on a terminal to answer, or add --yes.")
+            return 1
+        answer = input(f"Write these changes to {target}? [y/N] ").strip().lower()
+        if answer not in ("y", "yes"):
+            print("install: not written.")
+            return 1
+    return _write_shown(target, want, before_text)
+
+
+def after_write(project: bool) -> int:
+    """What a user wiring's write does next: the `--settings` file, phiward's own files made
+    writable by you alone, and the folders the sandbox now protects (made now, so bubblewrap
+    covers them from the first session on: it protects only paths that exist)."""
+    if project:
+        return 0
+    code = _write_launch_settings()
+    if code == 0:
+        fix_own_modes()
+        config.make_state_dirs(pathid.home())
+    return code
+
+
+# the one patterns note that leaves nothing out of the sandbox (setup's screen keeps the others)
+PATTERNS_IN_FULL = ("Protected patterns are added to denyRead and denyWrite (with /** for what is "
+                    "inside).")
 
 
 def _patterns_note(project: bool, version: Optional[Tuple[int, int, int]]) -> str:
@@ -856,7 +1075,7 @@ def _patterns_note(project: bool, version: Optional[Tuple[int, int, int]]) -> st
                 "deny writes to a wildcard path, and a match made while a command runs is "
                 "readable in it, so the shell does not count as confined and the hook refuses "
                 "shell commands; protect plain folders (roots) instead, or use `phiward run`.")
-    return "Protected patterns are added to denyRead and denyWrite (with /** for what is inside)."
+    return PATTERNS_IN_FULL
 
 
 def _read_blocking(version: Optional[Tuple[int, int, int]]) -> Dict[str, bool]:
@@ -963,6 +1182,26 @@ def main(argv: List[str]) -> int:
     if "-h" in argv or "--help" in argv:  # also after `claude`: help prints no wiring
         print(HELP, end="")
         return 0
+    p = prepare(argv)
+    if not isinstance(p, Prepared):
+        return p
+    if "--write" not in argv:
+        for t, w in p.targets:
+            print(f"// Merge this into {t}")
+            for n in p.notes:
+                print(f"// {n}")
+            print(json.dumps(w, indent=2))
+        return 0
+    code = 0
+    for t, w in p.targets:
+        code = code or _write(t, w, p.notes, argv)
+    return code or after_write(p.project)
+
+
+def prepare(argv: List[str]) -> "Prepared | int":
+    """Every check and the wiring `argv` asks for, with nothing written to a settings file (with
+    --write, the folder of `claude` is fixed first: `claude_folder_lines`). The code to exit with
+    when it stops (a refusal, printed; --json printed), else what to write."""
     if argv[:1] != ["claude"]:
         print(f"install: phiward wires Claude Code only (`claude`), not {argv[0]!r}: "
               "`(cd ~ && phiward install claude --user --write)`" if argv else
@@ -1045,8 +1284,11 @@ def main(argv: List[str]) -> int:
     elif cfg.network_limit and project:
         notes.append("[network] limit is written only by `install claude --user`: Claude Code "
                      "ignores it in a project's settings.")
+    kept: List[str] = []
     if cfg.patterns:
         notes.append(_patterns_note(project, version))
+        if notes[-1] != PATTERNS_IN_FULL:
+            kept.append(notes[-1])  # left out of the sandbox, in part or in full
     if "--no-hooks" in argv:
         # only when the operator says so: a project file can turn a plugin off, so the user
         # wiring keeps its own full-path hooks unless told otherwise
@@ -1084,21 +1326,4 @@ def main(argv: List[str]) -> int:
     if project:
         # this machine's entries go to the personal file, which is not committed
         targets.append((os.path.join(cwd, ".claude", "settings.local.json"), local_wiring(cfg, cwd)))
-    if "--write" not in argv:
-        for t, w in targets:
-            print(f"// Merge this into {t}")
-            for n in notes:
-                print(f"// {n}")
-            print(json.dumps(w, indent=2))
-        return 0
-    code = 0
-    for t, w in targets:
-        code = code or _write(t, w, notes, argv)
-    if code == 0 and not project:
-        code = _write_launch_settings()
-    if code == 0 and not project:
-        fix_own_modes()
-        # the folders the sandbox now protects: made now, so bubblewrap covers them from the
-        # first session on (it protects only paths that exist)
-        config.make_state_dirs(pathid.home())
-    return code
+    return Prepared(targets, notes, project, kept)

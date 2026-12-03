@@ -12,6 +12,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   marks each step done, skipped or failed, with its next step, ending with
   `Next: exec $SHELL -l`. Colour and symbols only on a terminal with a UTF-8 locale; with
   `NO_COLOR`, `TERM=dumb` or no terminal, plain ASCII. Answers and their defaults are as before.
+- setup's Wiring step shows, in a few lines, what it changes in your user settings (hooks, deny
+  rules, sandbox paths, and each value of your own it replaces) before it writes, and asks
+  "Write these changes? (? shows the full diff) [y/N]". The default is now No: Enter writes
+  nothing. A change with no line of its own shows the whole diff first. If the file changes after
+  it is shown, nothing is written and the screen comes again. The fix-only question no longer
+  covers the wiring ("Keep your config as it is; only fix this machine?").
+  `phiward install claude --write` by hand still shows the whole diff.
 - While it makes `~/claude-env`, setup shows a line with the time it takes.
 - setup downloads the pinned micromamba itself, under the same "Fix it now?" yes (checked by its
   sha256 before it runs; a 30 s timeout, a 64 MB cap). Before, it printed three commands to run.

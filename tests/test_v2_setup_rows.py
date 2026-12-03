@@ -29,7 +29,8 @@ def never(*a, **k):
 def lin(tree, home, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))  # an x86_64 node
-    monkeypatch.setattr(setup_cmd, "wire", lambda b="": True)  # never the real install
+    from helpers import stub_wiring
+    stub_wiring(monkeypatch)  # never the real install
     return home
 
 
