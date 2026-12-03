@@ -544,3 +544,97 @@ def test_a_group_writable_home_names_its_chmod(lin, monkeypatch):
     monkeypatch.setattr(claude_env, "_home_problem", lambda h: selfcheck.HOME_PROBLEM)
     r = claude_env.make(str(lin))
     assert not r.ok and "`chmod g-w ~`" in r.text and not _calls(lin), r.text
+
+
+# --- the 0.2.0b3 review's follow-ups --------------------------------------------------------------
+
+def test_an_interrupt_after_the_move_leaves_an_env_that_is_ours(lin, monkeypatch):
+    real = os.rename
+    target = str(lin / "claude-env")
+
+    def rename(src, dst, *a, **k):
+        real(src, dst, *a, **k)
+        if dst == target:
+            raise KeyboardInterrupt
+    monkeypatch.setattr(claude_env.os, "rename", rename)
+    with pytest.raises(KeyboardInterrupt):
+        claude_env.make(str(lin))
+    monkeypatch.setattr(claude_env.os, "rename", real)
+    assert claude_env.state(str(lin)) == "ours"  # never "foreign": no `mv` needed
+
+
+def test_an_interrupt_before_the_move_leaves_no_env_and_setup_makes_it_again(lin, monkeypatch):
+    real = os.rename
+    target = str(lin / "claude-env")
+
+    def rename(src, dst, *a, **k):
+        if dst == target:
+            raise KeyboardInterrupt
+        real(src, dst, *a, **k)
+    monkeypatch.setattr(claude_env.os, "rename", rename)
+    with pytest.raises(KeyboardInterrupt):
+        claude_env.make(str(lin))
+    monkeypatch.setattr(claude_env.os, "rename", real)
+    assert claude_env.state(str(lin)) == "none"
+    assert claude_env.make(str(lin)).ok and claude_env.state(str(lin)) == "ours"
+
+
+def test_the_path_line_names_a_login_file_that_does_not_read_bashrc(lin):
+    (lin / ".bashrc").write_text("# FAKE\n")
+    (lin / ".bash_profile").write_text("# FAKE: reads nothing else\n")
+    done, text = claude_env.add_path_line(str(lin), "/bin/bash")
+    assert done and ".bash_profile" in text, text
+    assert (lin / ".bash_profile").read_text() == "# FAKE: reads nothing else\n"
+
+
+def test_the_path_line_says_nothing_more_when_the_login_file_reads_bashrc(lin):
+    (lin / ".bashrc").write_text("# FAKE\n")
+    (lin / ".bash_profile").write_text("[ -f ~/.bashrc ] && . ~/.bashrc\n")
+    done, text = claude_env.add_path_line(str(lin), "/bin/bash")
+    assert done and ".bash_profile" not in text, text
+
+
+def test_chmod_never_goes_through_a_top_folder_that_is_a_link(lin, tmp_path):
+    other = tmp_path / "FAKE-other" / "bin"
+    other.mkdir(parents=True)
+    (other / "FAKE-tool").write_text("x")
+    (other / "FAKE-tool").chmod(0o775)
+    link = lin / "FAKE-prefix"
+    os.symlink(other.parent, link)
+    left = claude_env.remove_group_write(str(link))
+    assert left == [str(link)], left
+    assert (other / "FAKE-tool").stat().st_mode & 0o020  # unchanged
+
+
+def test_append_line_never_waits_on_a_fifo(tmp_path):
+    import threading
+    from phiward import safeio
+    fifo = tmp_path / "FAKE-bashrc"
+    os.mkfifo(fifo)
+    got = []
+
+    def go():
+        try:
+            safeio.append_line(str(fifo), "x\n")
+            got.append("written")
+        except OSError as exc:
+            got.append(type(exc).__name__)
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    t.join(5)
+    if t.is_alive():  # free the thread before the test fails
+        fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+        t.join(5)
+        os.close(fd)
+        pytest.fail("append_line waited on a FIFO with no reader")
+    assert got and got[0] != "written", got
+
+
+def test_the_note_skips_a_login_file_bash_skips(lin):
+    # bash reads the first of the three that exists and is readable: a dangling link is not,
+    # so bash reads .profile, which reads .bashrc: a login shell gets the PATH
+    (lin / ".bashrc").write_text("# FAKE\n")
+    os.symlink(lin / "FAKE-nothing", lin / ".bash_profile")
+    (lin / ".profile").write_text(". ~/.bashrc\n")
+    done, text = claude_env.add_path_line(str(lin), "/bin/bash")
+    assert done and "Note:" not in text, text

@@ -140,7 +140,8 @@ So, before the tool starts, `launch` reads the project for subject and sample ID
   refuses. `phiward doctor` scans with no limit. A scan that finished but left part of the
   project unread (files past their head, long lines, folders over the entry cap, files it
   cannot open) starts with one NOTE of those counts.
-- **A scan that cannot run** refuses: `the project scan could not run; run phiward doctor`.
+- **A scan that cannot run** refuses: `the project scan could not run; run phiward doctor`. In a
+  `[launch] write_to` folder, the line names the folder.
 - **`[launch] write_to` folders** are scanned too, in the same 2 s, the instruction files of
   every folder first ([More folders to write](#more-folders-to-write)).
 - A wrapped MCP server (`--entry`) is not scanned: its folder is not the agent's project.

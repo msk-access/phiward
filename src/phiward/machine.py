@@ -181,7 +181,8 @@ def _probe_parent(home: str) -> str:
     lets others write it (the probe's own mkdtemp folder there is 0700); else `~/.phiward`
     (made 0700 when missing). `~/.phiward` is often on NFS: whether a bubblewrap hides a socket
     there as it does on a tmpfs is not measured. OSError when `~/.phiward` is not a folder of
-    the user's own that no one else may write."""
+    the user's own that no one else may write, or when another account can change the home
+    folder or a folder above it (`selfcheck.safe_path`)."""
     xdg = os.environ.get("XDG_RUNTIME_DIR", "")
     if xdg.startswith("/"):
         try:
@@ -194,6 +195,10 @@ def _probe_parent(home: str) -> str:
             return SHM
     except OSError:
         pass
+    from phiward import selfcheck
+    why = selfcheck.safe_path(home)  # else another account could put its folder there
+    if why:
+        raise OSError(1, why, home)
     d = os.path.join(home, ".phiward")
     if not os.path.lexists(d):
         os.mkdir(d, 0o700)

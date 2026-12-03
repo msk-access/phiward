@@ -608,3 +608,19 @@ def test_a_large_made_up_project_keeps_the_launch_budget(tree, monkeypatch):
     # budget that stops the scan anywhere has read the smallest files
     assert len(read) == full.files and read == sorted(read), read[:5]
     assert [size for _rank, size in read[-10:]] == [(data / "table0.csv").stat().st_size] * 10
+
+
+def test_a_scan_that_cannot_run_in_a_listed_folder_names_it(tree, monkeypatch):
+    # as a finding there does: the operator learns which folder to look at
+    from phiward import projectscan
+    listed = str(tree / "pub")
+    cfg = config.load(str(tree / "repo"))
+
+    def scan(c, top, until=None, part=""):
+        if top == listed:
+            return projectscan.Result([], {}, 0, False, "the project scan could not run")
+        return projectscan.Result([], {}, 0, True, "")
+    monkeypatch.setattr(projectscan, "scan", scan)
+    with pytest.raises(wholetool.LaunchError) as exc:
+        wholetool._scan_tops(cfg, str(tree / "repo"), [listed])
+    assert listed in str(exc.value), exc.value
