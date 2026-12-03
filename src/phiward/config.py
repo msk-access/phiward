@@ -405,9 +405,8 @@ def sandbox_denied(env: Optional[Dict[str, str]] = None) -> List[str]:
     `phiward setup` makes for Claude Code's sandbox, whether or not it is there yet: only setup
     makes it."""
     env = os.environ if env is None else env
-    from phiward import claude_env
     home = pathid.home(env)
-    return [os.path.join(home, ".phiward"), claude_env.env_dir(home)]
+    return [os.path.join(home, ".phiward"), os.path.join(home, "claude-env")]  # claude_env.env_dir
 
 
 def status_path(env: Optional[Dict[str, str]] = None) -> str:
