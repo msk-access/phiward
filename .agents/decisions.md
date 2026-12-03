@@ -43,7 +43,11 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   real-data config still gets `@genomics`, no write place is added and no program approved.
   Mode A "no" skips nothing: the [network] answer costs nothing where the sandbox cannot run.
   The launchers row has no offer of its own: the wiring at the end of setup already fixes
-  phiward's own modes (`install.fix_own_modes`); setup says so before it asks.
+  phiward's own modes (`install.fix_own_modes`); setup says so before it asks. The folder of
+  `claude` on PATH is fixed with no question, in the Machine part and in install before the
+  version is read: with umask 002 it hid the version, and the wiring silently left out the
+  protected patterns. Only inside the home folder, never the home folder itself, top down and
+  never through a link; claude's own install tree is not changed (no check reads it).
 
 - **`[no_phi] folders`: the operator's opt-out for folders with no PHI, Mode A only.** User
   config only, exact absolute folders (not their subfolders). Where the session's project is a

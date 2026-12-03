@@ -91,12 +91,13 @@ def _safe_path_entries(path: str) -> List[str]:
 
 
 def path_entries(path: str, inputs: Tuple[str, str, Tuple[str, ...], Tuple[str, ...]],
-                 work_trees: bool = True) -> List[str]:
+                 work_trees: bool = True, judged: bool = True) -> List[str]:
     """PATH entries the broker may search outside every sandbox: absolute, existing folders that
     pass `selfcheck.safe_path`, are not a project's, and are not ones the agent's sandbox may
     write (`claude_settings.agent_writable_anywhere`, a temp folder outside the home folder): a
     relative entry, or one the agent or another account can write, would let it choose the
-    program the broker runs. `inputs`: `path_inputs()`."""
+    program the broker runs. `inputs`: `path_inputs()`. `judged=False` leaves out only the
+    `safe_path` rule (install's fix of the folder that holds `claude`: what it is to fix)."""
     out: List[str] = []
     home, here, writable, temps = inputs
     # the current folder counts as a project unless it is the home folder or above it (run
@@ -122,7 +123,7 @@ def path_entries(path: str, inputs: Tuple[str, str, Tuple[str, ...], Tuple[str, 
         if not os.path.isdir(e):
             continue
         from phiward import selfcheck
-        if selfcheck.safe_path(e) is not None:
+        if judged and selfcheck.safe_path(e) is not None:
             # the one rule (selfcheck.safe_path): the folder and each folder above it are the
             # operator's or root's and no group or other account can write them (Homebrew's
             # admin-group folders on macOS are its one exception)

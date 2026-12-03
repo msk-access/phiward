@@ -167,6 +167,14 @@ On Linux, setup's first screen says what works here before it asks anything:
   folder, the wiring near the end of setup fixes it when it succeeds, and setup says so
   before it asks. After the wiring, setup checks again and names what is left. `chmod`
   cannot undo a change a group member already made; reinstalling phiward is the clean way.
+- **The folder of `claude`:** right after these rows, setup makes the `PATH` folder that holds
+  `claude` (`~/.local/bin` for the native build) and the folders above it inside your home
+  folder writable by you alone, and says so in one line: `made ~/.local/bin and ~/.local
+  writable by you alone (others in group G could change claude)`. phiward reads `claude
+  --version` only from a folder no other account can write; without it, the wiring leaves out
+  the protected patterns. It never changes your home folder, another account's folder or a
+  link, and never a folder of the project or one the agent may write; it names what is still in
+  the way. `install claude --user --write` does the same before it reads the version.
 
 Each "no" or "unknown" names the next step.
 

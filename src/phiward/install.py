@@ -505,6 +505,60 @@ def _isolated_import_problem() -> str:
     return ""
 
 
+def _claude_folder() -> str:
+    """The PATH folder of the first `claude` on PATH as the broker filters it, without the rule
+    that no other account may write it (that is what is to be fixed): never a relative entry,
+    the project's, one the agent's sandbox may write or a temp folder, so a `claude` the agent
+    planted cannot aim the change. "" when there is none."""
+    import shutil
+    from phiward import service
+    for e in service.path_entries(os.environ.get("PATH", ""), service.path_inputs(),
+                                  work_trees=False, judged=False):
+        if shutil.which("claude", path=e):
+            return e
+    return ""
+
+
+def claude_folder_lines() -> List[str]:
+    """The folder of `claude` on PATH and the folders above it inside the home folder, made
+    writable by the operator alone (`selfcheck.clear_down`): with umask 002 the installer left
+    `~/.local/bin` group-writable, so `claude --version` was not read there and the wiring left
+    out the protected patterns. What it says: one line when it changed something, one that names
+    what is still in the way."""
+    from phiward import selfcheck
+    try:
+        entry = _claude_folder()
+        if not entry:
+            return []
+        changed = selfcheck.clear_down(entry)
+        left = selfcheck._faults(entry)
+    except (OSError, ValueError):
+        return []
+    home = selfcheck._home()
+    out: List[str] = []
+    if changed:
+        shown = [selfcheck._shown(c, home) for c in reversed(changed)]
+        group = "your group"
+        try:
+            import grp
+            group = "group " + grp.getgrgid(os.stat(changed[-1]).st_gid).gr_name
+        except (ImportError, KeyError, OSError):
+            pass
+        listed = " and ".join([", ".join(shown[:-1]), shown[-1]] if len(shown) > 1 else shown)
+        out.append(f"made {listed} writable by you alone (others in {group} could change "
+                   "claude)")
+    if left:
+        why, place = left[-1]
+        at_home = bool(place) and os.path.realpath(place) == os.path.realpath(home or "/")
+        step = ("run `chmod go-w ~`" if at_home else
+                f"make {selfcheck._shown(place or entry, home)} writable by you alone, or "
+                "install claude in a folder only you can write")
+        out.append(f"the folder of claude ({selfcheck._shown(entry, home)}) is still in the way "
+                   f"({why}): phiward does not read `claude --version` there, so the protected "
+                   f"patterns stay out of the wiring. Next: {step}.")
+    return out
+
+
 def fix_own_modes() -> None:
     """phiward's own Python, writable by the operator alone (`selfcheck.fix_modes`): with a
     shared group and umask 002 the installer left it group-writable, and the self-check (before
@@ -950,6 +1004,10 @@ def main(argv: List[str]) -> int:
     # the user settings where Claude Code reads them (CLAUDE_CONFIG_DIR too), as doctor does
     target = (os.path.join(cwd, ".claude", "settings.json") if project else
               os.path.join(claude_settings.user_dir(home), "settings.json"))
+    if "--write" in argv and not project:
+        # before the version is read: the fix may make the folder of `claude` one phiward reads
+        for line in claude_folder_lines():
+            print(f"install: {line}")
     version = claude_settings.claude_version()
     block_reads = "--block-outside-reads" in argv
     if block_reads and (project or not _read_blocking(version)):

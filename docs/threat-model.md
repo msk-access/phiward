@@ -942,7 +942,15 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   - **What `install` fixes.** `install` (and so `setup`) compiles phiward's Python and makes what
     you own of it writable by you alone: the venv, the standard library, `lib-dynload`, the
     interpreter, `pyvenv.cfg`, the folders above them up to your home folder, and the `PATH` folder
-    of the `phiward` link. It never changes your home folder or anything outside it (a Homebrew or
+    of the `phiward` link. Before it reads `claude --version`, it does the same for the `PATH`
+    folder of `claude` and the folders above it inside your home folder (not Claude Code's own
+    tree, which no check reads). That `claude` is found on `PATH` without the rule being fixed,
+    but never in a relative entry, the project's, one the agent may write or a temp folder, so a
+    planted `claude` cannot aim the change. Each folder from your home folder's child down is
+    opened from the one above it without following a link, before any change: a link on the
+    way (also one a group member swaps in), a `..` in the entry or another account's folder
+    changes nothing. It never
+    changes your home folder or anything outside it (a Homebrew or
     system Python, a lab share). For those it gives the step. For your home folder it is `chmod go-w
     ~`. For what is yours outside it, it is `chmod go-w` on exactly the files and folders on the way
     that the check names, and one command per folder of phiward's Python, run from inside it. Or

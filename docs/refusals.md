@@ -216,6 +216,14 @@ install writes. Settings an earlier install wrote without the sockets make each 
 say "phiward changed": quit Claude Code, run `phiward setup`, then `exec $SHELL -l` and
 `claude --continue`. `! phiward setup` inside Claude Code is refused: setup needs your terminal.
 
+**`--block-outside-reads` and an unknown Claude Code version.** `install claude --write
+--block-outside-reads` refuses when `claude --version` gave none or an older one; without a
+version, the wiring also leaves out the protected patterns. phiward reads the version only from
+a `PATH` folder no other account can write. install first makes the folder of `claude` and the
+folders above it inside your home folder writable by you alone (with umask 002, `~/.local/bin`
+is group-writable), and names what it cannot change: your home folder (`chmod go-w ~`), another
+account's folder, a link.
+
 **The guard files.** A file tool's write to the phiward config, Claude Code's settings or
 `.mcp.json` is refused. The operator changes these in their own editor or terminal.
 
