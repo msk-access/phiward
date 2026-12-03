@@ -86,6 +86,9 @@ def _no_real_claude(monkeypatch):
     unless a test sets one."""
     from phiward import claude_settings
     monkeypatch.setattr(claude_settings, "claude_version", lambda: None)
+    # nor change the folder of the operator's own `claude` (install's fix of its PATH folder)
+    from phiward import install
+    monkeypatch.setattr(install, "_claude_folder", lambda: "", raising=False)
     # nor a real login service: `service.load` runs nothing, also in child processes
     monkeypatch.setenv("PHIWARD_SERVICE_RUNNER", "none")
 

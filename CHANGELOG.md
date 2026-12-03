@@ -3,6 +3,18 @@
 All notable changes to phiward. Dates are UTC. Versions follow semantic versioning; until
 1.0, a minor version may change behaviour.
 
+## [Unreleased]
+
+### Fixed
+
+- **A group-writable `~/.local/bin` no longer hides Claude Code's version.** With umask 002,
+  `install claude --user --write` silently left the protected patterns out of the wiring and
+  refused `--block-outside-reads`, because phiward reads `claude --version` only from a folder
+  no other account can write. `setup` (in its Machine part) and `install` now make the `PATH`
+  folder of `claude` and the folders above it inside your home folder writable by you alone
+  first, and say so in one line. They never change your home folder, another account's folder
+  or a link. The quickstart's hand `chmod go-w ~/.local ~/.local/bin` is gone.
+
 ## [0.2.0b3] - 2026-12-01
 
 ### What changes for you (upgrading from 0.2.0b2)

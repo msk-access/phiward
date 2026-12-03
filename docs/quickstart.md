@@ -58,10 +58,11 @@ uv downloads once (not Xcode's, conda's or the system's, which another account o
 change). The last command puts `~/.local/bin`, where `phiward`
 now is, on your `PATH`.
 
-**On a cluster, or with conda**, make sure no other account can write the programs phiward
-trusts, before step 2. On many clusters new folders are group-writable (umask 002), and phiward
-refuses a program in such a folder. Run `chmod go-w ~/.local ~/.local/bin`. Use the `uv` from
-the installer above, not a conda one: `command -v uv` shows which one runs.
+**On a cluster, or with conda**, use the `uv` from the installer above, not a conda one:
+`command -v uv` shows which one runs. On many clusters new folders are group-writable (umask
+002), and phiward trusts no program in a folder that others can write. Setup (and `install`)
+makes `~/.local/bin` and `~/.local`, where `claude` and `phiward` are, writable by you alone,
+and says so in one line.
 
 Then **open a new Terminal**, and **quit and reopen the Claude Code desktop app** (Cmd-Q on
 macOS), so that both find `phiward`. In the new Terminal, `phiward --version` prints the version.

@@ -855,6 +855,61 @@ def _launcher_link_folder(scripts: Any) -> str:
     return ""
 
 
+def clear_down(folder: str) -> List[str]:
+    """Remove group and other write from `folder` and from each folder above it inside the home
+    folder (never the home folder itself), top down from the home folder's child: each step is
+    opened from the one above it (`dir_fd`) with O_NOFOLLOW, so a folder a group member swaps for
+    a link on the way stops the walk instead of leading the change elsewhere. It stops at a
+    link, at another account's folder (what is below is theirs to change) and at what it cannot
+    open; the check names what is left. The folders it changed, top down, as spelled."""
+    home_id, _above = _home_ids()
+    if home_id is None or os.open not in os.supports_dir_fd:
+        return []
+    top = os.path.normpath(os.path.abspath(folder))
+    names: List[str] = []
+    while True:  # the home folder on the way, by identity (a linked /home too)
+        try:
+            if _ids(os.stat(top)) == home_id:
+                break
+        except OSError:
+            pass
+        parent = os.path.dirname(top)
+        if parent == top:
+            return []
+        names.insert(0, os.path.basename(top))
+        top = parent
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_DIRECTORY", 0) | \
+        getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(top, flags)
+    except OSError:
+        return []
+    changed: List[str] = []
+    here = top
+    try:
+        if _ids(os.fstat(fd)) != home_id:
+            return []
+        for name in names:
+            try:
+                step = os.open(name, flags | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError:
+                break  # a link, or gone
+            os.close(fd)
+            fd, here = step, os.path.join(here, name)
+            st = os.fstat(fd)
+            if st.st_uid != os.getuid():
+                break
+            mode = stat.S_IMODE(st.st_mode)
+            if mode & 0o022:
+                os.fchmod(fd, mode & ~0o022)
+                changed.append(here)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+    return changed
+
+
 def fix_modes(places: Optional[Places] = None, scripts: Optional[Any] = None,
               package_dir: Optional[str] = None) -> List[str]:
     """What `install` does for the full check, and only inside the home folder (never the home
