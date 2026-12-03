@@ -401,9 +401,12 @@ def sandbox_denied(env: Optional[Dict[str, str]] = None) -> List[str]:
     profile writes in them): `~/.phiward`, phiward's own state (the launch records, wrap's
     backups, the broker's status). Denied as a whole, nothing in a session can write, rename or
     replace them, wherever the session was opened (`denyWrite` holds inside writable folders,
-    `--add-dir` and `allowWrite` ones too)."""
+    `--add-dir` and `allowWrite` ones too). Also `~/claude-env`, the bubblewrap and socat that
+    `phiward setup` makes for Claude Code's sandbox, whether or not it is there yet: only setup
+    makes it."""
     env = os.environ if env is None else env
-    return [os.path.join(pathid.home(env), ".phiward")]
+    home = pathid.home(env)
+    return [os.path.join(home, ".phiward"), os.path.join(home, "claude-env")]  # claude_env.env_dir
 
 
 def status_path(env: Optional[Dict[str, str]] = None) -> str:

@@ -26,6 +26,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   The docs no longer say that nothing is written until the end.
 - The install line is `(umask 022; uv tool install ...)`: on a cluster with umask 002, the new
   folders stay writable by you alone.
+- The wiring protects `~/claude-env` like phiward's own files (`denyWrite` and the file tools'
+  deny rules), also before setup makes it. After the upgrade, run
+  `(cd ~ && phiward install claude --user --write)` again: until then the hook does not count
+  the shell as confined, and its refusal names that step.
 
 ### Fixed
 

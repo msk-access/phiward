@@ -254,6 +254,9 @@ setup writes a record of every file it made (`~/.config/phiward/claude-env.sha25
 writes over a `~/claude-env` it did not make, or one that changed since: it asks you to move
 it aside (`mv ~/claude-env ~/claude-env.old`).
 
+The wiring protects `~/claude-env` like phiward's own files: Claude Code's sandbox and file
+tools cannot write it, also before setup makes it.
+
 When a group may write your own bubblewrap folder (its folder, `bin/`, `lib/`, a library in `lib/` or
 `lib64/`, or the file: a umask of 002 does this), the hook refuses it, and setup shows one screen with three choices:
 
@@ -612,8 +615,9 @@ The block has five parts.
    `[sanitize] patterns`, or a path below a protected root. The message names the kind, never
    the value. What it does not see: [threat-model.md](threat-model.md#known-prompt-scan).
 4. `permissions.deny`: `Read(...)` and `Edit(...)` rules for every protected root and every entry
-   of the hidden list (credentials, tickets, histories). They are a second check on the file
-   tools, inside Claude Code.
+   of the hidden list (credentials, tickets, histories), and `Edit(...)` rules for phiward's own
+   files and folders (`~/.phiward`, `~/claude-env`). They are a second check on the file tools,
+   inside Claude Code.
 5. The sandbox block (shortened here; the real one also lists the hidden list):
 
 ```json
@@ -627,6 +631,7 @@ The block has five parts.
       "denyWrite": ["/data/patients", "/Users/me/.cache/phiward",
                     "/Users/me/.config/phiward/config.toml", "/Users/me/.config/phiward",
                     "/path/to/site-packages/phiward", "/Users/me/.phiward/broker.json",
+                    "/Users/me/.phiward", "/Users/me/claude-env",
                     "/Users/me/.local/share/uv/tools/phiward",
                     "/Users/me/.local/bin/phiward",
                     "/Users/me/.local/lib/python3.12/site-packages"],
@@ -642,7 +647,7 @@ The block has five parts.
 | `failIfUnavailable: true` | Claude Code does not start when its sandbox cannot (on Linux it needs bubblewrap and socat). Without it, commands would run unsandboxed. |
 | `allowUnsandboxedCommands: false` | The model cannot retry a command outside the sandbox. |
 | `denyRead` | Every protected root and the derived folders (the cache folder, the `.git` of a work tree that holds a root). |
-| `denyWrite` | The same roots, the phiward config and code, the broker's status file, the Python folder that runs phiward, the `phiward` launcher, the user site folder, and `[copy] ssh_config` when set. An agent that can change these can turn the guard off or change what the broker runs. Run `install` again after you set `ssh_config`. |
+| `denyWrite` | The same roots, the phiward config and code, `~/.phiward`, `~/claude-env`, the broker's status file, the Python folder that runs phiward, the `phiward` launcher, the user site folder, and `[copy] ssh_config` when set. An agent that can change these can turn the guard off or change what the broker runs. Run `install` again after you set `ssh_config`. |
 | `allowWrite` | The broker's spool folder: a gateway call is a client in the sandbox that writes its request there. |
 
 **Patterns** (`[protected_paths] patterns`): with Claude Code 2.1.236 or newer, `install --user`
