@@ -128,11 +128,14 @@ phiward setup
 ```
 
 setup goes through 5 steps, each under a header (`Step 2 of 5 · Config`): Machine (Linux only),
-Config, Wiring, Broker, and a Summary. Each step says what it changes before it does. Each answer
-is checked as phiward checks the file later; a refused answer is asked again, with the reason.
-Answers are typed lines, as before: Enter takes the default in capitals.
+Config, Wiring, Broker, and a Summary. Each step says what it changes before it does, with one
+exception in step 1 (below). Each answer is checked as phiward checks the file later; a refused
+answer is asked again, with the reason. Answers are typed lines, as before: Enter takes the
+default in capitals.
 
-What is written when: in step 1, `~/claude-env`, micromamba and the PATH line, each after its yes;
+What is written when: in step 1, first, without a question, the folder of `claude` and the
+folders above it in your home folder lose group and other write, if they had it; setup names
+them in one line. Then `~/claude-env`, micromamba and the PATH line, each after its yes;
 the config after your yes at the end of step 2; the wiring and the broker service in steps 3
 and 4. When you stop setup (Ctrl-C, or the end of input), it lists every write it made so far,
 and writes nothing more. Colour and symbols (✓ – ✗) appear only on a terminal with a UTF-8 locale
