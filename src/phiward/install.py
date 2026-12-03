@@ -902,22 +902,32 @@ _SWITCHES = {("sandbox", "enabled"), ("sandbox", "failIfUnavailable"),
              ("sandbox", "allowUnsandboxedCommands"), ("sandbox", "network", "strictAllowlist")}
 
 
+def _list_kind(path: Tuple[str, ...]) -> str:
+    """The screen line of a list the wiring adds to or removes from; "" for any other path."""
+    if len(path) == 2 and path[0] == "hooks":
+        return "hooks"
+    if path == ("permissions", "deny"):
+        return "deny"
+    if len(path) == 3 and path[:2] == ("sandbox", "filesystem"):
+        return "paths"
+    if path == ("sandbox", "excludedCommands"):
+        return "excluded"
+    if path == ("sandbox", "network", "allowedDomains"):
+        return "hosts"
+    return ""
+
+
 def claim(change: Tuple[Tuple[str, ...], str, Any]) -> str:
     """The line of the screen that names `change`; "" when no line does (the screen then shows
     the full diff: fail-closed)."""
-    path, op, _v = change
-    if len(path) == 2 and path[0] == "hooks" and op in "+-":
-        return "hooks"
-    if path == ("permissions", "deny") and op in "+-":
-        return "deny"
+    path, op, v = change
+    kind = _list_kind(path)
+    # an item added or removed; or the list itself, empty, added or removed (`_empty_gone`).
+    # Excluded commands only go: the wiring never adds one
+    if kind and (op in "+-" or (op == "~" and (v == [] or v is _MISSING))):
+        return "" if kind == "excluded" and (op == "+" or v == []) else kind
     if len(path) == 2 and path[0] == "permissions" and path[1] != "deny" and op == "~":
         return "permissions"
-    if len(path) == 3 and path[:2] == ("sandbox", "filesystem") and op in "+-":
-        return "paths"
-    if path == ("sandbox", "excludedCommands") and (op == "-" or _v is _MISSING):
-        return "excluded"  # its entries phiward wrote before; the list itself when it is empty
-    if path == ("sandbox", "network", "allowedDomains") and op in "+-":
-        return "hosts"
     if path in _SWITCHES and op == "~":
         return "sandbox"
     if len(path) == 2 and path[0] == "env" and op == "~":
@@ -951,9 +961,15 @@ def summary(current: Dict[str, Any], after: Dict[str, Any]) -> Optional[List[str
     counted("deny", "deny rule", "deny rules")
     counted("paths", "sandbox path", "sandbox paths", by=2)
     counted("excluded", "sandbox.excludedCommands entry", "sandbox.excludedCommands entries")
-    if any(c[1] == "~" for c in got.get("excluded", [])):
-        lines.append("- sandbox.excludedCommands (an empty list)")
     counted("hosts", "network host", "network hosts")
+    for key in ("hooks", "deny", "paths", "excluded", "hosts"):
+        for c in got.get(key, []):
+            if c[1] != "~":
+                continue
+            if key == "hosts" and c[2] == []:
+                lines.append("~ network: no host allowed (sandbox.network.allowedDomains is empty)")
+            else:
+                lines.append(("+ " if c[2] == [] else "- ") + ".".join(c[0]) + " (an empty list)")
     if got.get("sandbox"):
         lines.append("~ sandbox: " + ", ".join(f"{'.'.join(c[0][1:])} {_on(c[2])}"
                                                for c in got["sandbox"]))

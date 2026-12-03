@@ -164,16 +164,17 @@ def _random_current(rng, want):
 
 
 def _want(tree, network):
+    """The wiring; `network`: None (no limit), or the allowed_domains list's text."""
     text = (tree / "home" / "phiward.toml").read_text()
-    if network:
-        text += '[network]\nlimit = true\nallowed_domains = ["a.FAKE"]\n'
+    if network is not None:
+        text += f'[network]\nlimit = true\nallowed_domains = [{network}]\n'
     (tree / "home" / "phiward.toml").write_text(text)
     cfg = config.load("/")
     assert not cfg.problem, cfg.problem
     return install.wiring(cfg, version=(2, 1, 400), block_reads=True)
 
 
-@pytest.mark.parametrize("network", [False, True])
+@pytest.mark.parametrize("network", [None, "", '"a.FAKE"'])
 def test_every_change_of_a_random_merge_is_claimed_by_a_line(tree, home, network):
     want = _want(tree, network)
     for seed in range(300):
@@ -247,7 +248,7 @@ def test_an_empty_container_no_line_names_gives_no_summary():
 
 
 def test_the_merge_removing_an_empty_excluded_commands_is_on_the_screen(tree, home):
-    want = _want(tree, False)
+    want = _want(tree, None)
     cur = install.merge({}, want)
     cur["sandbox"]["excludedCommands"] = []
     after = install.merge(cur, want)
@@ -282,3 +283,27 @@ def test_a_users_own_value_replaced_gets_a_bang_line(mac, own):
     before = _finish(mac, ["", "n"]).split("Write these changes?")[0]
     key = list(list(own.values())[0])[0]
     assert any(ln.lstrip().startswith("!") and key in ln for ln in before.splitlines()), before
+
+
+# --- a fresh settings file (the common case): the short screen, never the full diff -----------
+
+@pytest.mark.parametrize("hosts", ["", '"a.FAKE"'])
+def test_a_fresh_file_gets_the_short_screen(tree, home, hosts):
+    # as on a cluster: the network limit on with no host listed (allowedDomains: [])
+    text = (tree / "home" / "phiward.toml").read_text()
+    (tree / "home" / "phiward.toml").write_text(
+        text + f"[network]\nlimit = true\nallowed_domains = [{hosts}]\n")
+    cfg = config.load("/")
+    assert not cfg.problem, cfg.problem
+    for version in (None, (2, 1, 400)):
+        want = install.wiring(cfg, version=version)
+        after = install.merge({}, want)
+        lines = install.summary({}, after)
+        assert lines is not None, [c for c in install.changes({}, after) if not install.claim(c)]
+        if not hosts:
+            assert any("no host" in ln for ln in lines), lines
+
+
+def test_an_empty_list_the_wiring_adds_is_named():
+    after = {"sandbox": {"filesystem": {"allowWrite": []}}, "permissions": {"deny": []}}
+    assert install.summary({}, after) is not None
