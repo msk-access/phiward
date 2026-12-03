@@ -99,8 +99,9 @@ The sections below explain what each part does and allows.
 
 ## What the session can never use
 
-- your Kerberos ticket caches **that are files**: the file `KRB5CCNAME` names, `krb5cc*` files in
-  `/tmp`, `/var/tmp` and the macOS per-user temp folder, and `/run/user/<uid>` on Linux. A cache
+- your Kerberos ticket caches **that are files**: the file `KRB5CCNAME` names, your
+  `krb5cc_<uid>` and `krb5cc_<uid>_*` files in `/tmp`, `/var/tmp` and `/dev/shm`, any `krb5cc*`
+  file in the macOS per-user temp folder, and `/run/user/<uid>` on Linux. A cache
   kept by the macOS credential service (`API:`, the default when `KRB5CCNAME` is not set) or by
   the Linux keyring or KCM is not a file; Mode B blocks the Linux keyring, and `doctor` warns
   when your cache is not a file ([modes.md](modes.md));

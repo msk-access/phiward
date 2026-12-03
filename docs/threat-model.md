@@ -1428,9 +1428,13 @@ test`), or read the change before you run it outside.
   `.claude`, `.vscode` and `.idea` if they are missing, and `.mcp.json` as a read-only `{}`
   placeholder. After a session, `launch` reports git control files that changed;
 - <a id="open-hpc"></a>HPC through Kerberos and mounts (the operator's setup): a session cannot read the operator's
-  Kerberos ticket caches (the one `KRB5CCNAME` names, `krb5cc*` files in the shared temp folders,
-  `/run/user/<uid>` on Linux), `~/.ssh`, the SSH agent, or the shared SSH connection's socket. So
-  the agent cannot log in to HPC itself and read data there unmasked. HPC work goes through the
+  Kerberos ticket caches (the one `KRB5CCNAME` names, the operator's `krb5cc_<uid>` and
+  `krb5cc_<uid>_*` files in the shared temp folders, `/run/user/<uid>` on Linux), `~/.ssh`, the SSH agent, or the shared SSH connection's socket. So
+  the agent cannot log in to HPC itself and read data there unmasked. The sandbox lists name
+  only the operator's uid, never every `krb5cc*` file: on a shared login node that matched
+  thousands of other users' tickets, too many paths for bubblewrap, and no shell command ran.
+  Other users' caches are mode 0600 and theirs, so a sandbox that runs as the operator cannot
+  read them anyway. HPC work goes through the
   gateway, which the operator's broker runs over the operator's shared SSH connection
   ([hpc.md](hpc.md)): `phiward run --remote` and `phiward copy` (tested against a real cluster).
   Protected data on HPC storage mounted on the Mac needs its mount path in the protected roots.
