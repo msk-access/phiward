@@ -502,12 +502,17 @@ lines to add to your own `~/.ssh/config` ([hpc.md](hpc.md#one-time-setup)).
    ~/.claude/settings.json
    + 3 hooks (PreToolUse, SessionStart, UserPromptSubmit)
    + 14 deny rules
+   + 22 sandbox paths (denyRead, denyWrite, allowWrite)
    ~ sandbox: enabled on, failIfUnavailable on, allowUnsandboxedCommands off
+   ~ env: CLAUDE_CODE_SHELL set, CLAUDE_CODE_DISABLE_FILE_MENTIONS set
    ! env.CLAUDE_CODE_SHELL was 'zsh'; it becomes '/bin/bash' (the hook reads commands as bash)
+   It also writes the file for `claude --settings` and phiward's state folders.
    Write these changes? (? shows the full diff) [y/N]
    ```
 
-   A `!` line is a value of your own that the wiring replaces. `?` shows the whole change as a
+   A `!` line is a value of your own that the wiring replaces or removes (or a note on the
+   protected patterns it leaves out of the sandbox). When the file already has the wiring, setup
+   says so and still asks, since the `--settings` file and the state folders come with the yes. `?` shows the whole change as a
    diff, and the notes. The default is **No**: Enter writes nothing; type `y` to write. When a
    change has no line of its own, or your file names a key twice, setup shows the whole diff
    before the question. If the file changes after setup shows it (another program writes it),

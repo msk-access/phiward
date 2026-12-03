@@ -973,7 +973,9 @@ def _wiring_screen(ask: Ask, pv: Any, home: str) -> None:
     if target.startswith(home.rstrip("/") + "/"):
         target = "~" + target[len(home.rstrip("/")):]
     ask.code(f"  {target}")
-    if pv.lines is None:
+    if pv.unchanged:
+        ask.say("  It already has the phiward wiring: no change to it.")
+    elif pv.lines is None:
         ask.say("  Not every change here has a line of its own, so the whole change:")
         ask.code("".join(pv.diff).rstrip("\n"))
     else:
@@ -1003,15 +1005,12 @@ def _wiring(ask: Ask, home: str) -> Tuple[bool, bool]:
         pv = preview_wiring(_FIXED[0] if _FIXED else "")
         if isinstance(pv, int):  # install refused (it said why)
             return True, False
-        if pv.unchanged:
-            _done(ask, "Claude Code already has the phiward wiring.")
-            # the rest of the write (the --settings file, phiward's own files, the folders)
-            return True, bool(_doing("wire Claude Code", lambda: wire(pv)))
+        # an unchanged file is asked about too: the other writes come with the same yes
         _wiring_screen(ask, pv, home)
         if not _ask_wiring(ask, pv):
             return False, False
         # the yes above is the one answer; wired only when install wrote it
-        got = _doing("wire Claude Code", lambda: wire(pv))
+        got = _doing("wire Claude Code", lambda pv=pv: wire(pv))
         if got is None:
             ask.say("The file changed after it was shown, so nothing was written. Here it is "
                     "again:")

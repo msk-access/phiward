@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from phiward import claude_env, hidden, install, machine, mcp_config, pin, service, setup_cmd
+from phiward import claude_env, hidden, machine, mcp_config, pin, service, setup_cmd
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "phiward" / "setup_cmd.py"
 

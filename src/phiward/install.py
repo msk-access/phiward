@@ -862,7 +862,9 @@ def changes(current: Any, after: Any, path: Tuple[str, ...] = ()) -> List[Tuple[
         b = after if isinstance(after, dict) else {}
         out: List[Tuple[Tuple[str, ...], str, Any]] = []
         for k in dict.fromkeys(list(a) + list(b)):
-            out += changes(a.get(k, _MISSING), b.get(k, _MISSING), path + (k,))
+            x, y = a.get(k, _MISSING), b.get(k, _MISSING)
+            out += ([(path + (k,), "~", y)] if _empty_gone(x, y) else
+                    changes(x, y, path + (k,)))
         return out
     a_list = isinstance(current, list) or current is _MISSING
     b_list = isinstance(after, list) or after is _MISSING
@@ -888,6 +890,13 @@ def changes(current: Any, after: Any, path: Tuple[str, ...] = ()) -> List[Tuple[
     return [(path, "~", after)]
 
 
+def _empty_gone(current: Any, after: Any) -> bool:
+    """A key whose value is an empty list or object, added or removed: the walk above sees no
+    item in it, so it is one "~" change of its own."""
+    one = current if after is _MISSING else after if current is _MISSING else None
+    return isinstance(one, (list, dict)) and not one
+
+
 # the sandbox switches the wiring sets, as the screen names them
 _SWITCHES = {("sandbox", "enabled"), ("sandbox", "failIfUnavailable"),
              ("sandbox", "allowUnsandboxedCommands"), ("sandbox", "network", "strictAllowlist")}
@@ -905,8 +914,8 @@ def claim(change: Tuple[Tuple[str, ...], str, Any]) -> str:
         return "permissions"
     if len(path) == 3 and path[:2] == ("sandbox", "filesystem") and op in "+-":
         return "paths"
-    if path == ("sandbox", "excludedCommands") and op == "-":
-        return "excluded"
+    if path == ("sandbox", "excludedCommands") and (op == "-" or _v is _MISSING):
+        return "excluded"  # its entries phiward wrote before; the list itself when it is empty
     if path == ("sandbox", "network", "allowedDomains") and op in "+-":
         return "hosts"
     if path in _SWITCHES and op == "~":
@@ -942,6 +951,8 @@ def summary(current: Dict[str, Any], after: Dict[str, Any]) -> Optional[List[str
     counted("deny", "deny rule", "deny rules")
     counted("paths", "sandbox path", "sandbox paths", by=2)
     counted("excluded", "sandbox.excludedCommands entry", "sandbox.excludedCommands entries")
+    if any(c[1] == "~" for c in got.get("excluded", [])):
+        lines.append("- sandbox.excludedCommands (an empty list)")
     counted("hosts", "network host", "network hosts")
     if got.get("sandbox"):
         lines.append("~ sandbox: " + ", ".join(f"{'.'.join(c[0][1:])} {_on(c[2])}"
@@ -953,6 +964,29 @@ def summary(current: Dict[str, Any], after: Dict[str, Any]) -> Optional[List[str
         lines.append("~ env: " + ", ".join(c[0][1] + (" removed" if c[2] is _MISSING else " set")
                                            for c in got["env"]))
     return lines
+
+
+def _at(data: Any, path: Tuple[str, ...]) -> Any:
+    for k in path:
+        if not isinstance(data, dict) or k not in data:
+            return _MISSING
+        data = data[k]
+    return data
+
+
+def _own_notes(current: Dict[str, Any], after: Dict[str, Any]) -> List[str]:
+    """Each value the operator set that the merge replaces or removes (a "~" change of a key the
+    file had), but those `_env_notes` names with its reason."""
+    told = {("env", "CLAUDE_CODE_SHELL"), ("env", MENTIONS_OFF)}
+    out = []
+    for path, op, new in changes(current, after):
+        old = _at(current, path)
+        if op != "~" or old is _MISSING or path in told:
+            continue
+        name = ".".join(path)
+        out.append(f"your {name} was {json.dumps(old)}; it is removed" if new is _MISSING else
+                   f"your {name} was {json.dumps(old)}; it becomes {json.dumps(new)}")
+    return out
 
 
 class Prepared:
@@ -985,9 +1019,12 @@ def preview(p: Prepared) -> "Preview | int":
     after = merge(current, want)
     after_text = _text(after)
     same = after_text == before_text or after == current
-    warn = _env_notes(current, after) + _network_notes(current, after)
-    return Preview(target, want, before_text, None if dup else summary(current, after),
-                   warn + p.kept, [] if same else _diff(target, before_text, after_text),
+    warn = _env_notes(current, after) + _own_notes(current, after) + _network_notes(current, after)
+    diff = [] if same else _diff(target, before_text, after_text)
+    lines = None if dup else summary(current, after)
+    if diff and not lines:
+        lines = None  # a change with no line: the full diff (fail-closed)
+    return Preview(target, want, before_text, lines, warn + p.kept, diff,
                    [n for n in p.notes if n not in p.kept])
 
 
@@ -996,14 +1033,18 @@ def _write_shown(target: str, want: Dict[str, Any], before_text: str) -> int:
     operator was shown (else CHANGED, nothing written). Read and written never through a link (a
     project's `.claude` folder is one the agent can write): the target is read only as a regular
     file, and the backup and the target are written through fresh names (`safeio.write_new`)."""
-    from phiward import safeio
     code, now_text, current, _dup = _read(target)
     if code:
         return code
     if now_text != before_text:
         print(f"install: {target} changed after it was shown; nothing was written.")
         return CHANGED
-    after_text = _text(merge(current, want))
+    return _put(target, before_text, _text(merge(current, want)))
+
+
+def _put(target: str, before_text: str, after_text: str) -> int:
+    """Write `after_text` to `target`, `before_text` to its backup when there was a file."""
+    from phiward import safeio
     os.makedirs(os.path.dirname(target), exist_ok=True)
     try:
         if before_text:
@@ -1038,7 +1079,7 @@ def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str])
         if answer not in ("y", "yes"):
             print("install: not written.")
             return 1
-    return _write_shown(target, want, before_text)
+    return _put(target, before_text, after_text)
 
 
 def after_write(project: bool) -> int:

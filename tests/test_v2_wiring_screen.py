@@ -226,3 +226,59 @@ def test_an_overwrite_of_the_users_value_stays_on_the_screen(mac):
     text = _finish(mac, ["", "n"])
     before = text.split("Write these changes?")[0]
     assert "env.CLAUDE_CODE_SHELL was 'zsh'" in before, before
+
+
+# --- the review's findings ----------------------------------------------------------------------
+
+def test_an_already_wired_file_writes_no_settings_file_without_a_yes(mac):
+    import os
+    _finish(mac, ["y", "n"])
+    launch = config.launch_settings_path()
+    os.unlink(launch)
+    text = _finish(mac, ["", "n"])  # Enter: nothing is written, also not the --settings file
+    assert "already has the phiward wiring" in text, text
+    assert not os.path.exists(launch), text
+
+
+def test_an_empty_container_no_line_names_gives_no_summary():
+    assert install.summary({}, {"FAKE-new-kind": []}) is None
+    assert install.summary({}, {"FAKE-new-kind": {}}) is None
+    assert install.summary({"FAKE-old": []}, {}) is None
+
+
+def test_the_merge_removing_an_empty_excluded_commands_is_on_the_screen(tree, home):
+    want = _want(tree, False)
+    cur = install.merge({}, want)
+    cur["sandbox"]["excludedCommands"] = []
+    after = install.merge(cur, want)
+    assert after != cur
+    lines = install.summary(cur, after)
+    assert lines is None or any("excludedCommands" in ln for ln in lines), lines
+
+
+def test_the_hand_run_write_writes_after_its_question_as_before(tree, home, monkeypatch):
+    import builtins
+    from helpers import Tty
+    monkeypatch.setattr(sys, "stdin", Tty())
+    monkeypatch.chdir(tree / "repo")
+    s = _settings(home)
+    s.parent.mkdir()
+    s.write_text("{}\n")
+
+    def answer(prompt):
+        s.write_text('{"model": "FAKE-other"}\n')  # another program writes it meanwhile
+        return "y"
+    monkeypatch.setattr(builtins, "input", answer)
+    assert install.main(["claude", "--user", "--write"]) == 0
+
+
+@pytest.mark.parametrize("own", [{"sandbox": {"allowUnsandboxedCommands": True}},
+                                 {"sandbox": {"enabled": False}},
+                                 {"env": {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "0"}}])
+def test_a_users_own_value_replaced_gets_a_bang_line(mac, own):
+    s = _settings(mac)
+    s.parent.mkdir()
+    s.write_text(json.dumps(own) + "\n")
+    before = _finish(mac, ["", "n"]).split("Write these changes?")[0]
+    key = list(list(own.values())[0])[0]
+    assert any(ln.lstrip().startswith("!") and key in ln for ln in before.splitlines()), before
