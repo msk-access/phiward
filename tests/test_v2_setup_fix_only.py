@@ -2,7 +2,8 @@
 (PR 6e).
 
 On Linux, when a user config exists, setup asks once, after the machine rows and their offers,
-whether to keep the config as it is and only fix this machine and wire Claude Code: only when a
+whether to keep the config as it is and only fix this machine (the Wiring step then shows the
+change and asks, as on a first run): only when a
 fix ran in this run, or when Claude Code's user wiring is out of date for the config (what
 install would write differs from what the settings hold). Else every question, as before: a
 re-run to change the config never meets a default yes that keeps it. A yes skips
@@ -30,8 +31,9 @@ def never(*a, **k):
 
 @pytest.fixture
 def wired(monkeypatch):
+    from helpers import stub_wiring
     seen = []
-    monkeypatch.setattr(setup_cmd, "wire", lambda b="": seen.append(b) or True)
+    stub_wiring(monkeypatch, seen)  # each write (a yes) records the sandbox-bin of its screen
     return seen
 
 
@@ -107,7 +109,7 @@ def _dialogue(home, answers, cfg_text="", team=None):
 
 FIX_ONLY = "Keep your config as it is; only fix this machine"
 FULL = "How will you use phiward?"
-WIRE_Q = "Wire Claude Code for every session"
+WIRE_Q = "Write these changes? (? shows the full diff)"
 
 
 # --- the fix-only path --------------------------------------------------------------------------
@@ -119,14 +121,16 @@ def test_a_yes_keeps_the_config_and_wires(lin, tree, wired, monkeypatch):
     path.parent.mkdir(parents=True)
     path.write_text(cfg)
     os.utime(path, (1_000_000, 1_000_000))
-    code, text, path = _dialogue(lin, ["y"])
+    # keep the config; then a yes at the wiring (it asks now, default No: it once came with the
+    # fix-only yes, and that question named the wiring)
+    code, text, path = _dialogue(lin, ["y", "y"])
     assert code == 0, text
     assert FIX_ONLY in text and FULL not in text, text
     assert path.read_text() == cfg and path.stat().st_mtime == 1_000_000
     assert sorted(os.listdir(path.parent)) == ["config.toml"]  # no .bak, no ssh file
     assert wired == [""], wired
-    assert "only fix this machine and wire Claude Code?" in text, text
-    assert WIRE_Q not in text and "Start the broker at every login" not in text, text
+    assert FIX_ONLY + "?" in text, text
+    assert WIRE_Q in text and "Start the broker at every login" not in text, text
     # a step, in the summary (step 5)
     assert "phiward broker --service --write" in text.split("Step 5 of 5 - Summary")[1], text
     assert "phiward doctor" in text, text
@@ -176,11 +180,12 @@ def test_a_team_template_gets_the_whole_dialogue(lin, tree):
 
 def test_a_config_at_another_place_is_the_one_the_wiring_reads(lin, tree, monkeypatch):
     seen = []
-    monkeypatch.setattr(setup_cmd, "wire", lambda b="": seen.append(
+    monkeypatch.setattr(setup_cmd, "wire", lambda pv: seen.append(
         os.environ.get("PHIWARD_CONFIG")) or True)
     monkeypatch.delenv("PHIWARD_CONFIG", raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tree / "FAKE-xdg"))
-    _code, text, path = _dialogue(lin, ["y"], cfg_text=GOOD % (tree / "phi"))
+    # keep the config, then a yes at the wiring (its default is No now)
+    _code, text, path = _dialogue(lin, ["y", "y"], cfg_text=GOOD % (tree / "phi"))
     assert seen == [str(path)], (seen, text)
 
 
@@ -274,7 +279,8 @@ def test_mode_a_not_no_wires_as_before(lin, monkeypatch, wired, tree, answer):
 
 def test_fix_only_with_mode_a_unknown_wires(lin, monkeypatch, wired, tree):
     _rows(monkeypatch, mode_a=("unknown",))
-    code, text, _p = _dialogue(lin, ["y"], cfg_text=GOOD % (tree / "phi"))
+    # keep the config, then a yes at the wiring (its default is No now)
+    code, text, _p = _dialogue(lin, ["y", "y"], cfg_text=GOOD % (tree / "phi"))
     assert code == 0 and wired == [""] and "Not wired" not in text, text
 
 

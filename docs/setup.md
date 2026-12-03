@@ -312,14 +312,14 @@ When a user config exists and a fix ran in this run, or Claude Code's user wirin
 for your config (what `phiward install claude --user --write` would write in your user settings
 differs from what they hold: a new root, say, or an upgrade that changed what install writes),
 setup asks once, right after the first screen and
-its offers: **"Keep your config as it is; only fix this machine and wire Claude Code?"** (default
+its offers: **"Keep your config as it is; only fix this machine?"** (default
 Yes). A re-run to change your config, with nothing to fix and the wiring up to date, does not
 ask: you get every question, so Enter never keeps a config you meant to change.
 
 - **Yes:** setup asks no config question and writes no file of its own: no config (except the
   `[shell]` keys of this run's offers, above, which it shows and writes after a yes), no ssh
-  file, no pins, no approval of programs. It wires Claude Code (unless Mode A is "no",
-  above; then the question does not mention the wiring) and prints the next steps. It does not
+  file, no pins, no approval of programs. Then the Wiring step shows the change and asks, as on a
+  first run (unless Mode A is "no", above), and setup prints the next steps. It does not
   ask about the broker: your config did not change. The next steps name the broker's restart,
   which a running broker needs after an upgrade.
 - **No:** every question, as on a first run (it starts from your current file).
@@ -330,8 +330,8 @@ file, and Mode A is not "no" with nothing fixed (setup would not wire, so a yes 
 nothing); otherwise, and when a check cannot tell (a settings file that cannot be read), you get
 every question. (A config with no program list, such as the one
 `setup --first-run` writes, gets every question: choose 1 there to add the list.) This is the
-short way after an upgrade: on a node with an old bubblewrap it is three questions ("Fix it
-now?", the PATH line, and this one).
+short way after an upgrade: on a node with an old bubblewrap it is four questions ("Fix it
+now?", the PATH line, this one, and the wiring's).
 
 ### The guided first run
 
@@ -495,8 +495,28 @@ lines to add to your own `~/.ssh/config` ([hpc.md](hpc.md#one-time-setup)).
      until you run `phiward pin` and restart it.
    - A program not installed here is approved when you run `phiward pin` from a terminal where
      it is found.
-4. It asks whether to wire Claude Code for every session (step 4). One yes is enough: it shows
-   the change and writes it.
+4. Step 3, the Wiring, shows what it would change in your user settings, in a few lines,
+   before it writes anything:
+
+   ```
+   ~/.claude/settings.json
+   + 3 hooks (PreToolUse, SessionStart, UserPromptSubmit)
+   + 14 deny rules
+   + 22 sandbox paths (denyRead, denyWrite, allowWrite)
+   ~ sandbox: enabled on, failIfUnavailable on, allowUnsandboxedCommands off
+   ~ env: CLAUDE_CODE_SHELL set, CLAUDE_CODE_DISABLE_FILE_MENTIONS set
+   ! env.CLAUDE_CODE_SHELL was 'zsh'; it becomes '/bin/bash' (the hook reads commands as bash)
+   It also writes the file for `claude --settings` and phiward's state folders.
+   Write these changes? (? shows the full diff) [y/N]
+   ```
+
+   A `!` line is a value of your own that the wiring replaces or removes (or a note on the
+   protected patterns it leaves out of the sandbox). When the file already has the wiring, setup
+   says so and still asks, since the `--settings` file and the state folders come with the yes. `?` shows the whole change as a
+   diff, and the notes. The default is **No**: Enter writes nothing; type `y` to write. When a
+   change has no line of its own, or your file names a key twice, setup shows the whole diff
+   before the question. If the file changes after setup shows it (another program writes it),
+   setup writes nothing and shows the new change again.
 5. It asks whether to start the broker at every login, or restart it (step 5). Where your login
    has no service manager (no `systemctl --user`, as on many HPC login nodes), it asks nothing
    and says in one line to run `phiward broker` in a terminal of its own; the summary marks the

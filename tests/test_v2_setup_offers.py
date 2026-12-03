@@ -410,9 +410,10 @@ def test_setup_does_not_offer_the_fix_when_mode_a_is_yes(lin, monkeypatch):
 def test_the_wiring_after_the_fix_finds_the_new_bubblewrap_first(lin, monkeypatch):
     from phiward import install
     seen = []
-    monkeypatch.setattr(install, "main", lambda argv: seen.append(os.environ["PATH"]) or 0)
+    # the wiring is read (and judged) by `preview_wiring` now, before the question
+    monkeypatch.setattr(install, "prepare", lambda argv: seen.append(os.environ["PATH"]) or 2)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    setup_cmd.wire(str(lin / "claude-env" / "sandbox-bin"))
+    setup_cmd.preview_wiring(str(lin / "claude-env" / "sandbox-bin"))
     assert seen == [str(lin / "claude-env" / "sandbox-bin") + ":/usr/bin:/bin"], seen
     assert os.environ["PATH"].startswith(str(lin / "claude-env" / "sandbox-bin"))
 

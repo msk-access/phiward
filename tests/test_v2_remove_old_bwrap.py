@@ -417,8 +417,9 @@ def _keepable(tree):
 
 
 def _dialogue(tree, answers, monkeypatch):
+    from helpers import stub_wiring
     wired = []
-    monkeypatch.setattr(setup_cmd, "wire", lambda sandbox_bin="": wired.append(True) or True)
+    stub_wiring(monkeypatch, wired)  # a made-up screen; each write (a yes) is recorded
     monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
     monkeypatch.setattr(machine, "launchers", lambda: machine.Row(machine.LAUNCHERS, "yes", "",
                                                                   ""))
@@ -445,7 +446,7 @@ def test_setup_offers_one_screen_for_group_write_and_writes_the_acceptance(tree,
         return (machine.Row(machine.MODE_A, "yes", "", "") if r is None else
                 machine.Row(machine.MODE_A, "unknown", r.text, r.step, r.groups))
     monkeypatch.setattr(machine, "mode_a", mode_a)
-    text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)
+    text, wired = _dialogue(tree, ["3", "y", "y", "y"], monkeypatch)  # ...; y: the wiring
     cfg = config.load(str(tree / "repo"))
     assert not cfg.problem, cfg.problem
     assert f"{g}:{os.path.realpath(lin)}" in cfg.shell_group_writable_ok, text
@@ -468,7 +469,8 @@ def test_the_accepted_bubblewrap_runs_only_after_the_write_is_confirmed(tree, li
     _keepable(tree)
     (lin / "bin").chmod(0o775)
     runs = _probe_runs(tree, monkeypatch)
-    text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)  # accept, keep, write
+    # accept, keep, write; then y at the wiring (its default is No now)
+    text, wired = _dialogue(tree, ["3", "y", "y", "y"], monkeypatch)
     assert runs and all(runs), (runs, text)  # checked, and only once the write was confirmed
     assert wired, text
 
@@ -486,7 +488,7 @@ def test_setup_offers_old_bubblewrap_after_the_env_is_declined(tree, lin, monkey
     _keepable(tree)
     monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
         machine.MODE_A, "no", "FAKE-cannot hide", machine.NO_STEP))
-    text, wired = _dialogue(tree, ["n", "y", "y", "y"], monkeypatch)
+    text, wired = _dialogue(tree, ["n", "y", "y", "y", "y"], monkeypatch)  # ...; y: the wiring
     cfg = config.load(str(tree / "repo"))
     assert cfg.shell_old_bubblewrap, text
     assert wired, text  # written before the wiring, which then counts it
@@ -615,7 +617,7 @@ def test_setup_accepts_the_group_of_a_lib_whose_group_is_not_the_prefixs(tree, l
     _stat_as(monkeypatch, lib, st_gid=other, st_mode=st.st_mode | 0o020)
     want = f"{claude_settings.group_name(other)}:{os.path.realpath(lin)}"
     monkeypatch.setattr(machine, "mode_a", _judging_mode_a(tree, lin))
-    text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)
+    text, wired = _dialogue(tree, ["3", "y", "y", "y"], monkeypatch)  # ...; y: the wiring
     assert want in config.load(str(tree / "repo")).shell_group_writable_ok, text
     assert text.count("Choose 1, 2 or 3") == 1 and wired, text
 
@@ -632,7 +634,7 @@ def test_after_the_acceptance_mode_a_is_checked_after_the_write_and_the_next_run
     assert config.load(str(tree / "repo")).shell_group_writable_ok, text
     assert not wired and "Not wired" in text, text  # Mode A is no after the write
     # the next run counts the written acceptance: the env, then old_bubblewrap
-    text, wired = _dialogue(tree, ["n", "y", "y", "y"], monkeypatch)
+    text, wired = _dialogue(tree, ["n", "y", "y", "y", "y"], monkeypatch)  # ...; y: the wiring
     assert "Fix it now?" in text, text
     cfg = config.load(str(tree / "repo"))
     assert cfg.shell_old_bubblewrap and cfg.shell_group_writable_ok, text
@@ -817,7 +819,7 @@ def test_setup_accepts_every_group_the_check_names(tree, lin, monkeypatch):
     _stat_as(monkeypatch, lin / "lib", st_gid=b, st_mode=os.stat(lin / "lib").st_mode | 0o020)
     rows = []
     monkeypatch.setattr(machine, "mode_a", _recording_mode_a(tree, lin, rows))
-    text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)
+    text, wired = _dialogue(tree, ["3", "y", "y", "y"], monkeypatch)  # ...; y: the wiring
     got = config.load(str(tree / "repo")).shell_group_writable_ok
     for g in (a, b):
         assert f"{claude_settings.group_name(g)}:{os.path.realpath(lin)}" in got, text

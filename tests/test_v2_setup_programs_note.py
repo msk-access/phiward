@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from phiward import config, pin, setup_cmd
+from helpers import stub_wiring
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 PACK = config.COMMAND_PRESETS["genomics"]
@@ -45,7 +46,7 @@ def _bin(home, names, name="tools"):
 def mac(tree, home, monkeypatch):
     """setup as on macOS (no machine rows), with the pin step and the wiring stubbed."""
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(setup_cmd, "wire", lambda b="": True)  # never the real install
+    stub_wiring(monkeypatch)  # never the real install
     monkeypatch.setattr(pin, "describe", lambda cfg, env: [])
     monkeypatch.setattr(pin, "write_pins", lambda cfg, env=None, approve=True: None)
     return home
@@ -131,7 +132,7 @@ def test_a_program_in_a_folder_others_can_write_is_not_found(mac, monkeypatch, m
 def test_the_no_gateway_path_also_keeps_only_what_it_finds(tree, home, monkeypatch):
     from test_v2_setup_rows import _rows
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(setup_cmd, "wire", lambda b="": True)
+    stub_wiring(monkeypatch)  # never the real install
     _rows(monkeypatch, gateway="no")
     b = _bin(home, ["wc"])
     monkeypatch.setenv("PATH", str(b))
@@ -143,7 +144,7 @@ def test_the_no_gateway_path_also_keeps_only_what_it_finds(tree, home, monkeypat
 def _no_gateway_linux(home, monkeypatch, names):
     from test_v2_setup_rows import _rows
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(setup_cmd, "wire", lambda b="": True)
+    stub_wiring(monkeypatch)  # never the real install
     _rows(monkeypatch, gateway="no")
     monkeypatch.setenv("PATH", str(_bin(home, names)))
 

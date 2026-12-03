@@ -144,14 +144,16 @@ the config and records the folders it protects with your roots (`phiward pin`). 
    with nothing marked, Enter says yes. When a program is marked `(changed)`, or a program in
    your home folder hides a system program of the same name (`(shadows /usr/bin/NAME)`), the
    default is No: read those lines first.
-2. **Wire Claude Code for every session?** One yes: it shows the change to your user settings
-   (a long list: every protected path and credential, twice) and writes it (`(cd ~ && phiward install claude --user --write)`).
+2. **Write these changes? (? shows the full diff)** Step 3, the Wiring, first shows in a few
+   lines what it adds to your user settings (hooks, deny rules, sandbox paths), and each value
+   of your own it replaces (a `!` line). `?` shows the whole change. Here Enter says **No**:
+   type `y` to write it (as `(cd ~ && phiward install claude --user --write)` would).
 3. **Start the broker at every login?** (A system without a service manager for your login,
    such as a container, WSL without systemd or an HPC login node, cannot: `setup` says so in one
    line, asks nothing, and you run
    `phiward broker` yourself in a terminal that stays open.)
 
-Say yes to each. The summary marks each step done, skipped or failed, with its next step, and
+Say yes to each (type `y` at the wiring). The summary marks each step done, skipped or failed, with its next step, and
 ends with `Next: exec $SHELL -l`: run it, so your shell reads the new settings. The wiring ends with an `alias claude='claude --settings ...'` line. Add it to
 your shell startup file (for example `~/.zshrc`) yourself, if you start `claude` in Terminal:
 then a repository's settings cannot turn the sandbox off. Without it phiward still works; the
