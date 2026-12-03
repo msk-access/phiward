@@ -12,7 +12,7 @@ import sys
 import pytest
 
 from helpers import Tty, fake_native_claude
-from phiward import claude_settings, install
+from phiward import claude_settings, install, selfcheck
 
 REAL_CLAUDE_VERSION = claude_settings.claude_version
 REAL_CLAUDE_FOLDER = install._claude_folder
@@ -63,7 +63,8 @@ def test_the_home_folder_itself_is_left_alone_and_named(tree, home, real_lookup,
     assert _mode(home) == 0o775
     assert _mode(b) == 0o755 and _mode(home / ".local") == 0o755
     assert any("~/.local/bin" in ln and "writable by you alone" in ln for ln in lines), lines
-    assert any("still" in ln and str(home) in ln for ln in lines), lines
+    assert any("still" in ln and "your home folder" in ln and "chmod go-w ~" in ln
+               for ln in lines), lines
 
 
 def test_a_link_on_the_way_is_left_alone_and_named(tree, home, real_lookup, monkeypatch):
@@ -99,7 +100,7 @@ def test_another_accounts_folder_is_left_alone_and_what_is_below_it_too(
     monkeypatch.setattr(os, "fstat", fstat)
     lines = install.claude_folder_lines()
     assert _mode(home / ".local") == 0o775 and _mode(b) == 0o775
-    assert not any("writable by you alone" in ln for ln in lines), lines
+    assert not any(ln.startswith("made ") for ln in lines), lines
     assert any("still" in ln and "~/.local" in ln for ln in lines), lines
 
 
@@ -161,3 +162,39 @@ def test_setup_says_it_in_the_machine_part(tree, home, real_lookup, monkeypatch)
     setup_cmd._machine(Ask(), str(home), {}, {})
     assert sum("writable by you alone" in s for s in said) == 1, said
     assert _mode(b) == 0o755
+
+
+def test_a_dotdot_in_the_path_entry_changes_nothing(tree, home, real_lookup, monkeypatch):
+    # `~/a/lnk/..` is where the link leads, not `~/a`: spelled with `..`, the folders it names
+    # are not the ones the kernel finds, so nothing is changed (a review's repro)
+    (home / "x" / "y").mkdir(parents=True)
+    fake_native_claude(home / "x" / "bin" / "claude")
+    (home / "a" / "bin").mkdir(parents=True)
+    os.symlink(home / "x" / "y", home / "a" / "lnk")
+    for d in (home / "a", home / "a" / "bin", home / "x", home / "x" / "bin"):
+        os.chmod(d, 0o775)
+    monkeypatch.setenv("PATH", f"{home}/a/lnk/../bin:/usr/bin:/bin")
+    monkeypatch.chdir(tree / "repo")
+    install.claude_folder_lines()
+    for d in (home / "a", home / "a" / "bin", home / "x", home / "x" / "bin"):
+        assert _mode(d) == 0o775, d
+
+
+def test_a_refused_step_on_the_way_changes_nothing_above_it(tree, home, real_lookup,
+                                                           monkeypatch):
+    # the entry is a file, not a folder: no folder above it is changed either
+    (home / ".local").mkdir()
+    os.chmod(home / ".local", 0o775)
+    (home / ".local" / "bin").write_text("not a folder\n")
+    assert selfcheck.clear_down(str(home / ".local" / "bin")) == []
+    assert _mode(home / ".local") == 0o775
+
+
+def test_the_suite_gives_child_processes_no_real_claude_folder():
+    # a child install or setup of a test inherits PATH: no folder of the real home with a
+    # `claude` is on it (conftest), so the suite never changes the operator's own folders
+    import pwd
+    real = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir).rstrip("/") + "/"
+    for e in os.environ.get("PATH", "").split(":"):
+        assert not (os.path.realpath(e or ".").startswith(real)
+                    and os.path.lexists(os.path.join(e, "claude"))), e

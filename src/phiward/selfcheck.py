@@ -857,15 +857,17 @@ def _launcher_link_folder(scripts: Any) -> str:
 
 def clear_down(folder: str) -> List[str]:
     """Remove group and other write from `folder` and from each folder above it inside the home
-    folder (never the home folder itself), top down from the home folder's child: each step is
-    opened from the one above it (`dir_fd`) with O_NOFOLLOW, so a folder a group member swaps for
-    a link on the way stops the walk instead of leading the change elsewhere. It stops at a
-    link, at another account's folder (what is below is theirs to change) and at what it cannot
-    open; the check names what is left. The folders it changed, top down, as spelled."""
+    folder (never the home folder itself). Each step is opened from the one above it
+    (`dir_fd`) with O_NOFOLLOW, from the home folder's child down, before any change: a link
+    on the way (also one a group member swaps in), another account's folder, a `..` in the
+    spelling or a step that cannot be opened changes nothing at all, and the check names what
+    is left. The open folders are what is changed, whatever happens to their names. The
+    folders it changed, top down, as spelled."""
     home_id, _above = _home_ids()
-    if home_id is None or os.open not in os.supports_dir_fd:
+    if home_id is None or os.open not in os.supports_dir_fd or not folder.startswith("/") \
+            or ".." in folder.split("/"):
         return []
-    top = os.path.normpath(os.path.abspath(folder))
+    top = os.path.normpath(folder)
     names: List[str] = []
     while True:  # the home folder on the way, by identity (a linked /home too)
         try:
@@ -878,36 +880,36 @@ def clear_down(folder: str) -> List[str]:
             return []
         names.insert(0, os.path.basename(top))
         top = parent
+    if not names:
+        return []
     flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_DIRECTORY", 0) | \
         getattr(os, "O_CLOEXEC", 0)
+    fds: List[int] = []
     try:
-        fd = os.open(top, flags)
-    except OSError:
-        return []
-    changed: List[str] = []
-    here = top
-    try:
-        if _ids(os.fstat(fd)) != home_id:
+        fds.append(os.open(top, flags))
+        if _ids(os.fstat(fds[0])) != home_id:
             return []
         for name in names:
-            try:
-                step = os.open(name, flags | os.O_NOFOLLOW, dir_fd=fd)
-            except OSError:
-                break  # a link, or gone
-            os.close(fd)
-            fd, here = step, os.path.join(here, name)
-            st = os.fstat(fd)
-            if st.st_uid != os.getuid():
-                break
-            mode = stat.S_IMODE(st.st_mode)
+            fds.append(os.open(name, flags | os.O_NOFOLLOW, dir_fd=fds[-1]))
+            if os.fstat(fds[-1]).st_uid != os.getuid():
+                return []
+        changed: List[str] = []
+        here = top
+        for name, fd in zip(names, fds[1:]):
+            here = os.path.join(here, name)
+            mode = stat.S_IMODE(os.fstat(fd).st_mode)
             if mode & 0o022:
-                os.fchmod(fd, mode & ~0o022)
+                try:
+                    os.fchmod(fd, mode & ~0o022)
+                except OSError:
+                    break
                 changed.append(here)
-    except OSError:
-        pass
+        return changed
+    except OSError:  # a link, gone, not a folder: nothing more
+        return []
     finally:
-        os.close(fd)
-    return changed
+        for fd in fds:
+            os.close(fd)
 
 
 def fix_modes(places: Optional[Places] = None, scripts: Optional[Any] = None,

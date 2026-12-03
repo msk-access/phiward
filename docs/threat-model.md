@@ -946,9 +946,10 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     folder of `claude` and the folders above it inside your home folder (not Claude Code's own
     tree, which no check reads). That `claude` is found on `PATH` without the rule being fixed,
     but never in a relative entry, the project's, one the agent may write or a temp folder, so a
-    planted `claude` cannot aim the change. The change goes top down from your home folder's
-    child, each folder opened from the one above it without following a link: a folder a group
-    member swaps for a link on the way stops it, as does another account's folder. It never
+    planted `claude` cannot aim the change. Each folder from your home folder's child down is
+    opened from the one above it without following a link, before any change: a link on the
+    way (also one a group member swaps in), a `..` in the entry or another account's folder
+    changes nothing. It never
     changes your home folder or anything outside it (a Homebrew or
     system Python, a lab share). For those it gives the step. For your home folder it is `chmod go-w
     ~`. For what is yours outside it, it is `chmod go-w` on exactly the files and folders on the way

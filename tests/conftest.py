@@ -21,6 +21,20 @@ if str(SRC) not in sys.path:
 # launcher's: ones no other account can write (`service._safe_path_entries`). Under a umask of
 # 002 (Debian's default for a user with a private group) a new folder is group-writable.
 os.umask(0o022)
+
+
+def _without_real_claude(path):
+    """PATH without a folder inside the operator's real home folder that holds a `claude`: a
+    child process (install, setup) inherits PATH, and install makes the folder of `claude`
+    writable by the operator alone (install.claude_folder_lines), which tests never do to the
+    real home folder."""
+    import pwd
+    home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir).rstrip("/") + "/"
+    return ":".join(e for e in path.split(":") if not (
+        os.path.realpath(e or ".").startswith(home) and os.path.lexists(os.path.join(e, "claude"))))
+
+
+os.environ["PATH"] = _without_real_claude(os.environ.get("PATH", ""))
 # the confinement self-test runs once, here, with the operator's own HOME and PATH (not inside
 # a test that made them up)
 import helpers  # noqa: E402,F401

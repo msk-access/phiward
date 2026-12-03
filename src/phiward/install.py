@@ -544,14 +544,18 @@ def claude_folder_lines() -> List[str]:
             group = "group " + grp.getgrgid(os.stat(changed[-1]).st_gid).gr_name
         except (ImportError, KeyError, OSError):
             pass
-        out.append(f"made {' and '.join(shown)} writable by you alone (others in {group} could "
-                   "change claude)")
+        listed = " and ".join([", ".join(shown[:-1]), shown[-1]] if len(shown) > 1 else shown)
+        out.append(f"made {listed} writable by you alone (others in {group} could change "
+                   "claude)")
     if left:
         why, place = left[-1]
-        out.append(f"the folder of claude ({selfcheck._shown(entry, home)}) is still in the way: "
-                   f"{selfcheck._shown(place, home) if place else entry}: {why}. Until it is "
-                   "fixed, phiward does not read `claude --version` there, and the protected "
-                   "patterns stay out of the wiring.")
+        at_home = bool(place) and os.path.realpath(place) == os.path.realpath(home or "/")
+        step = ("run `chmod go-w ~`" if at_home else
+                f"make {selfcheck._shown(place or entry, home)} writable by you alone, or "
+                "install claude in a folder only you can write")
+        out.append(f"the folder of claude ({selfcheck._shown(entry, home)}) is still in the way "
+                   f"({why}): phiward does not read `claude --version` there, so the protected "
+                   f"patterns stay out of the wiring. Next: {step}.")
     return out
 
 
@@ -559,11 +563,8 @@ def fix_own_modes() -> None:
     """phiward's own Python, writable by the operator alone (`selfcheck.fix_modes`): with a
     shared group and umask 002 the installer left it group-writable, and the self-check (before
     `launch` and every wrapped MCP server) and doctor's full check would refuse it. What it
-    cannot change (the home folder, a folder outside it) gets the one step. First the folder of
-    `claude` (`claude_folder_lines`), in every install."""
+    cannot change (the home folder, a folder outside it) gets the one step."""
     from phiward import selfcheck
-    for line in claude_folder_lines():
-        print(f"install: {line}")
     try:
         if selfcheck.launcher_scripts() is None:
             return  # a source checkout or an editable install: not phiward's own copy to change
@@ -1005,7 +1006,8 @@ def main(argv: List[str]) -> int:
               os.path.join(claude_settings.user_dir(home), "settings.json"))
     if "--write" in argv and not project:
         # before the version is read: the fix may make the folder of `claude` one phiward reads
-        fix_own_modes()
+        for line in claude_folder_lines():
+            print(f"install: {line}")
     version = claude_settings.claude_version()
     block_reads = "--block-outside-reads" in argv
     if block_reads and (project or not _read_blocking(version)):
@@ -1095,6 +1097,7 @@ def main(argv: List[str]) -> int:
     if code == 0 and not project:
         code = _write_launch_settings()
     if code == 0 and not project:
+        fix_own_modes()
         # the folders the sandbox now protects: made now, so bubblewrap covers them from the
         # first session on (it protects only paths that exist)
         config.make_state_dirs(pathid.home())
