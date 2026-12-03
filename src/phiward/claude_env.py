@@ -81,6 +81,12 @@ BUNDLE_STEP = ("on a machine with internet (x86_64 Linux, such as a research nod
                "~/claude-env.tar.gz` and type the code it printed (docs/hpc.md)")
 MOVE_STEP = ("run `mv ~/claude-env ~/claude-env.old` in your own terminal (setup never writes "
              "over a folder it did not make), then `phiward setup` again")
+# the empty, read-only file Claude Code's sandbox puts at an absent ~/claude-env while a command
+# runs (the wiring denies the folder; bubblewrap mounts /dev/null there) and can leave behind.
+# setup does not remove it: while a sandbox runs, the file holds that sandbox's deny
+PLACEHOLDER_STEP = ("close every Claude Code session, then run `rm ~/claude-env` in your own "
+                    "terminal (an empty file Claude Code's sandbox left there), then "
+                    "`phiward setup` again")
 
 
 class Result(NamedTuple):
@@ -181,11 +187,19 @@ def manifest(root: str) -> str:
 
 
 def state(home: str) -> str:
-    """none (no ~/claude-env), ours (its record matches), foreign (no record: not setup's), or
+    """none (no ~/claude-env), ours (its record matches), placeholder (the empty, read-only file
+    Claude Code's sandbox leaves: `PLACEHOLDER_STEP`), foreign (no record: not setup's), or
     changed (the record does not match, or it cannot be read)."""
     env = env_dir(home)
     if not os.path.lexists(env):
         return "none"
+    try:
+        st = os.lstat(env)
+    except OSError:
+        return "changed"  # it went, or cannot be looked at, between the two looks
+    if (stat.S_ISREG(st.st_mode) and st.st_size == 0 and st.st_nlink == 1
+            and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o444):
+        return "placeholder"
     rec = record_path(home)
     if os.path.islink(env):
         return "changed" if os.path.lexists(rec) else "foreign"
@@ -266,6 +280,8 @@ def preflight(home: str) -> Optional[Result]:
     now = state(home)
     if now == "ours":
         return Result(True, "~/claude-env is there already (setup made it).")
+    if now == "placeholder":
+        return Result(False, f"~/claude-env is an empty file. Next: {PLACEHOLDER_STEP}")
     if now != "none":
         what = "has no record" if now == "foreign" else "changed since setup made it"
         return Result(False, f"~/claude-env is there and {what}. Next: {MOVE_STEP}")
@@ -486,7 +502,8 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
             safeio.remove_tree(sock_dir)
     target = env_dir(home)
     if os.path.lexists(target):
-        return Result(False, f"~/claude-env appeared while setup made it. Next: {MOVE_STEP}")
+        step = PLACEHOLDER_STEP if state(home) == "placeholder" else MOVE_STEP
+        return Result(False, f"~/claude-env appeared while setup made it. Next: {step}")
     # the record first: an interrupt then leaves no env (made again next time) or one that is
     # ours, never one with no record
     rec = record_path(home)

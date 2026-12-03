@@ -1031,6 +1031,12 @@ def _confined_with(lv, project: str, home: str, roots: Sequence[str], patterns: 
     if any(not _covers(deny_write, g) for g in list(guard) + denied):
         return Reason("sandbox.filesystem.denyWrite does not cover the phiward config and code "
                       "(an upgrade)", INSTALL_STEP)
+    # a denied link (`~/.local/bin/claude`) by its own path too, not only where it points
+    named = {os.path.normpath(x) for x in deny_write}
+    if any(os.path.islink(d) and not {os.path.normpath(d), os.path.join(
+            os.path.realpath(os.path.dirname(d)), os.path.basename(d))} & named for d in denied):
+        return Reason("sandbox.filesystem.denyWrite does not cover the phiward config and code "
+                      "(an upgrade)", INSTALL_STEP)
     return None
 
 

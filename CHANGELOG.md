@@ -30,6 +30,11 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   deny rules), also before setup makes it. After the upgrade, run
   `(cd ~ && phiward install claude --user --write)` again: until then the hook does not count
   the shell as confined, and its refusal names that step.
+- The wiring protects Claude Code's own install (`~/.local/share/claude` and the
+  `~/.local/bin/claude` link) the same way, whether or not it is there. Claude Code's own
+  updater is not affected. Run `install` again, as above.
+- When `~/claude-env` is an empty, read-only file that Claude Code's sandbox left there, setup
+  says so and asks you to close Claude Code and remove that file, instead of moving it aside.
 
 ### Fixed
 

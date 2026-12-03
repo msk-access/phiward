@@ -403,10 +403,15 @@ def sandbox_denied(env: Optional[Dict[str, str]] = None) -> List[str]:
     replace them, wherever the session was opened (`denyWrite` holds inside writable folders,
     `--add-dir` and `allowWrite` ones too). Also `~/claude-env`, the bubblewrap and socat that
     `phiward setup` makes for Claude Code's sandbox, whether or not it is there yet: only setup
-    makes it."""
+    makes it. And Claude Code's own native install, its versions and the launcher link to one,
+    whether or not it is there: its updater runs in Claude Code itself, outside the sandbox. A
+    `claude` installed elsewhere (npm, Homebrew) is not named here: the wiring is the same for
+    every writer, so it names no folder found on one machine's PATH."""
     env = os.environ if env is None else env
     home = pathid.home(env)
-    return [os.path.join(home, ".phiward"), os.path.join(home, "claude-env")]  # claude_env.env_dir
+    return [os.path.join(home, ".phiward"), os.path.join(home, "claude-env"),  # claude_env.env_dir
+            os.path.join(home, ".local", "share", "claude"),
+            os.path.join(home, ".local", "bin", "claude")]
 
 
 def status_path(env: Optional[Dict[str, str]] = None) -> str:
