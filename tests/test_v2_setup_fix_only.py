@@ -295,6 +295,8 @@ def test_macos_runs_to_the_end_as_before(lin, tree, monkeypatch, wired):
     monkeypatch.setattr(machine, "mode_a", never)
     started = []
     monkeypatch.setattr(service, "main", lambda argv: started.append(argv) or 0)
+    # a Mac has launchctl; a Linux CI host running this test as macOS has none
+    monkeypatch.setattr(service, "no_manager_text", lambda: "")
     code, text, _p = _dialogue(lin, ["1", "", "", "", "", "n", "1", "n", "y", "y", "y", "y"],
                                cfg_text=GOOD % (tree / "phi"))
     assert code == 0 and FIX_ONLY not in text, text
