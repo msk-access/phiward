@@ -842,7 +842,8 @@ def test_a_declined_write_checks_the_machine_again_without_the_acceptance(tree, 
     rows = []
     monkeypatch.setattr(machine, "mode_a", _recording_mode_a(tree, lin, rows))
     text, _wired = _dialogue(tree, ["3", "y", "n"], monkeypatch)
-    assert "Nothing was written." in text, text
+    # was "Nothing was written.": false once the Machine step wrote (a chmod, ~/claude-env)
+    assert "The config was not written." in text, text
     assert rows[-1].answer == "unknown", (rows, text)
 
 

@@ -757,3 +757,29 @@ def test_a_path_line_setup_cannot_trust_does_not_count(lin, monkeypatch):
     (lin / ".bashrc").chmod(0o664)
     _row, out = _machine(lin, ["n", "n"], dict(os.environ, SHELL="/bin/bash"))
     assert "Fix it now?" in out and not setup_cmd._FIXED, out
+
+
+def test_the_recheck_row_tests_the_new_env(lin, monkeypatch, tmp_path):
+    monkeypatch.setattr(machine, "mode_a", _mode_a_by_path(lin))
+    monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    other = tmp_path / "FAKE-dotfiles-bashrc"
+    other.write_text("# FAKE\n")
+    os.link(other, lin / ".bashrc")
+    _row, out = _machine(lin, ["y", "y"], dict(os.environ, SHELL="/bin/bash"))
+    after = out.split("Checked again", 1)[1].split("still to be added", 1)[0]
+    assert "FAKE-cannot hide" not in after, out
+
+
+def test_a_found_path_line_keeps_mode_as_own_next_step(lin, monkeypatch):
+    # the env and the line are there, and Mode A is no for another reason: its own step, not
+    # "put sandbox-bin first on PATH" (that is done already)
+    assert claude_env.make(str(lin)).ok
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, "no", "FAKE-no user namespaces", "FAKE-ask your admins"))
+    monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
+    _line_in(lin / ".bashrc")
+    (lin / ".bashrc").chmod(0o644)
+    row, out = _machine(lin, [], dict(os.environ, SHELL="/bin/bash"))
+    assert setup_cmd._FIXED and row.answer == "no", out
+    assert "FAKE-ask your admins" in setup_cmd._not_wired_step(row)

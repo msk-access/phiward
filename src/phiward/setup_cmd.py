@@ -573,7 +573,7 @@ def _ask_subjects(ask: Ask, san: Dict[str, Any], profile: int) -> None:
 # ~/claude-env/sandbox-bin, once this run of setup has it ready and on PATH in the start file
 _FIXED: List[str] = []
 _MADE: List[bool] = []  # this run of setup made ~/claude-env
-_READY: List[bool] = []  # ~/claude-env is ready after this run's fix (made now or before)
+_READY: List[bool] = []  # ~/claude-env is ready (made now or before, or found with its PATH line)
 _FAILED: List[bool] = []  # making ~/claude-env failed in this run (offline, for one)
 # [shell] keys this run's answers set (a value) or remove (None), written with the config
 _PENDING: Dict[str, Any] = {}
@@ -1124,10 +1124,10 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             ask.say("")
             ask.say("Skipped the gateway's questions (write places, programs and their approval, "
                     "its network, copy remotes, HPC): the gateway cannot run here. Your config "
-                    "keeps what it has. Still asked: how you use phiward and your protected "
-                    "folders, as the guards use them on this machine too. The program list is "
-                    "kept (or set to @genomics) with no question, for a node of this home where "
-                    "the gateway runs.")
+                    "keeps what it has.")
+            ask.say("Still asked: how you use phiward and your protected folders (the guards "
+                    "use them here too). The program list is kept, or set to @genomics, with no "
+                    "question.")
     else:
         ask.header("Config")
     if team:
@@ -1536,7 +1536,7 @@ def _write_pending(ask: Ask, path: str, env: Dict[str, str],
         _WRITES.append(f"wrote {path} (the old file is in .bak)")
         _done(ask, f"Written: {path} (mode 0600, the old file is in .bak)")
         return cfg
-    ask.say("Nothing was written.")
+    ask.say("The config was not written.")
     _PENDING.clear()
     return None
 
@@ -1572,7 +1572,12 @@ def _keep_config(ask: Ask, path: str, env: Dict[str, str], home: str, fixed: boo
 
 def _not_wired_step(row: Any) -> str:
     """What the operator can do while Mode A is no after the offers."""
-    if _READY:  # the env is there: Mode A reads a PATH without it first
+    from phiward import machine
+    # the env is there and Mode A's step is the fix setup offers: the PATH is what is left (the
+    # start file, or env.PATH in Claude Code's settings). Another step (the line is there, Mode A
+    # is no for another reason): that step.
+    own = machine.is_no_step(row.step) or row.step == machine.NEEDS_STEP
+    if _READY and (not _FIXED or own):
         return ("put ~/claude-env/sandbox-bin first on the PATH Claude Code runs with (your "
                 "shell's start file, and `env.PATH` in Claude Code's settings if they set one), "
                 "open a new shell, and run `phiward setup` again")

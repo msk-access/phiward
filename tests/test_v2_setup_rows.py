@@ -410,3 +410,17 @@ def test_install_under_setup_says_no_note_and_one_short_chmod_line(monkeypatch, 
     install.fix_own_modes()
     out = capsys.readouterr().out
     assert out.count("\n") == 1 and "59" in out and "/FAKE/p0" not in out, out
+
+
+def test_a_declined_fix_only_write_does_not_say_nothing_was_written(lin, monkeypatch):
+    path = lin / ".config" / "phiward" / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('[broker]\ncommands = ["@genomics"]\n')
+    path.chmod(0o600)
+    monkeypatch.setattr(setup_cmd, "_WRITES", ["made ~/claude-env"])
+    monkeypatch.setattr(setup_cmd, "_PENDING", {"group_writable_ok": ["FAKE-group:/FAKE/prefix"]})
+    out = io.StringIO()
+    ask = setup_cmd.Ask(io.StringIO("n\n"), out)
+    got = setup_cmd._write_pending(ask, str(path), dict(os.environ),
+                                   {"broker": {"commands": ["@genomics"]}})
+    assert got is None and "Nothing was written." not in out.getvalue(), out.getvalue()

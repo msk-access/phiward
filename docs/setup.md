@@ -297,8 +297,9 @@ another node of this home may still need it). setup writes these keys with your 
 difference it shows before the write, and before it wires Claude Code; with old_bubblewrap on,
 Mode A's "no" no longer stops the wiring.
 
-After each fix that ran, setup checks Mode A and socat again with `~/claude-env/sandbox-bin`
-first on PATH, so the rows test the new env, and shows them. When the PATH line is not in your
+After each fix that ran, setup checks Mode A and socat again and shows the two rows. After
+`~/claude-env` is made, it checks with `~/claude-env/sandbox-bin` first on PATH, so the rows test
+the new env. When the PATH line is not in your
 start file (you said no, or setup could not write it), setup says the line is still to be added.
 It then judges the wiring by the PATH as it is now: Mode A stays "no" and setup does not wire
 until a new shell has the line.
