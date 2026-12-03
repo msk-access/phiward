@@ -878,6 +878,8 @@ def _machine(ask: Ask, home: str, env: Dict[str, str],
     from phiward import install
     for ln in install.claude_folder_lines():  # before anything reads `claude --version`
         ask.say(ln)
+        if ln.startswith("made "):  # a chmod: the stop's list names it
+            _WRITES.append(ln)
     offered: List[str] = []
     fixed = False
     for _round in range(3):

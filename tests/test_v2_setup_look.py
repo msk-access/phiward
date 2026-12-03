@@ -596,3 +596,17 @@ def test_the_bundle_prints_the_path_line_whole_when_declined():
     from phiward import bundle
     src = inspect.getsource(bundle.main)
     assert 'ask.code("  " + claude_env.path_line(shell))' in src, src
+
+
+def test_the_claude_folder_chmod_is_in_the_stop_list(fresh, tree, monkeypatch):
+    # the Machine step may make the folder of `claude` writable by the operator alone: a write
+    from phiward import install
+    line = "made ~/FAKE-bin writable by you alone (others in group FAKE could change claude)"
+    monkeypatch.setattr(install, "claude_folder_lines", lambda: [line])
+
+    def main(argv):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(service, "main", main)
+    with pytest.raises(KeyboardInterrupt):
+        _run(fresh, tree)
+    assert line in setup_cmd.stopped(), setup_cmd.stopped()
