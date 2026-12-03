@@ -69,3 +69,27 @@ def test_a_sandbox_that_does_not_deny_the_claude_env_folder_is_not_confined(tree
     ok, why = confinement(str(tree / "repo"), str(tree / "home"), cfg.all_roots,
                           cfg.patterns, config.guard_files())
     assert not ok and "denyWrite" in why, why
+
+
+def test_an_allowwrite_by_the_real_path_of_a_linked_home_reopens_it(tree, monkeypatch):
+    link = tree / "homelink"
+    os.symlink(str(tree / "home"), str(link))
+    monkeypatch.setenv("HOME", str(link))
+    cfg = protect(tree, [], best_effort=False)
+    _make_env(str(link))
+    s = tree / "home" / ".claude" / "settings.json"
+    s.parent.mkdir(parents=True, exist_ok=True)
+    s.write_text(json.dumps(install.wiring(cfg)))
+
+    def confined():
+        return confinement(str(tree / "repo"), str(link), cfg.all_roots, cfg.patterns,
+                           config.guard_files())
+    ok, why = confined()
+    assert ok, why
+    p = tree / "repo" / ".claude" / "settings.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    for base in (str(link), os.path.realpath(str(tree / "home"))):
+        entry = os.path.join(base, "claude-env", "sandbox-bin")
+        p.write_text(json.dumps({"sandbox": {"filesystem": {"allowWrite": [entry]}}}))
+        ok, why = confined()
+        assert not ok and "claude-env" in why, (entry, why)

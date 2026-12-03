@@ -1020,10 +1020,12 @@ def _confined_with(lv, project: str, home: str, roots: Sequence[str], patterns: 
         # older phiward's `allowWrite ~/.phiward/spool` may be in a project's file too)
         allow_write = _paths([level], project, home, env, "allowWrite", deny=False)
         for d in denied:
-            if any(a == d or a.startswith(d.rstrip("/") + "/") for a in allow_write):
+            # by both names of a linked home: the allowWrite entries are real paths
+            if any(a == x or a.startswith(x.rstrip("/") + "/")
+                   for a in allow_write for x in (d, os.path.realpath(d))):
                 f = _shown_file(level[1], project, home)
                 return Reason(f"sandbox.filesystem.allowWrite in {f} re-opens part of "
-                              f"{_shown_file(d, project, home)}, phiward's own folder",
+                              f"{_shown_file(d, project, home)}, which the sandbox denies in full",
                               _step_in(level[0], level[1], project, home, env,
                                        "that entry", False))
     if any(not _covers(deny_write, g) for g in list(guard) + denied):
