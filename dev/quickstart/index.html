@@ -1498,7 +1498,7 @@
 <tr>
 <td>1. Install</td>
 <td>Terminal</td>
-<td><code>uv tool install ... phiward==0.2.0b3</code></td>
+<td><code>(umask 022; uv tool install ... phiward==0.2.0b3)</code></td>
 <td><code>phiward --version</code> prints the version</td>
 </tr>
 <tr>
@@ -1539,7 +1539,7 @@ Claude Code on the node with the hook and its sandbox only, no gateway
 <p>In Terminal:</p>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-LsSf<span class="w"> </span>https://astral.sh/uv/install.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>sh
 </code></pre></div>
-<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--python-preference<span class="w"> </span>only-managed<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b3
+<div class="highlight"><pre><span></span><code><span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">022</span><span class="p">;</span><span class="w"> </span>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--python-preference<span class="w"> </span>only-managed<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b3<span class="o">)</span>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>tool<span class="w"> </span>update-shell
 </code></pre></div>
@@ -1602,9 +1602,10 @@ safe defaults for you:
   default), the <code>msk</code> example pack, or your own patterns;
 - if you use an HPC cluster: its short name, login host, your user name and work folder.
   <code>setup</code> writes phiward's ssh config and prints the lines to add to your <code>~/.ssh/config</code>.</p>
-<p>At the end it shows the whole config. Nothing is written until you say yes; then it writes the
-config and records the folders it protects with your roots (<code>phiward pin</code>). Then it asks three
-more questions:</p>
+<p>It goes in 5 steps (Machine on Linux, Config, Wiring, Broker, Summary), and each says what it
+changes before it does. At the end of step 2 it shows the whole config; after your yes it writes
+the config and records the folders it protects with your roots (<code>phiward pin</code>). If you stop it
+(Ctrl-C), it lists what it wrote so far. Then it asks three more questions:</p>
 <ol>
 <li><strong>"Approve these N program(s) as they are now?"</strong> It first lists each program of your
    program list with its path. The broker runs only the programs you approve. On a first run,
@@ -1614,10 +1615,12 @@ more questions:</p>
 <li><strong>Wire Claude Code for every session?</strong> One yes: it shows the change to your user settings
    (a long list: every protected path and credential, twice) and writes it (<code>(cd ~ &amp;&amp; phiward install claude --user --write)</code>).</li>
 <li><strong>Start the broker at every login?</strong> (A system without a service manager for your login,
-   such as a container or WSL without systemd, cannot: <code>setup</code> says so, and you run
+   such as a container, WSL without systemd or an HPC login node, cannot: <code>setup</code> says so in one
+   line, asks nothing, and you run
    <code>phiward broker</code> yourself in a terminal that stays open.)</li>
 </ol>
-<p>Say yes to each. The wiring ends with an <code>alias claude='claude --settings ...'</code> line. Add it to
+<p>Say yes to each. The summary marks each step done, skipped or failed, with its next step, and
+ends with <code>Next: exec $SHELL -l</code>: run it, so your shell reads the new settings. The wiring ends with an <code>alias claude='claude --settings ...'</code> line. Add it to
 your shell startup file (for example <code>~/.zshrc</code>) yourself, if you start <code>claude</code> in Terminal:
 then a repository's settings cannot turn the sandbox off. Without it phiward still works; the
 hook checks the project's settings itself (<a href="../setup/#claude-code">setup.md</a>).

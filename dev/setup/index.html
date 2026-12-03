@@ -2063,13 +2063,15 @@ exists (<a href="#the-guided-first-run">below</a>).</p>
 <h2 id="2-install">2. Install<a class="headerlink" href="#2-install" title="Permanent link">&para;</a></h2>
 <p>Install a release from PyPI with <code>uv</code> (to get <code>uv</code> itself:
 <code>curl -LsSf https://astral.sh/uv/install.sh | sh</code>, or <code>brew install uv</code>):</p>
-<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--python-preference<span class="w"> </span>only-managed<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b3
+<div class="highlight"><pre><span></span><code><span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">022</span><span class="p">;</span><span class="w"> </span>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--python-preference<span class="w"> </span>only-managed<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b3<span class="o">)</span>
 </code></pre></div>
+<p>The <code>umask 022</code> keeps the new folders writable by you alone, also where your umask is 002 (common
+on a cluster): phiward's self-check refuses a folder a group may write.</p>
 <p>Or with <code>pipx</code>:</p>
-<div class="highlight"><pre><span></span><code>pipx<span class="w"> </span>install<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b3
+<div class="highlight"><pre><span></span><code><span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">022</span><span class="p">;</span><span class="w"> </span>pipx<span class="w"> </span>install<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b3<span class="o">)</span>
 </code></pre></div>
 <p>Name the version: a beta is not chosen without it. The same release from its GitHub tag, without
-PyPI: <code>uv tool install git+https://github.com/msk-access/phiward@v0.2.0b3</code>. Pin a version or a tag;
+PyPI: <code>(umask 022; uv tool install git+https://github.com/msk-access/phiward@v0.2.0b3)</code>. Pin a version or a tag;
 do not install a branch. Use <code>uv tool</code> or <code>pipx</code>: they give phiward a Python folder of its own.
 phiward protects the folder of the Python that runs it (the agent may not write there, or it could
 change what the broker runs), so an install into a shared environment (a conda base, a project's
@@ -2113,9 +2115,20 @@ the agent's file tools for its usual spelling (not for every spelling: <a href="
 2</a>). Write it with:</p>
 <div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>setup
 </code></pre></div>
-<p>Each answer is checked as phiward checks the file later; a
-refused answer is asked again, with the reason. Nothing is written until you say yes at the end.
-It writes <code>~/.config/phiward/config.toml</code> (or the file that <code>$PHIWARD_CONFIG</code> names;
+<p>setup goes through 5 steps, each under a header (<code>Step 2 of 5 · Config</code>): Machine (Linux only),
+Config, Wiring, Broker, and a Summary. Each step says what it changes before it does, with one
+exception in step 1 (below). Each answer is checked as phiward checks the file later; a refused
+answer is asked again, with the reason. Answers are typed lines, as before: Enter takes the
+default in capitals.</p>
+<p>What is written when: in step 1, first, without a question, the folder of <code>claude</code> and the
+folders above it in your home folder lose group and other write, if they had it; setup names
+them in one line. Then <code>~/claude-env</code>, micromamba and the PATH line, each after its yes;
+the config after your yes at the end of step 2; the wiring and the broker service in steps 3
+and 4. When you stop setup (Ctrl-C, or the end of input), it lists every write it made so far,
+and writes nothing more. Colour and symbols (✓ – ✗) appear only on a terminal with a UTF-8 locale
+(<code>LC_ALL</code>, <code>LC_CTYPE</code> or <code>LANG</code>); with <code>NO_COLOR</code> set, <code>TERM=dumb</code>, or output that is not a
+terminal, setup prints plain ASCII words (<code>ok</code>, <code>-</code>, <code>FAIL</code>). Text is wrapped to 80 columns.</p>
+<p>It writes <code>~/.config/phiward/config.toml</code> (or the file that <code>$PHIWARD_CONFIG</code> names;
 see <a href="../configuration/#where-the-files-are">configuration.md</a>) with mode 0600, and keeps the old
 file as <code>config.toml.bak</code> (each run replaces the <code>.bak</code> file, so copy it away if you want to
 keep an older one).</p>
@@ -2150,7 +2163,7 @@ refuse it.</p>
   block unix sockets and refuses at its start when it does not; other tools get no unix sockets.</li>
 <li><strong>Your launchers:</strong> phiward's own files, checked as <code>launch</code> and every wrapped MCP server
   check them at their start (the self-check). When a group may write them inside your home
-  folder, the wiring near the end of setup fixes it when it succeeds, and setup says so
+  folder, the wiring in step 3 of setup fixes it when it succeeds, and setup says so
   before it asks. After the wiring, setup checks again and names what is left. <code>chmod</code>
   cannot undo a change a group member already made; reinstalling phiward is the clean way.</li>
 <li><strong>The folder of <code>claude</code>:</strong> right after these rows, setup makes the <code>PATH</code> folder that holds
@@ -2182,10 +2195,12 @@ other machines setup makes no env: on aarch64 the row's step names <code>[shell]
 <code>phiward run --remote</code> and the admins' update; elsewhere only the last two. The env it makes holds socat too. When Mode A
 is "yes" and only <code>socat</code> is missing, setup asks "Add socat now?" instead: the same steps, but
 the env holds only <code>socat</code>, and your bubblewrap stays the one Claude Code runs. Both questions
-default to <strong>Yes</strong>: Enter downloads the packages and makes the env. After your yes:</p>
+default to <strong>Yes</strong>: Enter downloads what is missing and makes the env. After your yes:</p>
 <ol>
-<li>It makes <code>~/claude-env</code> with bubblewrap 0.13.1 and socat 1.8.1.3 from conda-forge: about 7 MB to
-   download, under a minute (29 s on a RHEL 8 compute node). Their bin folder for Claude Code is <code>~/claude-env/sandbox-bin</code>:
+<li>It makes <code>~/claude-env</code> with bubblewrap 0.13.1 and socat 1.8.1.3 from conda-forge: up to 26 MB
+   to download (micromamba, 19 MB, when it is not there yet; the packages, about 7 MB), a minute
+   or two (29 s on a RHEL 8 compute node with micromamba there). A line shows the time while it
+   runs. Their bin folder for Claude Code is <code>~/claude-env/sandbox-bin</code>:
    it holds only <code>bwrap</code> and <code>socat</code> (only <code>socat</code> after "Add socat now?").</li>
 <li>It asks to add one line to your shell's start file (<code>.bashrc</code>, <code>.zshrc</code>, or <code>.tcshrc</code> /
    <code>.cshrc</code>) that puts <code>~/claude-env/sandbox-bin</code> first on PATH. The default is <strong>Yes</strong>: Enter
@@ -2195,9 +2210,14 @@ default to <strong>Yes</strong>: Enter downloads the packages and makes the env.
    PATH.</li>
 <li>Open a new shell before you start Claude Code.</li>
 </ol>
-<p>It runs micromamba from <code>~/.phiward/tools/micromamba</code>. When that is missing, setup prints the
-three commands that fetch it (<code>mkdir</code>, <code>curl</code>, <code>chmod</code>), and you run setup again. phiward pins
-micromamba's sha256 and each package's sha256. micromamba first only downloads the packages;
+<p>It runs micromamba from <code>~/.phiward/tools/micromamba</code>. When that is missing (or is not the pinned
+one), setup downloads it under the same yes, from its GitHub release, with the standard library:
+into a new file in a fresh folder of its own, with a 30 s timeout for each read, a 10-minute
+limit on the file's data and a 64 MB cap. (A server that sends the HTTP framing a byte at a time
+can keep it waiting past that limit; Ctrl-C stops it, and the sha256 still decides.) Only when the file's sha256 is the pinned one does setup make it runnable
+and move it into place; it never writes through a link. When the download fails (no internet, a
+proxy), setup prints the three commands that fetch it (<code>mkdir</code>, <code>curl</code>, <code>chmod</code>) and the bundle's
+way. phiward pins micromamba's sha256 and each package's sha256. micromamba first only downloads the packages;
 setup checks each one, and only then makes the env from them, offline, with no install
 scripts. Run setup from a shell whose <code>HOME</code> is your own home folder: otherwise it makes
 nothing. If the
@@ -2423,9 +2443,13 @@ lines to add to your own <code>~/.ssh/config</code> (<a href="../hpc/#one-time-s
      it is found.</li>
 <li>It asks whether to wire Claude Code for every session (step 4). One yes is enough: it shows
    the change and writes it.</li>
-<li>It asks whether to start the broker at every login, or restart it (step 5).</li>
-<li>It prints the next steps: what you did not say yes to, then <code>phiward doctor</code> in a project
-   folder.</li>
+<li>It asks whether to start the broker at every login, or restart it (step 5). Where your login
+   has no service manager (no <code>systemctl --user</code>, as on many HPC login nodes), it asks nothing
+   and says in one line to run <code>phiward broker</code> in a terminal of its own; the summary marks the
+   step skipped.</li>
+<li>Step 5, the summary: each step done (✓, <code>ok</code>), skipped (–, <code>-</code>) or failed (✗, <code>FAIL</code>), with
+   its next step; then <code>phiward doctor</code> in a project folder; and last, <code>Next: exec $SHELL -l</code>
+   (a new login shell reads the PATH line and your new settings).</li>
 </ol>
 <p><code>setup</code> keeps the other sections of an existing file (<code>[git]</code>, <code>unresolved</code>) and the other
 <code>[sanitize]</code> keys; it writes <code>[sanitize] subjects</code>, <code>packs</code> or <code>patterns</code> from Question 8. It
@@ -2696,7 +2720,11 @@ runs; the agent cannot start, stop or change it (the service file is a guard fil
 <p>It writes a LaunchAgent (macOS) or a systemd user service (Linux) that starts the broker at
 login and again if it stops, with the <code>PHIWARD_*</code> and <code>XDG_*</code> variables of the terminal you run
 it in. Run in your own terminal, it then loads the service, or restarts it when it runs already
-(<code>launchctl</code> or <code>systemctl --user</code>); without a terminal it only prints those commands. It also
+(<code>launchctl</code> or <code>systemctl --user</code>); without a terminal it only prints those commands. When it
+wrote the service but could not load it, it exits with 1 (setup's summary then marks the Broker
+step failed). Where
+<code>systemctl --user</code> reaches no service manager (no <code>$XDG_RUNTIME_DIR</code> with a user bus, as on many
+HPC login nodes), it says so: run <code>phiward broker</code> in a terminal of its own there. It also
 prints the commands that remove it. Its log is in <code>~/Library/Logs/phiward</code> (macOS) or
 <code>~/.local/state/phiward</code> (Linux), which no session can read; <code>phiward doctor</code> shows whether it
 is running. The gateway is then available whenever

@@ -1549,8 +1549,8 @@ file. A planted bwrap also overrides the text check that
 <code>excludedCommands</code> and a no-PHI folder would give: no Bash call counts as confined.</p>
 <p><strong>A bubblewrap that cannot hide a socket</strong> (Linux). <code>install claude --write</code> refuses: wired,
 every Bash call of a session would fail. The step depends on the machine. On x86_64 it is
-<code>phiward setup</code> in your own terminal: it offers <code>~/claude-env</code> with a newer bubblewrap (about a
-minute). setup makes <code>~/claude-env</code> on x86_64 only. On aarch64 the step is setup's <code>[shell]
+<code>phiward setup</code> in your own terminal: it offers <code>~/claude-env</code> with a newer bubblewrap (a
+minute or two; it downloads what it needs). setup makes <code>~/claude-env</code> on x86_64 only. On aarch64 the step is setup's <code>[shell]
 old_bubblewrap</code>, <code>phiward run --remote</code> from your laptop, or the admins' <code>dnf update
 bubblewrap</code>. Elsewhere it is <code>phiward run --remote</code> or the admins' update. When <code>~/claude-env</code> is made but
 your shell's PATH does not have it yet, the step is <code>exec $SHELL -l</code>, then install again. With
