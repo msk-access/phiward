@@ -1558,6 +1558,13 @@ your shell's PATH does not have it yet, the step is <code>exec $SHELL -l</code>,
 install writes. Settings an earlier install wrote without the sockets make each session start
 say "phiward changed": quit Claude Code, run <code>phiward setup</code>, then <code>exec $SHELL -l</code> and
 <code>claude --continue</code>. <code>! phiward setup</code> inside Claude Code is refused: setup needs your terminal.</p>
+<p><strong><code>--block-outside-reads</code> and an unknown Claude Code version.</strong> <code>install claude --write
+--block-outside-reads</code> refuses when <code>claude --version</code> gave none or an older one; without a
+version, the wiring also leaves out the protected patterns. phiward reads the version only from
+a <code>PATH</code> folder no other account can write. install first makes the folder of <code>claude</code> and the
+folders above it inside your home folder writable by you alone (with umask 002, <code>~/.local/bin</code>
+is group-writable), and names what it cannot change: your home folder (<code>chmod go-w ~</code>), another
+account's folder, a link.</p>
 <p><strong>The guard files.</strong> A file tool's write to the phiward config, Claude Code's settings or
 <code>.mcp.json</code> is refused. The operator changes these in their own editor or terminal.</p>
 <p><strong>Loader variables.</strong> A project whose Claude Code settings set <code>env.LD_*</code> (or another loader key)

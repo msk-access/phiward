@@ -1784,6 +1784,11 @@ its login nodes.</p>
      "Operation not permitted"; if it works, do not use Mode A on that node. On a node whose
      bubblewrap hides a socket, doctor says when the key is no longer needed, and setup offers
      to remove it.</li>
+<li><strong><code>claude</code> in a folder only you can write.</strong> With umask 002, <code>~/.local/bin</code> is
+  group-writable, and phiward does not read <code>claude --version</code> there (the wiring would leave out
+  the protected patterns). <code>phiward setup</code> and <code>install claude --user --write</code> make it and
+  <code>~/.local</code> writable by you alone, and say so; a home folder others can write stays as it is
+  (<code>chmod go-w ~</code>).</li>
 <li><strong>socat on the PATH.</strong> Without admin rights, <code>phiward setup</code> offers to make <code>~/claude-env</code>
   with socat when Mode A works and socat is missing (<a href="../setup/">setup.md</a>), and the env it makes
   for the bubblewrap holds socat too. (<code>sandbox.socatPath</code> would name it too, but Claude Code

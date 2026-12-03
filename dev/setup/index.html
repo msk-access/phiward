@@ -2153,6 +2153,14 @@ refuse it.</p>
   folder, the wiring near the end of setup fixes it when it succeeds, and setup says so
   before it asks. After the wiring, setup checks again and names what is left. <code>chmod</code>
   cannot undo a change a group member already made; reinstalling phiward is the clean way.</li>
+<li><strong>The folder of <code>claude</code>:</strong> right after these rows, setup makes the <code>PATH</code> folder that holds
+  <code>claude</code> (<code>~/.local/bin</code> for the native build) and the folders above it inside your home
+  folder writable by you alone, and says so in one line: <code>made ~/.local/bin and ~/.local
+  writable by you alone (others in group G could change claude)</code>. phiward reads <code>claude
+  --version</code> only from a folder no other account can write; without it, the wiring leaves out
+  the protected patterns. It never changes your home folder, another account's folder or a
+  link, and never a folder of the project or one the agent may write; it names what is still in
+  the way. <code>install claude --user --write</code> does the same before it reads the version.</li>
 </ul>
 <p>Each "no" or "unknown" names the next step.</p>
 <p>When the gateway is "no", setup skips its questions and says so in one line: the results
