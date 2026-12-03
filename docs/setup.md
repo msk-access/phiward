@@ -537,7 +537,7 @@ lines to add to your own `~/.ssh/config` ([hpc.md](hpc.md#one-time-setup)).
    change has no line of its own, or your file names a key twice, setup shows the whole diff
    before the question. If the file changes after setup shows it (another program writes it),
    setup writes nothing and shows the new change again.
-5. It asks whether to start the broker at every login, or restart it (step 5). Where your login
+5. It asks whether to start the broker at every login, or restart it (step 4). Where your login
    has no service manager (no `systemctl --user`, as on many HPC login nodes), it asks nothing
    and says in one line to run `phiward broker` in a terminal of its own; the summary marks the
    step skipped.
