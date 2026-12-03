@@ -33,6 +33,24 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- setup's PATH line, as a RHEL 8 cluster run met it:
+  - When setup cannot write your start file, it names the file and the reason (a hard link,
+    a link, not yours, writable by others or in such a folder) instead of only "Add these two
+    lines". It no longer writes a start file that others in your group can change.
+  - A PATH line already in your start file is found, read only, also in a file with a second
+    name, and setup says so. It counts only in a file nobody else can change.
+  - setup names the start file it chose (by `$SHELL`) and says to add the lines to the start
+    file of another shell you work in.
+- After the fix, "Checked again" tests the new `~/claude-env`, also when the PATH line was not
+  added, and then says the line is still to be added. A run with the env there and the PATH
+  line in the start file judges Mode A by the PATH a new shell has: it no longer skips the
+  wiring as "Mode A cannot work".
+- A no to the config write (or to a team template) said "Nothing was written." after setup had
+  made `~/claude-env`. It now lists what this run wrote before.
+- When the gateway cannot run, setup now says which questions it still asks, and why.
+- "no protected paths" is said once (in the config step), not again in the wiring step. Under
+  setup, the wiring says its `chmod` of phiward's own Python in one short line with a count;
+  `phiward install` by hand keeps the list.
 - **A group-writable `~/.local/bin` no longer hides Claude Code's version.** With umask 002,
   `install claude --user --write` silently left the protected patterns out of the wiring and
   refused `--block-outside-reads`, because phiward reads `claude --version` only from a folder

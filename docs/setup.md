@@ -138,7 +138,8 @@ folders above it in your home folder lose group and other write, if they had it;
 them in one line. Then `~/claude-env`, micromamba and the PATH line, each after its yes;
 the config after your yes at the end of step 2; the wiring and the broker service in steps 3
 and 4. When you stop setup (Ctrl-C, or the end of input), it lists every write it made so far,
-and writes nothing more. Colour and symbols (✓ – ✗) appear only on a terminal with a UTF-8 locale
+and writes nothing more. So does an answer that ends setup early (no to the config write, or to
+a team template): it lists what this run wrote before, or says nothing was written. Colour and symbols (✓ – ✗) appear only on a terminal with a UTF-8 locale
 (`LC_ALL`, `LC_CTYPE` or `LANG`); with `NO_COLOR` set, `TERM=dumb`, or output that is not a
 terminal, setup prints plain ASCII words (`ok`, `-`, `FAIL`). Text is wrapped to 80 columns.
 
@@ -194,9 +195,10 @@ On Linux, setup's first screen says what works here before it asks anything:
 
 Each "no" or "unknown" names the next step.
 
-When the gateway is "no", setup skips its questions and says so in one line: the results
+When the gateway is "no", setup skips its questions and says so: the results
 folder and write places, the programs, the gateway's network, the copy remotes, the HPC
-questions, and the approval of new programs. Your config keeps what it has. A config with no
+questions, and the approval of new programs. Your config keeps what it has. It still asks how
+you use phiward and your protected folders: the guards use them on this machine too. A config with no
 program list still gets the `@genomics` programs setup finds, with choice 1 or 3: no list means
 any program, and another node that shares this home folder may run the gateway. (Choice 2,
 made-up data, lists none on purpose.) A skip never adds a grant. "Unknown" never skips a
@@ -225,10 +227,17 @@ default to **Yes**: Enter downloads what is missing and makes the env. After you
    it holds only `bwrap` and `socat` (only `socat` after "Add socat now?").
 2. It asks to add one line to your shell's start file (`.bashrc`, `.zshrc`, or `.tcshrc` /
    `.cshrc`) that puts `~/claude-env/sandbox-bin` first on PATH. The default is **Yes**: Enter
-   edits the start file. It never creates a start file, and never writes one that is a link:
-   then it prints the line for you. When the line goes into `.bashrc` and your login file
-   (the first of `.bash_profile`, `.bash_login`, `.profile`) does not read `.bashrc`, it says so: a login shell then does not get the
-   PATH.
+   edits the start file. setup picks the file by your login shell (`$SHELL`) and names it. If you
+   work in another shell (for example zsh, started from `.bashrc`), add the two lines to that
+   shell's start file too: setup does not read start files to find it.
+   It never creates a start file. It does not write one that is a link, has a second name (a
+   hard link), is not yours, or that someone else can change (group- or world-writable, or in
+   such a folder): then it names the file and the reason, and prints the two lines for you. When
+   the line goes into `.bashrc` and your login file (the first of `.bash_profile`,
+   `.bash_login`, `.profile`) does not read `.bashrc`, it says so: a login shell then does not
+   get the PATH.
+   A line that is already there is found, read only (a hard link is fine for a read), and setup
+   says so. It counts only in a file nobody else can change.
 3. Open a new shell before you start Claude Code.
 
 It runs micromamba from `~/.phiward/tools/micromamba`. When that is missing (or is not the pinned
@@ -288,8 +297,16 @@ another node of this home may still need it). setup writes these keys with your 
 difference it shows before the write, and before it wires Claude Code; with old_bubblewrap on,
 Mode A's "no" no longer stops the wiring.
 
-After each fix that ran, setup checks Mode A and socat again (with `~/claude-env/sandbox-bin`
-first on PATH, once the line is in your start file) and shows the two rows. A second problem is
+After each fix that ran, setup checks Mode A and socat again and shows the two rows. After
+`~/claude-env` is made, it checks with `~/claude-env/sandbox-bin` first on PATH, so the rows test
+the new env. When the PATH line is not in your
+start file (you said no, or setup could not write it), setup says the line is still to be added.
+It then judges the wiring by the PATH as it is now: Mode A stays "no" and setup does not wire
+until a new shell has the line.
+
+When you run setup again and `~/claude-env` is there (setup's record matches) with the PATH line
+in your start file, setup checks with the PATH a new shell has and says so. The line counts only
+when setup can read it in a file nobody else can change. A second problem is
 then offered in the same run: for example the `chmod` after the env, or socat after the
 `chmod`. Each offer comes at most once; a no, or a fix that fails, ends the offers. An
 acceptance (choice 3 of the group screen) also ends them: its check runs that bubblewrap, so it
@@ -520,7 +537,7 @@ lines to add to your own `~/.ssh/config` ([hpc.md](hpc.md#one-time-setup)).
    change has no line of its own, or your file names a key twice, setup shows the whole diff
    before the question. If the file changes after setup shows it (another program writes it),
    setup writes nothing and shows the new change again.
-5. It asks whether to start the broker at every login, or restart it (step 5). Where your login
+5. It asks whether to start the broker at every login, or restart it (step 4). Where your login
    has no service manager (no `systemctl --user`, as on many HPC login nodes), it asks nothing
    and says in one line to run `phiward broker` in a terminal of its own; the summary marks the
    step skipped.
