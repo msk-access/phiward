@@ -1894,6 +1894,12 @@ it over, and install it:</p>
    read. It then makes <code>~/claude-env</code> from it, as the online fix does: it checks and probes the
    new bubblewrap before it moves it into place, and writes the same record. It offers the
    PATH line. Then run <code>phiward setup</code> again to wire Claude Code.</p>
+<p>setup puts the PATH line in the start file of your login shell (<code>$SHELL</code>) and names it. If
+   your <code>.bashrc</code> starts another shell (for example <code>exec zsh</code>), add the two lines to that
+   shell's start file too. A start file with a second name (a hard link, common with dotfile
+   managers), or one others in your group can change, is not written: setup says why and prints
+   the two lines. A line that is already there counts once setup can read it in a file nobody
+   else can change.</p>
 <p>setup refuses a bundle in a place a session can write (a project, a temp folder) or that
 another account can change: copy it to a folder only you can write, such as your home folder.
 It refuses a wrong code, and a bundle that holds anything but regular files and folders under

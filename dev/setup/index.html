@@ -2125,7 +2125,8 @@ folders above it in your home folder lose group and other write, if they had it;
 them in one line. Then <code>~/claude-env</code>, micromamba and the PATH line, each after its yes;
 the config after your yes at the end of step 2; the wiring and the broker service in steps 3
 and 4. When you stop setup (Ctrl-C, or the end of input), it lists every write it made so far,
-and writes nothing more. Colour and symbols (✓ – ✗) appear only on a terminal with a UTF-8 locale
+and writes nothing more. So does an answer that ends setup early (no to the config write, or to
+a team template): it lists what this run wrote before, or says nothing was written. Colour and symbols (✓ – ✗) appear only on a terminal with a UTF-8 locale
 (<code>LC_ALL</code>, <code>LC_CTYPE</code> or <code>LANG</code>); with <code>NO_COLOR</code> set, <code>TERM=dumb</code>, or output that is not a
 terminal, setup prints plain ASCII words (<code>ok</code>, <code>-</code>, <code>FAIL</code>). Text is wrapped to 80 columns.</p>
 <p>It writes <code>~/.config/phiward/config.toml</code> (or the file that <code>$PHIWARD_CONFIG</code> names;
@@ -2176,9 +2177,10 @@ refuse it.</p>
   the way. <code>install claude --user --write</code> does the same before it reads the version.</li>
 </ul>
 <p>Each "no" or "unknown" names the next step.</p>
-<p>When the gateway is "no", setup skips its questions and says so in one line: the results
+<p>When the gateway is "no", setup skips its questions and says so: the results
 folder and write places, the programs, the gateway's network, the copy remotes, the HPC
-questions, and the approval of new programs. Your config keeps what it has. A config with no
+questions, and the approval of new programs. Your config keeps what it has. It still asks how
+you use phiward and your protected folders: the guards use them on this machine too. A config with no
 program list still gets the <code>@genomics</code> programs setup finds, with choice 1 or 3: no list means
 any program, and another node that shares this home folder may run the gateway. (Choice 2,
 made-up data, lists none on purpose.) A skip never adds a grant. "Unknown" never skips a
@@ -2204,10 +2206,17 @@ default to <strong>Yes</strong>: Enter downloads what is missing and makes the e
    it holds only <code>bwrap</code> and <code>socat</code> (only <code>socat</code> after "Add socat now?").</li>
 <li>It asks to add one line to your shell's start file (<code>.bashrc</code>, <code>.zshrc</code>, or <code>.tcshrc</code> /
    <code>.cshrc</code>) that puts <code>~/claude-env/sandbox-bin</code> first on PATH. The default is <strong>Yes</strong>: Enter
-   edits the start file. It never creates a start file, and never writes one that is a link:
-   then it prints the line for you. When the line goes into <code>.bashrc</code> and your login file
-   (the first of <code>.bash_profile</code>, <code>.bash_login</code>, <code>.profile</code>) does not read <code>.bashrc</code>, it says so: a login shell then does not get the
-   PATH.</li>
+   edits the start file. setup picks the file by your login shell (<code>$SHELL</code>) and names it. If you
+   work in another shell (for example zsh, started from <code>.bashrc</code>), add the two lines to that
+   shell's start file too: setup does not read start files to find it.
+   It never creates a start file. It does not write one that is a link, has a second name (a
+   hard link), is not yours, or that someone else can change (group- or world-writable, or in
+   such a folder): then it names the file and the reason, and prints the two lines for you. When
+   the line goes into <code>.bashrc</code> and your login file (the first of <code>.bash_profile</code>,
+   <code>.bash_login</code>, <code>.profile</code>) does not read <code>.bashrc</code>, it says so: a login shell then does not
+   get the PATH.
+   A line that is already there is found, read only (a hard link is fine for a read), and setup
+   says so. It counts only in a file nobody else can change.</li>
 <li>Open a new shell before you start Claude Code.</li>
 </ol>
 <p>It runs micromamba from <code>~/.phiward/tools/micromamba</code>. When that is missing (or is not the pinned
@@ -2261,8 +2270,15 @@ whose bubblewrap hides a socket, while the key is on, setup offers to remove it 
 another node of this home may still need it). setup writes these keys with your config, in the
 difference it shows before the write, and before it wires Claude Code; with old_bubblewrap on,
 Mode A's "no" no longer stops the wiring.</p>
-<p>After each fix that ran, setup checks Mode A and socat again (with <code>~/claude-env/sandbox-bin</code>
-first on PATH, once the line is in your start file) and shows the two rows. A second problem is
+<p>After each fix that ran, setup checks Mode A and socat again and shows the two rows. After
+<code>~/claude-env</code> is made, it checks with <code>~/claude-env/sandbox-bin</code> first on PATH, so the rows test
+the new env. When the PATH line is not in your
+start file (you said no, or setup could not write it), setup says the line is still to be added.
+It then judges the wiring by the PATH as it is now: Mode A stays "no" and setup does not wire
+until a new shell has the line.</p>
+<p>When you run setup again and <code>~/claude-env</code> is there (setup's record matches) with the PATH line
+in your start file, setup checks with the PATH a new shell has and says so. The line counts only
+when setup can read it in a file nobody else can change. A second problem is
 then offered in the same run: for example the <code>chmod</code> after the env, or socat after the
 <code>chmod</code>. Each offer comes at most once; a no, or a fix that fails, ends the offers. An
 acceptance (choice 3 of the group screen) also ends them: its check runs that bubblewrap, so it
@@ -2463,7 +2479,7 @@ Write these changes? (? shows the full diff) [y/N]
    change has no line of its own, or your file names a key twice, setup shows the whole diff
    before the question. If the file changes after setup shows it (another program writes it),
    setup writes nothing and shows the new change again.
-5. It asks whether to start the broker at every login, or restart it (step 5). Where your login
+5. It asks whether to start the broker at every login, or restart it (step 4). Where your login
    has no service manager (no <code>systemctl --user</code>, as on many HPC login nodes), it asks nothing
    and says in one line to run <code>phiward broker</code> in a terminal of its own; the summary marks the
    step skipped.
