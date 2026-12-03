@@ -259,9 +259,9 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
         roots_rules = permission_rules(list(cfg.all_roots), home)
         guard = [g for g in config.guard_files() + config.command_paths(cfg) + config.listed_in_home(cfg) if g not in cfg.all_roots]
         allow = sp([config.spool_dir()])
-        # the operator's Kerberos caches made later with other names (sssd: krb5cc_<uid>_XXXX);
-        # only the operator's: Claude Code expands each glob to every match (hidden.own_ticket_globs)
-        ticket_globs = hidden.own_ticket_globs()
+        # Kerberos caches made later with other names (sssd: krb5cc_<uid>_XXXX); on Linux only
+        # the operator's: the sandbox mounts every match (hidden.sandbox_ticket_globs)
+        ticket_globs = hidden.sandbox_ticket_globs()
     from phiward import claude_settings
     # the protected patterns, when this Claude Code reads wildcard entries as the hook does
     wild = bool(not project and version and version >= claude_settings.VERSION_PATTERNS)
@@ -696,7 +696,7 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     machine = [h for h in hidden.paths(None, cfg, session=True)
                if h not in cfg.all_roots and not h.startswith(home.rstrip("/") + "/")]
     guard = [g for g in config.guard_files() + config.command_paths(cfg) + config.listed_in_home(cfg) if g not in cfg.all_roots]
-    globs = hidden.own_ticket_globs()
+    globs = hidden.sandbox_ticket_globs()
     spool = config.spool_dir()
     allow = [] if os.path.normpath(spool) == config.default_spool(home) else sp([spool])
     return {
