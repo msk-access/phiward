@@ -81,6 +81,12 @@ BUNDLE_STEP = ("on a machine with internet (x86_64 Linux, such as a research nod
                "~/claude-env.tar.gz` and type the code it printed (docs/hpc.md)")
 MOVE_STEP = ("run `mv ~/claude-env ~/claude-env.old` in your own terminal (setup never writes "
              "over a folder it did not make), then `phiward setup` again")
+# the empty, read-only file Claude Code's sandbox puts at an absent ~/claude-env while a command
+# runs (the wiring denies the folder; bubblewrap mounts /dev/null there) and can leave behind.
+# setup does not remove it: while a sandbox runs, the file holds that sandbox's deny
+PLACEHOLDER_STEP = ("close every Claude Code session, then run `rm ~/claude-env` in your own "
+                    "terminal (an empty file Claude Code's sandbox left there), then "
+                    "`phiward setup` again")
 
 
 class Result(NamedTuple):
@@ -181,11 +187,19 @@ def manifest(root: str) -> str:
 
 
 def state(home: str) -> str:
-    """none (no ~/claude-env), ours (its record matches), foreign (no record: not setup's), or
+    """none (no ~/claude-env), ours (its record matches), placeholder (the empty, read-only file
+    Claude Code's sandbox leaves: `PLACEHOLDER_STEP`), foreign (no record: not setup's), or
     changed (the record does not match, or it cannot be read)."""
     env = env_dir(home)
     if not os.path.lexists(env):
         return "none"
+    try:
+        st = os.lstat(env)
+    except OSError:
+        return "changed"  # it went, or cannot be looked at, between the two looks
+    if (stat.S_ISREG(st.st_mode) and st.st_size == 0 and st.st_nlink == 1
+            and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o444):
+        return "placeholder"
     rec = record_path(home)
     if os.path.islink(env):
         return "changed" if os.path.lexists(rec) else "foreign"
@@ -266,6 +280,8 @@ def preflight(home: str) -> Optional[Result]:
     now = state(home)
     if now == "ours":
         return Result(True, "~/claude-env is there already (setup made it).")
+    if now == "placeholder":
+        return Result(False, f"~/claude-env is an empty file. Next: {PLACEHOLDER_STEP}")
     if now != "none":
         what = "has no record" if now == "foreign" else "changed since setup made it"
         return Result(False, f"~/claude-env is there and {what}. Next: {MOVE_STEP}")
@@ -486,7 +502,8 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
             safeio.remove_tree(sock_dir)
     target = env_dir(home)
     if os.path.lexists(target):
-        return Result(False, f"~/claude-env appeared while setup made it. Next: {MOVE_STEP}")
+        step = PLACEHOLDER_STEP if state(home) == "placeholder" else MOVE_STEP
+        return Result(False, f"~/claude-env appeared while setup made it. Next: {step}")
     # the record first: an interrupt then leaves no env (made again next time) or one that is
     # ours, never one with no record
     rec = record_path(home)
@@ -573,27 +590,72 @@ def start_file(home: str, shell: str, env=None) -> str:
     return ""
 
 
+def _trusted(f: str, st: os.stat_result) -> str:
+    """Why the start file `f` (its lstat `st`) may be changed by someone else, or "": it is a
+    regular file (not a link), the operator's, writable by nobody else, in a folder no other
+    account can change."""
+    if stat.S_ISLNK(st.st_mode):
+        return "it is a link"
+    if not stat.S_ISREG(st.st_mode):
+        return "it is not a regular file"
+    if st.st_uid != os.getuid():
+        return "it is not yours"
+    if st.st_mode & 0o022:
+        return "others in its group (or anyone) can change it"
+    why = selfcheck.safe_path(os.path.dirname(f))
+    return f"its folder can be changed by another account ({why})" if why else ""
+
+
+def has_path_line(f: str, shell: str) -> bool:
+    """Whether the start file `f` holds the PATH line setup writes, as a line of its own, read
+    only. It counts only in a file nobody else can change (`_trusted`); a second name (a hard
+    link) does not matter for a read. Fail-closed: a file that cannot be read does not count."""
+    try:
+        if _trusted(f, os.lstat(f)):
+            return False
+        return path_line(shell) in (ln.strip() for ln in safeio.read_text(f).splitlines())
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _chosen(f: str, shell: str) -> str:
+    """Which start file setup chose, and why; another shell needs the lines too."""
+    name = os.path.basename(shell or "") or "sh"
+    return (f"\nsetup chose {f} because your login shell ($SHELL) is {name}. If you work in "
+            "another shell (one this file starts, for example), add the two lines to that "
+            "shell's start file too.")
+
+
 def add_path_line(home: str, shell: str, env=None) -> Tuple[bool, str]:
-    """(added or there already, what to tell the operator). The line is printed instead when
-    there is no start file, or it is a link, has a second name, is not the operator's, or sits
-    in a folder another account can change."""
+    """(in the start file now, what to tell the operator). A line already there is recognised
+    read only (`has_path_line`). Else the line is written, or printed with the reason it was
+    not: there is no start file (setup makes none), or it is a link, has a second name (a write
+    would change the other file too), or someone else can change it (`_trusted`)."""
     line = path_line(shell)
     show = ("Add these two lines to your shell's start file, then open a new shell:\n"
             f"  {MARK}\n  {line}")
     f = start_file(home, shell, env)
     if not f:
-        return False, show
+        name = os.path.basename(shell or "") or "your shell"
+        return False, f"Not written: there is no start file for {name} in {home}.\n" + show
+    if has_path_line(f, shell):
+        return True, (f"{f} has the PATH line already (read, not changed). Open a new shell."
+                      + _login_note(f) + _chosen(f, shell))
     try:
         st = os.lstat(f)
-        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid()
-                or selfcheck.safe_path(os.path.dirname(f))):
-            return False, show
-        if MARK in safeio.read_text(f):
-            return True, f"{f} has the PATH line already. Open a new shell." + _login_note(f)
+        why = _trusted(f, st)
+        if not why and st.st_nlink != 1:
+            why = (f"it is a hard link ({st.st_nlink} names), so a write would change the other "
+                   "file too")
+        if not why and MARK in safeio.read_text(f):
+            why = "it has phiward's mark line but not the PATH line under it; fix or remove it"
+        if why:
+            return False, f"Not written to {f}: {why}.\n" + show
         safeio.append_line(f, f"\n{MARK}\n{line}\n")
-    except (OSError, UnicodeDecodeError):
-        return False, show
-    return True, f"Added the PATH line to {f}. Open a new shell." + _login_note(f)
+    except (OSError, UnicodeDecodeError) as exc:
+        return False, f"Not written to {f}: it cannot be read or written ({type(exc).__name__}).\n" + show
+    return True, (f"Added the PATH line to {f}. Open a new shell." + _login_note(f)
+                  + _chosen(f, shell))
 
 
 def _login_note(f: str) -> str:

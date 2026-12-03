@@ -638,3 +638,148 @@ def test_the_note_skips_a_login_file_bash_skips(lin):
     (lin / ".profile").write_text(". ~/.bashrc\n")
     done, text = claude_env.add_path_line(str(lin), "/bin/bash")
     assert done and "Note:" not in text, text
+
+
+# --- the start file, as a real cluster run met it ----------------------------------------------
+
+def _line_in(f, shell="/bin/bash"):
+    f.write_text("# FAKE\n" + claude_env.MARK + "\n" + claude_env.path_line(shell) + "\n")
+
+
+def test_a_start_file_with_a_second_name_is_named_with_the_reason(lin, tmp_path):
+    other = tmp_path / "FAKE-dotfiles-bashrc"
+    other.write_text("# FAKE\n")
+    os.link(other, lin / ".bashrc")
+    done, text = claude_env.add_path_line(str(lin), "/bin/bash")
+    assert not done and str(lin / ".bashrc") in text and "hard link" in text, text
+    assert other.read_text() == "# FAKE\n"
+
+
+def test_a_start_file_others_in_its_group_may_change_is_not_written(lin):
+    (lin / ".bashrc").write_text("# FAKE\n")
+    (lin / ".bashrc").chmod(0o664)
+    done, text = claude_env.add_path_line(str(lin), "/bin/bash")
+    assert not done and "group" in text and str(lin / ".bashrc") in text, text
+    assert (lin / ".bashrc").read_text() == "# FAKE\n"
+
+
+def test_a_path_line_already_in_a_start_file_with_a_second_name_is_recognised(lin, tmp_path):
+    other = tmp_path / "FAKE-dotfiles-bashrc"
+    _line_in(other)
+    os.link(other, lin / ".bashrc")
+    before = other.read_text()
+    done, text = claude_env.add_path_line(str(lin), "/bin/bash")
+    assert done and "already" in text and "Add these two lines" not in text, text
+    assert other.read_text() == before  # read only
+
+
+def test_a_path_line_in_a_file_others_may_change_does_not_count(lin):
+    _line_in(lin / ".bashrc")
+    (lin / ".bashrc").chmod(0o664)
+    assert not claude_env.has_path_line(str(lin / ".bashrc"), "/bin/bash")
+    assert not claude_env.add_path_line(str(lin), "/bin/bash")[0]
+
+
+def test_the_mark_without_the_line_does_not_count(lin):
+    (lin / ".bashrc").write_text(claude_env.MARK + "\nPATH=/FAKE:$PATH\n")
+    assert not claude_env.has_path_line(str(lin / ".bashrc"), "/bin/bash")
+    done, _text = claude_env.add_path_line(str(lin), "/bin/bash")
+    assert not done
+
+
+def test_the_text_names_the_start_file_and_other_shells(lin):
+    (lin / ".bashrc").write_text("# FAKE\n")
+    done, text = claude_env.add_path_line(str(lin), "/bin/bash")
+    assert done and str(lin / ".bashrc") in text and "another shell" in text, text
+
+
+def _mode_a_by_path(home):
+    """Mode A yes only when ~/claude-env/sandbox-bin is first on this process's PATH."""
+    first = str(home / "claude-env" / "sandbox-bin")
+
+    def mode_a(p, h, **k):
+        yes = os.environ.get("PATH", "").split(os.pathsep)[0] == first
+        return machine.Row(machine.MODE_A, "yes" if yes else "no",
+                           "" if yes else "FAKE-cannot hide", "" if yes else machine.NO_STEP)
+    return mode_a
+
+
+def _machine(home, answers, env):
+    out = io.StringIO()
+    ask = setup_cmd.Ask(io.StringIO("\n".join(answers) + "\n"), out)
+    for lst in (setup_cmd._FIXED, setup_cmd._MADE, setup_cmd._READY, setup_cmd._FAILED,
+                setup_cmd._WRITES):
+        del lst[:]
+    setup_cmd._PENDING.clear()
+    try:
+        row = setup_cmd._machine(ask, str(home), env, {})[0]
+    except EOFError:  # a question the test did not expect
+        row = None
+    return row, out.getvalue()
+
+
+def test_the_recheck_tests_the_new_env_when_the_path_line_is_not_added(lin, monkeypatch, tmp_path):
+    monkeypatch.setattr(machine, "mode_a", _mode_a_by_path(lin))
+    monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    other = tmp_path / "FAKE-dotfiles-bashrc"
+    other.write_text("# FAKE\n")
+    os.link(other, lin / ".bashrc")  # the line cannot be added
+    row, out = _machine(lin, ["y", "y"], dict(os.environ, SHELL="/bin/bash"))
+    after = out.split("Checked again", 1)[1]
+    assert "Mode A" in after and "yes" in after.split("\n")[1:3][0] + after, out
+    assert "still to be added" in after, out
+    assert row.answer == "no", row  # the wiring judges the PATH a new shell has: still the old
+    assert os.environ["PATH"] == "/usr/bin:/bin"
+
+
+def test_a_path_line_found_in_the_start_file_counts_for_the_machine_step(lin, monkeypatch,
+                                                                       tmp_path):
+    assert claude_env.make(str(lin)).ok
+    monkeypatch.setattr(machine, "mode_a", _mode_a_by_path(lin))
+    monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    other = tmp_path / "FAKE-dotfiles-bashrc"
+    _line_in(other)
+    os.link(other, lin / ".bashrc")
+    row, out = _machine(lin, [], dict(os.environ, SHELL="/bin/bash"))
+    assert row is not None and row.answer == "yes" and "Fix it now?" not in out, out
+    assert str(lin / ".bashrc") in out, out
+    assert setup_cmd._FIXED == [str(lin / "claude-env" / "sandbox-bin")]
+
+
+def test_a_path_line_setup_cannot_trust_does_not_count(lin, monkeypatch):
+    assert claude_env.make(str(lin)).ok
+    monkeypatch.setattr(machine, "mode_a", _mode_a_by_path(lin))
+    monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    _line_in(lin / ".bashrc")
+    (lin / ".bashrc").chmod(0o664)
+    _row, out = _machine(lin, ["n", "n"], dict(os.environ, SHELL="/bin/bash"))
+    assert "Fix it now?" in out and not setup_cmd._FIXED, out
+
+
+def test_the_recheck_row_tests_the_new_env(lin, monkeypatch, tmp_path):
+    monkeypatch.setattr(machine, "mode_a", _mode_a_by_path(lin))
+    monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    other = tmp_path / "FAKE-dotfiles-bashrc"
+    other.write_text("# FAKE\n")
+    os.link(other, lin / ".bashrc")
+    _row, out = _machine(lin, ["y", "y"], dict(os.environ, SHELL="/bin/bash"))
+    after = out.split("Checked again", 1)[1].split("still to be added", 1)[0]
+    assert "FAKE-cannot hide" not in after, out
+
+
+def test_a_found_path_line_keeps_mode_as_own_next_step(lin, monkeypatch):
+    # the env and the line are there, and Mode A is no for another reason: its own step, not
+    # "put sandbox-bin first on PATH" (that is done already)
+    assert claude_env.make(str(lin)).ok
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, "no", "FAKE-no user namespaces", "FAKE-ask your admins"))
+    monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
+    _line_in(lin / ".bashrc")
+    (lin / ".bashrc").chmod(0o644)
+    row, out = _machine(lin, [], dict(os.environ, SHELL="/bin/bash"))
+    assert setup_cmd._FIXED and row.answer == "no", out
+    assert "FAKE-ask your admins" in setup_cmd._not_wired_step(row)

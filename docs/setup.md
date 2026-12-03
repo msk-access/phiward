@@ -138,7 +138,8 @@ folders above it in your home folder lose group and other write, if they had it;
 them in one line. Then `~/claude-env`, micromamba and the PATH line, each after its yes;
 the config after your yes at the end of step 2; the wiring and the broker service in steps 3
 and 4. When you stop setup (Ctrl-C, or the end of input), it lists every write it made so far,
-and writes nothing more. Colour and symbols (✓ – ✗) appear only on a terminal with a UTF-8 locale
+and writes nothing more. So does an answer that ends setup early (no to the config write, or to
+a team template): it lists what this run wrote before, or says nothing was written. Colour and symbols (✓ – ✗) appear only on a terminal with a UTF-8 locale
 (`LC_ALL`, `LC_CTYPE` or `LANG`); with `NO_COLOR` set, `TERM=dumb`, or output that is not a
 terminal, setup prints plain ASCII words (`ok`, `-`, `FAIL`). Text is wrapped to 80 columns.
 
@@ -194,9 +195,10 @@ On Linux, setup's first screen says what works here before it asks anything:
 
 Each "no" or "unknown" names the next step.
 
-When the gateway is "no", setup skips its questions and says so in one line: the results
+When the gateway is "no", setup skips its questions and says so: the results
 folder and write places, the programs, the gateway's network, the copy remotes, the HPC
-questions, and the approval of new programs. Your config keeps what it has. A config with no
+questions, and the approval of new programs. Your config keeps what it has. It still asks how
+you use phiward and your protected folders: the guards use them on this machine too. A config with no
 program list still gets the `@genomics` programs setup finds, with choice 1 or 3: no list means
 any program, and another node that shares this home folder may run the gateway. (Choice 2,
 made-up data, lists none on purpose.) A skip never adds a grant. "Unknown" never skips a
@@ -225,10 +227,17 @@ default to **Yes**: Enter downloads what is missing and makes the env. After you
    it holds only `bwrap` and `socat` (only `socat` after "Add socat now?").
 2. It asks to add one line to your shell's start file (`.bashrc`, `.zshrc`, or `.tcshrc` /
    `.cshrc`) that puts `~/claude-env/sandbox-bin` first on PATH. The default is **Yes**: Enter
-   edits the start file. It never creates a start file, and never writes one that is a link:
-   then it prints the line for you. When the line goes into `.bashrc` and your login file
-   (the first of `.bash_profile`, `.bash_login`, `.profile`) does not read `.bashrc`, it says so: a login shell then does not get the
-   PATH.
+   edits the start file. setup picks the file by your login shell (`$SHELL`) and names it. If you
+   work in another shell (for example zsh, started from `.bashrc`), add the two lines to that
+   shell's start file too: setup does not read start files to find it.
+   It never creates a start file. It does not write one that is a link, has a second name (a
+   hard link), is not yours, or that someone else can change (group- or world-writable, or in
+   such a folder): then it names the file and the reason, and prints the two lines for you. When
+   the line goes into `.bashrc` and your login file (the first of `.bash_profile`,
+   `.bash_login`, `.profile`) does not read `.bashrc`, it says so: a login shell then does not
+   get the PATH.
+   A line that is already there is found, read only (a hard link is fine for a read), and setup
+   says so. It counts only in a file nobody else can change.
 3. Open a new shell before you start Claude Code.
 
 It runs micromamba from `~/.phiward/tools/micromamba`. When that is missing (or is not the pinned
@@ -252,10 +261,15 @@ aside first (`mv ~/claude-env ~/claude-env.old`).
 
 setup writes a record of every file it made (`~/.config/phiward/claude-env.sha256`). It never
 writes over a `~/claude-env` it did not make, or one that changed since: it asks you to move
-it aside (`mv ~/claude-env ~/claude-env.old`).
+it aside (`mv ~/claude-env ~/claude-env.old`). When `~/claude-env` is an empty, read-only
+file, Claude Code's sandbox left it there: close every Claude Code session, then remove it
+(`rm ~/claude-env`). setup does not remove it itself, since a running sandbox may still use it.
 
 The wiring protects `~/claude-env` like phiward's own files: Claude Code's sandbox and file
-tools cannot write it, also before setup makes it.
+tools cannot write it, also before setup makes it. It protects Claude Code's own install
+(`~/.local/share/claude` and the `~/.local/bin/claude` link) the same way. Claude Code
+updates itself from its own process, outside the sandbox, so its automatic updates still work;
+run `claude update` in your own terminal, not through the agent.
 
 When a group may write your own bubblewrap folder (its folder, `bin/`, `lib/`, a library in `lib/` or
 `lib64/`, or the file: a umask of 002 does this), the hook refuses it, and setup shows one screen with three choices:
@@ -288,8 +302,16 @@ another node of this home may still need it). setup writes these keys with your 
 difference it shows before the write, and before it wires Claude Code; with old_bubblewrap on,
 Mode A's "no" no longer stops the wiring.
 
-After each fix that ran, setup checks Mode A and socat again (with `~/claude-env/sandbox-bin`
-first on PATH, once the line is in your start file) and shows the two rows. A second problem is
+After each fix that ran, setup checks Mode A and socat again and shows the two rows. After
+`~/claude-env` is made, it checks with `~/claude-env/sandbox-bin` first on PATH, so the rows test
+the new env. When the PATH line is not in your
+start file (you said no, or setup could not write it), setup says the line is still to be added.
+It then judges the wiring by the PATH as it is now: Mode A stays "no" and setup does not wire
+until a new shell has the line.
+
+When you run setup again and `~/claude-env` is there (setup's record matches) with the PATH line
+in your start file, setup checks with the PATH a new shell has and says so. The line counts only
+when setup can read it in a file nobody else can change. A second problem is
 then offered in the same run: for example the `chmod` after the env, or socat after the
 `chmod`. Each offer comes at most once; a no, or a fix that fails, ends the offers. An
 acceptance (choice 3 of the group screen) also ends them: its check runs that bubblewrap, so it
@@ -520,7 +542,7 @@ lines to add to your own `~/.ssh/config` ([hpc.md](hpc.md#one-time-setup)).
    change has no line of its own, or your file names a key twice, setup shows the whole diff
    before the question. If the file changes after setup shows it (another program writes it),
    setup writes nothing and shows the new change again.
-5. It asks whether to start the broker at every login, or restart it (step 5). Where your login
+5. It asks whether to start the broker at every login, or restart it (step 4). Where your login
    has no service manager (no `systemctl --user`, as on many HPC login nodes), it asks nothing
    and says in one line to run `phiward broker` in a terminal of its own; the summary marks the
    step skipped.
@@ -616,7 +638,8 @@ The block has five parts.
    the value. What it does not see: [threat-model.md](threat-model.md#known-prompt-scan).
 4. `permissions.deny`: `Read(...)` and `Edit(...)` rules for every protected root and every entry
    of the hidden list (credentials, tickets, histories), and `Edit(...)` rules for phiward's own
-   files and folders (`~/.phiward`, `~/claude-env`). They are a second check on the file tools,
+   files and folders (`~/.phiward`, `~/claude-env`) and for Claude Code's own install
+   (`~/.local/share/claude`, `~/.local/bin/claude`). They are a second check on the file tools,
    inside Claude Code.
 5. The sandbox block (shortened here; the real one also lists the hidden list):
 
@@ -632,6 +655,7 @@ The block has five parts.
                     "/Users/me/.config/phiward/config.toml", "/Users/me/.config/phiward",
                     "/path/to/site-packages/phiward", "/Users/me/.phiward/broker.json",
                     "/Users/me/.phiward", "/Users/me/claude-env",
+                    "/Users/me/.local/share/claude", "/Users/me/.local/bin/claude",
                     "/Users/me/.local/share/uv/tools/phiward",
                     "/Users/me/.local/bin/phiward",
                     "/Users/me/.local/lib/python3.12/site-packages"],
@@ -647,7 +671,7 @@ The block has five parts.
 | `failIfUnavailable: true` | Claude Code does not start when its sandbox cannot (on Linux it needs bubblewrap and socat). Without it, commands would run unsandboxed. |
 | `allowUnsandboxedCommands: false` | The model cannot retry a command outside the sandbox. |
 | `denyRead` | Every protected root and the derived folders (the cache folder, the `.git` of a work tree that holds a root). |
-| `denyWrite` | The same roots, the phiward config and code, `~/.phiward`, `~/claude-env`, the broker's status file, the Python folder that runs phiward, the `phiward` launcher, the user site folder, and `[copy] ssh_config` when set. An agent that can change these can turn the guard off or change what the broker runs. Run `install` again after you set `ssh_config`. |
+| `denyWrite` | The same roots, the phiward config and code, `~/.phiward`, `~/claude-env`, Claude Code's own install (`~/.local/share/claude` and the `~/.local/bin/claude` link), the broker's status file, the Python folder that runs phiward, the `phiward` launcher, the user site folder, and `[copy] ssh_config` when set. An agent that can change these can turn the guard off or change what the broker runs. Run `install` again after you set `ssh_config`. |
 | `allowWrite` | The broker's spool folder: a gateway call is a client in the sandbox that writes its request there. |
 
 **Patterns** (`[protected_paths] patterns`): with Claude Code 2.1.236 or newer, `install --user`

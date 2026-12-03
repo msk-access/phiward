@@ -30,9 +30,32 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   deny rules), also before setup makes it. After the upgrade, run
   `(cd ~ && phiward install claude --user --write)` again: until then the hook does not count
   the shell as confined, and its refusal names that step.
+- The wiring protects Claude Code's own install (`~/.local/share/claude` and the
+  `~/.local/bin/claude` link) the same way, whether or not it is there. Claude Code's own
+  updater is not affected. Run `install` again, as above.
+- When `~/claude-env` is an empty, read-only file that Claude Code's sandbox left there, setup
+  says so and asks you to close Claude Code and remove that file, instead of moving it aside.
 
 ### Fixed
 
+- setup's PATH line, as a RHEL 8 cluster run met it:
+  - When setup cannot write your start file, it names the file and the reason (a hard link,
+    a link, not yours, writable by others or in such a folder) instead of only "Add these two
+    lines". It no longer writes a start file that others in your group can change.
+  - A PATH line already in your start file is found, read only, also in a file with a second
+    name, and setup says so. It counts only in a file nobody else can change.
+  - setup names the start file it chose (by `$SHELL`) and says to add the lines to the start
+    file of another shell you work in.
+- After the fix, "Checked again" tests the new `~/claude-env`, also when the PATH line was not
+  added, and then says the line is still to be added. A run with the env there and the PATH
+  line in the start file judges Mode A by the PATH a new shell has: it no longer skips the
+  wiring as "Mode A cannot work".
+- A no to the config write (or to a team template) said "Nothing was written." after setup had
+  made `~/claude-env`. It now lists what this run wrote before.
+- When the gateway cannot run, setup now says which questions it still asks, and why.
+- "no protected paths" is said once (in the config step), not again in the wiring step. Under
+  setup, the wiring says its `chmod` of phiward's own Python in one short line with a count;
+  `phiward install` by hand keeps the list.
 - **Claude Code's sandbox starts on a shared login node again.** The wiring denied every
   `krb5cc*` file in the temp folders; Claude Code expands each such glob, and a login node holds
   every user's ticket (3307 measured), so the sandbox needed more than bubblewrap's 9000
