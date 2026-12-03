@@ -414,6 +414,13 @@ it over, and install it:
    new bubblewrap before it moves it into place, and writes the same record. It offers the
    PATH line. Then run `phiward setup` again to wire Claude Code.
 
+   setup puts the PATH line in the start file of your login shell (`$SHELL`) and names it. If
+   your `.bashrc` starts another shell (for example `exec zsh`), add the two lines to that
+   shell's start file too. A start file with a second name (a hard link, common with dotfile
+   managers), or one others in your group can change, is not written: setup says why and prints
+   the two lines. A line that is already there counts once setup can read it in a file nobody
+   else can change.
+
 setup refuses a bundle in a place a session can write (a project, a temp folder) or that
 another account can change: copy it to a folder only you can write, such as your home folder.
 It refuses a wrong code, and a bundle that holds anything but regular files and folders under

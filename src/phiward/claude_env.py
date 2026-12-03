@@ -573,27 +573,72 @@ def start_file(home: str, shell: str, env=None) -> str:
     return ""
 
 
+def _trusted(f: str, st: os.stat_result) -> str:
+    """Why the start file `f` (its lstat `st`) may be changed by someone else, or "": it is a
+    regular file (not a link), the operator's, writable by nobody else, in a folder no other
+    account can change."""
+    if stat.S_ISLNK(st.st_mode):
+        return "it is a link"
+    if not stat.S_ISREG(st.st_mode):
+        return "it is not a regular file"
+    if st.st_uid != os.getuid():
+        return "it is not yours"
+    if st.st_mode & 0o022:
+        return "others in its group (or anyone) can change it"
+    why = selfcheck.safe_path(os.path.dirname(f))
+    return f"its folder can be changed by another account ({why})" if why else ""
+
+
+def has_path_line(f: str, shell: str) -> bool:
+    """Whether the start file `f` holds the PATH line setup writes, as a line of its own, read
+    only. It counts only in a file nobody else can change (`_trusted`); a second name (a hard
+    link) does not matter for a read. Fail-closed: a file that cannot be read does not count."""
+    try:
+        if _trusted(f, os.lstat(f)):
+            return False
+        return path_line(shell) in (ln.strip() for ln in safeio.read_text(f).splitlines())
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _chosen(f: str, shell: str) -> str:
+    """Which start file setup chose, and why; another shell needs the lines too."""
+    name = os.path.basename(shell or "") or "sh"
+    return (f"\nsetup chose {f} because your login shell ($SHELL) is {name}. If you work in "
+            "another shell (one this file starts, for example), add the two lines to that "
+            "shell's start file too.")
+
+
 def add_path_line(home: str, shell: str, env=None) -> Tuple[bool, str]:
-    """(added or there already, what to tell the operator). The line is printed instead when
-    there is no start file, or it is a link, has a second name, is not the operator's, or sits
-    in a folder another account can change."""
+    """(in the start file now, what to tell the operator). A line already there is recognised
+    read only (`has_path_line`). Else the line is written, or printed with the reason it was
+    not: there is no start file (setup makes none), or it is a link, has a second name (a write
+    would change the other file too), or someone else can change it (`_trusted`)."""
     line = path_line(shell)
     show = ("Add these two lines to your shell's start file, then open a new shell:\n"
             f"  {MARK}\n  {line}")
     f = start_file(home, shell, env)
     if not f:
-        return False, show
+        name = os.path.basename(shell or "") or "your shell"
+        return False, f"Not written: there is no start file for {name} in {home}.\n" + show
+    if has_path_line(f, shell):
+        return True, (f"{f} has the PATH line already (read, not changed). Open a new shell."
+                      + _login_note(f) + _chosen(f, shell))
     try:
         st = os.lstat(f)
-        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid()
-                or selfcheck.safe_path(os.path.dirname(f))):
-            return False, show
-        if MARK in safeio.read_text(f):
-            return True, f"{f} has the PATH line already. Open a new shell." + _login_note(f)
+        why = _trusted(f, st)
+        if not why and st.st_nlink != 1:
+            why = (f"it is a hard link ({st.st_nlink} names), so a write would change the other "
+                   "file too")
+        if not why and MARK in safeio.read_text(f):
+            why = "it has phiward's mark line but not the PATH line under it; fix or remove it"
+        if why:
+            return False, f"Not written to {f}: {why}.\n" + show
         safeio.append_line(f, f"\n{MARK}\n{line}\n")
-    except (OSError, UnicodeDecodeError):
-        return False, show
-    return True, f"Added the PATH line to {f}. Open a new shell." + _login_note(f)
+    except (OSError, UnicodeDecodeError) as exc:
+        return False, f"Not written to {f}: it cannot be read or written ({type(exc).__name__}).\n" + show
+    return True, (f"Added the PATH line to {f}. Open a new shell." + _login_note(f)
+                  + _chosen(f, shell))
 
 
 def _login_note(f: str) -> str:

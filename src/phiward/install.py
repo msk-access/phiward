@@ -559,6 +559,11 @@ def claude_folder_lines() -> List[str]:
     return out
 
 
+# set while `phiward setup` runs the wiring: its config step said the no-paths note, and a chmod
+# is said in one short line (`phiward install` by hand keeps the list)
+UNDER_SETUP: List[bool] = []
+
+
 def fix_own_modes() -> None:
     """phiward's own Python, writable by the operator alone (`selfcheck.fix_modes`): with a
     shared group and umask 002 the installer left it group-writable, and the self-check (before
@@ -574,11 +579,15 @@ def fix_own_modes() -> None:
     except OSError:
         return
     if changed:
-        home = selfcheck._home()
-        shown = [selfcheck._shown(c, home) for c in changed]
-        more = f" and {len(shown) - 10} more" if len(shown) > 10 else ""
-        print("install: made phiward's own Python writable by you alone (a group others share "
-              f"could write it), in: {', '.join(shown[:10])}{more}")
+        if UNDER_SETUP:
+            print(f"install: made phiward's own Python writable by you alone in {len(changed)} "
+                  "place(s) (a group others share could write it).")
+        else:
+            home = selfcheck._home()
+            shown = [selfcheck._shown(c, home) for c in changed]
+            more = f" and {len(shown) - 10} more" if len(shown) > 10 else ""
+            print("install: made phiward's own Python writable by you alone (a group others "
+                  f"share could write it), in: {', '.join(shown[:10])}{more}")
     if left:
         print(f"install: phiward's own Python still fails its check ({left[0]}): "
               + selfcheck.fix_text(left, selfcheck._running_package()))
@@ -1291,7 +1300,7 @@ def prepare(argv: List[str]) -> "Prepared | int":
               "only in your own terminal (or use --write, which writes it without printing it "
               "here)", file=sys.stderr)
         return 2
-    if not cfg.has_protected_paths:
+    if not cfg.has_protected_paths and not UNDER_SETUP:  # setup says it in its config step
         print("Note: no protected paths are configured; the guards will do nothing yet.",
               file=sys.stderr)
     home = pathid.home()

@@ -348,3 +348,65 @@ def test_made_up_data_keeps_a_hand_written_empty_list_closed(lin, monkeypatch, g
     assert "Written:" in text, text
     cfg = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
     assert cfg.command_lists == [[]], (cfg.command_lists, path.read_text())
+
+
+# --- texts and exits, as a real cluster run met them ---------------------------------------------
+
+def _a_write_before(monkeypatch):
+    """The Machine step writes (its chmod of the claude folder), so the stop list has one."""
+    from phiward import install
+    monkeypatch.setattr(install, "claude_folder_lines", lambda: ["made FAKE-claude-folder private"])
+
+
+def test_a_declined_config_write_names_what_was_written_before(lin, monkeypatch):
+    _rows(monkeypatch, gateway="no")
+    _a_write_before(monkeypatch)
+    code, text, path = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "n", "1", "n"])
+    assert code == 1 and not path.exists(), text
+    assert "Nothing was written" not in text and "FAKE-claude-folder" in text.split(
+        "Write it to")[1], text
+
+
+def test_a_declined_team_names_what_was_written_before(lin, monkeypatch):
+    _rows(monkeypatch)
+    _a_write_before(monkeypatch)
+    out = io.StringIO()
+    ask = setup_cmd.Ask(io.StringIO("n\n"), out)
+    path = lin / ".config" / "phiward" / "config.toml"
+    code = setup_cmd.dialogue(ask, str(path), str(lin), dict(os.environ),
+                              {"broker": {"net": False}}, "FAKE-team")
+    text = out.getvalue()
+    assert code == 1 and "Nothing was written" not in text, text
+    assert "FAKE-claude-folder" in text.split("Use these team settings")[1], text
+
+
+def test_the_skip_says_what_is_still_asked(lin, monkeypatch):
+    _rows(monkeypatch, gateway="no")
+    _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "n", "1", "y"])
+    assert "Still asked" in text, text
+
+
+def test_no_protected_paths_is_said_once(lin, monkeypatch):
+    from phiward import install
+    _rows(monkeypatch, gateway="no")
+    seen = []
+    real = setup_cmd._wiring
+    monkeypatch.setattr(setup_cmd, "_wiring",
+                        lambda ask, home: seen.append(list(install.UNDER_SETUP)) or real(ask, home))
+    _code, text, _p = _dialogue(lin, ["1", "", "n", "1", "y", "n"])
+    assert text.count("no protected paths") == 1, text
+    assert seen == [[True]] and install.UNDER_SETUP == [], seen
+
+
+def test_install_under_setup_says_no_note_and_one_short_chmod_line(monkeypatch, capsys):
+    from phiward import install
+    monkeypatch.setattr(selfcheck, "launcher_scripts", lambda *a: frozenset())
+    monkeypatch.setattr(selfcheck, "python_places",
+                        lambda *a, **k: selfcheck.Places("", [], [], "", ""))
+    monkeypatch.setattr(selfcheck, "fix_modes",
+                        lambda *a, **k: [f"/FAKE/p{i}/__pycache__" for i in range(59)])
+    monkeypatch.setattr(selfcheck, "check_python", lambda places: [])
+    monkeypatch.setattr(install, "UNDER_SETUP", [True])
+    install.fix_own_modes()
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1 and "59" in out and "/FAKE/p0" not in out, out
