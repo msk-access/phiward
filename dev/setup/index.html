@@ -2238,9 +2238,14 @@ home folder shared with a node whose bubblewrap cannot hide a socket), setup ask
 aside first (<code>mv ~/claude-env ~/claude-env.old</code>).</p>
 <p>setup writes a record of every file it made (<code>~/.config/phiward/claude-env.sha256</code>). It never
 writes over a <code>~/claude-env</code> it did not make, or one that changed since: it asks you to move
-it aside (<code>mv ~/claude-env ~/claude-env.old</code>).</p>
+it aside (<code>mv ~/claude-env ~/claude-env.old</code>). When <code>~/claude-env</code> is an empty, read-only
+file, Claude Code's sandbox left it there: close every Claude Code session, then remove it
+(<code>rm ~/claude-env</code>). setup does not remove it itself, since a running sandbox may still use it.</p>
 <p>The wiring protects <code>~/claude-env</code> like phiward's own files: Claude Code's sandbox and file
-tools cannot write it, also before setup makes it.</p>
+tools cannot write it, also before setup makes it. It protects Claude Code's own install
+(<code>~/.local/share/claude</code> and the <code>~/.local/bin/claude</code> link) the same way. Claude Code
+updates itself from its own process, outside the sandbox, so its automatic updates still work;
+run <code>claude update</code> in your own terminal, not through the agent.</p>
 <p>When a group may write your own bubblewrap folder (its folder, <code>bin/</code>, <code>lib/</code>, a library in <code>lib/</code> or
 <code>lib64/</code>, or the file: a umask of 002 does this), the hook refuses it, and setup shows one screen with three choices:</p>
 <ol>
@@ -2562,7 +2567,8 @@ contributor (it can be committed) and puts the personal part into <code>.claude/
    the value. What it does not see: <a href="../threat-model/#known-prompt-scan">threat-model.md</a>.
 4. <code>permissions.deny</code>: <code>Read(...)</code> and <code>Edit(...)</code> rules for every protected root and every entry
    of the hidden list (credentials, tickets, histories), and <code>Edit(...)</code> rules for phiward's own
-   files and folders (<code>~/.phiward</code>, <code>~/claude-env</code>). They are a second check on the file tools,
+   files and folders (<code>~/.phiward</code>, <code>~/claude-env</code>) and for Claude Code's own install
+   (<code>~/.local/share/claude</code>, <code>~/.local/bin/claude</code>). They are a second check on the file tools,
    inside Claude Code.
 5. The sandbox block (shortened here; the real one also lists the hidden list):</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
@@ -2576,6 +2582,7 @@ contributor (it can be committed) and puts the personal part into <code>.claude/
 <span class="w">                    </span><span class="s2">"/Users/me/.config/phiward/config.toml"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/.config/phiward"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/path/to/site-packages/phiward"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/.phiward/broker.json"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/Users/me/.phiward"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/claude-env"</span><span class="p">,</span>
+<span class="w">                    </span><span class="s2">"/Users/me/.local/share/claude"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/.local/bin/claude"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/Users/me/.local/share/uv/tools/phiward"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/Users/me/.local/bin/phiward"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/Users/me/.local/lib/python3.12/site-packages"</span><span class="p">],</span>
@@ -2610,7 +2617,7 @@ contributor (it can be committed) and puts the personal part into <code>.claude/
 </tr>
 <tr>
 <td><code>denyWrite</code></td>
-<td>The same roots, the phiward config and code, <code>~/.phiward</code>, <code>~/claude-env</code>, the broker's status file, the Python folder that runs phiward, the <code>phiward</code> launcher, the user site folder, and <code>[copy] ssh_config</code> when set. An agent that can change these can turn the guard off or change what the broker runs. Run <code>install</code> again after you set <code>ssh_config</code>.</td>
+<td>The same roots, the phiward config and code, <code>~/.phiward</code>, <code>~/claude-env</code>, Claude Code's own install (<code>~/.local/share/claude</code> and the <code>~/.local/bin/claude</code> link), the broker's status file, the Python folder that runs phiward, the <code>phiward</code> launcher, the user site folder, and <code>[copy] ssh_config</code> when set. An agent that can change these can turn the guard off or change what the broker runs. Run <code>install</code> again after you set <code>ssh_config</code>.</td>
 </tr>
 <tr>
 <td><code>allowWrite</code></td>
