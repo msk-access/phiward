@@ -184,8 +184,9 @@ The session note says it at the start, and `phiward doctor` shows it.
 
 **A file tool writes into a folder on PATH.** A file tool may not write a file directly in a
 folder on Claude Code's PATH, the project's `.venv/bin` or `~/bin` included (before, outside
-the project it asked). Write the file in the project; you move it onto PATH if it belongs
-there. A file in a folder below a PATH folder is not affected.
+the project it asked), also through another name of such a file (a link or a hard link).
+Write the file in the project; you move it onto PATH if it belongs there. A file in a folder
+below a PATH folder is not affected.
 
 **A folder the agent can write comes before bwrap (Linux).** Claude Code's sandbox runs the
 first `bwrap` and `socat` on its PATH. The hook counts no Bash call as confined while one of

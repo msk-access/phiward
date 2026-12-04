@@ -325,7 +325,8 @@ def _path_folder_written(action: Action, home: str) -> str:
     PATH it may run with) that a file tool writes a file directly in, or "". Compared by text
     (the target's folder as written and as it really leads, folded as the file system folds
     names) and by identity (another name of the same folder). A file below such a folder is not
-    found by name, so it is not this rule's."""
+    found by name, so it is not this rule's. A target with another name (a hard link) is also
+    looked for among the files directly in each PATH folder: the write lands there too."""
     from phiward import claude_settings
     project = os.environ.get("CLAUDE_PROJECT_DIR") or action.cwd or "/"
     entries = claude_settings.path_folders(project, home)
@@ -352,6 +353,38 @@ def _path_folder_written(action: Action, home: str) -> str:
         i = pathid.identity(os.path.realpath(os.path.dirname(raw)))
         if i is not None and i in ids:
             return ids[i]
+        linked = _linked_from(raw, entries)
+        if linked:
+            return linked
+    return ""
+
+
+def _linked_from(target: str, entries: List[str]) -> str:
+    """The PATH folder in `entries` that holds another name (a hard link) of the regular file
+    `target`, or "". Only a file with more than one name is looked for, so typical use costs one
+    stat, and only folders on its device; a folder that cannot be listed is passed over (the
+    hard-link question still asks)."""
+    try:
+        st = os.stat(target)  # through a symlink too, as the write goes
+    except (OSError, ValueError):
+        return ""
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink < 2:
+        return ""
+    for e in entries:
+        try:
+            if os.stat(e).st_dev != st.st_dev:
+                continue
+            with os.scandir(e) as it:
+                for d in it:
+                    if d.inode() != st.st_ino:
+                        continue
+                    try:  # one entry that cannot be looked at ends nothing but itself
+                        if d.stat(follow_symlinks=False).st_dev == st.st_dev:
+                            return e
+                    except (OSError, ValueError):
+                        continue
+        except (OSError, ValueError):
+            continue
     return ""
 
 

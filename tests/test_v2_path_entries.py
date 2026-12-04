@@ -16,7 +16,7 @@ import sys
 import pytest
 
 from phiward import adapters, claude_settings, config, doctor, session_note
-from phiward.core import ALLOW, DENY, FILE_WRITE, SHELL, Action, Decision
+from phiward.core import ALLOW, ASK, DENY, FILE_WRITE, SHELL, Action, Decision
 
 
 def _path(*parts):
@@ -333,3 +333,62 @@ def test_a_nul_in_a_settings_path_fails_closed(tree, proj, sysbin, monkeypatch):
     _user_settings(tree, {"env": {"PATH": str(sysbin) + "\u0000x:" + str(sysbin)}})
     monkeypatch.setenv("PATH", _path(sysbin))
     assert _reason(tree) is not None
+
+
+# --- follow-up (2026-12-04) -------------------------------------------------------------------
+
+@pytest.mark.parametrize("unattended", [False, True])
+def test_a_write_through_a_hard_link_into_a_path_folder_is_refused(tree, proj, sysbin,
+                                                                    monkeypatch, unattended):
+    # the target is another name of a file in a PATH folder: the write lands there, so it is
+    # PATH_WRITE (refused), not the hard-link question (asked)
+    (sysbin / "tool").write_text("#!/bin/sh\n")
+    os.link(sysbin / "tool", proj / "notes.txt")
+    monkeypatch.setenv("PATH", _path(sysbin))
+    d = adapters.decide(Action(FILE_WRITE, str(proj), paths=(str(proj / "notes.txt"),),
+                               tool="Write", can_ask=not unattended))
+    assert d.verdict == DENY and "PATH" in d.reason, d
+
+
+def test_a_hard_link_elsewhere_is_still_only_asked(tree, proj, sysbin, monkeypatch):
+    other = tree / "home" / "data"
+    other.mkdir()
+    (other / "a.txt").write_text("x\n")
+    os.link(other / "a.txt", proj / "notes.txt")
+    d = _write(tree, monkeypatch, _path(sysbin), proj / "notes.txt")
+    assert d.verdict == ASK and "hard link" in d.reason and "PATH" not in d.reason, d
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs folder modes")
+def test_an_unlistable_path_folder_leaves_the_hard_link_question(tree, proj, sysbin,
+                                                                  monkeypatch):
+    # fail closed: a PATH folder that cannot be listed is passed over, and the write is still
+    # asked as a hard link, never allowed
+    (sysbin / "tool").write_text("#!/bin/sh\n")
+    os.link(sysbin / "tool", proj / "notes.txt")
+    sysbin.chmod(0o300)
+    try:
+        d = _write(tree, monkeypatch, _path(sysbin), proj / "notes.txt")
+    finally:
+        sysbin.chmod(0o755)
+    assert d.verdict == ASK and "hard link" in d.reason, d
+
+
+def test_a_bwrap_and_a_path_refusal_name_both_steps(tree, proj, sysbin, monkeypatch):
+    # one fix round: the step names the bwrap problem and the PATH entry
+    (proj / ".venv" / "bin").mkdir(parents=True)
+    monkeypatch.setenv("VIRTUAL_ENV", str(proj / ".venv"))
+    monkeypatch.setenv("PATH", _path(proj / ".venv" / "bin", sysbin))
+    _confined_but_path(monkeypatch)
+    monkeypatch.setattr(claude_settings, "sandbox_programs_reason", lambda *a, **k:
+                        claude_settings.Reason("BWRAP-WHY", "BWRAP-STEP"))
+    seen = {}
+
+    def dispatch(action, cfg, guards):
+        seen["action"] = action
+        return Decision(ALLOW)
+    monkeypatch.setattr(adapters, "dispatch", dispatch)
+    adapters.decide(Action(SHELL, str(proj), command="ls", tool="Bash"), claude_sandbox=True)
+    a = seen["action"]
+    assert a.path_unsafe and "BWRAP-WHY" in a.unconfined_why and ".venv" in a.unconfined_why, a
+    assert "BWRAP-STEP" in a.unconfined_step and "deactivate" in a.unconfined_step, a

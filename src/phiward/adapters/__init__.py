@@ -33,7 +33,7 @@ def decide(action: Action, claude_sandbox: bool = False, claude_code: bool = Fal
         from phiward import claude_settings
         unsafe = claude_settings.path_reason(
             os.environ.get("CLAUDE_PROJECT_DIR") or action.cwd, pathid.home(), cfg.write_to)
-    bwrap_why = False  # the bwrap and socat reason names the refusal (it was there first)
+    bwrap_why = False  # the bwrap and socat check refused too: both are named
     # also before protected paths exist: the hidden list is guarded the same way
     if claude_sandbox and action.kind == SHELL and not cfg.problem:
         from phiward import claude_settings
@@ -89,8 +89,11 @@ def decide(action: Action, claude_sandbox: bool = False, claude_code: bool = Fal
         action = replace(action, confined=r is None, unconfined_why=r.text if r else "",
                          unconfined_step=r.step if r else "", text_checked=bool(listed))
     if unsafe is not None:
-        why, step = ((action.unconfined_why, action.unconfined_step) if bwrap_why
-                     else (unsafe.text, unsafe.step))
+        # both refusals at once, so one round of fixes clears them
+        why, step = unsafe.text, unsafe.step
+        if bwrap_why:
+            why = f"{action.unconfined_why}; also {why}"
+            step = "; then ".join(s for s in (action.unconfined_step, step) if s)
         action = replace(action, confined=False, path_unsafe=True, text_checked=False,
                          unconfined_why=why, unconfined_step=step)
     return dispatch(action, cfg, GUARDS)
