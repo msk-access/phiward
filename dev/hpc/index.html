@@ -1595,9 +1595,10 @@ below. The steps by hand, which do the same:</p>
 <p>The sections below explain what each part does and allows.</p>
 <h2 id="what-the-session-can-never-use">What the session can never use<a class="headerlink" href="#what-the-session-can-never-use" title="Permanent link">&para;</a></h2>
 <ul>
-<li>your Kerberos ticket caches <strong>that are files</strong>: the file <code>KRB5CCNAME</code> names, <code>krb5cc*</code> files in
-  <code>/tmp</code>, <code>/var/tmp</code> and the macOS per-user temp folder, and <code>/run/user/&lt;uid&gt;</code> on Linux. A cache
-  kept by the macOS credential service (<code>API:</code>, the default when <code>KRB5CCNAME</code> is not set) or by
+<li>your Kerberos ticket caches <strong>that are files</strong>: the file <code>KRB5CCNAME</code> names, on Linux
+  your <code>krb5cc_&lt;uid&gt;</code>, <code>krb5cc_&lt;uid&gt;_*</code> and <code>krb5cc_&lt;uid&gt;.*</code> files in <code>/tmp</code>, <code>/var/tmp</code> and
+  <code>/dev/shm</code>, on macOS any <code>krb5cc*</code> file in <code>/tmp</code>, <code>/var/tmp</code> and the per-user temp folder,
+  and <code>/run/user/&lt;uid&gt;</code> on Linux. A cache kept by the macOS credential service (<code>API:</code>, the default when <code>KRB5CCNAME</code> is not set) or by
   the Linux keyring or KCM is not a file; Mode B blocks the Linux keyring, and <code>doctor</code> warns
   when your cache is not a file (<a href="../modes/">modes.md</a>);</li>
 <li><code>~/.ssh</code> (keys, config, known hosts), the SSH agent, and the socket of your shared connection

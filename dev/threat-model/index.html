@@ -3176,9 +3176,15 @@ test</code>), or read the change before you run it outside.</p>
   <code>.claude</code>, <code>.vscode</code> and <code>.idea</code> if they are missing, and <code>.mcp.json</code> as a read-only <code>{}</code>
   placeholder. After a session, <code>launch</code> reports git control files that changed;
 - <a id="open-hpc"></a>HPC through Kerberos and mounts (the operator's setup): a session cannot read the operator's
-  Kerberos ticket caches (the one <code>KRB5CCNAME</code> names, <code>krb5cc*</code> files in the shared temp folders,
-  <code>/run/user/&lt;uid&gt;</code> on Linux), <code>~/.ssh</code>, the SSH agent, or the shared SSH connection's socket. So
-  the agent cannot log in to HPC itself and read data there unmasked. HPC work goes through the
+  Kerberos ticket caches (the one <code>KRB5CCNAME</code> names, <code>krb5cc*</code> files in the shared temp
+  folders, <code>/run/user/&lt;uid&gt;</code> on Linux), <code>~/.ssh</code>, the SSH agent, or the shared SSH connection's socket. So
+  the agent cannot log in to HPC itself and read data there unmasked. On Linux, Claude Code's
+  sandbox lists and the gateway name only the operator's <code>krb5cc_&lt;uid&gt;</code>, <code>krb5cc_&lt;uid&gt;_*</code> and
+  <code>krb5cc_&lt;uid&gt;.*</code>, never every <code>krb5cc*</code> file: the
+  sandbox mounts every match, and on a shared login node that matched thousands of other users'
+  tickets, too many paths for bubblewrap, so no shell command ran.
+  Other users' caches are mode 0600 and theirs, so a sandbox that runs as the operator cannot
+  read them anyway. HPC work goes through the
   gateway, which the operator's broker runs over the operator's shared SSH connection
   (<a href="../hpc/">hpc.md</a>): <code>phiward run --remote</code> and <code>phiward copy</code> (tested against a real cluster).
   Protected data on HPC storage mounted on the Mac needs its mount path in the protected roots.
