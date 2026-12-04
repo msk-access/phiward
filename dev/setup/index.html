@@ -2054,7 +2054,9 @@ exists (<a href="#the-guided-first-run">below</a>).</p>
   unsandboxed. <code>doctor</code> checks both. Claude Code's sandbox runs the first <code>bwrap</code> and <code>socat</code>
   on its PATH, found again for each command. So no folder the agent can write may come before
   them: deactivate a project's environment (<code>.venv</code>, conda) before you start Claude Code, or the
-  hook refuses every Bash call. The same goes for <code>LD_LIBRARY_PATH</code>, <code>LD_PRELOAD</code> and
+  hook refuses every Bash call. On every platform, this holds for every entry of Claude
+  Code's PATH, not only those before bwrap: start Claude Code with no project folder on PATH
+  (<a href="../refusals/">refusals.md</a>). The same goes for <code>LD_LIBRARY_PATH</code>, <code>LD_PRELOAD</code> and
   <code>LD_AUDIT</code>. A <code>bwrap</code>
   of your own must sit in a folder only you can write; a folder a group may write gets a
   <code>doctor</code> warning with the <code>chmod</code> step.</li>

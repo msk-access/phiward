@@ -2890,6 +2890,10 @@ verified</strong> or <strong>from reading the code</strong> means it was not sho
     The hook also judges each settings <code>env.PATH</code>, and <code>LD_LIBRARY_PATH</code>, <code>LD_PRELOAD</code> and
     <code>LD_AUDIT</code> from Claude Code's start (read from <code>/proc</code>, not measured) and from settings <code>env</code>. What it
     reads is the PATH it inherits from Claude Code (read in Claude Code's code, not measured).
+    On every platform, the hook also judges Claude Code's PATH as a whole: an entry the agent can
+    change (the project, a write place of the sandbox, a <code>[broker]</code> or <code>[launch] write_to</code>
+    folder), an empty or relative entry, or one it cannot look at refuses every Bash call, a
+    gateway call too; and a file tool may not write a file directly in any PATH folder.
     Per call it looks at the prefix, its <code>bin/</code>, <code>lib/</code> and <code>lib64/</code> folders, the entries at
     the top of those lib folders and the loader's own folders there, and the program. It also
     reads the program's ELF headers, and those of each library it needs found in those
