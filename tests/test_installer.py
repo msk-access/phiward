@@ -177,9 +177,14 @@ def test_the_uv_pins_name_four_targets_each_with_a_sha256():
         assert re.search(rf"{t}\)\s+echo [0-9a-f]{{64}}", text), t
 
 
+# The last tag made before install.sh was in the repository: a URL that names it is a 404.
+LAST_RELEASE_WITHOUT_INSTALLER = "0.2.0b3"
+
+
 def test_every_installer_url_names_this_release():
     """The script's own comment names this release's URL; any URL of it in the docs names this
-    release too. (Until a release holds install.sh, the docs give none: releasing.md.)"""
+    release too, and only once this release is newer than the last tag without install.sh.
+    (Until a release holds install.sh, the docs give none: releasing.md.)"""
     url = f"https://raw.githubusercontent.com/msk-access/phiward/v{__version__}/install.sh"
     assert url in SCRIPT.read_text()
     docs = [ROOT / "README.md", ROOT / "CHANGELOG.md", *sorted((ROOT / "docs").rglob("*.md"))]
@@ -187,6 +192,7 @@ def test_every_installer_url_names_this_release():
         text = doc.read_text()
         named = set(re.findall(r"msk-access/phiward/v([0-9][0-9a-z.]*)/install\.sh", text))
         assert named <= {__version__}, (doc, named)
+        assert not named or __version__ != LAST_RELEASE_WITHOUT_INSTALLER, (doc, named)
 
 
 # --- refusals ------------------------------------------------------------------------------------

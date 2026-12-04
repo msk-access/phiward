@@ -304,8 +304,8 @@ first way to install. The test then checks that each URL names the release.
   installs phiward with a Python of its own, and setup starts in your home folder. uv takes
   phiward from PyPI and checks it by TLS only (no pinned sha256). When it says that uv's bin
   folder is not on your PATH, open a new terminal (`exec $SHELL -l`) after setup, before the
-  steps below. A node without internet cannot run it: see
-  "No internet on the node: the bundle". If `/tmp` is mounted noexec, it says so:
+  steps below. It needs internet. The bundle ("No internet on the node: the bundle") carries
+  only the sandbox tools, for a node where phiward is already installed. If `/tmp` is mounted noexec, it says so:
   run it again with `TMPDIR` set to a folder of your own.
 
   In tcsh, which has no `$(...)`, run it through bash:
