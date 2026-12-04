@@ -674,7 +674,7 @@ def test_a_call_that_asks_to_leave_the_sandbox_counts_as_unconfined(tree, monkey
     from phiward.adapters import claude
     from phiward.core import ALLOWED
     seen = []
-    monkeypatch.setattr(adapters, "decide", lambda a, claude_sandbox=False:
+    monkeypatch.setattr(adapters, "decide", lambda a, claude_sandbox=False, claude_code=False:
                         seen.append(claude_sandbox) or ALLOWED)
     base = {"tool_name": "Bash", "permission_mode": "default", "cwd": str(tree / "repo"),
             "hook_event_name": "PreToolUse", "tool_input": {"command": "ls"}}

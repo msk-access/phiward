@@ -51,6 +51,11 @@ class Action:
     # it gets the text check of an unsandboxed call (as with `[shell] best_effort`), not the
     # blanket refusal (unconfined_why and unconfined_step then name the entry's file and step)
     text_checked: bool = False
+    # Claude Code's PATH has an entry the agent can write, or an empty or relative one
+    # (`claude_settings.path_reason`): Claude Code finds the programs it starts by name there, a
+    # gateway call's `phiward` too, so no shell call passes (unconfined_why and unconfined_step
+    # name the entry and its step)
+    path_unsafe: bool = False
     # For a shell tool other than Bash and Monitor: why its input is not the one exact form of
     # a command (adapters/claude.exact_command), or "" when it is
     shape: str = ""

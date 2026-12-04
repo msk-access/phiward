@@ -16,12 +16,24 @@ EXCLUDED_WHY = ("sandbox.excludedCommands is not empty ({file}), so any command 
                 "the sandbox: the hook checks every command's text")
 
 
-def decide(action: Action, claude_sandbox: bool = False) -> Decision:
+def decide(action: Action, claude_sandbox: bool = False, claude_code: bool = False) -> Decision:
     """`claude_sandbox`: the call may run in Claude Code's sandbox (the only thing that confines
-    a shell call; phiward does not confine the shell itself)."""
+    a shell call; phiward does not confine the shell itself). `claude_code`: the call is Claude
+    Code's own (its payload), in its sandbox or not."""
     cfg = config.load(action.cwd)
     # only Claude Code's own shell tools run in its sandbox
     claude_sandbox = claude_sandbox and action.tool in ("Bash", "Monitor")
+    # every entry of Claude Code's PATH (all platforms), for each of its shell calls, in its
+    # sandbox or not (`dangerouslyDisableSandbox`), in the project or not: Claude Code and a
+    # gateway call find programs there by name, outside the sandbox, so no shell call passes
+    # while one is a folder the agent can write (the guard; it wins over best_effort too)
+    unsafe = None
+    if (claude_sandbox or (claude_code and action.tool in ("Bash", "Monitor"))) and \
+            action.kind == SHELL and not cfg.problem:
+        from phiward import claude_settings
+        unsafe = claude_settings.path_reason(
+            os.environ.get("CLAUDE_PROJECT_DIR") or action.cwd, pathid.home(), cfg.write_to)
+    bwrap_why = False  # the bwrap and socat reason names the refusal (it was there first)
     # also before protected paths exist: the hidden list is guarded the same way
     if claude_sandbox and action.kind == SHELL and not cfg.problem:
         from phiward import claude_settings
@@ -67,12 +79,20 @@ def decide(action: Action, claude_sandbox: bool = False) -> Decision:
             # the bwrap and socat the sandbox runs, found on Claude Code's PATH (Linux): a
             # planted one runs code no text check sees, so it wins over the excludedCommands
             # text check and the no-PHI relaxation
-            bw = claude_settings.sandbox_programs_reason(
-                os.environ.get("CLAUDE_PROJECT_DIR") or action.cwd, home)
+            named = os.environ.get("CLAUDE_PROJECT_DIR") or action.cwd
+            bw = claude_settings.sandbox_programs_reason(named, home)
+            bwrap_why = bw is not None
+            if bw is None:
+                bw = unsafe
             if bw is not None:
                 r, listed, cfg.no_phi_here = bw, [], False
         action = replace(action, confined=r is None, unconfined_why=r.text if r else "",
                          unconfined_step=r.step if r else "", text_checked=bool(listed))
+    if unsafe is not None:
+        why, step = ((action.unconfined_why, action.unconfined_step) if bwrap_why
+                     else (unsafe.text, unsafe.step))
+        action = replace(action, confined=False, path_unsafe=True, text_checked=False,
+                         unconfined_why=why, unconfined_step=step)
     return dispatch(action, cfg, GUARDS)
 
 

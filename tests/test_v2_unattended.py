@@ -91,18 +91,25 @@ def test_the_callback_allows_an_ordinary_read(tree, guard):
     assert _call(guard, "Read", {"file_path": f"{tree}/repo/README.md"}, str(tree / "repo")) == {}
 
 
-def test_the_callback_judges_the_shell_as_not_sandboxed(tree, guard):
+def test_the_callback_judges_the_shell_as_not_sandboxed(tree, guard, monkeypatch):
     # with the wiring on disk, the CLI hook would trust the sandbox; an SDK app may not load it
     Path(os.environ["PHIWARD_CONFIG"]).write_text(f'[protected_paths]\nroots = ["{tree}/phi"]\n')
+    # the CLI hook runs with the shim's folder (in the temp folder, which the agent may write)
+    # off its PATH: the hook judges every PATH entry (test_v2_path_entries.py). The wiring is
+    # written for that PATH, and the shim is run by its full path
+    with_shim = os.environ["PATH"]
+    shim, rest = str(tree / "bin" / "phiward"), with_shim.split(":", 1)[1]
+    monkeypatch.setenv("PATH", rest)
     user_settings(tree, install.merge({}, install.wiring(config.load(str(tree / "repo")))))
     import subprocess
     cmd = {"command": f"ls {tree}"}  # above a root: refused unless the sandbox is trusted
     data = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": cmd,
             "cwd": str(tree / "repo"), "permission_mode": "default"}
-    trusting = subprocess.run(["phiward", "hook", "claude"], input=json.dumps(data), text=True,
+    trusting = subprocess.run([shim, "hook", "claude"], input=json.dumps(data), text=True,
                               capture_output=True, env=dict(os.environ,
                                                             CLAUDE_PROJECT_DIR=str(tree / "repo")))
     assert trusting.returncode == 0, trusting.stderr  # the CLI hook trusts the wired sandbox
+    monkeypatch.setenv("PATH", with_shim)  # the callback runs `phiward` by name
     os.environ["CLAUDE_PROJECT_DIR"] = str(tree / "repo")
     try:
         r = _call(guard, "Bash", cmd, str(tree / "repo"), mode="default")
