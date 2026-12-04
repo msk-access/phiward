@@ -573,12 +573,29 @@ def test_a_copy_place_is_in_the_file_systems_own_spelling(tree):
     assert not why and not place.startswith("/System/Volumes/Data"), (place, why)
 
 
-def test_install_denies_every_kerberos_pattern_the_hook_refuses(tree):
+def test_install_denies_every_kerberos_pattern_the_hook_refuses_on_macos(tree, monkeypatch):
+    # macOS matches a glob by name, at no cost per file: every name the hook refuses stays denied
     from phiward import hidden
-    cfg = config.load(str(tree / "repo"))
-    deny = install.wiring(cfg)["sandbox"]["filesystem"]["denyRead"]
+    monkeypatch.setattr("sys.platform", "darwin")
+    deny = install.wiring(config.load(str(tree / "repo")))["sandbox"]["filesystem"]["denyRead"]
     for pat in hidden.KRB5_NAME_PATTERNS:
         assert pat in deny, pat
+
+
+def test_install_denies_the_operators_own_kerberos_caches_on_linux(tree, monkeypatch):
+    # Linux mounts each match: a krb5cc* glob grew past bubblewrap's limit on a shared node, so
+    # the deny names the operator's own caches only (other users' are 0600 and theirs)
+    import fnmatch
+    from phiward import hidden
+    monkeypatch.setattr("sys.platform", "linux")
+    deny = install.wiring(config.load(str(tree / "repo")))["sandbox"]["filesystem"]["denyRead"]
+    uid = os.getuid()
+    for pat in hidden.KRB5_NAME_PATTERNS:
+        d = os.path.dirname(pat)
+        globs = [os.path.basename(e) for e in deny if os.path.dirname(e) == d]
+        for own in (f"krb5cc_{uid}", f"krb5cc_{uid}_AbC123", f"krb5cc_{uid}.1"):
+            assert any(fnmatch.fnmatchcase(own, g) for g in globs), (d, own)
+        assert not any(fnmatch.fnmatchcase(f"krb5cc_{uid}0", g) for g in globs), (d, globs)
 
 
 def test_coverage_counts_only_rules_in_the_file_systems_own_spelling(tmp_path):

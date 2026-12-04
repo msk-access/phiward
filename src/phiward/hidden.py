@@ -8,7 +8,7 @@ import os
 import platform
 import re
 import sys
-from typing import Dict, Iterator, List, Optional
+from typing import Dict, Iterator, List, Optional, Sequence
 
 from phiward import config, pathid
 
@@ -196,10 +196,37 @@ _KRB5_INCLUDE = re.compile(r"^\s*(include|includedir)\s+(\S+)", re.M)
 _KRB5_NAMES = re.compile(r"^\s*default_(?:ccache|keytab|client_keytab)_name\s*=\s*(\S+)", re.M)
 
 
-# any file named like a Kerberos cache in the shared temp folders (macOS: /tmp is readable)
+# any file named like a Kerberos cache in the shared temp folders (macOS: /tmp is readable).
+# A Seatbelt regex matches by name and costs nothing per file, so it keeps every name.
 KRB5_CACHE_NAMES = r"krb5cc[^/]*"
-# the same on Linux, as patterns of the session's view (/tmp is the session's own there)
+
+# the same on Linux, as patterns of the session's view (/tmp is the session's own there). Wide
+# on purpose: launch's view binds back each entry of /var/tmp it does not hide, so a narrow
+# pattern there would cost a mount per other user's ticket instead
 KRB5_CACHE_PATTERNS = ("/var/tmp/krb5cc*", "/dev/shm/krb5cc*")
+
+# the shared temp folders where file caches are made (macOS spells /tmp as /private/tmp too)
+KRB5_TEMP_DIRS = ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/dev/shm")
+
+
+def own_ticket_globs(dirs: Sequence[str] = KRB5_TEMP_DIRS) -> List[str]:
+    """The operator's own file caches in the temp folders, for a list that Linux expands to one
+    mount per match (Claude Code's denyRead through bubblewrap, the gateway): `krb5cc_<uid>`,
+    `krb5cc_<uid>_*` (sssd, pam_krb5) and `krb5cc_<uid>.*` (ksu). Never `krb5cc*` there: on a
+    shared login node that matched every user's ticket, thousands of paths, more than
+    bubblewrap's 9000 arguments, so no shell command ran. Other accounts' caches are mode 0600
+    and theirs: a sandbox that runs as the operator cannot read them anyway."""
+    uid = os.getuid()
+    names = (f"krb5cc_{uid}", f"krb5cc_{uid}_*", f"krb5cc_{uid}.*")
+    return [f"{d}/{n}" for d in dirs for n in names]
+
+
+def sandbox_ticket_globs() -> List[str]:
+    """The ticket globs of Claude Code's sandbox lists. macOS: every name (`KRB5_NAME_PATTERNS`):
+    its sandbox matches a glob by name, at no cost per file, and so still covers a cache whose
+    name holds no uid. Elsewhere the sandbox mounts every match: only the operator's
+    (`own_ticket_globs`)."""
+    return list(KRB5_NAME_PATTERNS) if sys.platform == "darwin" else own_ticket_globs()
 
 
 # the sockets of the IPC list, by name (the same list on every node that shares the home folder)
@@ -252,7 +279,8 @@ def for_sandbox(hidden_paths: List[str], cfg: Optional[config.Config]) -> List[s
     return [p for p in hidden_paths if p not in IPC_SOCKETS]
 
 # Kerberos caches by name, as path patterns (pathmatch: `*` within one part): new caches are
-# made with new names, so the hook and the gateway match the name, not a list taken at a start
+# made with new names, so the hook matches the name, not a list taken at a start. The hook only
+# compares names, so it keeps every user's; Claude Code's lists take `sandbox_ticket_globs`
 KRB5_NAME_PATTERNS = ("/tmp/krb5cc*", "/private/tmp/krb5cc*", "/var/tmp/krb5cc*",
                       "/private/var/tmp/krb5cc*", "/dev/shm/krb5cc*")
 

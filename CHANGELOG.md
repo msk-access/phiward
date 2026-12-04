@@ -56,6 +56,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - "no protected paths" is said once (in the config step), not again in the wiring step. Under
   setup, the wiring says its `chmod` of phiward's own Python in one short line with a count;
   `phiward install` by hand keeps the list.
+- **Claude Code's sandbox starts on a shared login node again.** The wiring denied every
+  `krb5cc*` file in the temp folders; Claude Code expands each such glob, and a login node holds
+  every user's ticket (3307 measured), so the sandbox needed more than bubblewrap's 9000
+  arguments and no shell command ran. On Linux, Claude Code's sandbox lists and the gateway now
+  name only your own `krb5cc_<uid>`, `krb5cc_<uid>_*` and `krb5cc_<uid>.*`. Other users' caches
+  are mode 0600 and theirs, so the sandbox could not read them anyway. macOS keeps every
+  `krb5cc*` name (its sandbox matches a glob by name), and so does the hook.
 - **A group-writable `~/.local/bin` no longer hides Claude Code's version.** With umask 002,
   `install claude --user --write` silently left the protected patterns out of the wiring and
   refused `--block-outside-reads`, because phiward reads `claude --version` only from a folder

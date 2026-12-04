@@ -714,15 +714,16 @@ def gateway_hidden(cfg: config.Config) -> List[str]:
     out = hidden.paths(dict(os.environ), cfg)
     if sys.platform == "darwin":
         return out  # the profile hides every ticket cache by its name (confine)
-    # Linux: every cache name there now, with no cap; past a bound the request is refused (a
-    # cache pushed past a cap would be readable)
+    # Linux: every cache of the operator's there now, with no cap; past a bound the request is
+    # refused (a cache pushed past a cap would be readable). Only the operator's: other users'
+    # are theirs and mode 0600, and a shared login node holds thousands (hidden.own_ticket_globs)
     found: List[str] = []
-    for d in ("/tmp", "/var/tmp", "/dev/shm"):
-        found += glob.glob(os.path.join(d, "krb5cc*"))
+    for pat in hidden.own_ticket_globs(("/tmp", "/var/tmp", "/dev/shm")):
+        found += [p for p in glob.glob(pat) if p not in out and p not in found]
         if len(found) > KRB5_MAX:
             raise confine.ConfineError(
-                f"the temp folders hold more than {KRB5_MAX} Kerberos cache names, too many to "
-                "hide one by one; the operator removes the extra ones")
+                f"the temp folders hold more than {KRB5_MAX} Kerberos caches of yours, too many "
+                "to hide one by one; remove the extra ones")
     return out + found
 
 

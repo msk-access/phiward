@@ -79,7 +79,10 @@ def test_install_writes_the_hidden_list_into_sandbox_and_rules(tree, creds):
     assert "Read(~/.ssh/**)" in w["permissions"]["deny"]
     assert "Edit(~/.ssh/**)" in w["permissions"]["deny"]
     assert f"Read(/{tree}/phi/**)" in w["permissions"]["deny"]
-    assert "/tmp/krb5cc*" in w["sandbox"]["filesystem"]["denyRead"]
+    # later caches by name: on Linux only the operator's uid, never krb5cc* (every user's ticket
+    # on a shared login node: too many paths for bubblewrap; tests/test_krb5_own_uid.py)
+    ticket = "/tmp/krb5cc*" if sys.platform == "darwin" else f"/tmp/krb5cc_{os.getuid()}_*"
+    assert ticket in w["sandbox"]["filesystem"]["denyRead"]
     merged = install.merge({"permissions": {"deny": ["Bash(rm *)"]}}, w)
     assert "Bash(rm *)" in merged["permissions"]["deny"]
     assert "Read(~/.ssh)" in merged["permissions"]["deny"]
