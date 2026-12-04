@@ -2120,7 +2120,8 @@ shell. <code>doctor</code> names each such link with its one step (replace the l
 <code>.claude</code> link below the working folder that is off the path to the file written, a folder added
 with <code>--plugin-dir</code>, and a <code>directory</code> marketplace's own folder (Claude Code copies from it into its
 cache). A file tool's write to a file with another name (a hard link, <code>nlink &gt; 1</code>) is asked or
-refused, since that name may be a code file. This check is for the built-in file tools only: an MCP
+refused, since that name may be a code file; it is refused when that name is directly in a
+folder on Claude Code's PATH. This check is for the built-in file tools only: an MCP
 server's tool is not checked for it.</p>
 <p>What phiward does with a project's <code>env</code>:</p>
 <ul>

@@ -1528,8 +1528,9 @@ take it off PATH (for direnv, <code>direnv deny</code>). For a settings <code>en
 The session note says it at the start, and <code>phiward doctor</code> shows it.</p>
 <p><strong>A file tool writes into a folder on PATH.</strong> A file tool may not write a file directly in a
 folder on Claude Code's PATH, the project's <code>.venv/bin</code> or <code>~/bin</code> included (before, outside
-the project it asked). Write the file in the project; you move it onto PATH if it belongs
-there. A file in a folder below a PATH folder is not affected.</p>
+the project it asked), also through another name of such a file (a link or a hard link).
+Write the file in the project; you move it onto PATH if it belongs there. A file in a folder
+below a PATH folder is not affected.</p>
 <p><strong>A folder the agent can write comes before bwrap (Linux).</strong> Claude Code's sandbox runs the
 first <code>bwrap</code> and <code>socat</code> on its PATH. The hook counts no Bash call as confined while one of
 these comes before them:</p>
