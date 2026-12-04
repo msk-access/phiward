@@ -8,8 +8,8 @@
 
 | Step | Where | What you type | You see |
 |---|---|---|---|
-| 1. Install | Terminal | `(umask 022; uv tool install ... phiward==0.2.0b3)` | `phiward --version` prints the version |
-| 2. Set up | Terminal (or the plugin) | `cd ~ && phiward setup` | its questions, then the config it wrote |
+| 1. Install | Terminal | `sh -c "$(curl -fsSL .../install.sh)"` | what it will do, one question, then step 2 starts |
+| 2. Set up | Terminal (or the plugin) | `cd ~ && phiward setup` (the installer starts it) | its questions, then the config it wrote |
 | 3. Check | the project folder | `phiward init`, then `phiward doctor` | no `PROBLEM` or `WARNING` line |
 
 phiward keeps protected data (for example patient data) and your credentials out of what an AI
@@ -38,7 +38,24 @@ cluster with `phiward run --remote` ([hpc.md](hpc.md#remote-run)), or run
 Claude Code on the node with the hook and its sandbox only, no gateway
 ([hpc.md](hpc.md#claude-code-on-the-login-node)).
 
-In Terminal:
+In Terminal, one line installs phiward and starts its setup (step 2, "By hand"):
+
+```bash
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0b3/install.sh)"
+```
+
+It shows what it will do and asks once; nothing is written before your yes. It downloads `uv`, a
+Python installer that needs no admin rights, and checks it against the sha256 the script pins.
+uv then installs phiward with a Python of its own. When `~/.local/bin` is not on your `PATH`
+(macOS), `uv tool update-shell` adds it. In tcsh, run the line through bash:
+
+```bash
+bash -c 'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0b3/install.sh)"'
+```
+
+To read the script before it runs, see [hpc.md](hpc.md#install-on-the-node).
+
+**Or step by step**, the same in three commands:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -52,11 +69,10 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 uv tool update-shell
 ```
 
-The first command installs `uv`, a Python installer that needs no admin rights. If you have
-Homebrew, `brew install uv` does the same. The second gives phiward a Python of its own, which
-uv downloads once (not Xcode's, conda's or the system's, which another account or tool can
-change). The last command puts `~/.local/bin`, where `phiward`
-now is, on your `PATH`.
+The first command installs `uv`. If you have Homebrew, `brew install uv` does the same. The
+second gives phiward a Python of its own, which uv downloads once (not Xcode's, conda's or the
+system's, which another account or tool can change). The last command puts `~/.local/bin`, where
+`phiward` now is, on your `PATH`.
 
 **On a cluster, or with conda**, use the `uv` from the installer above, not a conda one:
 `command -v uv` shows which one runs. On many clusters new folders are group-writable (umask
@@ -64,8 +80,9 @@ now is, on your `PATH`.
 makes `~/.local/bin` and `~/.local`, where `claude` and `phiward` are, writable by you alone,
 and says so in one line.
 
-Then **open a new Terminal**, and **quit and reopen the Claude Code desktop app** (Cmd-Q on
-macOS), so that both find `phiward`. In the new Terminal, `phiward --version` prints the version.
+Then **open a new Terminal** (`exec $SHELL -l`), and **quit and reopen the Claude Code desktop
+app** (Cmd-Q on macOS), so that both find `phiward`. In the new Terminal, `phiward --version`
+prints the version.
 
 Do not install phiward into conda or another shared Python environment: phiward protects its own
 folder from the agent. Setup also makes phiward's own Python writable by you alone (it says

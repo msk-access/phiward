@@ -5,6 +5,16 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ## [Unreleased]
 
+### Added
+
+- A one-line installer, `install.sh`, served from each release tag:
+  `sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX/install.sh)"`.
+  It shows what it will do and asks once. It downloads uv's release archive and refuses it unless
+  its sha256 is the one the script pins, installs phiward with that uv and a Python of its own
+  (umask 022), puts uv's bin folder on PATH when it is not (`uv tool update-shell`), and starts
+  `phiward setup`. A download cut short runs nothing. The three commands stay in the docs as the
+  way step by step. tcsh: run the line through `bash -c`.
+
 ### Changed
 
 - `phiward setup` is easier to follow: 5 fixed steps under a header (Machine, Config, Wiring,

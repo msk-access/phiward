@@ -48,6 +48,11 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
      (`phiward==`), the plugin tags (`#v`), the `/blob/v.../` links, the GitHub install
      (`phiward@v` in setup.md), the marketplace `"ref"` (plugins.md), the status lines (README
      and docs/index.md), and the release notes link (docs/index.md) and nav entry (mkdocs.yml).
+   - The installer: `PHIWARD_VERSION` in `install.sh` and the URL in its comment, and its URL
+     (`/phiward/vX/install.sh`) in README.md, docs/quickstart.md and docs/hpc.md. A test fails
+     when they name another version. To move uv, set `UV_VERSION` and take the four sha256 from
+     the `.sha256` file next to each archive of that uv release; hash one archive yourself to
+     compare.
    - Then grep for the old version, and change each line that names it as the current release:
      `git grep -n -F OLD -- ':!CHANGELOG.md' ':!docs/release-notes' ':!tests'`. Lines about an
      older release stay (for example launch.md's "the one v0.2.0b1's `install` wrote", the
@@ -231,6 +236,15 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    uv tool install --python-preference only-managed phiward==0.2.0b3
    ```
 
-7. Make the GitHub release from the tag, with the release notes.
+   and the installer, served from the tag, with a new empty home folder (answer `n` at its
+   question to only check uv's download and sha256):
+
+   ```bash
+   HOME="$(mktemp -d)" sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0b3/install.sh)"
+   ```
+
+7. Make the GitHub release from the tag, with the release notes, and attach `install.sh` from the
+   tag. Put its sha256 in the notes (`git show v0.2.0b3:install.sh | shasum -a 256`): docs/hpc.md
+   sends those who read the script first there.
 
 A version on PyPI can be yanked but never replaced: a fix is a new version.
