@@ -9,15 +9,13 @@ agent works on protected data only through a **gateway** that masks names and id
 [docs/why.md](https://github.com/msk-access/phiward/blob/v0.2.0b3/docs/why.md).
 
 **Start here:** [docs/quickstart.md](https://github.com/msk-access/phiward/blob/v0.2.0b3/docs/quickstart.md). Three steps: install phiward, set it up
-(with Claude Code's help or by hand), and check it. In short, one line in a terminal installs
-phiward and starts its setup:
+(with Claude Code's help or by hand), and check it. In short:
 
 ```bash
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0b3/install.sh)"
+(umask 022; uv tool install --python-preference only-managed phiward==0.2.0b3)
 ```
 
-or, step by step, `(umask 022; uv tool install --python-preference only-managed phiward==0.2.0b3)`
-and `phiward setup`. Or in Claude Code, `/plugin marketplace add msk-access/phiward#v0.2.0b3`,
+then in Claude Code, `/plugin marketplace add msk-access/phiward#v0.2.0b3`,
 `/plugin install phiward@phiward` and `/phiward:setup`.
 
 > **Status: v0.2.0b3, a beta.** Tested with the real Claude Code on macOS, in the desktop app

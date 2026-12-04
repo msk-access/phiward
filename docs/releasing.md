@@ -49,8 +49,9 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
      (`phiward@v` in setup.md), the marketplace `"ref"` (plugins.md), the status lines (README
      and docs/index.md), and the release notes link (docs/index.md) and nav entry (mkdocs.yml).
    - The installer: `PHIWARD_VERSION` in `install.sh` and the URL in its comment, and its URL
-     (`/phiward/vX/install.sh`) in README.md, docs/quickstart.md and docs/hpc.md. A test fails
-     when they name another version. To move uv, set `UV_VERSION` and take the four sha256 from
+     (`/phiward/vX/install.sh`) in docs/quickstart.md and docs/hpc.md. A test fails when they
+     name another version. The first release that holds `install.sh` also puts its line in
+     README.md's "In short" (until then that URL has no file). To move uv, set `UV_VERSION` and take the four sha256 from
      the `.sha256` file next to each archive of that uv release; hash one archive yourself to
      compare.
    - Then grep for the old version, and change each line that names it as the current release:
@@ -74,6 +75,9 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    umask 022 and 002, must end with no doctor WARNING and a wrapped MCP server. On macOS, run
    `sh scripts/quickstart-check/mac.sh WHEEL PYTHON` with uv's or Homebrew's `python3` (a home
    folder of its own, no login service).
+   Check the installer on the release branch before the tag, which cannot change later: in a
+   checkout, `HOME="$(mktemp -d)" sh install.sh`, and answer `n` at its question. It downloads
+   uv and checks its sha256, on each platform you have (macOS and Linux).
    Then check that the real Claude Code obeys the settings phiward writes, which the scripts above
    cannot show. You run it yourself, in a terminal: it asks only for a token from
    `claude setup-token`, pasted at its prompt (or `ANTHROPIC_API_KEY=KEY`), and builds the rest

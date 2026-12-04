@@ -6,7 +6,8 @@
 # It downloads uv's release archive, checks it against the sha256 pinned below, installs
 # phiward with that uv, and starts `phiward setup`. It shows what it will do and asks once
 # first; nothing is written before that yes. The body is in functions, and only the last line
-# runs anything, so a download cut short runs nothing. docs/releasing.md bumps the versions.
+# runs anything, inside braces: a download cut short runs nothing, and with `curl ... | sh` the
+# shell exits after main instead of reading more commands. docs/releasing.md bumps the versions.
 
 PHIWARD_VERSION=0.2.0b3
 UV_VERSION=0.13.12
@@ -67,12 +68,19 @@ fetch() {
 }
 
 put() {
-    # Copy $1 to $2 through a new name in the same folder, so $2 is never half written.
-    cp "$1" "$2.phiward-new.$$" && chmod 755 "$2.phiward-new.$$" && mv -f "$2.phiward-new.$$" "$2"
+    # Copy $1 to $2 through a new file in the same folder (made by mktemp, so no name planted
+    # there is written through), so $2 is never half written.
+    _pw_new=$(mktemp "$2.XXXXXX") || return 1
+    if cp "$1" "$_pw_new" && chmod 755 "$_pw_new" && mv -f "$_pw_new" "$2"; then
+        return 0
+    fi
+    rm -f "$_pw_new"
+    return 1
 }
 
 main() {
-    umask 022
+    # New files writable by you alone; a stricter umask stays as it is.
+    umask "$(printf '%o' $((0$(umask) | 022)))"
     [ $# -eq 0 ] || die "it takes no arguments."
     _pw_steps="https://github.com/msk-access/phiward/blob/v$PHIWARD_VERSION/docs/quickstart.md"
 
@@ -88,9 +96,10 @@ main() {
         fi
     fi
 
-    _pw_tmp=$(mktemp -d "${TMPDIR:-/tmp}/phiward-install.XXXXXX") || die "cannot make a temporary folder."
-    trap 'rm -rf "$_pw_tmp"' EXIT
+    _pw_tmp=
+    trap '[ -z "$_pw_tmp" ] || rm -rf "$_pw_tmp"' EXIT
     trap 'exit 1' HUP INT TERM
+    _pw_tmp=$(mktemp -d "${TMPDIR:-/tmp}/phiward-install.XXXXXX") || die "cannot make a temporary folder."
 
     _pw_url="${PHIWARD_UV_BASE:-https://github.com/astral-sh/uv/releases/download}/$UV_VERSION/uv-$_pw_target.tar.gz"
     say "Downloading uv $UV_VERSION ($_pw_target) to check it; nothing is installed yet."
@@ -103,6 +112,8 @@ main() {
         die "cannot unpack the uv archive."
     _pw_uv="$_pw_tmp/uv/uv-$_pw_target/uv"
     [ -x "$_pw_uv" ] && [ -x "$_pw_uv"x ] || die "the uv archive does not hold uv and uvx."
+    "$_pw_uv" --version >/dev/null 2>&1 ||
+        die "uv cannot run from ${TMPDIR:-/tmp} (mounted noexec?). Run the line again with TMPDIR set to a folder of your own: mkdir -p ~/tmp && TMPDIR=~/tmp sh -c ..."
 
     _pw_bin=$("$_pw_uv" tool dir --bin) || die "uv cannot name its bin folder."
     case $_pw_bin in
@@ -117,19 +128,18 @@ main() {
         "$HOME"/*) _pw_show="~${_pw_bin#"$HOME"}" ;;
         *) _pw_show=$_pw_bin ;;
     esac
-    if [ -e "$_pw_bin/uv" ] || [ -L "$_pw_bin/uv" ]; then
-        _pw_keep=yes
-    else
-        _pw_keep=no
-    fi
+    _pw_new=
+    for _pw_name in uv uvx; do
+        [ -e "$_pw_bin/$_pw_name" ] || [ -L "$_pw_bin/$_pw_name" ] || _pw_new="$_pw_new $_pw_name"
+    done
 
     say ""
     say "This installs phiward $PHIWARD_VERSION:"
-    if [ "$_pw_keep" = yes ]; then
-        say "  - uv $UV_VERSION (sha256 checked) runs from a temporary folder for this install;"
-        say "    your $_pw_show/uv stays as it is."
-    else
-        say "  - uv $UV_VERSION (sha256 checked) into $_pw_show (uv and uvx)."
+    if [ -n "$_pw_new" ]; then
+        say "  - uv $UV_VERSION (sha256 checked) into $_pw_show:$_pw_new."
+    fi
+    if [ "$_pw_new" != " uv uvx" ]; then
+        say "    What you have in $_pw_show already stays as it is."
     fi
     say "  - phiward $PHIWARD_VERSION into $_pw_show, with a Python of its own that uv downloads:"
     say "    uv tool install --python-preference only-managed phiward==$PHIWARD_VERSION"
@@ -150,12 +160,13 @@ main() {
             ;;
     esac
 
-    if [ "$_pw_keep" = no ]; then
-        mkdir -p "$_pw_bin" && put "$_pw_uv" "$_pw_bin/uv" && put "$_pw_uv"x "$_pw_bin/uvx" ||
-            die "cannot write uv into $_pw_bin."
-        _pw_uv="$_pw_bin/uv"
-        say "uv $UV_VERSION is in $_pw_show."
-    fi
+    # The install runs the uv that was checked, in the temporary folder, never the copy.
+    mkdir -p "$_pw_bin" || die "cannot make $_pw_bin."
+    for _pw_name in $_pw_new; do
+        put "$_pw_tmp/uv/uv-$_pw_target/$_pw_name" "$_pw_bin/$_pw_name" ||
+            die "cannot write $_pw_name into $_pw_bin."
+        say "$_pw_name $UV_VERSION is in $_pw_show."
+    done
     UV_NO_MODIFY_PATH=1 "$_pw_uv" tool install --python-preference only-managed \
         "phiward==$PHIWARD_VERSION" || die "uv could not install phiward $PHIWARD_VERSION."
     if [ "$_pw_on_path" = no ]; then
@@ -169,4 +180,4 @@ main() {
     (cd "$HOME" && "$_pw_bin/phiward" setup)
 }
 
-main "$@"
+{ main "$@"; exit; }

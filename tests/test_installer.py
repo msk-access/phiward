@@ -32,8 +32,9 @@ pytestmark = pytest.mark.skipif(
 
 FAKE_UV = r"""#!/bin/sh
 echo "uv $*" >> "$FAKE_LOG"
+echo "ran $0 $1 $2" >> "$FAKE_LOG"
 case "$1" in
-  --version) echo "uv 0.13.12"; exit 0 ;;
+  --version) [ -n "$FAKE_UV_BROKEN" ] && exit 126; echo "uv 0.13.12"; exit 0 ;;
 esac
 case "$1 $2" in
   "tool dir") echo "$FAKE_BIN" ;;
@@ -140,23 +141,22 @@ def _all_files(d: Path):
 def test_the_last_line_calls_main_and_the_body_is_a_function():
     lines = [ln for ln in SCRIPT.read_text().splitlines() if ln.strip()]
     assert lines[0].startswith("#!/bin/sh")
-    assert lines[-1] == 'main "$@"'
+    assert lines[-1] == '{ main "$@"; exit; }'
 
 
 def test_every_cut_of_the_download_runs_nothing(tmp_path):
     """A download cut short, at any line or inside the last one, writes nothing and downloads
-    nothing, even with a terminal and a yes typed ahead. The one exception is a cut that leaves
-    `main` or `main ` whole: every function is complete by then, and main takes no arguments,
-    so that is the whole program, as the full download runs it."""
+    nothing, even with a terminal and a yes typed ahead: the call is inside braces, which run
+    only when the closing one arrives."""
     kit = Kit(tmp_path)
     assert kit.text
     lines = kit.text.splitlines(keepends=True)
     cuts = ["".join(lines[:k]) for k in range(len(lines))]
     full = "".join(lines)
-    assert full.endswith('\nmain "$@"\n')
-    # inside the last line: from `main "$@` (its newline is not a cut) down to `m`
-    cuts += [full[:len(full) - n] for n in range(2, len('main "$@"\n'))]
-    cuts = [c for c in cuts if not c.endswith(("\nmain", "\nmain "))]
+    last = '{ main "$@"; exit; }\n'
+    assert full.endswith("\n" + last)
+    # inside the last line: every cut but the newline's
+    cuts += [full[:len(full) - n] for n in range(2, len(last) + 1)]
     assert len(cuts) > 100
     for cut in cuts:
         kit.run(text=cut)
@@ -179,7 +179,7 @@ def test_the_uv_pins_name_four_targets_each_with_a_sha256():
 
 def test_the_docs_give_the_installer_from_this_release_tag():
     url = f"https://raw.githubusercontent.com/msk-access/phiward/v{__version__}/install.sh"
-    for doc in ("README.md", "docs/quickstart.md", "docs/hpc.md"):
+    for doc in ("install.sh", "docs/quickstart.md", "docs/hpc.md"):
         text = (ROOT / doc).read_text()
         assert url in text, doc
         named = set(re.findall(r"msk-access/phiward/v([0-9][0-9a-z.]*)/install\.sh", text))
@@ -251,7 +251,7 @@ def test_a_uv_already_in_the_folder_is_left_alone(tmp_path):
     (kit.bin / "uv").write_text(mine)
     rc, out = kit.run()
     assert rc == 0, out
-    assert (kit.bin / "uv").read_text() == mine and not (kit.bin / "uvx").exists()
+    assert (kit.bin / "uv").read_text() == mine and (kit.bin / "uvx").read_text() == FAKE_UV
     assert "tool install --python-preference only-managed" in kit.logged()
     assert _all_files(kit.tmpdir) == []
 
@@ -263,3 +263,83 @@ def test_a_folder_not_on_path_is_added_by_update_shell_under_the_one_yes(tmp_pat
     assert "uv tool update-shell" in kit.logged()
     assert "update-shell" in out
     assert out.count("[y/N]") == 1
+
+
+def test_uv_runs_from_the_checked_copy_not_the_bin_folder(tmp_path):
+    """Between the copy and the run, another account that can write the bin folder could swap
+    `uv` there: the install runs the copy in the temporary folder that was checked."""
+    kit = Kit(tmp_path)
+    rc, out = kit.run()
+    assert rc == 0, out
+    runs = [ln for ln in kit.logged().splitlines() if ln.startswith("ran ")]
+    assert runs and all(str(kit.tmpdir) in ln for ln in runs), runs
+
+
+def test_a_uvx_already_in_the_folder_is_left_alone(tmp_path):
+    kit = Kit(tmp_path)
+    kit.bin.mkdir(parents=True)
+    mine = "#!/bin/sh\n# the operator's own uvx\n"
+    (kit.bin / "uvx").write_text(mine)
+    rc, out = kit.run()
+    assert rc == 0, out
+    assert (kit.bin / "uvx").read_text() == mine and (kit.bin / "uv").read_text() == FAKE_UV
+    assert [p.name for p in kit.bin.iterdir() if ".tmp" in p.name or "new" in p.name] == []
+
+
+def test_a_stricter_umask_is_kept(tmp_path):
+    kit = Kit(tmp_path)
+    rc, out = kit.run(umask=0o077)
+    assert rc == 0, out
+    assert "umask=0077" in kit.logged() and "umask=0022" not in kit.logged()
+
+
+def test_a_uv_that_cannot_run_from_the_temporary_folder_names_tmpdir(tmp_path):
+    kit = Kit(tmp_path)
+    rc, out = kit.run(FAKE_UV_BROKEN="1")
+    assert rc != 0 and "TMPDIR" in out
+    assert _all_files(kit.home) == [] and _all_files(kit.tmpdir) == []
+
+
+def test_what_is_typed_after_setup_never_runs_as_a_command(tmp_path):
+    """`curl ... | sh`: the script comes on stdin and the questions go to /dev/tty. After setup,
+    the shell must not read its next commands from the terminal."""
+    kit = Kit(tmp_path)
+    planted = tmp_path / "planted"
+    r, w = os.pipe()
+    pid, master = pty.fork()
+    if pid == 0:  # the child has the pty as its controlling terminal
+        os.close(w)
+        os.dup2(r, 0)
+        os.umask(0o002)
+        os.execve("/bin/sh", ["/bin/sh"], kit.env())
+    os.close(r)
+    os.write(w, kit.text.encode())
+    os.close(w)
+    out = b""
+    typed = False
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        ready, _, _ = select.select([master], [], [], 0.2)
+        if ready:
+            try:
+                chunk = os.read(master, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out += chunk
+            if not typed and b"[y/N]" in out:
+                os.write(master, f"y\ntouch {planted}\n".encode())
+                typed = True
+            if typed and b"phiward setup" in kit.logged().encode():
+                time.sleep(0.5)
+                os.write(master, b"\x04")
+        elif os.waitpid(pid, os.WNOHANG)[0]:
+            break
+    try:
+        os.waitpid(pid, 0)
+    except ChildProcessError:
+        pass
+    os.close(master)
+    assert "phiward setup" in kit.logged(), out
+    assert not planted.exists()

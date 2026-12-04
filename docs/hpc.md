@@ -326,7 +326,8 @@ sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0b
 It asks once before it writes. It runs with umask 022, so the folders it makes are writable by
 you alone, also where your umask is 002. It downloads uv's release archive and refuses it unless
 its sha256 is the one the script pins (it needs `sha256sum` or `shasum`). uv then installs
-phiward with a Python of its own, and setup starts in your home folder. A node without internet
+phiward with a Python of its own, and setup starts in your home folder. uv takes phiward from
+PyPI and checks it by TLS only (no pinned sha256). A node without internet
 cannot run it: see [the bundle](#no-internet-on-the-node-the-bundle).
 
 In tcsh, which has no `$(...)`, run it through bash:
