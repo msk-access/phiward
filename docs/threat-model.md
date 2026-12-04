@@ -1128,6 +1128,10 @@ verified** or **from reading the code** means it was not shown by a probe.
     The hook also judges each settings `env.PATH`, and `LD_LIBRARY_PATH`, `LD_PRELOAD` and
     `LD_AUDIT` from Claude Code's start (read from `/proc`, not measured) and from settings `env`. What it
     reads is the PATH it inherits from Claude Code (read in Claude Code's code, not measured).
+    On every platform, the hook also judges Claude Code's PATH as a whole: an entry the agent can
+    change (the project, a write place of the sandbox, a `[broker]` or `[launch] write_to`
+    folder), an empty or relative entry, or one it cannot look at refuses every Bash call, a
+    gateway call too; and a file tool may not write a file directly in any PATH folder.
     Per call it looks at the prefix, its `bin/`, `lib/` and `lib64/` folders, the entries at
     the top of those lib folders and the loader's own folders there, and the program. It also
     reads the program's ELF headers, and those of each library it needs found in those

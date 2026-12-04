@@ -66,6 +66,9 @@ def note(cfg: config.Config, project: str = "", no_phi: bool = False,
     loader = _loader_line(project)
     if loader:
         lines.append(f"{len(lines) - 1}. {loader}")
+    path = _path_line(cfg, project)
+    if path:
+        lines.append(f"{len(lines) - 1}. {path}")
     found = _scan_found(cfg, project) if found is None else found
     if found == SCAN_FAILED:
         lines.append(f"{len(lines) - 1}. phiward's project scan could not run, so this note "
@@ -212,6 +215,23 @@ def _loader_line(project: str) -> str:
         return ""
     return ("This project's Claude Code settings set " + ", ".join("env." + k for k in keys)
             + ": programs load these before phiward's hooks clear them; tell the operator.")
+
+
+def _path_line(cfg: config.Config, project: str) -> str:
+    """Said once, before the first refusal: Claude Code's PATH has a folder the agent can write
+    (or an empty or relative entry), so the hook refuses every shell command
+    (`claude_settings.path_reason`), with the step."""
+    if not project:
+        return ""
+    from phiward import claude_settings, pathid
+    try:
+        r = claude_settings.path_reason(project, pathid.home(), cfg.write_to)
+    except Exception:  # noqa: BLE001 - a note must never stop a session
+        return ""
+    if r is None:
+        return ""
+    return (f"Claude Code's PATH is not safe ({r.text}): every shell command is refused, "
+            f"gateway calls too, until it is fixed. Tell the operator: {r.step}.")
 
 
 def _selfcheck_line() -> str:

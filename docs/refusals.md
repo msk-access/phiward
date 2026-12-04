@@ -167,6 +167,26 @@ event, every tool call is refused, and the agent can fix nothing. The message en
 in their own terminal". When the config cannot be used, or the hook could not decide, the
 message ends with "the operator runs `phiward doctor` in their own terminal".
 
+**A folder the agent can write on Claude Code's PATH (every platform).** The hook judges
+Claude Code's PATH as a whole: every entry of it, and of each settings `env.PATH`. It refuses
+every Bash call, a gateway call too, while an entry is:
+
+- the project or a folder in it (an activated `.venv`, direnv, `node_modules/.bin`);
+- a folder the sandbox may write (allowWrite, additionalDirectories), or a `[broker]` or
+  `[launch] write_to` folder;
+- an empty or relative entry, or one phiward cannot look at.
+
+The message names the entry and the step, in `phiward launch`'s words. For an activated
+`.venv`: run `deactivate` (or take the entry off PATH), then start Claude Code again; in the
+session, use `.venv/bin/python` or `uv run`. For conda: `conda deactivate`. For any other entry:
+take it off PATH (for direnv, `direnv deny`). For a settings `env.PATH`: remove the entry there.
+The session note says it at the start, and `phiward doctor` shows it.
+
+**A file tool writes into a folder on PATH.** A file tool may not write a file directly in a
+folder on Claude Code's PATH, the project's `.venv/bin` or `~/bin` included (before, outside
+the project it asked). Write the file in the project; you move it onto PATH if it belongs
+there. A file in a folder below a PATH folder is not affected.
+
 **A folder the agent can write comes before bwrap (Linux).** Claude Code's sandbox runs the
 first `bwrap` and `socat` on its PATH. The hook counts no Bash call as confined while one of
 these comes before them:

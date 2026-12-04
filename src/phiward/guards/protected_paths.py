@@ -88,6 +88,10 @@ def check(action: Action, cfg: Config) -> Decision:
                     "config, code or status file, the agent tool's settings, `.mcp.json`, anything "
                     "inside a `.git` folder or a `.git` file, or a `phiward` on PATH). Only the operator changes these, in their own editor or terminal.",
                     step="")
+    if action.kind == FILE_WRITE:
+        on_path = _path_folder_written(action, home0)
+        if on_path:
+            return deny(PATH_WRITE.format(on_path), step="")
     if action.starts:
         # the app starts the project's own code outside the sandbox, with the operator's rights;
         # first every other check (a starter that names protected data is refused, not asked)
@@ -141,6 +145,11 @@ def check(action: Action, cfg: Config) -> Decision:
                     return d
             # a no-PHI folder (`cfg.no_phi_here`, set by the hook) acts as best_effort, for
             # Claude Code's own Bash and Monitor only: other shell tools run with no sandbox
+            if action.path_unsafe and not other:
+                # Claude Code finds the programs it starts by name on that PATH, a gateway
+                # call's `phiward` too: no text check and no gateway call stands in for it
+                return Decision(DENY, path_unsafe_text(action.unconfined_why,
+                                                       action.unconfined_step), NAME)
             best_effort = cfg.shell_best_effort or (cfg.no_phi_here and not other)
             if other and action.shape and not best_effort:
                 return deny(UNSANDBOXED_TOOL.format(why=action.shape, advice=action.advice),
@@ -186,6 +195,12 @@ UNCONFINED = ("This shell is not confined by Claude Code's sandbox, so every com
               "but a whole gateway call (`phiward run -- CMD`, `phiward copy SRC... DST`). The "
               "operator turns the sandbox on with `(cd ~ && phiward install claude --user --write)` "
               "(`phiward doctor` says what is missing).")
+
+
+def path_unsafe_text(why: str, step: str = "") -> str:
+    """The refusal while Claude Code's PATH is not safe (`Action.path_unsafe`)."""
+    return (f"Claude Code's PATH is not safe ({why}), so every shell command is refused, a "
+            "gateway call too." + (f" To fix it: {step}." if step else ""))
 
 
 def unconfined_text(why: str, step: str = "") -> str:
@@ -298,6 +313,46 @@ def _guard_places(home: str, cfg: Optional[Config] = None) -> List[str]:
     return out
 
 
+
+
+PATH_WRITE = ("This file tool writes into {}, a folder on Claude Code's PATH: Claude Code starts "
+              "programs it finds there by name, outside the sandbox. Write the file in the "
+              "project instead; the operator moves it onto PATH if it belongs there.")
+
+
+def _path_folder_written(action: Action, home: str) -> str:
+    """The folder on Claude Code's PATH (`claude_settings.path_folders`, every entry of each
+    PATH it may run with) that a file tool writes a file directly in, or "". Compared by text
+    (the target's folder as written and as it really leads, folded as the file system folds
+    names) and by identity (another name of the same folder). A file below such a folder is not
+    found by name, so it is not this rule's."""
+    from phiward import claude_settings
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or action.cwd or "/"
+    entries = claude_settings.path_folders(project, home)
+    if not entries:
+        return ""
+    names = {}
+    for e in entries:
+        for v in (os.path.normpath(e), os.path.realpath(e)):
+            names.setdefault(pathid.fold(v), e)
+    ids = {}
+    for e in entries:
+        i = pathid.identity(e)
+        if i is not None:
+            ids.setdefault(i, e)
+    for p in action.paths:
+        raw = os.path.join(action.cwd or "/", _expand_home(p, home))
+        folder = os.path.dirname(os.path.normpath(raw))
+        # the target's folder as written and as it leads, and the folder of the target itself
+        # as it leads (a link to a file, or to nothing, in a PATH folder: the write follows it)
+        for v in (folder, os.path.realpath(os.path.dirname(raw)), os.path.realpath(folder),
+                  os.path.dirname(os.path.realpath(raw))):
+            if pathid.fold(v) in names:
+                return names[pathid.fold(v)]
+        i = pathid.identity(os.path.realpath(os.path.dirname(raw)))
+        if i is not None and i in ids:
+            return ids[i]
+    return ""
 
 
 def _guard_index(home: str, cfg: Optional[Config] = None) -> "tuple":

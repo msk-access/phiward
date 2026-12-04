@@ -35,6 +35,15 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   updater is not affected. Run `install` again, as above.
 - When `~/claude-env` is an empty, read-only file that Claude Code's sandbox left there, setup
   says so and asks you to close Claude Code and remove that file, instead of moving it aside.
+- Claude Code's PATH is judged as a whole, on every platform. While an entry is a folder the
+  agent can write (an activated project `.venv`, direnv, an allowWrite or `write_to` folder) or
+  an empty or relative entry, the hook refuses every Bash call, gateway calls and
+  `[shell] best_effort` included. The
+  message, the session note and `phiward doctor` name the entry and the step (`deactivate`,
+  `conda deactivate`, `direnv deny`). Start Claude Code with no project folder on PATH; in the
+  session, use `.venv/bin/python` or `uv run`.
+- A file tool may not write a file directly in a folder on Claude Code's PATH (before, outside
+  the project it asked).
 
 ### Fixed
 

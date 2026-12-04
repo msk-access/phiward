@@ -2156,6 +2156,82 @@ def _loader_step(var: str, src: str) -> str:
             "the agent cannot write (or is not set)")
 
 
+EMPTY_ENTRY = "an empty entry (a leading, trailing or doubled `:`, or no PATH)"
+RELATIVE_STEP = ("remove the empty or relative entry from PATH (a leading or trailing `:`, `::`, "
+                 "`.`, a name without a leading `/`)")
+
+
+def path_entry_step(entry: str, src: str, writes: str = "") -> str:
+    """The step for the PATH entry `entry` (from settings `src`, or "" for the shell Claude Code
+    started in) that `path_reason` refuses; `writes` is the folder the agent can change on the
+    way to it. The words of `phiward launch`'s own PATH refusal (wholetool._path_step)."""
+    again = "then starts Claude Code again"
+    if src:
+        what = f"`{entry}`" if entry else "the empty entry"
+        return f"the operator removes {what} from `env.PATH` in {src}, {again}"
+    if not entry.startswith("/"):
+        return ("the operator starts Claude Code again from a shell whose PATH has no such "
+                f"entry: {RELATIVE_STEP}")
+    parent = os.path.dirname(os.path.realpath(entry))
+    for var, off, use in (("VIRTUAL_ENV", "deactivate", ".venv/bin/python or uv run"),
+                          ("CONDA_PREFIX", "conda deactivate", "the environment's bin/python")):
+        v = os.environ.get(var) or ""
+        if v and os.path.realpath(v) == parent:
+            return (f"the operator runs `{off}` (or takes {entry} off PATH), {again}; in the "
+                    f"session, use {use}")
+    step = f"the operator takes {entry} off PATH (direnv: `direnv deny`), {again}"
+    if writes:
+        step += (f"; or, when a setting lets the agent write {writes} (sandbox allowWrite, "
+                 "additionalDirectories, [broker] or [launch] write_to), takes that out")
+    return step
+
+
+def path_reason(project: str, home: str, write_to: Sequence[str] = ()) -> Optional[Reason]:
+    """Why Claude Code's PATH lets the agent choose a program that Claude Code or a hook starts
+    by name outside the sandbox, with the step; None when it does not. Every entry of each of `sandbox_paths` is
+    judged, on every platform: an empty or relative one; one whose way the agent can change
+    (`_agent_can_change` against `agent_writable`, the gateway's `write_to` folders and
+    `[launch] write_to`: a missing one too, by its text); one that cannot be looked at (fail
+    closed)."""
+    from phiward import config
+    roots = agent_writable(project, home) + [os.path.realpath(w) for w in write_to] \
+        + config.launch_write_to_entries()
+    for path, src in sandbox_paths(project, home):
+        for d in path.split(":"):
+            if not d.startswith("/"):
+                what = f"the relative entry {d!r}" if d else EMPTY_ENTRY
+                return Reason(f"Claude Code's PATH has {what}: a folder relative to where "
+                              "Claude Code runs, which the agent can write",
+                              path_entry_step(d, src))
+            try:
+                w = _agent_can_change(d, roots)
+                if not w:
+                    os.stat(d)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError as e:
+                return Reason(f"phiward cannot look at {d} on Claude Code's PATH ({e.strerror})",
+                              path_entry_step(d, src))
+            except ValueError:  # a NUL in a settings env.PATH
+                return Reason(f"phiward cannot look at {d!r} on Claude Code's PATH",
+                              path_entry_step(d, src))
+            if w:
+                return Reason(f"Claude Code's PATH has {d}, and the agent can change {w} on the "
+                              "way to it: Claude Code starts programs it finds there by name, "
+                              "outside the sandbox", path_entry_step(d, src, w))
+    return None
+
+
+def path_folders(project: str, home: str) -> List[str]:
+    """The absolute entries of each of `sandbox_paths`: a file tool may not write in them."""
+    out: List[str] = []
+    for path, _src in sandbox_paths(project, home):
+        for d in path.split(":"):
+            if d.startswith("/") and d not in out:
+                out.append(d)
+    return out
+
+
 def sandbox_programs_reason(project: str, home: str) -> Optional[Reason]:
     """The first refusal for bwrap, then socat, on any of `sandbox_paths`, then for the loader
     variables (`loader_reason`); Linux only (macOS's sandbox is /usr/bin/sandbox-exec, which no

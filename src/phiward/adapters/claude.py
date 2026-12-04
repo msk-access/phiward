@@ -415,7 +415,7 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
         ti = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
         leaves = ti.get("dangerouslyDisableSandbox") not in (None, False)
         claude_code = not camel and "permission_mode" in payload
-        d = decide(action, claude_sandbox=claude_code and not leaves)
+        d = decide(action, claude_sandbox=claude_code and not leaves, claude_code=claude_code)
     except Exception as exc:  # noqa: BLE001 - fail closed
         ferr.write(f"phiward: the hook could not decide ({type(exc).__name__}), so the "
                    f"action is refused; {DOCTOR_STEP}.\n")

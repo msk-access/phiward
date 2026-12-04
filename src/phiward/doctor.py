@@ -628,6 +628,16 @@ def path_risk_lines(project: str, home: str) -> List[str]:
     return lines
 
 
+def path_lines(project: str, home: str, cfg: "config.Config") -> List[str]:
+    """doctor's line for Claude Code's PATH as the hook judges it (`claude_settings.path_reason`,
+    every platform): the refusal, naming the entry and where it comes from, with its step."""
+    r = claude_settings.path_reason(project, home, cfg.write_to)
+    if r is None:
+        return []
+    return [f"  WARNING: the hook refuses every Bash call, gateway calls too: {r.text}. "
+            f"Next: {r.step}"]
+
+
 def sandbox_program_lines(project: str, home: str, path: str, src: str = "") -> List[str]:
     """doctor's lines for the bwrap and socat Claude Code's sandbox finds on `path` (from settings
     `src`, or "" for Claude Code's own; Linux): the hook's refusal with its step, or a warning
@@ -735,6 +745,7 @@ def mode_report(project: str, home: str, cfg: "config.Config") -> List[str]:
     for why in mcp_config.problems(project, home):
         lines.append(f"  WARNING: an MCP config file cannot be read strictly, so its servers count "
                      f"as bare: {why}")
+    lines += path_lines(project, home, cfg)
     lines += path_risk_lines(project, home)
     if sys.platform.startswith("linux"):
         for path, src in claude_settings.sandbox_paths(project, home):

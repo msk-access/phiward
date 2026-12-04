@@ -216,11 +216,15 @@ def test_the_hook_passes_a_safe_prefix(tree, lin, monkeypatch):
     assert a.confined, a
 
 
-def test_macos_judges_nothing(tree, lin, monkeypatch):
-    # regression: macOS's sandbox is /usr/bin/sandbox-exec, which no PATH picks
+def test_macos_judges_no_bwrap_but_the_path_entry(tree, lin, monkeypatch):
+    # regression: macOS's sandbox is /usr/bin/sandbox-exec, which no PATH picks, so no bwrap is
+    # judged there; the PATH entry itself is (test_v2_path_entries.py), on every platform
     _prog(tree / "repo" / ".venv" / "bin")
     monkeypatch.setattr(sys, "platform", "darwin")
     a = _decided(tree, monkeypatch, _path(tree / "repo" / ".venv" / "bin", lin / "bin"))
+    why = a.unconfined_why.replace(str(tree), "<tree>")  # the test's folder name holds "bwrap"
+    assert not a.confined and a.path_unsafe and ".venv" in why and "bwrap" not in why, a
+    a = _decided(tree, monkeypatch, _path(lin / "bin"))
     assert a.confined, a
 
 
