@@ -43,7 +43,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `conda deactivate`, `direnv deny`). Start Claude Code with no project folder on PATH; in the
   session, use `.venv/bin/python` or `uv run`.
 - A file tool may not write a file directly in a folder on Claude Code's PATH (before, outside
-  the project it asked).
+  the project it asked), also through another name of that file (a link or a hard link).
+- When the bwrap check (Linux) and the PATH check both refuse a Bash call, the message names
+  both, with both steps.
 
 ### Fixed
 
