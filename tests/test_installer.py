@@ -177,13 +177,16 @@ def test_the_uv_pins_name_four_targets_each_with_a_sha256():
         assert re.search(rf"{t}\)\s+echo [0-9a-f]{{64}}", text), t
 
 
-def test_the_docs_give_the_installer_from_this_release_tag():
+def test_every_installer_url_names_this_release():
+    """The script's own comment names this release's URL; any URL of it in the docs names this
+    release too. (Until a release holds install.sh, the docs give none: releasing.md.)"""
     url = f"https://raw.githubusercontent.com/msk-access/phiward/v{__version__}/install.sh"
-    for doc in ("install.sh", "docs/quickstart.md", "docs/hpc.md"):
-        text = (ROOT / doc).read_text()
-        assert url in text, doc
+    assert url in SCRIPT.read_text()
+    docs = [ROOT / "README.md", ROOT / "CHANGELOG.md", *sorted((ROOT / "docs").rglob("*.md"))]
+    for doc in docs:
+        text = doc.read_text()
         named = set(re.findall(r"msk-access/phiward/v([0-9][0-9a-z.]*)/install\.sh", text))
-        assert named == {__version__}, (doc, named)
+        assert named <= {__version__}, (doc, named)
 
 
 # --- refusals ------------------------------------------------------------------------------------

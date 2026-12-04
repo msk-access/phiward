@@ -314,48 +314,11 @@ What the node needs:
   belongs to. `bash tools/check-claude-mcp-source.sh` (from a phiward
   checkout) shows what yours sends.
 
-### Install on the node
+Then, in your own terminal on the node, install phiward as in the
+[quick start](quickstart.md#1-install-phiward), and open a new terminal (`exec $SHELL -l`), so
+that the bare `phiward` below is found. Then:
 
-In your own terminal on the node (bash, the usual login shell), one line installs phiward and
-starts `phiward setup`:
-
-```bash
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0b3/install.sh)"
-```
-
-It asks once before it writes. It runs with umask 022, so the folders it makes are writable by
-you alone, also where your umask is 002. It downloads uv's release archive and refuses it unless
-its sha256 is the one the script pins (it needs `sha256sum` or `shasum`). uv then installs
-phiward with a Python of its own, and setup starts in your home folder. uv takes phiward from
-PyPI and checks it by TLS only (no pinned sha256). A node without internet
-cannot run it: see [the bundle](#no-internet-on-the-node-the-bundle).
-
-In tcsh, which has no `$(...)`, run it through bash:
-
-```bash
-bash -c 'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0b3/install.sh)"'
-```
-
-To read the script before it runs, download it, compare its sha256 with the one in the
-[release notes](https://github.com/msk-access/phiward/releases) of that version, then run it:
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/msk-access/phiward/v0.2.0b3/install.sh
-```
-
-```bash
-sha256sum install.sh
-```
-
-```bash
-sh install.sh
-```
-
-Without the installer, the steps are those of the [quick start](quickstart.md#1-install-phiward).
-
-Then, in your own terminal on the node:
-
-1. `(cd ~ && phiward setup)` (the installer has started it already): protect the data folders as roots. On Linux, protected patterns make the
+1. `(cd ~ && phiward setup)`: protect the data folders as roots. On Linux, protected patterns make the
    hook refuse shell commands, so use roots.
 2. `(cd ~ && phiward install claude --user --write)`. It writes the hooks and sandbox entries into
    `~/.claude/settings.json`, and the file for `claude --settings`.
