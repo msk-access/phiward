@@ -247,6 +247,9 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    HOME="$(mktemp -d)" sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh)"
    ```
 
+   It passes when it shows the plan and asks `Go on? [y/N]`. Do not go by the exit status: when
+   the download fails, curl prints an error, `sh` gets an empty script, and the line exits 0.
+
 7. Make the GitHub release from the tag, with the release notes, and attach `install.sh` from the
    tag. Put its sha256 in the notes (`git show vX.Y.Z:install.sh | shasum -a 256`): the
    download-then-verify form in docs/hpc.md sends those who read the script first there.
@@ -306,7 +309,8 @@ first way to install. The test then checks that each URL names the release.
   folder is not on your PATH, open a new terminal (`exec $SHELL -l`) after setup, before the
   steps below. It needs internet. The bundle ("No internet on the node: the bundle") carries
   only the sandbox tools, for a node where phiward is already installed. If `/tmp` is mounted noexec, it says so:
-  run it again with `TMPDIR` set to a folder of your own.
+  run it again with `TMPDIR` set to a folder of your own. It refuses a bin folder that is not
+  yours alone, before its question.
 
   In tcsh, which has no `$(...)`, run it through bash:
 

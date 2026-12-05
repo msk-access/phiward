@@ -215,7 +215,8 @@ def test_without_a_sha256_tool_it_refuses(tmp_path):
     kit = Kit(tmp_path)
     tools = tmp_path / "tools"
     tools.mkdir()
-    for name in ("uname", "curl", "tar", "mktemp", "rm", "mkdir", "cp", "mv", "chmod", "cat"):
+    for name in ("uname", "curl", "tar", "mktemp", "rm", "mkdir", "cp", "mv", "chmod", "cat",
+                 "find"):
         found = shutil.which(name)
         if found:
             os.symlink(found, tools / name)
@@ -223,6 +224,17 @@ def test_without_a_sha256_tool_it_refuses(tmp_path):
     rc, out = kit.run()
     assert rc != 0 and "sha256sum" in out and "shasum" in out
     assert _all_files(kit.home) == [] and kit.logged() == ""
+
+
+@pytest.mark.parametrize("mode", [0o775, 0o757])
+def test_a_bin_folder_others_can_write_is_refused_before_the_question(tmp_path, mode):
+    kit = Kit(tmp_path)
+    kit.bin.mkdir(parents=True)
+    kit.bin.chmod(mode)
+    rc, out = kit.run()
+    assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
+    assert _all_files(kit.home) == [".local", ".local/bin"] and _all_files(kit.tmpdir) == []
+    assert "tool install" not in kit.logged() and "update-shell" not in kit.logged()
 
 
 def test_no_yes_writes_nothing(tmp_path):

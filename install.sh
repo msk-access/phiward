@@ -120,6 +120,12 @@ main() {
         /*) ;;
         *) die "uv's bin folder is not an absolute path: $_pw_bin" ;;
     esac
+    # phiward's launcher goes there and the PATH will name it: only a folder of yours alone.
+    if [ -e "$_pw_bin" ]; then
+        [ -d "$_pw_bin" ] && [ -O "$_pw_bin" ] &&
+            [ -z "$(find -H "$_pw_bin" -prune \( -perm -020 -o -perm -002 \) -print)" ] ||
+            die "$_pw_bin is not yours alone (another owner, or writable by others): refused. Fix it (chmod go-w), or set UV_TOOL_BIN_DIR to a folder of yours."
+    fi
     case ":$PATH:" in
         *":$_pw_bin:"*) _pw_on_path=yes ;;
         *) _pw_on_path=no ;;
