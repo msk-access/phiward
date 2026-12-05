@@ -1,0 +1,183 @@
+#!/bin/sh
+# phiward's one-line installer. In a terminal (bash, zsh or sh):
+#
+#   sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0b3/install.sh)"
+#
+# It downloads uv's release archive, checks it against the sha256 pinned below, installs
+# phiward with that uv, and starts `phiward setup`. It shows what it will do and asks once
+# first; nothing is written before that yes. The body is in functions, and only the last line
+# runs anything, inside braces: a download cut short runs nothing, and with `curl ... | sh` the
+# shell exits after main instead of reading more commands. docs/releasing.md bumps the versions.
+
+PHIWARD_VERSION=0.2.0b3
+UV_VERSION=0.13.12
+
+# sha256 of uv's release archive per platform (from the release's .sha256 files).
+uv_sha256() {
+    case $1 in
+        aarch64-apple-darwin) echo d905e1a64548255c3ed1235fc933e5f7d0d5b7351d2b458c715d47577fe1412c ;;
+        x86_64-apple-darwin) echo ed4e96c5b2c69dc1d3f0866ad5e3b659eeb6bd3e0f2dcf60b7c7d8fa39e77e72 ;;
+        x86_64-unknown-linux-gnu) echo 0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee ;;
+        aarch64-unknown-linux-gnu) echo 33566e9a9736a658745e843cae59e9d749c46b370ec1a96394a1bbae4cfc64bc ;;
+        *) return 1 ;;
+    esac
+}
+
+say() {
+    printf '%s\n' "$*"
+}
+
+die() {
+    printf 'phiward installer: %s\n' "$*" >&2
+    exit 1
+}
+
+uv_target() {
+    case $(uname -m) in
+        arm64 | aarch64) _pw_arch=aarch64 ;;
+        x86_64 | amd64) _pw_arch=x86_64 ;;
+        *) return 1 ;;
+    esac
+    case $(uname -s) in
+        Darwin) echo "$_pw_arch-apple-darwin" ;;
+        Linux) echo "$_pw_arch-unknown-linux-gnu" ;;
+        *) return 1 ;;
+    esac
+}
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        set -- $(sha256sum "$1")
+    elif command -v shasum >/dev/null 2>&1; then
+        set -- $(shasum -a 256 "$1")
+    else
+        return 1
+    fi
+    echo "$1"
+}
+
+fetch() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL -o "$2" "$1"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$2" "$1"
+    else
+        say "neither curl nor wget is on PATH" >&2
+        return 1
+    fi
+}
+
+put() {
+    # Copy $1 to $2 through a new file in the same folder (made by mktemp, so no name planted
+    # there is written through), so $2 is never half written.
+    _pw_new=$(mktemp "$2.XXXXXX") || return 1
+    if cp "$1" "$_pw_new" && chmod 755 "$_pw_new" && mv -f "$_pw_new" "$2"; then
+        return 0
+    fi
+    rm -f "$_pw_new"
+    return 1
+}
+
+main() {
+    # New files writable by you alone; a stricter umask stays as it is.
+    umask "$(printf '%o' $((0$(umask) | 022)))"
+    [ $# -eq 0 ] || die "it takes no arguments."
+    _pw_steps="https://github.com/msk-access/phiward/blob/v$PHIWARD_VERSION/docs/quickstart.md"
+
+    _pw_target=$(uv_target) || die "no uv build for $(uname -s) $(uname -m); install step by step: $_pw_steps"
+    command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 ||
+        die "it needs sha256sum or shasum to check what it downloads, and neither is on PATH."
+    if [ ! -t 0 ]; then
+        # `curl ... | sh` gives the script as stdin; the questions need the terminal.
+        if (exec </dev/tty) 2>/dev/null; then
+            exec </dev/tty
+        else
+            die "it asks before it writes, and needs a terminal. Run the line in a terminal."
+        fi
+    fi
+
+    _pw_tmp=
+    trap '[ -z "$_pw_tmp" ] || rm -rf "$_pw_tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    _pw_tmp=$(mktemp -d "${TMPDIR:-/tmp}/phiward-install.XXXXXX") || die "cannot make a temporary folder."
+
+    _pw_url="${PHIWARD_UV_BASE:-https://github.com/astral-sh/uv/releases/download}/$UV_VERSION/uv-$_pw_target.tar.gz"
+    say "Downloading uv $UV_VERSION ($_pw_target) to check it; nothing is installed yet."
+    fetch "$_pw_url" "$_pw_tmp/uv.tar.gz" || die "could not download $_pw_url"
+    _pw_got=$(sha256_of "$_pw_tmp/uv.tar.gz")
+    _pw_want=$(uv_sha256 "$_pw_target")
+    [ -n "$_pw_got" ] && [ "$_pw_got" = "$_pw_want" ] ||
+        die "the download's sha256 is not the one pinned for uv $UV_VERSION: refused. Got $_pw_got."
+    mkdir "$_pw_tmp/uv" && tar -xzf "$_pw_tmp/uv.tar.gz" -C "$_pw_tmp/uv" ||
+        die "cannot unpack the uv archive."
+    _pw_uv="$_pw_tmp/uv/uv-$_pw_target/uv"
+    [ -x "$_pw_uv" ] && [ -x "$_pw_uv"x ] || die "the uv archive does not hold uv and uvx."
+    "$_pw_uv" --version >/dev/null 2>&1 ||
+        die "uv cannot run from ${TMPDIR:-/tmp} (mounted noexec?). Run the line again with TMPDIR set to a folder of your own: mkdir -p ~/tmp && TMPDIR=~/tmp sh -c ..."
+
+    _pw_bin=$("$_pw_uv" tool dir --bin) || die "uv cannot name its bin folder."
+    case $_pw_bin in
+        /*) ;;
+        *) die "uv's bin folder is not an absolute path: $_pw_bin" ;;
+    esac
+    case ":$PATH:" in
+        *":$_pw_bin:"*) _pw_on_path=yes ;;
+        *) _pw_on_path=no ;;
+    esac
+    case $_pw_bin in
+        "$HOME"/*) _pw_show="~${_pw_bin#"$HOME"}" ;;
+        *) _pw_show=$_pw_bin ;;
+    esac
+    _pw_new=
+    for _pw_name in uv uvx; do
+        [ -e "$_pw_bin/$_pw_name" ] || [ -L "$_pw_bin/$_pw_name" ] || _pw_new="$_pw_new $_pw_name"
+    done
+
+    say ""
+    say "This installs phiward $PHIWARD_VERSION:"
+    if [ -n "$_pw_new" ]; then
+        say "  - uv $UV_VERSION (sha256 checked) into $_pw_show:$_pw_new."
+    fi
+    if [ "$_pw_new" != " uv uvx" ]; then
+        say "    What you have in $_pw_show already stays as it is."
+    fi
+    say "  - phiward $PHIWARD_VERSION into $_pw_show, with a Python of its own that uv downloads:"
+    say "    uv tool install --python-preference only-managed phiward==$PHIWARD_VERSION"
+    if [ "$_pw_on_path" = no ]; then
+        say "  - $_pw_show is not on your PATH: \`uv tool update-shell\` adds it in your"
+        say "    shell's start file."
+    fi
+    say "  - then \`phiward setup\` starts in your home folder; it asks before each change."
+    say "New files and folders are writable by you alone (umask 022)."
+    printf 'Go on? [y/N] '
+    read -r _pw_answer || _pw_answer=
+    case $_pw_answer in
+        y | Y | yes | Yes | YES) ;;
+        *)
+            say ""
+            say "Nothing installed. To install step by step: $_pw_steps"
+            exit 1
+            ;;
+    esac
+
+    # The install runs the uv that was checked, in the temporary folder, never the copy.
+    mkdir -p "$_pw_bin" || die "cannot make $_pw_bin."
+    for _pw_name in $_pw_new; do
+        put "$_pw_tmp/uv/uv-$_pw_target/$_pw_name" "$_pw_bin/$_pw_name" ||
+            die "cannot write $_pw_name into $_pw_bin."
+        say "$_pw_name $UV_VERSION is in $_pw_show."
+    done
+    UV_NO_MODIFY_PATH=1 "$_pw_uv" tool install --python-preference only-managed \
+        "phiward==$PHIWARD_VERSION" || die "uv could not install phiward $PHIWARD_VERSION."
+    if [ "$_pw_on_path" = no ]; then
+        "$_pw_uv" tool update-shell ||
+            say "Could not add $_pw_bin to PATH; add it to your shell's start file yourself."
+    fi
+    [ -x "$_pw_bin/phiward" ] || die "phiward is not in $_pw_bin after the install."
+
+    say ""
+    say "Starting $_pw_bin/phiward setup"
+    (cd "$HOME" && "$_pw_bin/phiward" setup)
+}
+
+{ main "$@"; exit; }

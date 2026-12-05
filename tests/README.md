@@ -40,6 +40,7 @@ says what it holds. By feature:
 | Feature | Files |
 |---|---|
 | The config | test_config, test_v2_rename |
+| The one-line installer, `install.sh` (a cut download runs nothing, uv's sha256 pin, no terminal, one yes, what it installs and starts, the versions it and the docs name) | test_installer |
 | The hook: protected paths in shell and file tools | test_protected_paths, test_v2_p0a, test_v2_p0a2, test_v2_p0a3, test_v2_p0a4, test_v2_round8, test_v2_round9, test_v2_round10, test_v2_round11, test_v2_round12, test_v2_round13, test_v2_round14, test_v2_round15, test_v2_round16, test_v2_round17, test_v2_shell_code_paths, test_v2_properties, test_v2_fuzz, test_v2_usability, test_v2_final_review, test_v2_release18, test_v2_release18d, test_v2_release18f |
 | Globs | test_v2_glob_cases |
 | Credentials and other hidden places | test_v2_hidden, test_v2_modes, test_krb5_own_uid |

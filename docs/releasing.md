@@ -48,6 +48,12 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
      (`phiward==`), the plugin tags (`#v`), the `/blob/v.../` links, the GitHub install
      (`phiward@v` in setup.md), the marketplace `"ref"` (plugins.md), the status lines (README
      and docs/index.md), and the release notes link (docs/index.md) and nav entry (mkdocs.yml).
+   - The installer: `PHIWARD_VERSION` in `install.sh` and the URL in its comment, and each URL
+     `/phiward/vX.Y.Z/install.sh` in the docs. A test fails when they name another version. The
+     first release that holds `install.sh` adds its lines to the docs
+     ([below](#the-release-that-first-ships-installsh)). To move uv, set `UV_VERSION` and take
+     the four sha256 from the `.sha256` file next to each archive of that uv release; hash one
+     archive yourself to compare.
    - Then grep for the old version, and change each line that names it as the current release:
      `git grep -n -F OLD -- ':!CHANGELOG.md' ':!docs/release-notes' ':!tests'`. Lines about an
      older release stay (for example launch.md's "the one v0.2.0b1's `install` wrote", the
@@ -69,6 +75,9 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    umask 022 and 002, must end with no doctor WARNING and a wrapped MCP server. On macOS, run
    `sh scripts/quickstart-check/mac.sh WHEEL PYTHON` with uv's or Homebrew's `python3` (a home
    folder of its own, no login service).
+   Check the installer on the release branch before the tag, which cannot change later: in a
+   checkout, `HOME="$(mktemp -d)" sh install.sh`, and answer `n` at its question. It downloads
+   uv and checks its sha256, on each platform you have (macOS and Linux).
    Then check that the real Claude Code obeys the settings phiward writes, which the scripts above
    cannot show. You run it yourself, in a terminal: it asks only for a token from
    `claude setup-token`, pasted at its prompt (or `ANTHROPIC_API_KEY=KEY`), and builds the rest
@@ -231,6 +240,96 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    uv tool install --python-preference only-managed phiward==0.2.0b3
    ```
 
-7. Make the GitHub release from the tag, with the release notes.
+   and the installer, served from the tag, with a new empty home folder (answer `n` at its
+   question to only check uv's download and sha256):
+
+   ```bash
+   HOME="$(mktemp -d)" sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh)"
+   ```
+
+7. Make the GitHub release from the tag, with the release notes, and attach `install.sh` from the
+   tag. Put its sha256 in the notes (`git show vX.Y.Z:install.sh | shasum -a 256`): the
+   download-then-verify form in docs/hpc.md sends those who read the script first there.
 
 A version on PyPI can be yanked but never replaced: a fix is a new version.
+
+## The release that first ships install.sh
+
+Until a release tag holds `install.sh`, its URL has no file, so the docs give only the
+step-by-step install. On the release branch of the first release that holds it, put the blocks
+below into the docs with that release's tag in place of `vX.Y.Z`, and make the one line the
+first way to install. The test then checks that each URL names the release.
+
+- **docs/quickstart.md**, "1. Install phiward": the table's step 1 becomes
+  `sh -c "$(curl -fsSL .../install.sh)"` (you see: what it will do, one question, then step 2
+  starts), and step 2 notes that the installer starts it. Above the three commands, which stay
+  under **Or step by step**, the text below (in the docs, the names of other pages and
+  sections become links):
+
+  ````markdown
+  In Terminal, one line installs phiward and starts its setup (step 2, "By hand"):
+
+  ```bash
+  sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh)"
+  ```
+
+  It shows what it will do and asks once; nothing is written before your yes. It downloads `uv`,
+  a Python installer that needs no admin rights, and checks it against the sha256 the script
+  pins. uv then installs phiward with a Python of its own. When `~/.local/bin` is not on your
+  `PATH` (macOS), `uv tool update-shell` adds it: then open a new Terminal (`exec $SHELL -l`)
+  before you type `phiward` yourself. In tcsh, run the line through bash:
+
+  ```bash
+  bash -c 'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh)"'
+  ```
+
+  To read the script before it runs, see hpc.md, "Install on the node".
+  ````
+
+- **README.md**, "In short": the one line first, then the step-by-step line.
+- **docs/hpc.md**, a section `### Install on the node` before "Then, in your own terminal on
+  the node":
+
+  ````markdown
+  In your own terminal on the node (bash, the usual login shell), one line installs phiward and
+  starts `phiward setup`:
+
+  ```bash
+  sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh)"
+  ```
+
+  It asks once before it writes. It runs with umask 022, so the folders it makes are writable
+  by you alone, also where your umask is 002. It downloads uv's release archive and refuses it
+  unless its sha256 is the one the script pins (it needs `sha256sum` or `shasum`). uv then
+  installs phiward with a Python of its own, and setup starts in your home folder. uv takes
+  phiward from PyPI and checks it by TLS only (no pinned sha256). When it says that uv's bin
+  folder is not on your PATH, open a new terminal (`exec $SHELL -l`) after setup, before the
+  steps below. It needs internet. The bundle ("No internet on the node: the bundle") carries
+  only the sandbox tools, for a node where phiward is already installed. If `/tmp` is mounted noexec, it says so:
+  run it again with `TMPDIR` set to a folder of your own.
+
+  In tcsh, which has no `$(...)`, run it through bash:
+
+  ```bash
+  bash -c 'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh)"'
+  ```
+
+  To read the script before it runs, download it, compare its sha256 with the one in the
+  release notes of that version, then run it:
+
+  ```bash
+  curl -fsSLO https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh
+  ```
+
+  ```bash
+  sha256sum install.sh
+  ```
+
+  ```bash
+  sh install.sh
+  ```
+
+  Without the installer, the steps are those of the quick start.
+  ````
+
+  Step 1 of the list below it then says that the installer has started setup already.
