@@ -1801,7 +1801,9 @@ its login nodes.</p>
   belongs to. <code>bash tools/check-claude-mcp-source.sh</code> (from a phiward
   checkout) shows what yours sends.</li>
 </ul>
-<p>Then, in your own terminal on the node:</p>
+<p>Then, in your own terminal on the node, install phiward as in the
+<a href="../quickstart/#1-install-phiward">quick start</a>, and open a new terminal (<code>exec $SHELL -l</code>), so
+that the bare <code>phiward</code> below is found. Then:</p>
 <ol>
 <li><code>(cd ~ &amp;&amp; phiward setup)</code>: protect the data folders as roots. On Linux, protected patterns make the
    hook refuse shell commands, so use roots.</li>
