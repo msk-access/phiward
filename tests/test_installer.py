@@ -247,6 +247,33 @@ def test_a_parent_of_the_bin_folder_others_can_write_is_refused(tmp_path):
     assert "tool install" not in kit.logged()
 
 
+def test_a_bin_folder_linked_under_a_folder_others_can_write_is_refused(tmp_path):
+    kit = Kit(tmp_path)
+    shared = tmp_path / "shared"
+    (shared / "bin").mkdir(parents=True)
+    (shared / "bin").chmod(0o755)
+    shared.chmod(0o777)
+    (kit.home / ".local").mkdir()
+    (kit.home / ".local" / "bin").symlink_to(shared / "bin")
+    rc, out = kit.run()
+    assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
+    assert "tool install" not in kit.logged() and list((shared / "bin").iterdir()) == []
+
+
+def test_a_link_on_the_way_in_a_folder_others_can_write_is_refused(tmp_path):
+    kit = Kit(tmp_path)
+    safe = tmp_path / "safe"
+    (safe / "bin").mkdir(parents=True)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "link").symlink_to(safe)
+    shared.chmod(0o777)
+    kit.bin = shared / "link" / "bin"
+    rc, out = kit.run()
+    assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
+    assert "tool install" not in kit.logged() and list((safe / "bin").iterdir()) == []
+
+
 def test_a_folder_check_that_fails_refuses(tmp_path):
     kit = Kit(tmp_path)
     kit.bin.mkdir(parents=True)

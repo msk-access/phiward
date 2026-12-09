@@ -79,27 +79,60 @@ put() {
 }
 
 bin_is_safe() {
-    # phiward's launcher goes into $1 and the PATH will name it. $1, when it exists, must be a
-    # folder of yours that no one else can write; each folder above it that exists must be
-    # yours or root's, and writable by others only with the sticky bit (as /tmp is). A folder
-    # passes only when find names it, so a find that fails refuses.
+    # phiward's launcher goes into $1 and the PATH will name it. Walk $1 from / as the system
+    # resolves it, link by link. Each folder on the way must be yours or root's, and writable
+    # by others only with the sticky bit (as /tmp is); each link must be yours or root's (it
+    # sits in a folder that passed). $1 itself, when it exists, must be a folder of yours that
+    # no one else can write. find must name what passes, so a find that fails refuses.
     _pw_uid=$(id -u) || return 1
-    _pw_d=$1
+    _pw_cur=/
+    _pw_todo=$1
+    _pw_hops=0
+    above_ok / || return 1
     while :; do
-        if [ -e "$_pw_d" ] || [ -L "$_pw_d" ]; then
-            if [ "$_pw_d" = "$1" ]; then
-                _pw_ok=$(find -H "$_pw_d" -prune -type d -user "$_pw_uid" \
-                    ! -perm -020 ! -perm -002 -print) || return 1
-            else
-                _pw_ok=$(find -H "$_pw_d" -prune -type d \( -user "$_pw_uid" -o -user 0 \) \
-                    \( \( ! -perm -020 ! -perm -002 \) -o -perm -1000 \) -print) || return 1
-            fi
-            [ "$_pw_ok" = "$_pw_d" ] || return 1
+        while :; do
+            case $_pw_todo in
+                /*) _pw_todo=${_pw_todo#/} ;;
+                *) break ;;
+            esac
+        done
+        [ -n "$_pw_todo" ] || break
+        case $_pw_todo in
+            */*) _pw_c=${_pw_todo%%/*}; _pw_todo=${_pw_todo#*/} ;;
+            *) _pw_c=$_pw_todo; _pw_todo= ;;
+        esac
+        case $_pw_c in
+            .) continue ;;
+            ..) _pw_cur=${_pw_cur%/*}; [ -n "$_pw_cur" ] || _pw_cur=/; continue ;;
+        esac
+        _pw_n=${_pw_cur%/}/$_pw_c
+        if [ -L "$_pw_n" ]; then
+            _pw_hops=$((_pw_hops + 1))
+            [ "$_pw_hops" -le 40 ] || return 1
+            _pw_ok=$(find "$_pw_n" -prune -type l \( -user "$_pw_uid" -o -user 0 \) -print) ||
+                return 1
+            [ "$_pw_ok" = "$_pw_n" ] || return 1
+            _pw_t=$(readlink "$_pw_n") && [ -n "$_pw_t" ] || return 1
+            case $_pw_t in /*) _pw_cur=/ ;; esac
+            _pw_todo=$_pw_t${_pw_todo:+/$_pw_todo}
+        elif [ -d "$_pw_n" ]; then
+            above_ok "$_pw_n" || return 1
+            _pw_cur=$_pw_n
+        elif [ -e "$_pw_n" ]; then
+            return 1
+        else
+            return 0 # the rest is not there yet: mkdir -p makes it, yours (umask 022)
         fi
-        [ "$_pw_d" = / ] && return 0
-        _pw_d=${_pw_d%/*}
-        [ -n "$_pw_d" ] || _pw_d=/
     done
+    _pw_ok=$(find "$_pw_cur" -prune -type d -user "$_pw_uid" ! -perm -020 ! -perm -002 -print) ||
+        return 1
+    [ "$_pw_ok" = "$_pw_cur" ]
+}
+
+above_ok() {
+    _pw_ok=$(find "$1" -prune -type d \( -user "$_pw_uid" -o -user 0 \) \
+        \( \( ! -perm -020 ! -perm -002 \) -o -perm -1000 \) -print) || return 1
+    [ "$_pw_ok" = "$1" ]
 }
 
 main() {
