@@ -309,8 +309,8 @@ first way to install. The test then checks that each URL names the release.
   folder is not on your PATH, open a new terminal (`exec $SHELL -l`) after setup, before the
   steps below. It needs internet. The bundle ("No internet on the node: the bundle") carries
   only the sandbox tools, for a node where phiward is already installed. If `/tmp` is mounted noexec, it says so:
-  run it again with `TMPDIR` set to a folder of your own. It refuses a bin folder that is not
-  yours alone, before its question.
+  run it again with `TMPDIR` set to a folder of your own. It refuses a bin folder, or a folder
+  above it, that others can write, before its question.
 
   In tcsh, which has no `$(...)`, run it through bash:
 

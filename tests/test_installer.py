@@ -237,6 +237,29 @@ def test_a_bin_folder_others_can_write_is_refused_before_the_question(tmp_path, 
     assert "tool install" not in kit.logged() and "update-shell" not in kit.logged()
 
 
+def test_a_parent_of_the_bin_folder_others_can_write_is_refused(tmp_path):
+    kit = Kit(tmp_path)
+    (kit.home / ".local").mkdir()
+    (kit.home / ".local").chmod(0o775)
+    rc, out = kit.run()
+    assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
+    assert _all_files(kit.home) == [".local"] and _all_files(kit.tmpdir) == []
+    assert "tool install" not in kit.logged()
+
+
+def test_a_folder_check_that_fails_refuses(tmp_path):
+    kit = Kit(tmp_path)
+    kit.bin.mkdir(parents=True)
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "find").write_text("#!/bin/sh\nexit 1\n")
+    (broken / "find").chmod(0o755)
+    kit.path = f"{broken}:{kit.path}"
+    rc, out = kit.run()
+    assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
+    assert "tool install" not in kit.logged()
+
+
 def test_no_yes_writes_nothing(tmp_path):
     kit = Kit(tmp_path)
     for answer in ("n\n", "\n", "\x04"):

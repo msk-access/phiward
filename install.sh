@@ -78,6 +78,30 @@ put() {
     return 1
 }
 
+bin_is_safe() {
+    # phiward's launcher goes into $1 and the PATH will name it. $1, when it exists, must be a
+    # folder of yours that no one else can write; each folder above it that exists must be
+    # yours or root's, and writable by others only with the sticky bit (as /tmp is). A folder
+    # passes only when find names it, so a find that fails refuses.
+    _pw_uid=$(id -u) || return 1
+    _pw_d=$1
+    while :; do
+        if [ -e "$_pw_d" ] || [ -L "$_pw_d" ]; then
+            if [ "$_pw_d" = "$1" ]; then
+                _pw_ok=$(find -H "$_pw_d" -prune -type d -user "$_pw_uid" \
+                    ! -perm -020 ! -perm -002 -print) || return 1
+            else
+                _pw_ok=$(find -H "$_pw_d" -prune -type d \( -user "$_pw_uid" -o -user 0 \) \
+                    \( \( ! -perm -020 ! -perm -002 \) -o -perm -1000 \) -print) || return 1
+            fi
+            [ "$_pw_ok" = "$_pw_d" ] || return 1
+        fi
+        [ "$_pw_d" = / ] && return 0
+        _pw_d=${_pw_d%/*}
+        [ -n "$_pw_d" ] || _pw_d=/
+    done
+}
+
 main() {
     # New files writable by you alone; a stricter umask stays as it is.
     umask "$(printf '%o' $((0$(umask) | 022)))"
@@ -120,12 +144,8 @@ main() {
         /*) ;;
         *) die "uv's bin folder is not an absolute path: $_pw_bin" ;;
     esac
-    # phiward's launcher goes there and the PATH will name it: only a folder of yours alone.
-    if [ -e "$_pw_bin" ]; then
-        [ -d "$_pw_bin" ] && [ -O "$_pw_bin" ] &&
-            [ -z "$(find -H "$_pw_bin" -prune \( -perm -020 -o -perm -002 \) -print)" ] ||
-            die "$_pw_bin is not yours alone (another owner, or writable by others): refused. Fix it (chmod go-w), or set UV_TOOL_BIN_DIR to a folder of yours."
-    fi
+    bin_is_safe "$_pw_bin" ||
+        die "$_pw_bin, or a folder above it, is not yours alone (another owner, or writable by others): refused. Fix it (chmod go-w), or set UV_TOOL_BIN_DIR to a folder of yours."
     case ":$PATH:" in
         *":$_pw_bin:"*) _pw_on_path=yes ;;
         *) _pw_on_path=no ;;
@@ -168,6 +188,8 @@ main() {
 
     # The install runs the uv that was checked, in the temporary folder, never the copy.
     mkdir -p "$_pw_bin" || die "cannot make $_pw_bin."
+    bin_is_safe "$_pw_bin" ||
+        die "$_pw_bin, or a folder above it, is not yours alone (another owner, or writable by others): refused. Fix it (chmod go-w), or set UV_TOOL_BIN_DIR to a folder of yours."
     for _pw_name in $_pw_new; do
         put "$_pw_tmp/uv/uv-$_pw_target/$_pw_name" "$_pw_bin/$_pw_name" ||
             die "cannot write $_pw_name into $_pw_bin."
