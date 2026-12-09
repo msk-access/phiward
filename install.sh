@@ -83,7 +83,8 @@ bin_is_safe() {
     # resolves it, link by link. Each folder on the way must be yours or root's, and writable
     # by others only with the sticky bit (as /tmp is); each link must be yours or root's (it
     # sits in a folder that passed). $1 itself, when it exists, must be a folder of yours that
-    # no one else can write. find must name what passes, so a find that fails refuses.
+    # no one else can write. find must name what passes, so a find that fails refuses. With
+    # $2 = made (after mkdir -p), every part must exist: then no one else can swap one.
     _pw_uid=$(id -u) || return 1
     _pw_cur=/
     _pw_todo=$1
@@ -121,7 +122,9 @@ bin_is_safe() {
         elif [ -e "$_pw_n" ]; then
             return 1
         else
-            return 0 # the rest is not there yet: mkdir -p makes it, yours (umask 022)
+            # Before mkdir -p the rest may be missing (mkdir makes it, yours); after, never.
+            [ "$2" != made ]
+            return
         fi
     done
     _pw_ok=$(find "$_pw_cur" -prune -type d -user "$_pw_uid" ! -perm -020 ! -perm -002 -print) ||
@@ -221,7 +224,7 @@ main() {
 
     # The install runs the uv that was checked, in the temporary folder, never the copy.
     mkdir -p "$_pw_bin" || die "cannot make $_pw_bin."
-    bin_is_safe "$_pw_bin" ||
+    bin_is_safe "$_pw_bin" made ||
         die "$_pw_bin, or a folder above it, is not yours alone (another owner, or writable by others): refused. Fix it (chmod go-w), or set UV_TOOL_BIN_DIR to a folder of yours."
     for _pw_name in $_pw_new; do
         put "$_pw_tmp/uv/uv-$_pw_target/$_pw_name" "$_pw_bin/$_pw_name" ||

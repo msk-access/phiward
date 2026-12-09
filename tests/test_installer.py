@@ -274,6 +274,19 @@ def test_a_link_on_the_way_in_a_folder_others_can_write_is_refused(tmp_path):
     assert "tool install" not in kit.logged() and list((safe / "bin").iterdir()) == []
 
 
+def test_a_bin_folder_still_missing_after_mkdir_is_refused(tmp_path):
+    kit = Kit(tmp_path)
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "mkdir").write_text(
+        '#!/bin/sh\ncase "$*" in *.local/bin*) exit 0 ;; esac\nexec /bin/mkdir "$@"\n')
+    (shim / "mkdir").chmod(0o755)
+    kit.path = f"{shim}:{kit.path}"
+    rc, out = kit.run()
+    assert rc != 0 and "[y/N]" in out and "writable by others" in out, out
+    assert "tool install" not in kit.logged()
+
+
 def test_a_folder_check_that_fails_refuses(tmp_path):
     kit = Kit(tmp_path)
     kit.bin.mkdir(parents=True)
