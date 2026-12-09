@@ -287,6 +287,26 @@ def test_a_bin_folder_still_missing_after_mkdir_is_refused(tmp_path):
     assert "tool install" not in kit.logged()
 
 
+def test_a_link_planted_while_it_makes_the_bin_folder_makes_nothing_there(tmp_path):
+    kit = Kit(tmp_path)
+    shared = tmp_path / "shared"
+    (shared / "elsewhere").mkdir(parents=True)
+    shared.chmod(0o777)
+    local = kit.home / ".local"
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "mkdir").write_text(
+        "#!/bin/sh\n"
+        f'case "$*" in *.local*) [ -e "{local}" ] || [ -L "{local}" ] ||'
+        f' /bin/ln -s "{shared}/elsewhere" "{local}" ;; esac\n'
+        'exec /bin/mkdir "$@"\n')
+    (shim / "mkdir").chmod(0o755)
+    kit.path = f"{shim}:{kit.path}"
+    rc, out = kit.run()
+    assert rc != 0 and "[y/N]" in out and "writable by others" in out, out
+    assert list((shared / "elsewhere").iterdir()) == [] and "tool install" not in kit.logged()
+
+
 def test_a_folder_check_that_fails_refuses(tmp_path):
     kit = Kit(tmp_path)
     kit.bin.mkdir(parents=True)
