@@ -1455,42 +1455,71 @@ def test_17_a_failed_fd_pass_refuses_the_connection_and_dials_nothing(server):
     assert server.got == [], server.got
 
 
-@linux
-def test_17_the_relay_refuses_one_connection_more_than_the_proxys_limit():
-    """The helper's relay on its own (outside bwrap): it serves at most MAX_CONNECTIONS
-    connections at once, as the proxy does. One more is closed at once, not queued; a slot comes
-    back when its connection ends."""
-    from phiward import netproxy, wholetool
-    limit = netproxy.MAX_CONNECTIONS
-    mine, theirs = socket.socketpair()
-    with socket.socket() as probe:  # the kernel's pick, as in the test above
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    asked, proxy_ends = [], []
+class _Relay:
+    """The helper's relay on its own (outside bwrap), its tool waiting on stdin. The launcher's
+    end answers each request with a new pair (`y`), as the proxy does; `ends` holds the proxy's
+    end of each, `asked` one entry for each request."""
 
-    def launcher():  # the launcher's end: each request gets a new pair (`y`), as from the proxy
+    def __init__(self):
+        from phiward import wholetool
+        self.mine, theirs = socket.socketpair()
+        with socket.socket() as probe:  # the kernel's pick, as in the test above
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.asked, self.ends, self.held = [], [], []
+        threading.Thread(target=self._launcher, daemon=True).start()
+        env = dict(os.environ, PHIWARD_PROXY_RELAY=f"{self.port}:{theirs.fileno()}")
+        chk = records_fd()
+        self.tool = subprocess.Popen(
+            [PY, "-I", "-S", "-c", wholetool.HELPER, str(chk), "none", "0", PY, "-c",
+             "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
+            pass_fds=[theirs.fileno(), chk], env=env)
+        os.close(chk)
+        theirs.close()
+        self.until(self._first, "the relay did not start")
+
+    def _launcher(self):
         try:
             while True:
-                b = mine.recv(1)
+                b = self.mine.recv(1)
                 if not b:
                     return
                 ours, sent = socket.socketpair()
-                proxy_ends.append(ours)
-                socket.send_fds(mine, [b"y"], [sent.fileno()])
+                self.ends.append(ours)
+                socket.send_fds(self.mine, [b"y"], [sent.fileno()])
                 sent.close()
-                asked.append(b)
+                self.asked.append(b)
         except OSError:
             pass
-    threading.Thread(target=launcher, daemon=True).start()
-    env = dict(os.environ, PHIWARD_PROXY_RELAY=f"{port}:{theirs.fileno()}")
-    chk = records_fd()
-    tool = subprocess.Popen([PY, "-I", "-S", "-c", wholetool.HELPER, str(chk), "none", "0", PY,
-                             "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
-                            pass_fds=[theirs.fileno(), chk], env=env)
-    os.close(chk)
-    theirs.close()
-    held = []
 
+    def _first(self):
+        try:
+            self.dial()
+            return True
+        except ConnectionRefusedError:
+            return False
+
+    def dial(self):
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        self.held.append(s)
+        return s
+
+    def fill(self, n):
+        """Dial until n connections are served, one at a time: held[i] and ends[i] are the two
+        ends of one connection."""
+        self.until(lambda: len(self.ends) == len(self.held), "the relay did not serve")
+        while len(self.held) < n:
+            self.dial()
+            self.until(lambda: len(self.ends) == len(self.held), "the relay did not serve")
+
+    @staticmethod
+    def until(cond, what):
+        deadline = time.monotonic() + 30
+        while not cond():
+            assert time.monotonic() < deadline, what
+            time.sleep(0.01)
+
+    @staticmethod
     def ended(s, wait):
         s.settimeout(wait)
         try:
@@ -1500,49 +1529,80 @@ def test_17_the_relay_refuses_one_connection_more_than_the_proxys_limit():
         except ConnectionResetError:
             return True
 
-    def until(cond, what):
-        deadline = time.monotonic() + 30
-        while not cond():
-            assert time.monotonic() < deadline, what
-            time.sleep(0.05)
+    def served_again(self):
+        """A new connection is served (a release may come a moment after an end is seen)."""
+        n = len(self.asked)
 
-    def dial():
-        try:
-            held.append(socket.create_connection(("127.0.0.1", port), timeout=10))
-            return True
-        except ConnectionRefusedError:
-            return False
-    try:
-        until(dial, "the relay did not start")
-        while len(held) < limit:
-            held.append(socket.create_connection(("127.0.0.1", port), timeout=10))
-        until(lambda: len(asked) == limit, "the relay did not serve every connection")
-        extra = socket.create_connection(("127.0.0.1", port), timeout=10)
-        assert ended(extra, 10), "one connection more than the limit was not refused"
-        extra.close()
-        assert len(asked) == limit, len(asked)  # refused at the relay: the proxy was not asked
-        assert not ended(held[-1], 0.5), "a connection within the limit was closed"
-        for s in held:  # every connection ends: its slot comes back
-            s.close()
-        for p in proxy_ends:
-            assert ended(p, 10)
-            p.close()
-        held.clear()
-
-        def served_again():  # a release may come a moment after the end is seen
-            assert dial()
-            if ended(held[-1], 0.5):
-                held.pop().close()
+        def once():
+            if self.ended(self.dial(), 0.5):
+                self.held.pop().close()
                 return False
             return True
-        until(served_again, "a slot did not come back when its connection ended")
-        until(lambda: len(asked) == limit + 1, "the new connection was not served")
-    finally:
-        for s in held + proxy_ends:
+        self.until(once, "a slot did not come back when its connection ended")
+        self.until(lambda: len(self.asked) == n + 1, "the new connection was not served")
+
+    def close(self):
+        for s in self.held + self.ends:
             s.close()
-        tool.stdin.close()
-        tool.wait(timeout=30)
-        mine.close()
+        self.tool.stdin.close()
+        self.tool.wait(timeout=30)
+        self.mine.close()
+
+
+@linux
+def test_17_the_relay_refuses_one_connection_more_than_the_proxys_limit():
+    """The relay serves at most MAX_CONNECTIONS connections at once, as the proxy does. One more
+    is closed at once, not queued; a slot comes back when its connection ends."""
+    from phiward import netproxy
+    limit = netproxy.MAX_CONNECTIONS
+    r = _Relay()
+    try:
+        r.fill(limit)
+        extra = socket.create_connection(("127.0.0.1", r.port), timeout=10)
+        assert r.ended(extra, 10), "one connection more than the limit was not refused"
+        extra.close()
+        assert len(r.asked) == limit, len(r.asked)  # refused at the relay: the proxy was not asked
+        assert not r.ended(r.held[-1], 0.5), "a connection within the limit was closed"
+        for s in r.held:  # every connection ends: its slot comes back
+            s.close()
+        for p in r.ends:
+            assert r.ended(p, 10)
+            p.close()
+        r.held.clear()
+        r.ends.clear()
+        r.served_again()
+    finally:
+        r.close()
+
+
+@linux
+def test_17_a_relay_slot_comes_back_when_the_proxy_closes_its_end():
+    """The proxy ends a tunnel (idle, or done): its slot in the relay comes back even when the
+    tool keeps its socket open, after the tool has its data. A half-close from the proxy keeps
+    the tunnel: the tool can still send."""
+    from phiward import netproxy
+    limit = netproxy.MAX_CONNECTIONS
+    r = _Relay()
+    try:
+        r.fill(limit)
+        # one tunnel half-closed by the proxy: the tool still sends through it
+        half_tool, half_proxy = r.held[0], r.ends[0]
+        half_proxy.shutdown(socket.SHUT_WR)
+        assert r.ended(half_tool, 10)
+        half_tool.sendall(b"FAKE-PT-0001")
+        half_proxy.settimeout(10)
+        assert half_proxy.recv(64) == b"FAKE-PT-0001"
+        # every other tunnel: the proxy sends its last data and closes; the tool reads, then
+        # keeps its socket open
+        for p in r.ends[1:]:
+            p.sendall(b"last")
+            p.close()
+        for s in r.held[1:]:
+            s.settimeout(10)
+            assert s.recv(16) == b"last"
+        r.served_again()
+    finally:
+        r.close()
 
 
 # --- 16: macOS: no Mach service that makes connections outside the profile ----------------------
