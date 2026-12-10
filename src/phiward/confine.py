@@ -160,6 +160,12 @@ _USER_SERVICES = ("com.apple.system.opendirectoryd.libinfo",
                   "com.apple.system.opendirectoryd.membership")
 
 
+# what Claude Code reads from a folder, besides its settings folder: instructions (CLAUDE.md
+# and CLAUDE.local.md at launch and on demand below the working folder, AGENTS.md when there is
+# no CLAUDE.md) and project MCP servers. A gateway command may not write them in a write place
+CLAUDE_READS = (".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json")
+
+
 def seatbelt_gateway_profile(writable: Sequence[str], patterns: Sequence[str], net: bool,
                              deny_read: Sequence[str] = (), socket: str = "",
                              allow_read: Sequence[str] = ()) -> str:
@@ -172,9 +178,11 @@ def seatbelt_gateway_profile(writable: Sequence[str], patterns: Sequence[str], n
     allow += [f"(literal {_sb_str(d)})" for d in _DEVICES]
     profile = "(version 1)(allow default)"
     profile += "(deny file-write* (require-not (require-any " + " ".join(allow) + ")))"
-    # no write to any Claude Code settings, even inside a write place: a write place may hold a
-    # project, and its settings can turn the guards off
-    profile += '(deny file-write* (regex #"/\\.claude(/.*)?$"))'
+    # no write to Claude Code's settings, instructions or MCP servers, even inside a write place,
+    # at any depth, made before or not: a write place may hold a project, and Claude Code reads
+    # them from a folder (its settings can turn the guards off)
+    names = "|".join(re.escape(n) for n in CLAUDE_READS)
+    profile += f'(deny file-write* (regex #"/({names})(/.*)?$"))'
     if deny_read:
         profile += "(deny file-read* file-write* " + " ".join(
             f"(subpath {_sb_str(p)})" for p in _spellings(list(deny_read))) + ")"
@@ -259,8 +267,8 @@ def bwrap_gateway_args(writable: Sequence[str], patterns: Sequence[str], net: bo
     descriptor (/proc/self/fd/N), never by its path. `places`: the places the caller listed
     (and opened), so they are listed once; else gateway_places. `checks`, when given, gets one
     (destination, kind, source, place) for each bind with a host source: kind `w` a place, `r`
-    read only; `place` is the place a `.claude` folder is in. The helper checks each one inside
-    before the command runs."""
+    read only; `place` is the place an entry of CLAUDE_READS is in. The helper checks each one
+    inside before the command runs."""
     found: List[Tuple[str, str, str, str]] = [] if checks is None else checks
     args = ["--ro-bind", "/", "/"] + _BWRAP_BASE + [
         "--unshare-ipc", "--new-session"]
@@ -283,13 +291,16 @@ def bwrap_gateway_args(writable: Sequence[str], patterns: Sequence[str], net: bo
         src = f"/proc/self/fd/{fds[w]}" if fds and w in fds else w
         args += ["--bind", src, w]
         found.append((w, "w", w, ""))
-    # Claude Code settings inside a write place stay read-only; a new one can
-    # still be made in a write place that has none (docs/threat-model.md)
+    # what Claude Code reads from a folder, directly in a write place, stays read-only; a new
+    # one, or one deeper down, can still be made (docs/threat-model.md)
     for w in places:
-        c = os.path.join(w, ".claude")
-        if os.path.isdir(c) and not os.path.islink(c):
-            args += ["--ro-bind", c, c]
-            found.append((c, "r", c, w))
+        for name in CLAUDE_READS:
+            c = os.path.join(w, name)
+            if os.path.islink(c):
+                continue
+            if os.path.isdir(c) if name == ".claude" else os.path.isfile(c):
+                args += ["--ro-bind", c, c]
+                found.append((c, "r", c, w))
     # what the command may not read (credentials, traces): masked last, over every bind, each at
     # its real place (bubblewrap cannot make a mount point through a link: /var/run -> /run)
     masked: List[str] = []
