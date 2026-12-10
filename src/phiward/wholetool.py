@@ -1650,9 +1650,21 @@ if relay:
                 t.join()
                 c.close()
                 u.close()
+            # at most 64 connections at once, as the proxy (netproxy.MAX_CONNECTIONS); one more
+            # is closed, not queued
+            slots = threading.BoundedSemaphore(64)
+
+            def held(c):
+                try:
+                    serve(c)
+                finally:
+                    slots.release()
             while True:
                 c, _ = ls.accept()
-                threading.Thread(target=serve, args=(c,), daemon=True).start()
+                if not slots.acquire(blocking=False):
+                    c.close()
+                    continue
+                threading.Thread(target=held, args=(c,), daemon=True).start()
         finally:
             os._exit(0)
     ls.close()

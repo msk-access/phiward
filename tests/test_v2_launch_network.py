@@ -416,6 +416,34 @@ def test_d2_an_exception_from_the_user_config_opens_only_its_private_range():
     assert np.address_problem("10.20.1.2", {ipaddress.ip_address("10.20.1.2")}, allow)
 
 
+# the special-purpose blocks (IANA's IPv4 and IPv6 registries): refused on every Python release,
+# whatever its `is_global` says for the block (3.10.12 calls 192.0.0.8 and 3fff::1 global)
+SPECIAL = ["0.1.2.3", "192.0.0.8", "192.0.0.9", "192.0.0.170", "192.0.2.1", "192.88.99.1",
+           "198.18.0.1", "198.51.100.1", "203.0.113.1", "240.0.0.1", "255.255.255.255",
+           "100::1", "100:0:0:1::1", "2001::1", "2001:1::1", "2001:2::1", "2001:4:112::1",
+           "2001:20::1", "2001:db8::1", "2002:808:808::1", "3fff::1", "5f00::1", "fec0::1"]
+
+
+@pytest.mark.parametrize("addr", SPECIAL)
+def test_d2_special_purpose_blocks_are_refused_on_every_python(addr):
+    import ipaddress
+    np = _np()
+    assert np.address_problem(addr, set(), ()) == "not a public address", addr
+    # and the user config cannot open one: it is no private range
+    assert np.private_network_problem(str(ipaddress.ip_network(addr))), addr
+
+
+@pytest.mark.parametrize("answer", ["192.0.0.8", "5f00::1", "::ffff:192.0.0.8"])
+def test_d2_a_lookup_that_answers_a_special_purpose_address_is_refused(make_proxy, answer):
+    dial, res = Dial(), Resolver({"looks-public.example": [answer]})
+    p = make_proxy(dial=dial, resolver=res)
+    try:
+        line, _ = ask(p, "looks-public.example:443")
+    finally:
+        dial.close()
+    assert _status(line) == 403 and not dial.calls, (answer, line)
+
+
 @pytest.mark.parametrize("bad", ["127.0.0.0/8", "8.8.8.0/24", "10.0.0.1/8", "x", "169.254.0.0/16",
                                  "::1/128"])
 def test_d2_a_private_network_that_is_not_private_is_a_config_problem(tree, bad):
@@ -1425,6 +1453,96 @@ def test_17_a_failed_fd_pass_refuses_the_connection_and_dials_nothing(server):
     assert "RELAY b''" in out or "RELAY-FAILED" in out, out
     assert answered == [b"c"], answered
     assert server.got == [], server.got
+
+
+@linux
+def test_17_the_relay_refuses_one_connection_more_than_the_proxys_limit():
+    """The helper's relay on its own (outside bwrap): it serves at most MAX_CONNECTIONS
+    connections at once, as the proxy does. One more is closed at once, not queued; a slot comes
+    back when its connection ends."""
+    from phiward import netproxy, wholetool
+    limit = netproxy.MAX_CONNECTIONS
+    mine, theirs = socket.socketpair()
+    with socket.socket() as probe:  # the kernel's pick, as in the test above
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    asked, proxy_ends = [], []
+
+    def launcher():  # the launcher's end: each request gets a new pair (`y`), as from the proxy
+        try:
+            while True:
+                b = mine.recv(1)
+                if not b:
+                    return
+                ours, sent = socket.socketpair()
+                proxy_ends.append(ours)
+                socket.send_fds(mine, [b"y"], [sent.fileno()])
+                sent.close()
+                asked.append(b)
+        except OSError:
+            pass
+    threading.Thread(target=launcher, daemon=True).start()
+    env = dict(os.environ, PHIWARD_PROXY_RELAY=f"{port}:{theirs.fileno()}")
+    chk = records_fd()
+    tool = subprocess.Popen([PY, "-I", "-S", "-c", wholetool.HELPER, str(chk), "none", "0", PY,
+                             "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
+                            pass_fds=[theirs.fileno(), chk], env=env)
+    os.close(chk)
+    theirs.close()
+    held = []
+
+    def ended(s, wait):
+        s.settimeout(wait)
+        try:
+            return s.recv(1) == b""
+        except socket.timeout:
+            return False
+        except ConnectionResetError:
+            return True
+
+    def until(cond, what):
+        deadline = time.monotonic() + 30
+        while not cond():
+            assert time.monotonic() < deadline, what
+            time.sleep(0.05)
+
+    def dial():
+        try:
+            held.append(socket.create_connection(("127.0.0.1", port), timeout=10))
+            return True
+        except ConnectionRefusedError:
+            return False
+    try:
+        until(dial, "the relay did not start")
+        while len(held) < limit:
+            held.append(socket.create_connection(("127.0.0.1", port), timeout=10))
+        until(lambda: len(asked) == limit, "the relay did not serve every connection")
+        extra = socket.create_connection(("127.0.0.1", port), timeout=10)
+        assert ended(extra, 10), "one connection more than the limit was not refused"
+        extra.close()
+        assert len(asked) == limit, len(asked)  # refused at the relay: the proxy was not asked
+        assert not ended(held[-1], 0.5), "a connection within the limit was closed"
+        for s in held:  # every connection ends: its slot comes back
+            s.close()
+        for p in proxy_ends:
+            assert ended(p, 10)
+            p.close()
+        held.clear()
+
+        def served_again():  # a release may come a moment after the end is seen
+            assert dial()
+            if ended(held[-1], 0.5):
+                held.pop().close()
+                return False
+            return True
+        until(served_again, "a slot did not come back when its connection ended")
+        until(lambda: len(asked) == limit + 1, "the new connection was not served")
+    finally:
+        for s in held + proxy_ends:
+            s.close()
+        tool.stdin.close()
+        tool.wait(timeout=30)
+        mine.close()
 
 
 # --- 16: macOS: no Mach service that makes connections outside the profile ----------------------
