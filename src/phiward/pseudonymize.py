@@ -747,7 +747,7 @@ _ascii_digits = inventory.ascii_digits  # `٩` -> `9`: for the scan only
 
 
 def _plain(text: str) -> str:
-    """NFKC with format characters removed (`inventory.normalize`), decimal digits as ASCII and
+    """NFKC with invisible marks removed (`inventory.normalize`), decimal digits as ASCII and
     every dash as `-` (`DASHES`: `FAKE‐PT`, `FAKE–PT`, `FAKE−PT` read `FAKE-PT`)."""
     return _ascii_digits(inventory.normalize(text)).translate(DASHES)
 
@@ -870,7 +870,7 @@ def _scan(meta: List[str], table: List[List[str]], cols: List[int], coded: "set[
 
 
 def _fold(text: str) -> str:
-    """NFKC with format characters removed, every dash as `-`, then a case fold: for the rule
+    """NFKC with invisible marks removed, every dash as `-`, then a case fold: for the rule
     of sample names that are words (`ｓａｍｐｌｅ1`)."""
     return inventory.normalize(text).translate(DASHES).casefold()
 
