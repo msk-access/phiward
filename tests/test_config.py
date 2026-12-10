@@ -135,6 +135,17 @@ def test_a_remote_root_that_names_no_folder_is_a_problem(tmp_path, monkeypatch, 
     assert "remove that entry" in cfg.problem, cfg.problem
 
 
+@pytest.mark.parametrize("bad", ["/", "x"])
+def test_a_bad_remote_root_is_numbered_by_its_place_in_the_file(tmp_path, monkeypatch, bad):
+    # `/ok/` is the same root as `/ok`: the number must still point at the bad entry (3),
+    # never at a protected folder the user would then remove
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PHIWARD_CONFIG", str(write(
+        tmp_path / "c.toml", f'[remote]\nroots = ["/ok", "/ok/", "{bad}"]\n')))
+    cfg = config.load(str(tmp_path))
+    assert "[remote] roots entry 3" in cfg.problem, cfg.problem
+
+
 def test_doctor_reports_a_relative_remote_root(tmp_path, monkeypatch, capsys):
     from phiward.cli import main
     monkeypatch.setenv("HOME", str(tmp_path))

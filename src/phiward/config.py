@@ -296,6 +296,7 @@ class Config:
     remote_hosts: List[str] = field(default_factory=list)  # hosts `run --remote` may use
     remote_commands: List[str] = field(default_factory=list)  # programs it may run there
     remote_roots: List[str] = field(default_factory=list)  # protected paths there, masked
+    remote_root_entries: List[int] = field(default_factory=list)  # each one's place in the file
     ssh_config: str = ""  # the ssh config file a remote copy uses (else none: -F /dev/null)
     # HPC requests join the operator's shared SSH connection (no key, no ticket,
     # no network but its socket); false: ssh logs in itself and must read the credentials
@@ -761,7 +762,11 @@ def _check_paths(cfg: Config) -> str:
         if any(ch in p for ch in "*?["):
             return f"root '{p}' has a wildcard; put it under 'patterns'"
     from phiward.inventory import normalize
-    for i, p in enumerate(cfg.remote_roots, 1):
+    # numbered by the place in the user file (`remote_roots` drops a repeated entry), so the
+    # step never points at a good root
+    places = (cfg.remote_root_entries if len(cfg.remote_root_entries) == len(cfg.remote_roots)
+              else range(1, len(cfg.remote_roots) + 1))
+    for i, p in zip(places, cfg.remote_roots):
         if not p.startswith("/"):  # a path on the remote host: no ~ or $HOME to expand here
             return (f"[remote] roots entry {i} must be an absolute path on the remote host: "
                     "write the remote's absolute path")
@@ -1029,10 +1034,12 @@ def _merge(cfg: Config, data: Dict[str, Dict[str, Any]], home: str, repo: bool) 
         cfg.push_limit_gib = max(0, int(data["copy"]["push_limit_gib"]))
     for key, target in (("hosts", cfg.remote_hosts), ("commands", cfg.remote_commands),
                         ("roots", cfg.remote_roots)):
-        for v in rm.get(key, []):
+        for n, v in enumerate(rm.get(key, []), 1):
             v = os.path.normpath(v) if key == "roots" else v
             if v not in target:
                 target.append(v)
+                if key == "roots":
+                    cfg.remote_root_entries.append(n)
     br = data.get("broker", {})
     for v in br.get("write_to", []):  # only from the user file (USER_ONLY); checked in load()
         v = os.path.normpath(_expand_root(v, home))
