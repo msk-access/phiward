@@ -63,12 +63,10 @@ def _sandbox_paths(xs: List[str], home: str) -> List[str]:
     return out
 
 
-def _sandbox_denied(home: str, project: bool = False) -> List[str]:
+def _sandbox_denied(project: bool = False) -> List[str]:
     """`config.sandbox_denied`; for the committed project file, which is the same for every
-    writer, only the entries under `HOME` (those under another account home are in the user
-    file)."""
-    denied = config.sandbox_denied()
-    return [x for x in denied if x.startswith(home.rstrip("/") + "/")] if project else denied
+    writer, only the entries of `HOME` (those of another account home are in the user file)."""
+    return config.sandbox_denied(account_home=not project)
 
 
 def _denied_paths(home: str, project: bool = False) -> List[str]:
@@ -76,7 +74,7 @@ def _denied_paths(home: str, project: bool = False) -> List[str]:
     link's target, `~/.local/share/claude/versions/<version>`, is in the install folder). The
     committed project file names a link by its own path only, never where one writer's link
     points: it is the same for every writer."""
-    denied = _sandbox_denied(home, project)
+    denied = _sandbox_denied(project)
     xs = ([_home_short(os.path.normpath(x), home) if os.path.islink(x) else _sandbox_path(x, home)
            for x in denied] if project else _sandbox_paths(denied, home))
     return [x for x in xs if not any(x.startswith(y.rstrip("/") + "/") for y in xs)]
@@ -307,7 +305,7 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                   "SessionStart": [{"hooks": [note]}],
                   "UserPromptSubmit": [{"hooks": [prompt]}]},
         "permissions": {"deny": _once(roots_rules + permission_rules(secret_sb, home)
-                                      + edit_rules(guard + _sandbox_denied(home, project), home))},
+                                      + edit_rules(guard + _sandbox_denied(project), home))},
         "sandbox": {
             "enabled": True,
             # without it, Claude Code runs commands unsandboxed when the sandbox cannot start

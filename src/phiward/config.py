@@ -403,7 +403,7 @@ def default_spool(home: str) -> str:
     return os.path.join(home, ".phiward-spool")
 
 
-def sandbox_denied(env: Optional[Dict[str, str]] = None) -> List[str]:
+def sandbox_denied(env: Optional[Dict[str, str]] = None, account_home: bool = True) -> List[str]:
     """Folders Claude Code's sandbox denies in full (not guard files: `phiward launch`'s own
     profile writes in them): `~/.phiward`, phiward's own state (the launch records, wrap's
     backups, the broker's status). Denied as a whole, nothing in a session can write, rename or
@@ -415,11 +415,12 @@ def sandbox_denied(env: Optional[Dict[str, str]] = None) -> List[str]:
     `claude` installed elsewhere (npm, Homebrew) is not named here: the wiring is the same for
     every writer, so it names no folder found on one machine's PATH. When `HOME` is not the
     account's home folder (the password database), the same four under that one too: setup makes
-    claude-env there, and launch's start check reads `.phiward` there."""
+    claude-env there, and launch's start check reads `.phiward` there. `account_home=False`: those
+    under `HOME` only (the committed project file, the same for every writer)."""
     env = os.environ if env is None else env
     home = pathid.home(env)
     homes = [home]
-    acct = pathid.account_home()
+    acct = pathid.account_home() if account_home else ""
     if acct and os.path.realpath(home) != acct and (
             pathid.identity(acct) is None or pathid.identity(acct) != pathid.identity(home)):
         homes.append(acct)
@@ -766,7 +767,8 @@ def _check_paths(cfg: Config) -> str:
                     "write the remote's absolute path")
         if not remote_root_parts(normalize(p)):  # its mask would never match
             return (f"[remote] roots entry {i} names no folder (such as `/`), so it would mask "
-                    "nothing: write a protected folder on the remote host")
+                    "nothing: remove that entry from [remote] roots of your user config, or "
+                    "write a protected folder on the remote host in its place")
     for d in cfg.allowed_domains:
         why = domain_problem(d)
         if why:

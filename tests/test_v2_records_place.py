@@ -101,6 +101,19 @@ def test_the_account_homes_phiward_folder_is_denied_when_home_differs(tree, monk
     assert not any(str(acct) in x or os.path.realpath(acct) in x for x in rules), rules
 
 
+def test_the_project_file_names_no_account_home_inside_home(tree, monkeypatch):
+    # an account home below HOME: its entries start with HOME, yet they are one writer's own
+    acct = tree / "home" / "acct"
+    acct.mkdir()
+    _account_home(monkeypatch, acct)
+    assert os.path.join(os.path.realpath(acct), ".phiward") in config.sandbox_denied()
+    project = install.wiring(config.load(str(tree / "repo")), project=True)
+    deny = project["sandbox"]["filesystem"]["denyWrite"]
+    assert "~/.phiward" in deny and not any("acct" in x for x in deny), deny
+    rules = project["permissions"]["deny"]
+    assert not any("acct" in x for x in rules), rules
+
+
 @pytest.mark.parametrize("linked", [False, True])
 def test_the_list_is_unchanged_when_home_is_the_account_home(tree, monkeypatch, linked):
     home = os.environ["HOME"]

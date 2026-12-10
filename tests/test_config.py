@@ -132,6 +132,7 @@ def test_a_remote_root_that_names_no_folder_is_a_problem(tmp_path, monkeypatch, 
         tmp_path / "c.toml", f'[remote]\nroots = ["/ok", "{entry}"]\n')))
     cfg = config.load(str(tmp_path))
     assert cfg.problem and "[remote] roots entry 2" in cfg.problem, cfg.problem
+    assert "remove that entry" in cfg.problem, cfg.problem
 
 
 def test_doctor_reports_a_relative_remote_root(tmp_path, monkeypatch, capsys):
