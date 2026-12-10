@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 
-from phiward import config, paths, pathid, safeio
+from phiward import config, confine, paths, pathid, safeio
 from phiward.sanitize import Sanitizer, SanitizerError
 
 USAGE = "usage: phiward copy [--dry-run] SRC... DST\n"
@@ -87,8 +87,9 @@ def dest_place(dst: str, cwd: str, cfg: config.Config) -> "Tuple[str, str]":
     copy out of it), and not where your tools load code later or that holds a names, pack or
     phiward file."""
     d = os.path.normpath(os.path.join(cwd, os.path.expanduser(dst)))
-    if any(pathid.fold(c) == ".claude" or c.lower() == ".claude" for c in d.split("/")):
-        return d, "the destination is in a .claude folder (Claude Code loads settings from there)"
+    if any(_read_later(c) for c in d.split("/")):
+        return d, ("the destination is or is in a file or folder that Claude Code or git reads "
+                   "(.claude, CLAUDE.md, CLAUDE.local.md, AGENTS.md, .mcp.json, .git)")
     while not os.path.isdir(d) or os.path.islink(d):
         if os.path.islink(d):
             return d, "the destination is reached through a link; name the real folder"
@@ -125,28 +126,47 @@ def dest_place(dst: str, cwd: str, cfg: config.Config) -> "Tuple[str, str]":
     return real, ""
 
 
+# what Claude Code and git read from a folder (confine.GATEWAY_READ_ONLY), folded
+_READ_LATER = {n.casefold() for n in confine.GATEWAY_READ_ONLY}
+
+
+def _read_later(name: str) -> bool:
+    """Whether the entry name `name` is one of GATEWAY_READ_ONLY in any letter case, also as
+    the volume may fold it (APFS folds U+017F to s)."""
+    return name.casefold() in _READ_LATER or pathid.fold(name) in _READ_LATER
+
+
 def holds_claude(srcs: Sequence[str], cwd: str, limit: int = 200000) -> str:
-    """Why a copy source cannot be copied as it is, or "": it is or holds a `.claude` folder in
-    any letter case (rsync's exclude matches one spelling only), or it cannot be checked (a
-    folder that cannot be read, or one with more entries than `limit`)."""
+    """Why a copy source cannot be copied as it is, or "": it is or holds what Claude Code or
+    git reads from a folder (GATEWAY_READ_ONLY: `.claude`, CLAUDE.md, `.git`, ...) in any letter
+    case (rsync's exclude matches one spelling only), or is inside one, also when written as its
+    contents (`.git/.`) or reached through a link; or it cannot be checked (a folder that cannot
+    be read, or one with more entries than `limit`)."""
+    why = ("a source is or holds a file or folder that Claude Code or git reads (.claude, "
+           "CLAUDE.md, CLAUDE.local.md, AGENTS.md, .mcp.json, .git); copy without it")
     seen = 0
     for src in srcs:
-        stack = [os.path.join(cwd, os.path.expanduser(src))]
+        full = os.path.join(cwd, os.path.expanduser(src))
+        # every part of the path as given and as resolved: `.git/.` names the folder's contents,
+        # and a link with another name may lead into one
+        if any(_read_later(p) for x in (os.path.normpath(full), os.path.realpath(full))
+               for p in x.split("/")):
+            return why
+        stack = [full]
         while stack:
             a = stack.pop()
             seen += 1
             if seen > limit:
                 return (f"a source holds more than {limit} entries, so it cannot be checked for "
-                        ".claude folders; copy smaller parts")
-            if os.path.basename(a.rstrip("/")).casefold() == ".claude":
-                return ("a source is or holds a .claude folder (Claude Code loads settings from "
-                        "it); copy without it")
+                        "files Claude Code or git reads; copy smaller parts")
+            if _read_later(os.path.basename(a.rstrip("/"))):
+                return why
             if os.path.isdir(a) and not os.path.islink(a):
                 try:
                     stack += [os.path.join(a, n) for n in os.listdir(a)]
                 except OSError:
                     return ("a source folder cannot be read, so it cannot be checked for "
-                            ".claude folders")
+                            "files Claude Code or git reads")
     return ""
 
 
@@ -294,10 +314,13 @@ def rsync_command(args: Sequence[str], dry_run: bool) -> Optional[List[str]]:
     rsync = system_program("rsync")
     if rsync is None:
         return None
-    # a `.claude` folder is never copied: Claude Code loads settings and hooks from it
+    # what Claude Code or git reads from a folder is never copied (holds_claude refuses it
+    # first; these excludes match one spelling only)
     # existing files are kept, never replaced (an agent could replace a script the operator runs)
     # files, folders and times only: no modes (an existing folder's mode stays), no links
-    return [rsync, "-rt", "--ignore-existing", "--exclude=.claude/"] + \
+    return [rsync, "-rt", "--ignore-existing"] + \
+        [f"--exclude={n}/" if n == ".claude" else f"--exclude={n}"
+         for n in confine.GATEWAY_READ_ONLY] + \
         (["--dry-run"] if dry_run else []) + ["--"] + list(args)
 
 
@@ -372,7 +395,7 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
         cmd = rsync_command(args, dry_run)
         if cmd is None:
             if any(os.path.isdir(os.path.join(cwd, os.path.expanduser(a))) for a in srcs):
-                # only rsync leaves `.claude` folders out
+                # a folder's entries are checked (holds_claude) and left out by rsync's excludes
                 out.write("copy refused: rsync is not installed; a folder is copied only with "
                           "rsync (install it, or copy single files)\n")
                 return 2

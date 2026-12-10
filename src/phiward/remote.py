@@ -385,6 +385,7 @@ def send_script(path: str) -> str:
 # same on every system (bsdtar -k could still change an existing folder's mode). It is a file in
 # the package, run as `<python> -I EXTRACTOR DEST` (no code in argv). Standard library only; it
 # reads the stream from stdin and writes under DEST. What exists is kept; links, special files,
-# `..`, `.claude` are skipped; nothing is followed through a link.
+# `..` and what Claude Code or git reads from a folder (`.claude`, CLAUDE.md, `.git`, ...) are
+# skipped; nothing is followed through a link.
 EXTRACTOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tar_extract.py")
 

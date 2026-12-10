@@ -109,3 +109,56 @@ def test_macos_a_spelling_the_volume_folds_to_the_name_is_refused(out, spelled, 
     assert (out / "AGENTS.md").read_text() == OLD
     if canon == ".mcp.json":
         assert not os.path.lexists(out / spelled) and not os.path.lexists(out / canon)
+
+
+# --- `.git`: git runs what its config and hooks name when it merely reads the folder ---------
+
+@needs_confine
+def test_an_existing_git_folder_in_the_place_stays_as_it_was(out):
+    g = out / ".git"
+    (g / "hooks").mkdir(parents=True)
+    (g / "config").write_text(OLD)
+    code, text = gateway(out, f"echo FAKE-NEW >> {g}/config; echo FAKE-NEW > {g}/hooks/x; "
+                              f"mkdir {g}/info; mv {g} {out}/moved; rm -rf {g}; "
+                              f"echo x > {out}/ok.txt; echo done")
+    assert "done" in text, text
+    assert (g / "config").read_text() == OLD and sorted(os.listdir(g)) == ["config", "hooks"]
+    assert os.listdir(g / "hooks") == [] and not (out / "moved").exists()
+    assert (out / "ok.txt").read_text() == "x\n"
+
+
+@needs_confine
+def test_an_existing_git_file_in_the_place_stays_as_it_was(out):
+    g = out / ".git"
+    g.write_text("gitdir: FAKE-OLD-0001\n")
+    code, text = gateway(out, f"echo gitdir: FAKE-NEW > {g}; mv {g} {out}/moved; rm -f {g}; "
+                              f"echo x > {out}/ok.txt; echo done")
+    assert "done" in text, text
+    assert g.read_text() == "gitdir: FAKE-OLD-0001\n" and not (out / "moved").exists()
+    assert (out / "ok.txt").read_text() == "x\n"
+
+
+@needs_confine
+def test_git_names_that_only_look_alike_stay_writable(out):
+    alike = [".gitignore", "x.git", ".github/ci.yml", ".git.bak", "git"]
+    script = f"mkdir -p {out}/.github; " + "; ".join(f"echo x > {out}/{a}" for a in alike) + \
+        "; echo done"
+    code, text = gateway(out, script)
+    assert code == 0 and "done" in text, text
+    assert all((out / a).read_text() == "x\n" for a in alike)
+
+
+@needs_confine
+@macos
+@pytest.mark.parametrize("spelled", [".git", ".Git", ".GIT"])
+@pytest.mark.parametrize("where", ["", "a/b/"])
+def test_macos_a_new_git_cannot_be_made_at_any_depth(out, spelled, where):
+    (out / "a" / "b").mkdir(parents=True)
+    (out / "src.txt").write_text("FAKE-SRC-0001\n")
+    target = f"{out}/{where}{spelled}"
+    code, text = gateway(out, f"mkdir -p {target}/objects; echo FAKE-NEW > {target}/config; "
+                              f"echo gitdir: FAKE-NEW > {target}; cp {out}/src.txt {target}; "
+                              f"ln -s {out}/src.txt {target}; echo x > {out}/ok.txt; echo done")
+    assert "done" in text, text
+    assert not os.path.lexists(target)
+    assert (out / "ok.txt").exists()

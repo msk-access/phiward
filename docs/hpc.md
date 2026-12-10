@@ -146,8 +146,10 @@ the paths, but a bug in ssh or rsync that the other end exploits could then reac
 
 `phiward copy SRC... DST` copies without printing names. The destination must be inside one
 of your protected roots (by its real path, with no link on the way, and not a pattern match or a
-`.claude` folder), or under a remote you approved in the user config. A `.claude` folder is
-never copied:
+`.claude` or `.git` folder), or under a remote you approved in the user config. What Claude Code
+or git reads from a folder (a `.claude` folder, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
+`.mcp.json`, `.git`) is not copied here: a local copy whose source is or holds one is refused
+(copy without it), and a pull skips them:
 
 ```toml
 [copy]
