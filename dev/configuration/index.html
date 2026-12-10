@@ -2188,10 +2188,12 @@ off unless you turn it on with <code>table = true</code> (user config only). Tur
 identifiers in your data are caught by a pack, a pattern or a column header, not by the number
 rule. <code>phiward sanitize --table</code> and the git hooks read no columns: they mask each line as in
 table mode (identifiers only; numbers and positions are kept).</p>
-<p>An entry name shorter than 4 characters (6 when it is only digits) is not masked, and neither is
+<p>An entry name shorter than 4 characters (6 when it is only digits), as written and without its
+invisible marks, is not masked, and neither is
 one that is a common word of the built-in stop list (for example <code>patient</code>, <code>normal</code>, <code>tumour</code>,
-<code>bam</code>, <code>runs</code>, <code>test</code>). Lines and names are compared with every dash read as <code>-</code> and every
-decimal digit as ASCII. A name of 5 or more letters and digits, with a letter, is also masked
+<code>bam</code>, <code>runs</code>, <code>test</code>). Lines and names are compared with invisible marks removed (zero-width
+spaces, direction marks, variation selectors, Hangul fillers), so a <code>patterns</code> rule never sees
+one, and with every dash read as <code>-</code> and every decimal digit as ASCII. A name of 5 or more letters and digits, with a letter, is also masked
 with its separators (<code>-</code>, <code>_</code>, <code>.</code>, a space; not a tab) changed or left out: <code>FAKE-PT-0001</code>
 masks <code>FAKE_PT_0001</code>, <code>FAKE PT 0001</code> and <code>FAKEPT0001</code>. Shorter and digits-only names, and
 names with a separator at either end, are masked only as written. What is not matched is

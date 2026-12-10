@@ -2665,7 +2665,8 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
   it is the same file found at that name before the start (a link not followed), mounted at its
   name; anything it cannot confirm stops the request. So a write place must not be at or below
   a hidden path (credentials, traces): such a request stops.</li>
-<li><a id="known-sanitizer-short-names"></a><strong>The sanitizer</strong> does not mask entry names shorter than 4 characters (6 when only digits) or
+<li><a id="known-sanitizer-short-names"></a><strong>The sanitizer</strong> does not mask entry names shorter than 4 characters (6 when only digits), both as written and
+  without their invisible marks, or
   names that are common words of its stop list (<code>patient</code>, <code>normal</code>, <code>bam</code>, ...), and it stops
   (fails closed) when the roots hold more entries than <code>inventory_limit</code>. A name with spaces (<code>Doe
   Jane 1970</code>) is masked whole, after a root, under a pattern (<code>phi_*</code> matches <code>phi_Doe Jane</code>) and in
