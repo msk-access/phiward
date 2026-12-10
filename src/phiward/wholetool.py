@@ -1588,7 +1588,7 @@ for c in close:
 # helper: the profile lets the tool reach the proxy's one port directly
 relay = os.environ.pop("PHIWARD_PROXY_RELAY", "")
 if relay:
-    import socket, threading
+    import select, socket, threading
     rport, _, rfd = relay.partition(":")
     try:
         ctl = socket.socket(fileno=int(rfd))
@@ -1613,9 +1613,20 @@ if relay:
             os.closerange(keep[1] + 1, 65536)
             asking = threading.Lock()
 
-            def pump(a, b):
+            def pump(a, b, proxy=None):
+                # a to b until a ends; with `proxy` (the pair's end), also until the proxy
+                # closes its end (a hang-up), so its slot comes back while the tool keeps its
+                # socket: a half-close from the proxy keeps the tunnel
+                if proxy is not None:
+                    watch = select.poll()
+                    watch.register(a, select.POLLIN)
+                    watch.register(proxy, 0)  # a hang-up is always reported
                 try:
                     while True:
+                        if proxy is not None and any(
+                                fd == proxy.fileno() and ev & (select.POLLHUP | select.POLLERR)
+                                for fd, ev in watch.poll()):
+                            break
                         d = a.recv(65536)
                         if not d:
                             break
@@ -1646,13 +1657,25 @@ if relay:
                 u = socket.socket(fileno=fds[0])
                 t = threading.Thread(target=pump, args=(u, c), daemon=True)
                 t.start()
-                pump(c, u)
+                pump(c, u, u)
                 t.join()
                 c.close()
                 u.close()
+            # at most 64 connections at once, as the proxy (netproxy.MAX_CONNECTIONS); one more
+            # is closed, not queued
+            slots = threading.BoundedSemaphore(64)
+
+            def held(c):
+                try:
+                    serve(c)
+                finally:
+                    slots.release()
             while True:
                 c, _ = ls.accept()
-                threading.Thread(target=serve, args=(c,), daemon=True).start()
+                if not slots.acquire(blocking=False):
+                    c.close()
+                    continue
+                threading.Thread(target=held, args=(c,), daemon=True).start()
         finally:
             os._exit(0)
     ls.close()

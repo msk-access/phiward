@@ -18,11 +18,11 @@ How one CONNECT is decided:
   launcher adds the model provider's host for Claude Code. The address check below still applies;
 - one lookup (getaddrinfo), and only the addresses it returns are judged, never the text
   (`0177.1`, `2130706433` and `0` are loopback or unspecified once parsed). An embedded IPv4 is
-  unwrapped first (mapped, compatible, NAT64, 6to4). Each form must be global and not one of
-  this machine's addresses (read again for each connection). The private ranges (PRIVATE) are
-  refused unless the user config's `[launch] private_networks` names them; loopback,
-  link-local, unspecified and multicast addresses always are. One address that fails refuses
-  the name;
+  unwrapped first (mapped, compatible, NAT64). Each form must be global, not in a
+  special-purpose block (RESERVED, which holds 6to4) and not one of this machine's addresses
+  (read again for each connection). The private ranges (PRIVATE) are refused unless the user
+  config's `[launch] private_networks` names them; loopback, link-local, unspecified and
+  multicast addresses always are. One address that fails refuses the name;
 - the connection goes to an address that was checked (each in turn, a short timeout each),
   never to the name again. Through an
   upstream proxy (the launcher's HTTPS_PROXY) it is `CONNECT <checked address>:<port>`; a name
@@ -51,6 +51,13 @@ from phiward import config
 
 PRIVATE = tuple(ipaddress.ip_network(n) for n in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
+# special-purpose blocks (IANA's IPv4 and IPv6 special-purpose registries) refused by this list,
+# not by `is_global`, whose answer for some of them differs between Python releases
+RESERVED = tuple(ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15",
+    "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4",
+    "100::/64", "100:0:0:1::/64", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20",
+    "5f00::/16", "fec0::/10"))
 _COMPAT = ipaddress.ip_network("::/96")
 _TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
@@ -82,15 +89,15 @@ class Upstream(NamedTuple):
 # --- the address check -------------------------------------------------------------------------
 
 def _embedded(a: Address) -> Optional[ipaddress.IPv4Address]:
-    """The IPv4 address an IPv6 address carries (mapped, compatible, translated, NAT64, 6to4),
-    or None."""
+    """The IPv4 address an IPv6 address carries (mapped, compatible, translated, NAT64), or
+    None. 6to4 (2002::/16) is refused whole (RESERVED)."""
     if a.version != 6:
         return None
     if a.ipv4_mapped is not None:
         return a.ipv4_mapped
     if a in _COMPAT or a in _NAT64 or a in _TRANSLATED:
         return ipaddress.IPv4Address(int(a) & 0xFFFFFFFF)
-    return a.sixtofour
+    return None
 
 
 def _within(a: Address, nets: Iterable[Network]) -> bool:
@@ -115,6 +122,8 @@ def address_problem(text: str, own: Set[Address], allow: Sequence[Network] = ())
             return "this machine's own address"
         if f.is_loopback or f.is_link_local or f.is_unspecified or f.is_multicast:
             return "this machine or its local link"
+        if _within(f, RESERVED):
+            return "not a public address"
         if f.is_global:
             continue
         if _within(f, PRIVATE):
