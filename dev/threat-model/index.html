@@ -2685,11 +2685,15 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
   not an <code>msk</code> ID.</li>
 <li><a id="known-names-from-files"></a><strong><code>names_from</code> files</strong> are themselves protected data. Keep them inside a protected root.</li>
 <li><a id="known-git-work-tree-root"></a><strong>A git work tree that holds a root</strong> is closed to the agent's git.</li>
-<li><a id="known-claude-settings-in-write-place"></a><strong>Claude Code settings in a write place.</strong> The gateway may not write a <code>.claude</code> folder: on macOS
-  by its profile, anywhere. On Linux only a <code>.claude</code> folder directly in a write place is read-only;
-  one deeper down is writable, and gateway code can make a new one. Use write places that are not
-  project folders. A <code>write_to</code> entry that holds a <code>.claude</code> folder is skipped (at every load;
-  <code>doctor</code> counts it).</li>
+<li><a id="known-claude-settings-in-write-place"></a><strong>Claude Code settings in a write place.</strong> The gateway may not write a <code>.claude</code> folder,
+  <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code> or <code>.mcp.json</code> (Claude Code reads them from a folder):
+  on macOS by its profile, anywhere, made before or not. On Linux only one that exists directly in
+  a write place when the command starts is read-only (a <code>.claude</code> that is a folder, the others when
+  they are plain files); one deeper down, or one that is a link, is writable, and gateway code can
+  make a new one. On both systems, a link or a hard link made before the command (<code>CLAUDE.md</code>
+  pointing to <code>notes.md</code>) leaves its other name writable. Use write places that are not project
+  folders. A <code>write_to</code> entry that holds a <code>.claude</code> folder is skipped (at every load; <code>doctor</code>
+  counts it).</li>
 <li><a id="known-remote-copies"></a><strong>Remote copies</strong> run the system <code>ssh</code> through your shared connection (pushes and pulls are tar
   streams; <a href="../hpc/">hpc.md</a>); local copies run the system <code>mkdir</code>, then <code>rsync</code> or <code>cp</code>. A pull
   unpacks with a file of the installed package, run by path. No part of a copy is code in a
@@ -2985,13 +2989,14 @@ reachable from the session's Bash, and ordinary work was unaffected. What it doe
 <li><strong>only sessions that load the wiring are protected:</strong> project wiring applies only to a session
   opened in that folder; wire your user settings (<code>--user</code>) so every session is covered;</li>
 <li>a repository can turn the phiward plugin off unless managed settings force it on;</li>
-<li>a gateway command may write files that run later (<code>.git/hooks</code>, <code>.mcp.json</code>, <code>.envrc</code>) inside a
-  <code>write_to</code> folder or a copy's destination; give <code>write_to</code> folders that are not projects, and read
-  what lands there before you run anything from it. Protected roots themselves are read only for the
-  gateway;</li>
-<li>on Linux, a <code>run --write-to</code> command can write a <code>.claude</code> folder below the top of its <code>write_to</code>
-  folder (bubblewrap makes only the top one read only); do not open a Claude Code session inside a
-  <code>write_to</code> folder;</li>
+<li>a gateway command may write files that run later (<code>.git/hooks</code>, <code>.envrc</code>) inside a <code>write_to</code>
+  folder, and a copy's destination may receive them and <code>.mcp.json</code>; give <code>write_to</code> folders that
+  are not projects, and read what lands there before you run anything from it. Protected roots
+  themselves are read only for the gateway;</li>
+<li>on Linux, a <code>run --write-to</code> command can make a <code>.claude</code> folder, <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>,
+  <code>AGENTS.md</code> or <code>.mcp.json</code> that is missing at the top of its <code>write_to</code> folder, and write any of
+  them below the top (bubblewrap makes only those at the top that exist read only); do not open a
+  Claude Code session inside a <code>write_to</code> folder or in a folder above one;</li>
 <li>the hook reads the config that its environment names (<code>HOME</code>, <code>PHIWARD_CONFIG</code>, <code>XDG_CONFIG_HOME</code>,
   <code>CLAUDE_CONFIG_DIR</code> and the spool and cache variables). A project whose settings set a
   <code>PHIWARD_*</code> variable in <code>env</code> (a repository you clone can) makes the hook refuse every tool call,
