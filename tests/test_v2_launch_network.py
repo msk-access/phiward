@@ -1476,7 +1476,11 @@ class _Relay:
             pass_fds=[theirs.fileno(), chk], env=env)
         os.close(chk)
         theirs.close()
-        self.until(self._first, "the relay did not start")
+        try:
+            self.until(self._first, "the relay did not start")
+        except BaseException:
+            self.close()
+            raise
 
     def _launcher(self):
         try:

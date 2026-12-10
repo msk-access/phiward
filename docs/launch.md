@@ -233,9 +233,10 @@ this session only; `NO_PROXY` is empty. Claude Code, git, pip, npm and curl use 
   back, and connects to the checked addresses in turn (so broken IPv6 falls back to IPv4). It refuses this machine (`localhost`,
   `127.0.0.1` in any spelling, `[::1]`, this machine's names and addresses, which it reads again
   for each connection), the local link (`169.254.x`, `fe80::`), the private ranges (`10.x`,
-  `172.16-31.x`, `192.168.x`, `100.64.x`, `fc00::/7`) and the special-purpose blocks of IANA's
-  registries that are not public addresses (documentation, benchmarking, reserved and relay
-  ranges, such as `192.0.0.x`, `198.18.x`, `240.x`, `2001::/23`, `2002::/16`, `3fff::/20`).
+  `172.16-31.x`, `192.168.x`, `100.64.x`, `fc00::/7`) and special-purpose blocks of IANA's
+  registries: documentation, benchmarking, reserved and relay ranges (`198.18.x`, `240.x`,
+  `2002::/16`, `3fff::/20`), and the whole of `192.0.0.x` and `2001::/23`, with the few anycast
+  services in them. One refused address refuses the name.
 - **Only the hosts you list, with `[network] limit`.** When your user config sets `[network]
   limit = true`, the proxy also refuses every host that `[network] allowed_domains` does not
   list. It reads each entry as Mode A does: `github.com` (that name only, any case),

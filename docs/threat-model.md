@@ -1368,8 +1368,8 @@ test`), or read the change before you run it outside.
   that cannot be passed is a refusal, never a direct connection. The proxy needs the session's token,
   looks a name up once, judges every address it gets (an embedded IPv4 address unwrapped first),
   and connects to the checked address. It refuses this machine (its names, and its addresses
-  read again for each connection), the local link, the private ranges and the special-purpose
-  blocks that are not public addresses. What stays open:
+  read again for each connection), the local link, the private ranges and special-purpose
+  blocks ([launch.md](launch.md#the-network)). What stays open:
   - any public host, unless the user config sets `[network] limit`: the agent cannot read
     protected data under `launch`, so this matters for credentials and for gateway output.
     With the limit, the proxy allows only the hosts of `[network] allowed_domains`, read as
