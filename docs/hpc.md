@@ -149,8 +149,9 @@ of your protected roots (by its real path, with no link on the way, and not a pa
 `.claude` or `.git` folder), or under a remote you approved in the user config. What Claude Code
 or git reads from a folder (a `.claude` folder, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
 `.mcp.json`, `.git`) is not copied to this machine: a local copy whose source is or holds one is
-refused (copy without it), and a pull skips them. A push to a remote still sends them: leave them
-out of what you push:
+refused (copy without it), and a pull skips them. A push skips `.git` at any depth and every
+dot-name at the top of what it sends, but sends `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and a
+deeper `.claude` or `.mcp.json`: leave them out of what you push:
 
 ```toml
 [copy]
