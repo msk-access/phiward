@@ -171,7 +171,8 @@ identifiers in your data are caught by a pack, a pattern or a column header, not
 rule. `phiward sanitize --table` and the git hooks read no columns: they mask each line as in
 table mode (identifiers only; numbers and positions are kept).
 
-An entry name shorter than 4 characters (6 when it is only digits) is not masked, and neither is
+An entry name shorter than 4 characters (6 when it is only digits), as written and without its
+invisible marks, is not masked, and neither is
 one that is a common word of the built-in stop list (for example `patient`, `normal`, `tumour`,
 `bam`, `runs`, `test`). Lines and names are compared with invisible marks removed (zero-width
 spaces, direction marks, variation selectors, Hangul fillers), so a `patterns` rule never sees

@@ -111,22 +111,28 @@ def unfolded(text: str) -> str:
     return text.replace("\\ ", " ")  # `ls -b`, `printf %q`: an escaped space is a space
 
 
+def _short(t: str) -> bool:
+    """A name too short to mask: under 4 characters, or under 6 when it is only digits."""
+    return len(t) < 4 or (t.isdigit() and len(t) < 6)
+
+
 def _strings_of(name: str, stop: Set[str]) -> List[str]:
     out = []
     if any(0xDC80 <= ord(c) <= 0xDCFF for c in name):
         # a name that is not valid UTF-8 (Linux): output is decoded with "replace", so mask it
         # in that form too
         name = name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
-    name = unfolded(name)
+    written, name = name, unfolded(name)
     pieces = [p for p in re.split(r"[\x00-\x1f\x7f]", name) if p]
     if len(pieces) > 1:
         # a name with a line break or a tab: tools print it split, escaped (`\n`) or with `?`,
         # so each piece is masked too
         for p in pieces:
             out += _strings_of(p, stop)
-    for t in {name, name.split(".")[0]}:
+    # too short counts the name as written too: removing its invisible marks does not unmask it
+    for t, w in {(name, written), (name.split(".")[0], written.split(".")[0])}:
         f = t.casefold()
-        if len(t) < 4 or (t.isdigit() and len(t) < 6) or f in stop or not t.strip():
+        if (_short(t) and _short(w)) or f in stop or not t.strip():
             continue
         out.append(f)
         if t.lower() != f:  # re.IGNORECASE folds simply (it does not turn "ß" into "ss")

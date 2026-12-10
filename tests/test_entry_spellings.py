@@ -157,6 +157,17 @@ def test_nfkc_makes_no_invisible_mark_from_a_kept_character():
             assert inventory.drop_invisible(ch) == "", hex(c)  # dropped before NFKC sees it
 
 
+@pytest.mark.parametrize("mark", MARKS, ids=lambda m: f"U+{ord(m):04X}")
+def test_a_name_long_enough_as_written_stays_masked_without_its_marks(mark):
+    # the length limit counts the name as written: a mark does not make it too short to mask
+    assert "zqx" in inventory._strings_of(f"Zqx{mark}", set())
+    assert "12345" in inventory._strings_of(f"12345{mark}", set())
+    assert "zqx" in inventory._strings_of(f"Zqx{mark}.bam", set())
+    # a stop word stays a stop word with a mark in it, and a short name stays short
+    assert inventory._strings_of(f"tumour{mark}", {"tumour"}) == []
+    assert inventory._strings_of("Zqx", set()) == []
+
+
 # --- R5: controls that stay plain ---------------------------------------------------------------
 
 @pytest.mark.parametrize("line", [
