@@ -77,6 +77,14 @@ def test_pack_ids_and_user_patterns_block(place):
     assert v.blocked and v.kinds == ("<BAMFILE>",)
 
 
+@pytest.mark.parametrize("mark", ["​", "⁠", "­", "\U000E0041", "️",
+                                  "\U000E0100", "͏", "ㅤ", "ﾠ", "ᅟ"],
+                         ids=lambda m: f"U+{ord(m):04X}")
+def test_a_pack_id_with_an_invisible_mark_blocks(place, mark):
+    v = place(f"check P-999{mark}0001-T01-IM6 please", MSK)
+    assert v.blocked and v.kinds == ("<SAMPLEID>",)
+
+
 def test_dates_block_when_the_dates_pack_is_on(place):
     assert not place("the 2026-11-22 release").blocked
     on = '[sanitize]\npacks = ["genomics", "dates"]\n'

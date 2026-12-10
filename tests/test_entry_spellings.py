@@ -101,6 +101,73 @@ def test_a_pack_rule_fires_on_a_dash_or_digit_spelling(msk, spelling):
     assert "<SAMPLEID>" in out and re.fullmatch(r"x (?:<[A-Z]+>)+ y", out), out
 
 
+# invisible marks: format characters (Cf) and the other default-ignorable code points
+MARKS = ["​", "⁠", "­", "\U000E0041",
+         "️", "︀", "\U000E0100", "͏", "ㅤ", "ﾠ", "ᅟ", "ᅠ",
+         "᠋", "឴"]
+
+
+@pytest.mark.parametrize("mark", MARKS, ids=lambda m: f"U+{ord(m):04X}")
+def test_a_pack_rule_fires_on_an_id_with_an_invisible_mark(msk, mark):
+    assert msk.clean(f"x P-999{mark}0011-T01-IM6 y") == "x <SAMPLEID> y"
+
+
+@pytest.mark.parametrize("mark", MARKS, ids=lambda m: f"U+{ord(m):04X}")
+def test_a_genomics_rule_fires_on_a_number_with_an_invisible_mark(san, mark):
+    assert san.clean(f"x P-999{mark}0011-T01-IM6 y") == "x P-<NUM>-T01-IM6 y"
+
+
+def test_unfolded_drops_only_invisible_marks():
+    # every listed range, first and last code point
+    marks = "".join(chr(c) for c in (0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180D,
+                                     0x180F, 0x2065, 0x3164, 0xFE00, 0xFE0F, 0xFFA0, 0xFFF0,
+                                     0xFFF8, 0xE0000, 0xE0002, 0xE001F, 0xE0080, 0xE00FF,
+                                     0xE0100, 0xE01EF, 0xE01F0, 0xE0FFF))
+    assert inventory.unfolded("a" + marks + "b") == "ab"
+    # visible text around them stays, in order: letters, a Hangul syllable, emoji, CJK
+    seen = "x 가 é ❤ 東 ж"
+    assert inventory.unfolded(seen) == unicodedata.normalize("NFKC", seen)
+    assert inventory.unfolded("x ㅤ가️ é❤️ 東\U000E0100 ж") == "x 가 é❤ 東 ж"
+
+
+@pytest.mark.parametrize("mark", MARKS, ids=lambda m: f"U+{ord(m):04X}")
+def test_a_mark_before_an_accent_leaves_one_form(san, mark):
+    # the marks go before NFKC, so a second pass changes nothing and the line is not withheld
+    once = inventory.unfolded(f"Jose{mark}́")
+    assert once == "José" and inventory.unfolded(once) == once
+    assert san.clean(f"x Jose{mark}́ P-999{mark}0011 y") == "x José P-<NUM> y"
+    # an escaped space with a mark inside is a space at once (`ls -b`)
+    once = inventory.unfolded(f"a\\{mark} b")
+    assert once == "a b" and inventory.unfolded(once) == once
+    # also when NFKC makes the space or the backslash (ideographic space, full-width backslash)
+    for text in (f"a\\{mark}　b", f"a＼{mark} b", "a＼　b"):
+        once = inventory.unfolded(text)
+        assert once == "a b" and inventory.unfolded(once) == once, ascii(text)
+
+
+def test_nfkc_makes_no_invisible_mark_from_a_kept_character():
+    # unfolded drops the marks before NFKC: that is one form only if NFKC never makes one
+    import sys
+    for c in range(sys.maxunicode + 1):
+        if 0xD800 <= c <= 0xDFFF:
+            continue
+        ch = chr(c)
+        out = unicodedata.normalize("NFKC", ch)
+        if out != ch and inventory.drop_invisible(out) != out:
+            assert inventory.drop_invisible(ch) == "", hex(c)  # dropped before NFKC sees it
+
+
+@pytest.mark.parametrize("mark", MARKS, ids=lambda m: f"U+{ord(m):04X}")
+def test_a_name_long_enough_as_written_stays_masked_without_its_marks(mark):
+    # the length limit counts the name as written: a mark does not make it too short to mask
+    assert "zqx" in inventory._strings_of(f"Zqx{mark}", set())
+    assert "12345" in inventory._strings_of(f"12345{mark}", set())
+    assert "zqx" in inventory._strings_of(f"Zqx{mark}.bam", set())
+    # a stop word stays a stop word with a mark in it, and a short name stays short
+    assert inventory._strings_of(f"tumour{mark}", {"tumour"}) == []
+    assert inventory._strings_of("Zqx", set()) == []
+
+
 # --- R5: controls that stay plain ---------------------------------------------------------------
 
 @pytest.mark.parametrize("line", [

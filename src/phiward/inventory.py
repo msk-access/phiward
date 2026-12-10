@@ -60,9 +60,10 @@ _OTHER_DIGIT = re.compile(r"(?![0-9])\d")  # `\d` in a str pattern: every decima
 
 def normalize(text: str) -> str:
     """Text as masking sees it: escape sequences and control characters removed, an escaped
-    space (`\\ `) as a plain space, Unicode in NFKC
-    form (full-width and other look-alike letters become plain ones, a decomposed accent is
-    composed), format characters (zero-width spaces, direction marks) removed, every dash as
+    space (`\\ `) as a plain space, invisible marks removed (`drop_invisible`: zero-width
+    spaces, direction marks, variation selectors, Hangul fillers; an emoji then shows in text
+    style), Unicode in NFKC form (full-width and other look-alike letters become plain ones, a
+    decomposed accent is composed), every dash as
     `-` (`DASHES`: U+2010, U+2013, U+2212...). Lines and entry names both go through it, so
     they meet in the same form (the sanitizer reads and prints a line `unfolded`, and reads it
     with `fold` for other spellings). Other decimal digits stay as they are here."""
@@ -81,15 +82,38 @@ def fold(text: str) -> str:
 _DASH = re.compile("[" + "".join(re.escape(chr(c)) for c in sorted(DASHES) if c != 0x2D) + "]")
 
 
+# The default-ignorable code points that are not format characters (Cf), as of Unicode 16
+# (DerivedCoreProperties.txt, Default_Ignorable_Code_Point): the combining grapheme joiner,
+# the Hangul fillers, Khmer inherent vowels, variation selectors (Mongolian ones too) and code
+# points Unicode keeps ignorable for later use. Listed, not computed: Python has no such property.
+_IGNORABLE = re.compile("[͏ᅟᅠ឴឵᠋-᠍᠏⁥ㅤ"
+                        "︀-️ﾠ￰-￸\U000e0000\U000e0002-\U000e001f"
+                        "\U000e0080-\U000e0fff]")
+
+
+def drop_invisible(text: str) -> str:
+    """`text` without format characters (Cf: zero-width spaces, direction marks, the soft
+    hyphen, tags) and the other default-ignorable code points (`_IGNORABLE`)."""
+    text = _IGNORABLE.sub("", text)
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+
+
 def unfolded(text: str) -> str:
     """`normalize` without the fold of dashes: the form lines were read in before other
-    spellings were matched (one character for one with `normalize`: places do not move)."""
+    spellings were matched (one character for one with `normalize`: places do not move).
+    The invisible marks go first, so a mark between a letter and its accent (or inside `\\ `)
+    does not keep them apart, and a second call changes nothing (NFKC makes no mark from a
+    character that is kept: a test checks). The escaped space goes last, after NFKC has made
+    any full-width `\\` or space a plain one."""
     text = _ESCAPES.sub("", text)
-    text = text.replace("\\ ", " ")  # `ls -b`, `printf %q`: an escaped space is a space
-    if text.isascii():
-        return text  # NFKC leaves ASCII text as it is
-    text = unicodedata.normalize("NFKC", text)
-    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    if not text.isascii():  # NFKC leaves ASCII text as it is
+        text = unicodedata.normalize("NFKC", drop_invisible(text))
+    return text.replace("\\ ", " ")  # `ls -b`, `printf %q`: an escaped space is a space
+
+
+def _short(t: str) -> bool:
+    """A name too short to mask: under 4 characters, or under 6 when it is only digits."""
+    return len(t) < 4 or (t.isdigit() and len(t) < 6)
 
 
 def _strings_of(name: str, stop: Set[str]) -> List[str]:
@@ -98,16 +122,17 @@ def _strings_of(name: str, stop: Set[str]) -> List[str]:
         # a name that is not valid UTF-8 (Linux): output is decoded with "replace", so mask it
         # in that form too
         name = name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
-    name = unfolded(name)
+    written, name = name, unfolded(name)
     pieces = [p for p in re.split(r"[\x00-\x1f\x7f]", name) if p]
     if len(pieces) > 1:
         # a name with a line break or a tab: tools print it split, escaped (`\n`) or with `?`,
         # so each piece is masked too
         for p in pieces:
             out += _strings_of(p, stop)
-    for t in {name, name.split(".")[0]}:
+    # too short counts the name as written too: removing its invisible marks does not unmask it
+    for t, w in {(name, written), (name.split(".")[0], written.split(".")[0])}:
         f = t.casefold()
-        if len(t) < 4 or (t.isdigit() and len(t) < 6) or f in stop or not t.strip():
+        if (_short(t) and _short(w)) or f in stop or not t.strip():
             continue
         out.append(f)
         if t.lower() != f:  # re.IGNORECASE folds simply (it does not turn "ß" into "ss")
