@@ -148,6 +148,13 @@ SHARED_HOSTING = {"github.io", "gitlab.io", "githubusercontent.com", "amazonaws.
                   "blogspot.com", "glitch.me", "repl.co", "uk.com", "eu.org"}
 
 
+def remote_root_parts(root: str) -> List[str]:
+    """The folder names of a remote protected path, as its mask reads them (`//` and `/./` are
+    one `/`); none for a path that names no folder. `root` is already in masking's form
+    (`inventory.normalize`)."""
+    return [p for p in root.split("/") if p and p != "."]
+
+
 def domain_problem(d: str) -> str:
     """Why `d` cannot be an allowed host, or "". A wildcard needs a name of its own below a
     public suffix: `*.example.org`, never `*.org` or `*.co.uk`."""
@@ -752,10 +759,14 @@ def _check_paths(cfg: Config) -> str:
     for p in cfg.roots:
         if any(ch in p for ch in "*?["):
             return f"root '{p}' has a wildcard; put it under 'patterns'"
+    from phiward.inventory import normalize
     for i, p in enumerate(cfg.remote_roots, 1):
         if not p.startswith("/"):  # a path on the remote host: no ~ or $HOME to expand here
             return (f"[remote] roots entry {i} must be an absolute path on the remote host: "
                     "write the remote's absolute path")
+        if not remote_root_parts(normalize(p)):  # its mask would never match
+            return (f"[remote] roots entry {i} names no folder (such as `/`), so it would mask "
+                    "nothing: write a protected folder on the remote host")
     for d in cfg.allowed_domains:
         why = domain_problem(d)
         if why:

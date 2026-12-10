@@ -127,6 +127,21 @@ def test_a_sandbox_that_leaves_the_account_homes_phiward_folder_open_is_not_conf
     assert not ok and "denyWrite" in why, why
 
 
+def test_the_refusal_names_the_allowwrite_entry_inside_the_account_home(tree, monkeypatch):
+    # an older spool under the account home's `.phiward`: install never removes that entry,
+    # so the refusal names the exact entry to remove
+    protect(tree, [], best_effort=False)
+    acct = tree / "acct"
+    (acct / ".phiward" / "oldspool").mkdir(parents=True)
+    _account_home(monkeypatch, acct)
+    cfg = config.load(str(tree / "repo"))
+    fs = install.wiring(cfg)["sandbox"]["filesystem"]
+    fs["allowWrite"] = list(fs.get("allowWrite", [])) + [str(acct / ".phiward" / "oldspool")]
+    _settings(tree, fs)
+    ok, why = _confined(tree)
+    assert not ok and str(acct / ".phiward" / "oldspool") in why, why
+
+
 def _settings(tree, fs):
     s = tree / "home" / ".claude" / "settings.json"
     s.parent.mkdir(parents=True, exist_ok=True)

@@ -743,8 +743,8 @@ def remote_root_regex(root: str) -> "re.Pattern[str]":
     `/./`), with the rest of the path up to a tab or the end of the line: a file name may hold
     spaces."""
     sep = r"/(?:/|\./)*"
-    parts = [re.escape(p) for p in root.split("/") if p and p != "."]
-    if not parts:
+    parts = [re.escape(p) for p in config.remote_root_parts(root)]
+    if not parts:  # the config refuses such a root (`config.remote_root_parts`)
         return re.compile(r"(?!)")
     return re.compile(sep + sep.join(parts) + r"(?:/[^\t\n]*|(?=[\s'\":;,)]|$))")
 

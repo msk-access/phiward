@@ -297,8 +297,8 @@ For `phiward run --remote HOST -- CMD` ([hpc.md](hpc.md)). User config only.
 - **`commands`** (list): the programs it may run there, as bare names. The default is empty,
   which refuses every remote run. Nothing confines a command on the remote side: this list is
   what limits its effects.
-- **`roots`** (list of absolute paths on the remote host; a `~/` or relative entry is refused
-  when the config loads): masked in the output as `<PROTECTED>`. A
+- **`roots`** (list of absolute paths on the remote host; a `~/` or relative entry, or one
+  that names no folder such as `/`, is refused when the config loads): masked in the output as `<PROTECTED>`. A
   push (`phiward copy` to a remote) goes only under one of these. With none, every push and
   every remote run is refused: no remote path would be masked. `phiward setup` makes each new
   copy remote's folder one; add the other protected folders on the host yourself.

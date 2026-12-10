@@ -54,6 +54,17 @@ def test_a_remote_run_without_remote_roots_is_refused(tree, monkeypatch):
     assert not started
 
 
+def test_a_remote_run_with_a_root_that_masks_nothing_is_refused(tree, monkeypatch):
+    user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["squeue"]\nroots = ["/"]\n')
+    started = []
+    monkeypatch.setattr(run, "run_confined", lambda *a, **k: started.append(a) or 0)
+    out = io.StringIO()
+    assert run.execute(["--remote", "hpc-test", "--", "squeue"], str(tree / "repo"),
+                       dict(os.environ), out) == 3
+    assert "config cannot be used" in out.getvalue(), out.getvalue()
+    assert not started
+
+
 def test_doctor_warns_about_remote_hosts_without_remote_roots(tree, capsys, monkeypatch):
     from phiward import doctor
     user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["squeue"]\n')

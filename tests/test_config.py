@@ -124,6 +124,16 @@ def test_a_remote_root_must_be_absolute(tmp_path, monkeypatch, entry, ok):
     assert entry not in cfg.problem.replace("[remote] roots entry 2", "")  # no value shown
 
 
+@pytest.mark.parametrize("entry", ["/", "//", "/./", "/\u200b/"])
+def test_a_remote_root_that_names_no_folder_is_a_problem(tmp_path, monkeypatch, entry):
+    # it would compile to a mask that never matches, so it must not count as a root
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PHIWARD_CONFIG", str(write(
+        tmp_path / "c.toml", f'[remote]\nroots = ["/ok", "{entry}"]\n')))
+    cfg = config.load(str(tmp_path))
+    assert cfg.problem and "[remote] roots entry 2" in cfg.problem, cfg.problem
+
+
 def test_doctor_reports_a_relative_remote_root(tmp_path, monkeypatch, capsys):
     from phiward.cli import main
     monkeypatch.setenv("HOME", str(tmp_path))

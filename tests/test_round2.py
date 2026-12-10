@@ -235,11 +235,11 @@ def test_d_a_new_file_is_masked_at_once(tree, broker):
 
 # --- class E: the Claude Code settings path ---------------------------------------------------
 
-def _hook(payload, env):
+def _hook(payload, env, with_text=False):
     r = subprocess.run([PY, "-m", "phiward", "hook", "claude"], input=json.dumps(payload),
                        capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=SRC, **env),
                        timeout=30)
-    return r.returncode
+    return (r.returncode, r.stdout + r.stderr) if with_text else r.returncode
 
 
 def _full_sandbox(t):
@@ -256,6 +256,7 @@ def _roots_only(t):
     Path(os.environ["PHIWARD_CONFIG"]).write_text(f'[protected_paths]\nroots = ["{t}/phi"]\n')
 
 
+@pytest.mark.account_home  # a child checks the settings this process writes
 def test_e_project_settings_come_from_the_project_folder(tree):
     _roots_only(tree)
     user = tree / "home" / ".claude"
@@ -268,7 +269,8 @@ def test_e_project_settings_come_from_the_project_folder(tree):
                "permission_mode": "default", "tool_name": "Bash",
                "tool_input": {"command": "ls ../.."}}
     # the shell is in repo/src; the project's settings (repo/.claude) break confinement
-    assert _hook(payload, {"CLAUDE_PROJECT_DIR": str(tree / "repo")}) == 2
+    code, text = _hook(payload, {"CLAUDE_PROJECT_DIR": str(tree / "repo")}, with_text=True)
+    assert code == 2 and "excludedCommands" in text, text
 
 
 @pytest.mark.account_home  # a child checks the settings this process writes
