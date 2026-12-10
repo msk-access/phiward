@@ -15,10 +15,12 @@ import sys
 
 import pytest
 
-from phiward import claude_settings, config, install, mcp_config
+from phiward import claude_settings, config, install, mcp_config, pathid
 from phiward.adapters import claude
 from helpers import launcher_by_path, protect
 from helpers import confinement
+
+ACCOUNT_HOME = pathid.account_home  # the real lookup (conftest makes it HOME in each test)
 
 WRAPPED = {"command": "phiward", "args": ["launch", "--", "npx", "-y", "some-server"]}
 RUN = {"command": "id"}
@@ -71,6 +73,7 @@ def _account_home(monkeypatch, pw_dir):
     """The password database names `pw_dir` as the account's home folder (made up)."""
     import pwd
     import types
+    monkeypatch.setattr(pathid, "account_home", ACCOUNT_HOME)
     real = pwd.getpwuid
 
     def fake(uid):

@@ -91,6 +91,7 @@ def test_the_callback_allows_an_ordinary_read(tree, guard):
     assert _call(guard, "Read", {"file_path": f"{tree}/repo/README.md"}, str(tree / "repo")) == {}
 
 
+@pytest.mark.account_home  # a child checks the settings this process writes
 def test_the_callback_judges_the_shell_as_not_sandboxed(tree, guard, monkeypatch):
     # with the wiring on disk, the CLI hook would trust the sandbox; an SDK app may not load it
     Path(os.environ["PHIWARD_CONFIG"]).write_text(f'[protected_paths]\nroots = ["{tree}/phi"]\n')

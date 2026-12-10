@@ -271,6 +271,7 @@ def test_e_project_settings_come_from_the_project_folder(tree):
     assert _hook(payload, {"CLAUDE_PROJECT_DIR": str(tree / "repo")}) == 2
 
 
+@pytest.mark.account_home  # a child checks the settings this process writes
 def test_e_user_settings_follow_claude_config_dir(tree):
     _roots_only(tree)
     alt = tree / "altclaude"
