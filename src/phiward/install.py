@@ -63,12 +63,20 @@ def _sandbox_paths(xs: List[str], home: str) -> List[str]:
     return out
 
 
+def _sandbox_denied(home: str, project: bool = False) -> List[str]:
+    """`config.sandbox_denied`; for the committed project file, which is the same for every
+    writer, only the entries under `HOME` (those under another account home are in the user
+    file)."""
+    denied = config.sandbox_denied()
+    return [x for x in denied if x.startswith(home.rstrip("/") + "/")] if project else denied
+
+
 def _denied_paths(home: str, project: bool = False) -> List[str]:
     """`config.sandbox_denied` for denyWrite, without an entry inside another one (the launcher
     link's target, `~/.local/share/claude/versions/<version>`, is in the install folder). The
     committed project file names a link by its own path only, never where one writer's link
     points: it is the same for every writer."""
-    denied = config.sandbox_denied()
+    denied = _sandbox_denied(home, project)
     xs = ([_home_short(os.path.normpath(x), home) if os.path.islink(x) else _sandbox_path(x, home)
            for x in denied] if project else _sandbox_paths(denied, home))
     return [x for x in xs if not any(x.startswith(y.rstrip("/") + "/") for y in xs)]
@@ -299,7 +307,7 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                   "SessionStart": [{"hooks": [note]}],
                   "UserPromptSubmit": [{"hooks": [prompt]}]},
         "permissions": {"deny": _once(roots_rules + permission_rules(secret_sb, home)
-                                      + edit_rules(guard + config.sandbox_denied(), home))},
+                                      + edit_rules(guard + _sandbox_denied(home, project), home))},
         "sandbox": {
             "enabled": True,
             # without it, Claude Code runs commands unsandboxed when the sandbox cannot start

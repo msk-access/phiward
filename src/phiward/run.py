@@ -769,6 +769,11 @@ def _execute_remote(a: RunArgs, cwd: str, env: Dict[str, str], out: TextIO, cfg:
         out.write("run refused: the program is not in [remote] commands of the user config (the "
                   "remote side is not confined: the operator lists what may run there)\n")
         return 2
+    if not cfg.remote_roots:
+        out.write("run refused: [remote] roots of the user config is empty, so no remote path "
+                  "would be masked in the output. Add the protected folders on the host to "
+                  "[remote] roots of your user config\n")
+        return 2
     if any(".." in w.replace("\\", "/").split("/") for w in a.cmd):
         out.write("run refused: a word holds a `..` part; a remote path given that way is not "
                   "masked. Give remote paths without `..`\n")

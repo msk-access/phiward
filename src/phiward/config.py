@@ -406,12 +406,19 @@ def sandbox_denied(env: Optional[Dict[str, str]] = None) -> List[str]:
     makes it. And Claude Code's own native install, its versions and the launcher link to one,
     whether or not it is there: its updater runs in Claude Code itself, outside the sandbox. A
     `claude` installed elsewhere (npm, Homebrew) is not named here: the wiring is the same for
-    every writer, so it names no folder found on one machine's PATH."""
+    every writer, so it names no folder found on one machine's PATH. When `HOME` is not the
+    account's home folder (the password database), the same four under that one too: setup makes
+    claude-env there, and launch's start check reads `.phiward` there."""
     env = os.environ if env is None else env
     home = pathid.home(env)
-    return [os.path.join(home, ".phiward"), os.path.join(home, "claude-env"),  # claude_env.env_dir
-            os.path.join(home, ".local", "share", "claude"),
-            os.path.join(home, ".local", "bin", "claude")]
+    homes = [home]
+    acct = pathid.account_home()
+    if acct and os.path.realpath(home) != acct and (
+            pathid.identity(acct) is None or pathid.identity(acct) != pathid.identity(home)):
+        homes.append(acct)
+    return [p for h in homes for p in (
+        os.path.join(h, ".phiward"), os.path.join(h, "claude-env"),  # claude_env.env_dir
+        os.path.join(h, ".local", "share", "claude"), os.path.join(h, ".local", "bin", "claude"))]
 
 
 def status_path(env: Optional[Dict[str, str]] = None) -> str:

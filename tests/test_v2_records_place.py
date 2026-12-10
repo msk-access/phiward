@@ -67,6 +67,63 @@ def test_the_sandbox_denies_all_of_phiwards_folder(tree):
     assert "~/.phiward" in project
 
 
+def _account_home(monkeypatch, pw_dir):
+    """The password database names `pw_dir` as the account's home folder (made up)."""
+    import pwd
+    import types
+    real = pwd.getpwuid
+
+    def fake(uid):
+        e = real(uid)
+        return types.SimpleNamespace(pw_name=e.pw_name, pw_uid=e.pw_uid, pw_gid=e.pw_gid,
+                                     pw_dir=str(pw_dir), pw_shell=e.pw_shell)
+    monkeypatch.setattr(pwd, "getpwuid", fake)
+
+
+def test_the_account_homes_phiward_folder_is_denied_when_home_differs(tree, monkeypatch):
+    # launch's start check reads `.phiward` under the account's home (the password database),
+    # never under HOME: when the two differ, that folder is denied too
+    acct = tree / "acct"
+    acct.mkdir()
+    _account_home(monkeypatch, acct)
+    want = [os.path.join(os.path.realpath(acct), x) for x in (".phiward", "claude-env")]
+    assert set(want) <= set(config.sandbox_denied())
+    cfg = config.load(str(tree / "repo"))
+    assert set(want) <= set(install.wiring(cfg)["sandbox"]["filesystem"]["denyWrite"])
+    # the committed project file names no one writer's home folder: those are in the user file
+    project = install.wiring(cfg, project=True)
+    deny = project["sandbox"]["filesystem"]["denyWrite"]
+    assert "~/.phiward" in deny and not any(str(acct) in x for x in deny), deny
+    rules = project["permissions"]["deny"]
+    assert not any(str(acct) in x or os.path.realpath(acct) in x for x in rules), rules
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_the_list_is_unchanged_when_home_is_the_account_home(tree, monkeypatch, linked):
+    home = os.environ["HOME"]
+    pw_dir = tree / "home-link" if linked else tree / "home"
+    if linked:
+        os.symlink(home, pw_dir)
+    _account_home(monkeypatch, pw_dir)
+    assert config.sandbox_denied() == [
+        os.path.join(home, x) for x in (".phiward", "claude-env", ".local/share/claude",
+                                        ".local/bin/claude")]
+
+
+def test_a_sandbox_that_leaves_the_account_homes_phiward_folder_open_is_not_confined(
+        tree, monkeypatch):
+    protect(tree, [], best_effort=False)
+    cfg = config.load(str(tree / "repo"))
+    _account_home(monkeypatch, tree / "home")
+    _settings(tree, install.wiring(cfg)["sandbox"]["filesystem"])  # as written for HOME alone
+    assert _confined(tree)[0]
+    acct = tree / "acct"
+    acct.mkdir()
+    _account_home(monkeypatch, acct)
+    ok, why = _confined(tree)
+    assert not ok and "denyWrite" in why, why
+
+
 def _settings(tree, fs):
     s = tree / "home" / ".claude" / "settings.json"
     s.parent.mkdir(parents=True, exist_ok=True)

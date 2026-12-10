@@ -232,7 +232,8 @@ roots = ["/data/protected"]                # protected paths on the host, masked
 phiward run --remote cluster -- squeue -u yourname
 ```
 
-- Only hosts in `[remote] hosts` and programs in `[remote] commands` are allowed. These keys
+- Only hosts in `[remote] hosts` and programs in `[remote] commands` are allowed, and only
+  when `[remote] roots` names at least one folder. These keys
   come from your user config only; a repo config cannot set them. The program is one bare name.
   Every word reaches the remote shell quoted, so `;`, `$()` and the like are plain text there.
   A word with `!`, a newline or another control character is refused: a csh or tcsh login

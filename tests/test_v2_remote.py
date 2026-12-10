@@ -43,6 +43,29 @@ def test_refusals(tree, argv, why):
     assert why in out.getvalue(), out.getvalue()
 
 
+def test_a_remote_run_without_remote_roots_is_refused(tree, monkeypatch):
+    user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["squeue"]\n')
+    started = []
+    monkeypatch.setattr(run, "run_confined", lambda *a, **k: started.append(a) or 0)
+    out = io.StringIO()
+    assert run.execute(["--remote", "hpc-test", "--", "squeue"], str(tree / "repo"),
+                       dict(os.environ), out) == 2
+    assert "[remote] roots" in out.getvalue(), out.getvalue()
+    assert not started
+
+
+def test_doctor_warns_about_remote_hosts_without_remote_roots(tree, capsys, monkeypatch):
+    from phiward import doctor
+    user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["squeue"]\n')
+    monkeypatch.chdir(tree / "repo")
+    doctor.main([])
+    out = capsys.readouterr().out
+    assert "WARNING: [remote] hosts is set but [remote] roots is empty" in out, out
+    user_cfg('roots = ["/data/protected"]\n')
+    doctor.main([])
+    assert "[remote] roots is empty" not in capsys.readouterr().out
+
+
 def test_a_repo_config_cannot_grant_remote_hosts(tree):
     (tree / "repo" / ".phiward.toml").write_text('[remote]\nhosts = ["evil"]\ncommands = ["sh"]\n')
     out = io.StringIO()
