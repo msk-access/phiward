@@ -173,8 +173,9 @@ table mode (identifiers only; numbers and positions are kept).
 
 An entry name shorter than 4 characters (6 when it is only digits) is not masked, and neither is
 one that is a common word of the built-in stop list (for example `patient`, `normal`, `tumour`,
-`bam`, `runs`, `test`). Lines and names are compared with every dash read as `-` and every
-decimal digit as ASCII. A name of 5 or more letters and digits, with a letter, is also masked
+`bam`, `runs`, `test`). Lines and names are compared with invisible marks removed (zero-width
+spaces, direction marks, variation selectors, Hangul fillers), so a `patterns` rule never sees
+one, and with every dash read as `-` and every decimal digit as ASCII. A name of 5 or more letters and digits, with a letter, is also masked
 with its separators (`-`, `_`, `.`, a space; not a tab) changed or left out: `FAKE-PT-0001`
 masks `FAKE_PT_0001`, `FAKE PT 0001` and `FAKEPT0001`. Shorter and digits-only names, and
 names with a separator at either end, are masked only as written. What is not matched is

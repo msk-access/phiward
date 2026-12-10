@@ -139,6 +139,10 @@ def test_a_mark_before_an_accent_leaves_one_form(san, mark):
     # an escaped space with a mark inside is a space at once (`ls -b`)
     once = inventory.unfolded(f"a\\{mark} b")
     assert once == "a b" and inventory.unfolded(once) == once
+    # also when NFKC makes the space or the backslash (ideographic space, full-width backslash)
+    for text in (f"a\\{mark}　b", f"a＼{mark} b", "a＼　b"):
+        once = inventory.unfolded(text)
+        assert once == "a b" and inventory.unfolded(once) == once, ascii(text)
 
 
 def test_nfkc_makes_no_invisible_mark_from_a_kept_character():

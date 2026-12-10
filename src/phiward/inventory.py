@@ -103,14 +103,12 @@ def unfolded(text: str) -> str:
     spellings were matched (one character for one with `normalize`: places do not move).
     The invisible marks go first, so a mark between a letter and its accent (or inside `\\ `)
     does not keep them apart, and a second call changes nothing (NFKC makes no mark from a
-    character that is kept: a test checks)."""
+    character that is kept: a test checks). The escaped space goes last, after NFKC has made
+    any full-width `\\` or space a plain one."""
     text = _ESCAPES.sub("", text)
-    if not text.isascii():
-        text = drop_invisible(text)
-    text = text.replace("\\ ", " ")  # `ls -b`, `printf %q`: an escaped space is a space
-    if text.isascii():
-        return text  # NFKC leaves ASCII text as it is
-    return unicodedata.normalize("NFKC", text)
+    if not text.isascii():  # NFKC leaves ASCII text as it is
+        text = unicodedata.normalize("NFKC", drop_invisible(text))
+    return text.replace("\\ ", " ")  # `ls -b`, `printf %q`: an escaped space is a space
 
 
 def _strings_of(name: str, stop: Set[str]) -> List[str]:
