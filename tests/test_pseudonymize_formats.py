@@ -400,8 +400,7 @@ def test_a_maf_column_renamed_follows_the_tsv_rules(tree, ps):
     ("FAKE-PT-0007", "\\u0046AKE-PT-0007"),
     ("FAKE-PT-0007", "FAKE%2DPT%2D0007"),
     ("A12", "A12"),
-    ("999\ue0000002", "see 999\ue0000002 ok"),  # a private-use character in the ID itself
-    ("ab\ue000", "see ab\ue000 ok"),
+    ("FAKE-PT-0001", "FAKE-P\u2122\u3164\u00a9T-0001"),  # a Hangul filler is no letter
 ])
 def test_an_id_in_a_kept_cell_in_any_form_is_refused(tree, ps, ident, cell):
     write_table(tree / "data" / "labs.tsv", ["mrn", "note"], [[ident, cell], ["9990009", "ok"]])

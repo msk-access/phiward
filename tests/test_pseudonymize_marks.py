@@ -10,8 +10,9 @@ import pytest
 
 from phiward import config
 from test_pseudonymize import base, key_map, mrns, read_table, run, write_table
-from test_pseudonymize_formats import (LABS_MD, SAMPLES, jdoc, jput, jrun, md_text, mput, mrun,
-                                       none_written, put, vcf_run, vcf_text)
+from test_pseudonymize_formats import (KEPT_META, LABS_MD, SAMPLES, _with, jdoc, jput, jrun,
+                                       md_text, mput, mrun, none_written, put, vcf_run,
+                                       vcf_text)
 
 
 @pytest.fixture()
@@ -81,17 +82,19 @@ def test_a_vcf_sample_name_with_an_invisible_mark_is_refused(tree, ps, mark):
 
 
 ZWJ, ZWNJ = "\u200d", "\u200c"
-# kept free text: an emoji with a variation selector, and ZWJ emoji sequences (a family, a heart
-# on fire after a variation selector, a cook after a skin tone)
-NOTES = ["fine \u2764\ufe0f", f"ok \U0001f468{ZWJ}\U0001f469{ZWJ}\U0001f467",
-         f"ok \u2764\ufe0f{ZWJ}\U0001f525", f"ok \U0001f9d1\U0001f3fd{ZWJ}\U0001f373"]
+# kept free text: marks right beside an emoji or a symbol (a variation selector, ZWJ sequences, a
+# skin tone, a keycap, a tag flag), line breaks and tabs
+NOTES = ["fine ❤\ufe0f", f"ok \U0001f468{ZWJ}\U0001f469{ZWJ}\U0001f467",
+         f"ok ❤\ufe0f{ZWJ}\U0001f525", f"ok \U0001f9d1\U0001f3fd{ZWJ}\U0001f373",
+         "up 50% ❤\ufe0f", "ok 1\ufe0f\u20e3", f"ok \U0001f3f3\ufe0f{ZWJ}\U0001f308",
+         "ok \U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f"]
+MARK_REFUSAL = "invisible mark or a control character"
 
 
 @pytest.mark.parametrize("note", NOTES)
-def test_kept_text_with_a_joiner_or_a_variation_selector_still_codes(tree, ps, note):
-    """Kept text is scanned through its marks, not refused for them: a note with an emoji
-    sequence holds no ID. Only a ZWJ between two emoji or a mark that is not a format character
-    passes, and only in a body cell or a JSON value."""
+def test_kept_text_with_a_mark_beside_an_emoji_still_codes(tree, ps, note):
+    """A mark right beside an emoji or a symbol cannot move an ID's edge: the symbol is in no
+    word and no decoder changes it. Such kept text codes in a body cell and a JSON value."""
     write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
                 [["9990001", note], ["9990002", "ok"]])
     code, text = run(tree, base(tree))
@@ -105,10 +108,10 @@ def test_kept_text_with_a_joiner_or_a_variation_selector_still_codes(tree, ps, n
     assert code == 0, text
 
 
-@pytest.mark.parametrize("mark", [ZWJ, ZWNJ])
-def test_a_header_or_json_key_with_a_joiner_is_refused(tree, ps, mark):
-    """`col_key` keeps the joiner, so `patient<ZWJ>_id` would miss the `patient_id` glob and
-    its column would stay uncoded: a header or key keeps the full refusal."""
+@pytest.mark.parametrize("mark", [ZWJ, ZWNJ, "\ufe0f", "%E2%80%8D"])
+def test_a_header_or_json_key_with_a_mark_is_refused(tree, ps, mark):
+    """`col_key` keeps the mark, so `patient<ZWJ>_id` would miss the `patient_id` glob and
+    its column would stay uncoded: a header or a key holds no mark, also behind an escape."""
     write_table(tree / "data" / "labs.tsv", ["mrn", f"patient{mark}_id"],
                 [["9990001", "FAKE-PT-0002"]])
     assert run(tree, base(tree))[0] == 2
@@ -122,73 +125,109 @@ def test_a_header_or_json_key_with_a_joiner_is_refused(tree, ps, mark):
     none_written(tree, "out.json", "js")
 
 
-# a mark as written, and as an escape gives it (`%E2%80%8D`, `%25E2%2580%258D`, `\u200c`)
-@pytest.mark.parametrize("mark", ["\ufe0f", "%E2%80%8D", "%25E2%2580%258D", "\\u200c"])
-@pytest.mark.parametrize("cell", ["ref 9990002{}7", "ref 999%30002{}7", "ab12{}x",
-                                  "FAKE{}-PT-0001", "ref 999%2530002{}7",
-                                  "ref 999{0}0002{0}7", "a{0}b12{0}x"])
-def test_an_id_beside_a_mark_in_a_kept_cell_is_refused(tree, ps, mark, cell):
-    """The scan drops a mark, which joins its neighbours: `999%30002<mark>7` decodes to
-    `99900027`, not the ID. Each mark, also one an escape gives, may also be a boundary, so
-    the ID is found: also with one mark inside it and one beside it (`999<m>0002<m>7`), where
-    dropping both joins its neighbours and reading both as spaces splits it. (Markdown and
-    JSON give one message for an ID and a format character; kept joiners pass above. A
-    Markdown line with a backslash is refused before the scan.)"""
-    cell = cell.format(mark)
-    write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
-                [["9990002", cell], ["ab12", "ok"], ["FAKE-PT-0001", "ok"]])
-    code, text = run(tree, base(tree), extra=["ab12", "9990002"])
-    assert code == 2 and "column 2 holds an ID" in text, text
-    none_written(tree)
-    md = ("| mrn | note |\n"
-          "| --- | --- |\n"
-          f"| 9990002 | {cell} |\n"
-          "| ab12 | ok |\n"
-          "| FAKE-PT-0001 | ok |\n")
-    if "\\" not in cell:
+@pytest.mark.parametrize("mark", ["%E2%80%8D", "%EF%B8%8F"])
+def test_a_vcf_field_or_meta_line_with_an_escaped_mark_is_refused(tree, ps, mark):
+    """A VCF holds no free text: a mark is refused in every field, also behind an escape."""
+    p = put(tree, "calls.vcf", vcf_text(recs=_with(1, 7, f"DP=31;X=a{mark}b")).encode())
+    code, text = vcf_run(tree, p)
+    assert code == 2 and "record 2" in text and MARK_REFUSAL in text, text
+    none_written(tree, "out.vcf", "vcf")
+    meta = ["##fileformat=VCFv4.2",
+            f'##INFO=<ID=DP,Number=1,Type=Integer,Description="a{mark}b">'] + KEPT_META[1:]
+    p = put(tree, "calls.vcf", vcf_text(meta=meta).encode())
+    code, text = vcf_run(tree, p)
+    assert code == 2 and "## line 2" in text and MARK_REFUSAL in text, text
+    none_written(tree, "out.vcf", "vcf")
+
+
+# each spelling of a mark: as written, as an escape gives it (once or twice escaped), as an
+# entity gives it (Markdown), a control character an escape gives
+SPELLINGS = ["\ufe0f", "\u034f", "\u3164", "\U000e0100", ZWJ, "%EF%B8%8F", "%25EF%25B8%258F",
+             "\\ufe0f", "%E2%80%8D", "&#xfe0f;", "%0D", "%1B", "%C2%85"]
+# where a mark can hide an ID from one reading: beside a digit, a letter, an accent or an
+# escape; full-width digits that NFKC makes plain
+SHAPES = ["ref 9990002{0}7", "ref 999{0}0002{0}7", "ref 999%30002{0}7", "%{0}39990002{0}7",
+          "%3{0}9990002{0}7", "ref ９９９０００２{0}７",
+          "ab12{0}x", "a{0}b12{0}x", "e{0}́1{0}x", "FAKE{0}-PT-0001", "ok{0}"]
+
+
+@pytest.mark.parametrize("mark", SPELLINGS)
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_mark_not_beside_an_emoji_in_kept_text_is_refused(tree, ps, mark, shape):
+    """The scan reads a mark as nothing. A reader may read it as an edge, and a decoder may join
+    what is around it (`%<m>39990002<m>7` holds 9990002 once the marks go). So kept text may
+    hold a mark only right beside an emoji or a symbol, in each round of decoding; a control
+    character other than a tab or a line break never: else the cell is refused, whatever the
+    spelling of the mark."""
+    cell = shape.format(mark)
+    entity = mark.startswith("&")  # an entity is decoded in Markdown only
+    if not entity:
+        write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
+                    [["9990002", cell], ["ab12", "ok"], ["é1", "ok"]])
+        code, text = run(tree, base(tree), extra=["ab12", "9990002", "é1"])
+        assert code == 2 and f"column 2 holds an {MARK_REFUSAL}" in text, text
+        none_written(tree)
+    if "\\" not in cell:  # a Markdown line with a backslash is refused before the scan
+        md = ("| mrn | note |\n"
+              "| --- | --- |\n"
+              f"| 9990002 | {cell} |\n"
+              "| ab12 | ok |\n")
         code, text = mrun(tree, mput(tree, md), extra=["ab12"])
-        assert code == 2 and "holds an ID" in text, text
+        assert code == 2 and MARK_REFUSAL in text, text
         none_written(tree, "out.md", "md")
-    if "b12" not in cell:  # the JSON document's IDs: FAKE-PT-000N, 999000N (no ab12)
+    if not entity:
         code, text = jrun(tree, jput(tree, jdoc(note=cell)))
-        assert code == 2 and "holds an ID" in text, text
+        assert code == 2 and MARK_REFUSAL in text, text
         none_written(tree, "out.json", "js")
 
 
-# a joiner beside a letter, a digit, an accent, a `%` or a private-use character
-@pytest.mark.parametrize("mark", [ZWJ, ZWNJ])
-@pytest.mark.parametrize("cell", ["ref 9990002{}7", "ab12{}x", "ref 999{0}0002{0}7",
-                                  "a{0}b12{0}x", "e{0}\u03011{0}x", "%{0}39990002{0}7",
-                                  "ab{0}\ue0001{0}x", "\u0645\u06cc{0}\u062e\u0648",
-                                  "\u24d0{0}\u24d1"])
-def test_a_joiner_outside_an_emoji_sequence_in_a_kept_cell_is_refused(tree, ps, mark, cell):
-    """A joiner passes only between two emoji. Beside a letter (also a circled one, which NFKC
-    makes a letter), a digit, an accent or an escape it can hide an ID from every reading the
-    scan has (`e<ZWJ><acute>1<ZWJ>x` holds `\u00e91`, `%<ZWJ>39990002<ZWJ>7` holds
-    `9990002`), so the cell is refused for it."""
-    cell = cell.format(mark)
+@pytest.mark.parametrize("cell", [
+    "❤%1B[%39990002m",  # an ESC sequence the scan drops whole, after an emoji
+    "❤%1BAb12", "❤%1B]FAKE%2DPT%2D0001", "❤%C2%9B%39990002m",
+    "™\ufe0f",  # NFKC makes the trade mark sign letters: no symbol
+    "葛\U000e0100",  # an ideographic variation selector after a letter
+    "%25252525253999000%32",  # escapes still changing after the last round
+])
+def test_kept_text_the_scan_cannot_read_safely_is_refused(tree, ps, cell):
     write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
-                [["9990002", cell], ["ab12", "ok"], ["\u00e91", "ok"], ["ab\ue0001", "ok"]])
-    code, text = run(tree, base(tree), extra=["ab12", "9990002", "\u00e91", "ab\ue0001"])
-    assert code == 2 and "column 2 holds an invisible format character" in text, text
+                [["9990002", cell], ["ab12", "ok"], ["FAKE-PT-0001", "ok"]])
+    code, text = run(tree, base(tree), extra=["ab12", "9990002"])
+    assert code == 2 and f"column 2 holds an {MARK_REFUSAL}" in text, text
     none_written(tree)
-    md = ("| mrn | note |\n"
-          "| --- | --- |\n"
-          f"| 9990002 | {cell} |\n"
-          "| ab12 | ok |\n")
-    code, text = mrun(tree, mput(tree, md), extra=["ab12"])
-    assert code == 2 and "invisible format character" in text, text
-    none_written(tree, "out.md", "md")
-    code, text = jrun(tree, jput(tree, jdoc(note=cell)))
-    assert code == 2 and "invisible format character" in text, text
-    none_written(tree, "out.json", "js")
 
 
-def test_a_new_code_is_never_a_kept_value_with_a_mark(tree, ps, monkeypatch):
-    """The draw skips a code that is a value of the input; a kept `S9999<VS16>` reads as
-    `S9999` to the scan and the sanitizer, so it is skipped too."""
+def test_an_emoji_an_id_holds_is_no_anchor_for_a_mark(tree, ps):
+    """The ID `a%E2%9D%A4 b` reads `a❤ b`: beside its heart a mark could still split it."""
+    write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
+                [["a%E2%9D%A4 b", "see a❤\ufe0fb"], ["9990002", "ok"]])
+    code, text = run(tree, base(tree), extra=["a%E2%9D%A4 b"])
+    assert code == 2 and f"column 2 holds an {MARK_REFUSAL}" in text, text
+    none_written(tree)
+
+
+@pytest.mark.parametrize("value,ok", [
+    ("rate 50%\nAdded 3", True), ("999\n0002", True), ("line one\r\nline two", True),
+    ("a\tb", True), ("up 50% next", True),
+    ("lone\rbreak", False), ("bell\x01", False), ("colour \x1b[31mred\x1b[0m", False),
+    ("rate%0Dnext", False)])
+def test_a_line_break_in_a_json_value_is_an_edge_and_other_controls_are_refused(tree, ps, value,
+                                                                                ok):
+    """A line break, a CRLF or a tab is whitespace a reader sees: an edge, as a space is
+    (`999\\n0002` holds no 9990002, as `999 0002` does not). A lone CR, another control
+    character or an ANSI colour code may be read as nothing: refused."""
+    code, text = jrun(tree, jput(tree, jdoc(note=value)))
+    if ok:
+        assert code == 0, text
+    else:
+        assert code == 2 and MARK_REFUSAL in text, text
+        none_written(tree, "out.json", "js")
+
+
+def test_a_new_code_is_never_a_kept_value_as_the_scan_reads_it(tree, ps, monkeypatch):
+    """The draw skips a code that is a value of the input; a kept `S%39999` reads as `S9999`
+    to the scan, so it is skipped too."""
     monkeypatch.setattr(ps.secrets, "randbelow", lambda n: n - 1)  # the last free: S9999
-    write_table(tree / "data" / "labs.tsv", ["mrn", "note"], [["9990001", "S9999\ufe0f"]])
+    write_table(tree / "data" / "labs.tsv", ["mrn", "note"], [["9990001", "S%39999"]])
     code, text = run(tree, base(tree))
     assert code == 0, text
     assert key_map(tree / "home", "labs") == {"9990001": "S9998"}

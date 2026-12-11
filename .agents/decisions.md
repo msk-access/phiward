@@ -172,6 +172,17 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   pair cannot code either ID again; start a new key.
   (Why: the same rules as a table, and a cell's rendered or decoded form is what a reader
   sees. Cost: tables with escaped pipes or code spans, and reports with prose, are refused.)
+- **The pseudonymize scan reads an invisible mark as nothing, and allows a mark only where that
+  is safe.** In the text of every round of decoding (and each Markdown reading), a control
+  character other than a tab, a line break or a CRLF is refused in every field, and so is an
+  invisible mark (`drop_invisible`), except in kept free text (a body cell, a JSON value): there
+  a run of marks right beside an anchor passes. An anchor is a non-ASCII So, Sk or Me character
+  that NFKC, the case fold and the dash fold leave as it is and that no form of an ID holds: in
+  no word for any rule of the scan, so a mark beside it, read as nothing or as an edge, moves no
+  ID's edge. A text still changing after 4 rounds is refused. A line break or a tab is an edge,
+  as a space is (`999\n0002` holds no `9990002`). (Why: one reading, and the marks it cannot
+  read safely are refused where they enter. Cost: ideographic variation selectors, a mark after
+  a letter, `™` or an arrow, and ANSI colour codes in kept text are refused.)
 - **`phiward pseudonymize` codes JSON values at key paths.** `--columns`, `--drop` and
   `--keep` take paths (`.` a key, `[]` every element; keys matched exactly). A coded value is
   a string or an integer (a string code); `null` stays; other kinds are refused. Keys that are
@@ -273,6 +284,12 @@ decision, newest at the top of its section. Public text: no names, hosts or path
     of every folder first; those not read in time refuse.
 
 ## Turned down
+
+- **A second reading of the pseudonymize scan with every invisible mark as an edge** (and a
+  window around each mark, later): every mark was read one way or the other, never each one its
+  own way, and each decoder (escapes, surrogate pairs, the latin-1 fallback, entities with
+  leading zeros, ANSI sequences, emphasis) opened one more gap. The scan reads a mark as
+  nothing and refuses a mark that is not beside an anchor (decided above).
 
 - **A bubblewrap version gate for the IPC sockets** (removed in PR 7): the version does not say
   whether a build hides a socket; the probe does. Also not Debian's user-private-group rule to

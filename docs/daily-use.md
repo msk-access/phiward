@@ -314,13 +314,14 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
   `FAKE-**PT**-0001` for `FAKE-PT-0001`; digits are never joined, so `999 0001` is not
   `9990001`); one of 5 or more digits as a whole run of digits, so
   `see 9990002` refuses and `19990001` does not; a shorter one with a letter as a whole word;
-  a shorter one of digits only as the whole field. Each invisible mark in a field, also one
-  an escape gives (`%E2%80%8D`), is read as nothing or as an edge, as it suits the ID: marks
-  glued around an ID or inside it do not hide it (`999<mark>0002<mark>7` holds `9990002`).
-  No field may hold an invisible format character, except a zero-width joiner between two
-  emoji (a family emoji; a circled letter is not one) in a body cell or a JSON value; a
-  header, a JSON key, a `#` line or any part of a VCF with one is refused, and so is a joiner
-  beside a letter, a digit or an escape, where it could hide an ID. Not found: a short digit ID
+  a shorter one of digits only as the whole field. No field may hold, also once its escapes
+  are decoded (`%E2%80%8D`), a control character other than a tab or a line break, or an
+  invisible mark (a format character, a variation selector, a Hangul filler). The scan reads a
+  mark as nothing; a reader may take it for an edge (`999%30002<mark>7`). In a body cell or a
+  JSON value, marks right beside an emoji or a symbol pass: `❤️`, a family emoji, a keycap, a
+  flag. Not after a letter, a digit, `™`, `ℹ`, `‼` or an arrow: remove such marks first, and
+  ANSI colour codes too. Escapes still changing after 4 rounds are refused. A line break or a
+  tab is an edge, as a space is. Not found: a short digit ID
   inside a cell (`12` in `12 mg`), an ID glued to other digits (`19990001`), an ID written
   another way (with spaces or other hyphens, `9 990 001`), an ID with its leading zeros
   dropped or added (`0001` and `1`). Check such columns yourself, or drop them. Two IDs

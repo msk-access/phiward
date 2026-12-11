@@ -71,14 +71,15 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 ### Fixed
 
 - `phiward pseudonymize`:
-  - Kept free text with an emoji sequence (a zero-width joiner between two emoji, as in a
-    family emoji) is no longer refused, in a body cell or a JSON value. A joiner anywhere
-    else, and a header, a JSON key or a `#` line with one, is still refused.
-  - The output scan reads each invisible mark, also one an escape gives, as nothing or as an
-    edge, as it suits the ID: an ID with marks around or inside it (`999%30002<mark>7`,
-    `999<mark>0002<mark>7` with a variation selector or `%E2%80%8D`) was not found.
-  - A new code is never a kept value of the input as the scan reads it (`S٠٠٠١`,
-    `S0001` with a mark).
+  - An invisible mark (a format character, a variation selector, a Hangul filler) or a
+    control character in a field is refused, also once escapes are decoded: the scan read it
+    as nothing, so an ID with marks around it (`999%30002<mark>7`) was not found. In a body
+    cell or a JSON value, marks right beside an emoji or a symbol pass, so a family emoji, a
+    keycap and a flag are no longer refused. A line break or a tab is an edge, as a space is.
+    Escapes still changing after 4 rounds are refused. A variation selector after a letter,
+    a digit or a sign NFKC turns into letters (`™️`, `ℹ️`) or after punctuation (`‼️`, `↔️`) is
+    now refused.
+  - A new code is never a kept value of the input as the scan reads it (`S٠٠٠١`, `S%39999`).
   - In Markdown, an underscore between two letters or digits in any script (`FAKEé_1x`) is
     no longer taken for emphasis.
   - A value to code with a line or paragraph separator (U+2028, U+2029) is refused, as a

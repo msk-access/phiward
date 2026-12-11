@@ -47,3 +47,7 @@ fault outside this repository: nothing here changes).
 - **The program-list rules needed a fix in five review rounds in a row.** Cause: design (the code
   matched a path to a listed name, and read a link again between the check and the start). Fixed
   in: `run.py` (the listed entry is the file that runs) and `.agents/decisions.md`.
+- **The pseudonymize scan's invisible marks needed a fix in each review round.** Cause: design
+  (a second, global reading of the marks; each decoder around a mark opened one more gap).
+  Fixed in: `pseudonymize.py` (one reading; a mark passes only beside an anchor) and
+  `.agents/decisions.md`.

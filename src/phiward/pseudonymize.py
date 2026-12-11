@@ -170,12 +170,14 @@ The rules:
   letter also with every character but letters and digits removed (FAKE PT 0001,
   FAKE.PT.0001 for FAKE-PT-0001); one of 5 or more digits as a whole run of digits; a
   shorter one with a letter as a whole word; a shorter one of digits only as the whole
-  field; each also with every invisible mark (also one an escape gives) read as nothing or
-  as an edge, as it suits the ID (999<mark>0002<mark>7 holds 9990002). No field may hold
-  an invisible format character, except a zero-width joiner between two emoji (a family
-  emoji; a circled letter is not one) in a body cell or a JSON value (not in a VCF). Drop
-  such a column or clean it first. Run it from the folder of the project whose agent will
-  read the copy (its sandbox settings name the places refused).
+  field. No field may hold, also once its escapes are decoded (%E2%80%8D), a control
+  character other than a tab or a line break, or an invisible mark (a format character, a
+  variation selector, a Hangul filler): a reader may take a mark for an edge where the scan
+  reads nothing (999%30002<mark>7). In a body cell or a JSON value, marks right beside an
+  emoji or a symbol pass (a heart with its variation selector, a family emoji, a keycap, a
+  flag). Escapes still changing after 4 rounds are refused too. Drop such a column or clean
+  it first. Run it from the folder of the project whose agent will read the copy (its
+  sandbox settings name the places refused).
 - OUT is a new file of the same kind as IN (the same extensions), inside a protected root of
   your user config and outside every write_to folder (never replaced, mode 0600).
 - Messages never name a cell, a header, a key path or a path; a run reports the row (or VCF
@@ -771,29 +773,27 @@ def _plain(text: str) -> str:
     return _ascii_digits(inventory.normalize(text)).translate(DASHES)
 
 
+def _rounds(text: str) -> "Tuple[List[str], bool]":
+    """(the text and each text a round makes, whether it is settled): one round is `_plain`,
+    then `\\u`, `\\x` and `%XX` escapes decoded; the rounds stop when the text no longer
+    changes, or after ROUNDS. Not settled: one more round would still change it."""
+    texts, cur = [text], text
+    for _ in range(ROUNDS):
+        nxt = sanitize.unescape(_plain(cur))
+        if nxt == cur:
+            return texts, True
+        texts.append(nxt)
+        cur = nxt
+    return texts, sanitize.unescape(_plain(cur)) == cur
+
+
 def _forms(text: str) -> "set[str]":
-    """Every form a text takes on the way to its fixed point, in any letter case: one round is
-    `_plain`, then `\\u`, `\\x` and `%XX` escapes decoded; the rounds stop when the text no
-    longer changes, or after ROUNDS. So an escape that NFKC makes (`％２Ｄ`), one escaped twice
-    (`%252D`) or a dash escaped (`%E2%80%90`) is decoded too. When a round meets a control
-    character or an invisible mark (`_has_mark`), the rounds run again with each one kept as
-    `MARK_AT` (`_mark_at`), where `_Matcher.hit` reads a boundary or nothing: dropped, a mark
-    joins its neighbours (`999%30002%E2%80%8D7`)."""
-    forms = {text.casefold(), text.translate(DASHES).casefold()}
-    marked = False
-    for prep in (_plain, lambda t: _plain(_mark_at(t))):
-        cur = text
-        for _ in range(ROUNDS):
-            marked = marked or _marked(cur)
-            nxt = sanitize.unescape(prep(cur))
-            forms.add(prep(nxt).casefold())
-            if nxt == cur:
-                break
-            cur = nxt
-        marked = marked or _marked(cur)
-        if not marked:
-            break
-    return forms
+    """Every form a text takes on the way to its fixed point (`_rounds`), in any letter case.
+    So an escape that NFKC makes (`％２Ｄ`), one escaped twice (`%252D`) or a dash escaped
+    (`%E2%80%90`) is decoded too."""
+    texts, _ = _rounds(text)
+    return {text.casefold(), text.translate(DASHES).casefold()} | \
+        {_plain(t).casefold() for t in texts[1:] + texts[-1:]}
 
 
 class _Matcher:
@@ -818,60 +818,77 @@ class _Matcher:
         self.sx = re.compile("|".join(re.escape(v) for v in bare)) if bare else None
         self.wx = re.compile(r"(?<![0-9a-z])(?:" + "|".join(re.escape(v) for v in words) +
                              r")(?![0-9a-z])") if words else None
-        self.words = set(words)
-        self.number_lens = sorted({len(v) for v in self.numbers})
-        self.word_lens = sorted({len(v) for v in self.words})
+        # the characters of the IDs: an emoji an ID holds is no anchor (`_anchor`)
+        self.id_chars = set("".join(norm_ids)) | set("".join(ids))
 
     def hit(self, field: str, whole: bool = True) -> bool:
         """`whole`: also the rule of a short digit ID as the whole text (a field; not a line,
-        where it would be every field's rule at once). A form with marks (`MARK_AT`) is read
-        with them dropped, as spaces, and with each one a boundary or not, as it suits an ID
-        (`_edge_hit`): `999<m>0002<m>7` holds `9990002`."""
+        where it would be every field's rule at once)."""
         for norm in _forms(field):
-            if MARK_AT not in norm:
-                if self._hit(norm, whole):
-                    return True
-                continue
-            if self._hit(norm, whole) or self._hit(norm.replace(MARK_AT, ""), whole) or \
-                    self._hit(norm.replace(MARK_AT, " "), whole) or self._edge_hit(norm):
+            if (whole and norm.strip() in self.whole) or \
+                    (self.rx is not None and self.rx.search(norm)) or \
+                    (self.sx is not None and self.sx.search(_alnum(norm))) or \
+                    (self.wx is not None and self.wx.search(norm)) or \
+                    (self.numbers and any(d in self.numbers
+                                          for d in re.findall(r"[0-9]+", norm))):
                 return True
         return False
 
-    def _hit(self, norm: str, whole: bool) -> bool:
-        return bool((whole and norm.strip() in self.whole) or
-                    (self.rx is not None and self.rx.search(norm)) or
-                    (self.sx is not None and self.sx.search(_alnum(norm))) or
-                    (self.wx is not None and self.wx.search(norm)) or
-                    (self.numbers and any(d in self.numbers
-                                          for d in re.findall(r"[0-9]+", norm))))
+    def marked(self, text: str, kept: bool) -> bool:
+        """Whether a field holds, in the text of any round (`_rounds`), a control character
+        other than a tab, a line break or the CR of a CRLF, or an invisible mark the scan reads
+        as nothing (`_is_mark`). In kept free text (`kept`: a body cell, a JSON value) a run of
+        marks right beside an emoji or a symbol (`_anchor`) passes: read as nothing or as an
+        edge, it moves no ID's edge. Elsewhere, a mark a reader may read as an edge hides an ID
+        from the scan (`999%30002<VS16>7`, `%<VS16>39990002<VS16>7`); a header, a key, a `#`
+        line or a VCF field holds none. A text still changing after the last round cannot be
+        read: it counts too."""
+        if not _MAYBE_MARK.search(text):
+            return False
+        texts, settled = _rounds(text)
+        return not settled or any(self._loose(t, kept) for t in texts)
 
-    def _edge_hit(self, norm: str) -> bool:
-        """A digit ID (as a whole run of digits) or a short ID with a letter (as a whole word)
-        in `norm` with its marks dropped, where the place of a mark may also be an edge. Each
-        place that may start an ID is looked up with each length of an ID: linear in the text
-        and the number of lengths, not of IDs."""
-        parts = norm.split(MARK_AT)
-        text = "".join(parts)
-        edges, n = set(), 0
-        for part in parts[:-1]:
-            n += len(part)
-            edges.add(n)
-        for ids, lens, inner in ((self.numbers, self.number_lens, "0123456789"),
-                                 (self.words, self.word_lens, _WORD_CHARS)):
-            for i in range(len(text)):
-                if i and text[i - 1] in inner and i not in edges:
-                    continue
-                for k in lens:
-                    j = i + k
-                    if j <= len(text) and (j == len(text) or text[j] not in inner or
-                                           j in edges) and text[i:j] in ids:
-                        return True
+    def _loose(self, text: str, kept: bool) -> bool:
+        i, n = 0, len(text)
+        while i < n:
+            ch = text[i]
+            if " " <= ch <= "~" or ch in "\t\n" or (ch == "\r" and text[i + 1:i + 2] == "\n"):
+                i += 1
+            elif unicodedata.category(ch) == "Cc":
+                return True
+            elif _is_mark(ch):
+                j = i
+                while j < n and _is_mark(text[j]):
+                    j += 1
+                if not kept or not ((i and self._anchor(text[i - 1])) or
+                                    (j < n and self._anchor(text[j]))):
+                    return True
+                i = j
+            else:
+                i += 1
         return False
+
+    def _anchor(self, ch: str) -> bool:
+        """An emoji or a symbol (So, Sk, Me; `❤`, a skin tone, a keycap) that is in no word for
+        any rule of the scan and that `_plain` and the decoders leave as it is (NFKC makes `™`
+        letters; `˗` is a dash), and that no ID holds."""
+        return (not ch.isascii() and unicodedata.category(ch) in ("So", "Sk", "Me") and
+                unicodedata.normalize("NFKC", ch) == ch and ch.casefold() == ch and
+                ord(ch) not in DASHES and ch not in self.id_chars)
+
+
+_MAYBE_MARK = re.compile(r"[^\t\n\x20-\x7e]|[%\\]")  # else no round holds a mark
+
+
+def _is_mark(ch: str) -> bool:
+    """An invisible mark: a character `inventory.drop_invisible` removes."""
+    return not inventory.drop_invisible(ch)
 
 
 def _alnum(text: str) -> str:
-    """The letters and digits of a text, every other character removed."""
-    return "".join(ch for ch in text if ch.isalnum())
+    """The letters and digits of a text, every other character removed (a Hangul filler is a
+    letter to Python, but an invisible mark: `_is_mark`)."""
+    return "".join(ch for ch in text if ch.isalnum() and not _is_mark(ch))
 
 
 def _letters_digits(norm: str) -> str:
@@ -884,53 +901,6 @@ def _letters_digits(norm: str) -> str:
     return b if len(b) >= 5 else ""
 
 
-def _has_cf(text: str) -> bool:
-    return any(unicodedata.category(ch) == "Cf" for ch in text)
-
-
-ZWJ = "\u200d"
-
-
-def _emoji_zwj(text: str, i: int) -> bool:
-    """The ZWJ at `i` joins two emoji: a symbol (So), its variation selector or its skin tone
-    before it, a symbol after it, each one NFKC keeps (a circled letter is So, but NFKC makes
-    it a letter). A symbol is never part of a word, so reading the ZWJ as nothing or as an
-    edge changes no ID the scan can find."""
-    if i == 0 or i + 1 == len(text):
-        return False
-    before, after = text[i - 1], text[i + 1]
-    if any(unicodedata.normalize("NFKC", ch) != ch for ch in (before, after)):
-        return False
-    return ((unicodedata.category(before) == "So" or before == "\ufe0f"
-             or "\U0001f3fb" <= before <= "\U0001f3ff")
-            and unicodedata.category(after) == "So")
-
-
-def _has_cf_body(text: str) -> bool:
-    """`_has_cf` for kept text in a body cell or a JSON value: a ZWJ between two emoji
-    (`_emoji_zwj`) passes. A joiner beside a letter, a digit, an accent or an escape can hide
-    an ID from every reading of the scan, so it is refused. A header, a key or a `#` line keeps
-    `_has_cf`: `col_key` keeps a joiner, so a marked header would miss its glob."""
-    return any(unicodedata.category(ch) == "Cf" and not (ch == ZWJ and _emoji_zwj(text, i))
-               for i, ch in enumerate(text))
-
-
-def _marked(text: str) -> bool:
-    """`_has_mark`, with printable ASCII (no mark) answered at once."""
-    return not (text.isascii() and text.isprintable()) and _has_mark(text)
-
-
-MARK_AT = "\ue000"  # a private-use character: where `_mark_at` found a mark (NFKC keeps it)
-_WORD_CHARS = "0123456789abcdefghijklmnopqrstuvwxyz"  # the edges of `_Matcher.wx`
-
-
-def _mark_at(text: str) -> str:
-    """The text with each control character and invisible mark (`_has_mark`) as `MARK_AT`."""
-    if not _marked(text):
-        return text
-    return "".join(MARK_AT if _has_mark(ch) else ch for ch in text)
-
-
 def _has_mark(text: str) -> bool:
     """Whether a text holds a control character or an invisible mark the scan and the sanitizer
     drop (`inventory.drop_invisible`: format characters, variation selectors, Hangul
@@ -940,6 +910,9 @@ def _has_mark(text: str) -> bool:
 
 
 BAD_ID = "holds a tab, a line break, a control character or an invisible mark"
+# kept free text (`_Matcher.marked`)
+MARK = ("an invisible mark or a control character not right beside an emoji or a symbol, or "
+        "escapes nested too deep to read")
 
 
 def _bad_id_text(text: str) -> bool:
@@ -968,20 +941,21 @@ def _coded_cells(rows: List[List[str]], cols: List[int]) -> Iterator[Tuple[int, 
 def _scan(meta: List[str], table: List[List[str]], cols: List[int], coded: "set[int]",
           m: _Matcher) -> None:
     """The scan of the whole output as it was read back, codes included: no field may hold an
-    invisible format character or an ID (`_Matcher`). A place is named by the input's column
-    number, never by a value."""
+    ID (`_Matcher`), and only a body cell a mark beside an emoji (`_Matcher.marked`). A place
+    is named by the input's column number, never by a value."""
     for line in meta:
-        if _has_cf(line) or m.hit(line):
-            raise Refused("the kept # line holds an ID of a coded column or of the key.")
+        if m.marked(line, kept=False) or m.hit(line):
+            raise Refused("the kept # line holds an ID of a coded column or of the key, or "
+                          "an invisible mark or a control character.")
     for j, i in enumerate(cols):
         h = table[0][j]
-        if _has_cf(h) or m.hit(h):
-            raise Refused(f"the header of column {i + 1} in the output holds an ID or an "
-                          "invisible format character.")
+        if m.marked(h, kept=False) or m.hit(h):
+            raise Refused(f"the header of column {i + 1} in the output holds an ID, or an "
+                          "invisible mark or a control character.")
         for r in table[1:]:
             cell = r[j]
-            if _has_cf_body(cell):
-                raise Refused(f"a cell of column {i + 1} holds an invisible format character.")
+            if m.marked(cell, kept=True):
+                raise Refused(f"column {i + 1} holds {MARK}: remove it first.")
             if m.hit(cell):
                 if i in coded:
                     raise Refused(f"a code in column {i + 1} matches an ID of this table or of "
@@ -1045,11 +1019,10 @@ def _draw(ids: List[str], key: Key, san: Sanitizer, m: _Matcher, values: "set[st
                               "in letter case, Unicode form, digits, escapes or separators (the "
                               "scan reads them as one): make them one first.")
     used = {c.casefold() for c in key.codes.values()} | {v.casefold() for v in key.codes}
-    # as the scan reads them (`S٠٠٠١`, `S%39999`, `S9999<mark>`); only a form of a code's
+    # as the scan reads them (`S٠٠٠١`, `S%39999`); only a form of a code's
     # length can be one
     code_len = len(key.prefix) + DIGITS
-    used |= {g for v in values for f in _forms(v) for g in [f.replace(MARK_AT, "")]
-             if len(g) == code_len}
+    used |= {f for v in values for f in _forms(v) if len(f) == code_len}
     free = [n for n in range(1, 10 ** DIGITS)
             if f"{key.prefix}{n:0{DIGITS}d}".casefold() not in used]
     added: List[Tuple[str, str]] = []
@@ -1251,11 +1224,11 @@ def _scan_vcf(meta: List[str], header: List[str], recs: List[List[str]], coded: 
     """The scan of the whole VCF as it was read back, codes included (`_vcf_hit`). A place is
     named by its number, never by a value."""
     for n, line in enumerate(meta, 1):
-        if _has_cf(line) or _vcf_hit(line, m):
+        if m.marked(line, kept=False) or _vcf_hit(line, m):
             raise Refused(f"the kept ## line {n} of the output holds an ID of a sample or of the "
-                          "key, or an invisible format character.")
+                          "key, or an invisible mark or a control character.")
     for j, name in enumerate(header[9:]):
-        if _has_cf(name) or _vcf_hit(name, m):
+        if m.marked(name, kept=False) or _vcf_hit(name, m):
             if j in coded:
                 raise Refused(f"the code of sample column {j + 10} matches an ID of this VCF or "
                               "of the key.")
@@ -1263,10 +1236,10 @@ def _scan_vcf(meta: List[str], header: List[str], recs: List[List[str]], coded: 
                           "of the key.")
     for n, r in enumerate(recs, 1):
         for f in r:
-            if _has_cf(f) or _vcf_hit(f, m):
+            if m.marked(f, kept=False) or _vcf_hit(f, m):
                 raise Refused(f"record {n} holds an ID of a sample or of the key, or an "
-                              "invisible format character: clean it first (bcftools "
-                              "annotate).")
+                              "invisible mark or a control character: clean it first "
+                              "(bcftools annotate).")
 
 
 def _code_vcf(opts: Dict[str, object], san: Sanitizer, text: str, key: Key
@@ -1446,16 +1419,19 @@ def _json_text(v: object) -> Optional[str]:
 
 def _scan_json(doc: object, m: _Matcher) -> None:
     """The scan of the whole document as it was read back, codes included: no key and no
-    scalar may hold an invisible format character or an ID (`_Matcher`)."""
+    scalar may hold an ID (`_Matcher`), and only a value a mark beside an emoji
+    (`_Matcher.marked`)."""
     for _, _, k, v, _ in _json_items(doc):
-        if k is not None and (_has_cf(k) or any(m.hit(f) for f in _json_readings(k))):
+        if k is not None and (m.marked(k, kept=False) or
+                              any(m.hit(f) for f in _json_readings(k))):
             raise Refused("a key of the output holds an ID of a coded path or of the key, or an "
-                          "invisible format character.")
+                          "invisible mark or a control character.")
         text = _json_text(v)
-        if text is not None and (_has_cf_body(text) or
-                                 any(m.hit(f) for f in _json_readings(text))):
-            raise Refused("a value of the output holds an ID of a coded path or of the key, or "
-                          "an invisible format character: drop it, or clean it first.")
+        if text is not None and m.marked(text, kept=True):
+            raise Refused(f"a value of the output holds {MARK}: drop it, or clean it first.")
+        if text is not None and any(m.hit(f) for f in _json_readings(text)):
+            raise Refused("a value of the output holds an ID of a coded path or of the key: "
+                          "drop it, or clean it first.")
 
 
 def _code_json(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: str, key: Key
@@ -1549,9 +1525,11 @@ def _code_json(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text
     ids = list(dict.fromkeys(s for _, _, s in fills if s))  # in order of first appearance
     m = _Matcher(set(ids) | set(key.codes))
     for _, p, k, _, _ in _json_items(box[0]):
-        if k is not None and (_has_cf(k) or any(m.hit(f) for f in _json_readings(k))):
+        if k is not None and (m.marked(k, kept=False) or
+                              any(m.hit(f) for f in _json_readings(k))):
             raise Refused(f"key {number[(id(p), k)]} (in the order of the file) holds an ID of "
-                          "a coded path or of the key, or an invisible format character.")
+                          "a coded path or of the key, or an invisible mark or a control "
+                          "character.")
     values = {c for _, _, k, v, _ in _json_items(box[0])
               for c in (k, _json_text(v)) if c is not None}
     codes, added = _draw(ids, key, san, m, {v.strip() for v in values})
@@ -1664,13 +1642,15 @@ def _scan_md(tables: List[List[List[str]]], cols: List[List[int]], m: _Matcher) 
     input's column number, never by a value."""
     for t, rows in enumerate(tables, 1):
         for r, row in enumerate(rows):
-            cf = _has_cf if r == 0 else _has_cf_body  # the header keeps the full refusal
             for c, cell in enumerate(row):
-                if any(cf(f) or m.hit(f) for f in _md_readings(cell)):
+                readings = _md_readings(cell)
+                if any(m.marked(f, kept=r > 0) for f in readings):  # a header holds no mark
                     raise Refused(f"table {t}: column {cols[t - 1][c] + 1} of the output holds "
-                                  "an ID of a coded column or of the key, or an invisible "
-                                  "format character (also behind an entity or markup): drop "
-                                  "it, or clean it first.")
+                                  f"{MARK} (also behind an entity): remove it first.")
+                if any(m.hit(f) for f in readings):
+                    raise Refused(f"table {t}: column {cols[t - 1][c] + 1} of the output holds "
+                                  "an ID of a coded column or of the key (also behind an entity "
+                                  "or markup): drop it, or clean it first.")
 
 
 def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: str, key: Key
