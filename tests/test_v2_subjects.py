@@ -189,10 +189,21 @@ def test_setup_takes_checked_patterns(tree, tmp_path):
     assert cfg.sanitize_patterns == ["FAKE-PT-\\d{4} => <SAMPLEID>"]
 
 
-def test_setup_has_no_default_on_a_first_run(tree, tmp_path):
-    code, out, cfg, _ = _setup(tree, tmp_path, ["", "1"])
-    assert code == 0 and "there is no default" in out, out[-800:]
-    assert cfg.sanitize_subjects == "none"
+@pytest.mark.parametrize("before", [None, "1"])
+def test_enter_with_no_answer_yet_leaves_it_for_later(tree, tmp_path, before):
+    """Enter, with no answer to keep (a first run, or a rerun of a none record: "none" is never
+    the default), moves on and records nothing: doctor warns as before setup."""
+    if before is None:
+        code, out, cfg, _ = _setup(tree, tmp_path, [""])
+    else:
+        code, out, cfg, p = _setup(tree, tmp_path, [before])
+        assert code == 0 and cfg.sanitize_subjects == "none", out[-800:]
+        from test_v2_release_review import _drive_setup
+        code, out = _drive_setup(tree, ["1", "n", "", "", "n", "", "n", "y", "n", "n"], p)
+        cfg = config.load(str(tree / "repo"), env=dict(os.environ, PHIWARD_CONFIG=str(p)))
+    assert code == 0 and "  Choose 1, 2 or 3 (Enter: later) > " in out, out[-800:]
+    assert "Not set: once you have protected roots, phiward doctor warns" in out, out[-800:]
+    assert cfg.sanitize_subjects == "" and cfg.packs == [] and cfg.sanitize_patterns == []
 
 
 def test_a_rerun_offers_msk_but_never_none(tree, tmp_path):
@@ -209,14 +220,6 @@ def test_a_rerun_offers_msk_but_never_none(tree, tmp_path):
     cfg = config.load(str(tree / "repo"), env=dict(os.environ, PHIWARD_CONFIG=str(p)))
     assert code == 0 and "  Choose 1, 2 or 3 [2]" in out, out[-800:]
     assert cfg.sanitize_subjects == "" and "msk" in cfg.packs  # Enter took 2, not "none"
-
-
-def test_a_rerun_of_a_none_record_has_no_default(tree, tmp_path):
-    code, out, cfg, p = _setup(tree, tmp_path, ["1"])
-    assert code == 0, out[-800:]
-    from test_v2_release_review import _drive_setup
-    code, out = _drive_setup(tree, ["1", "n", "", "", "n", "", "1", "n", "y", "n", "n"], p)
-    assert code == 0 and "there is no default" in out and "  Choose 1, 2 or 3 [1]" not in out, out[-800:]
 
 
 def test_profile_2_asks_too(tree, tmp_path):

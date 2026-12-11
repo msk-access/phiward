@@ -618,6 +618,16 @@ def has_path_line(f: str, shell: str) -> bool:
         return False
 
 
+def path_line_file(home: str, shell: str, env=None) -> str:
+    """The start file of `shell` when setup's ~/claude-env is there (its record matches) and
+    that file holds the PATH line (`has_path_line`): a new shell has ~/claude-env/sandbox-bin.
+    Else "". Read only; a file that cannot be read does not count."""
+    f = start_file(home, shell, env)
+    if not f or not has_path_line(f, shell) or state(home) != "ours":
+        return ""
+    return f
+
+
 def _chosen(f: str, shell: str) -> str:
     """Which start file setup chose, and why; another shell needs the lines too."""
     name = os.path.basename(shell or "") or "sh"
@@ -640,7 +650,7 @@ def add_path_line(home: str, shell: str, env=None) -> Tuple[bool, str]:
         return False, f"Not written: there is no start file for {name} in {home}.\n" + show
     if has_path_line(f, shell):
         return True, (f"{f} has the PATH line already (read, not changed). Open a new shell."
-                      + _login_note(f) + _chosen(f, shell))
+                      + login_note(f) + _chosen(f, shell))
     try:
         st = os.lstat(f)
         why = _trusted(f, st)
@@ -654,11 +664,11 @@ def add_path_line(home: str, shell: str, env=None) -> Tuple[bool, str]:
         safeio.append_line(f, f"\n{MARK}\n{line}\n")
     except (OSError, UnicodeDecodeError) as exc:
         return False, f"Not written to {f}: it cannot be read or written ({type(exc).__name__}).\n" + show
-    return True, (f"Added the PATH line to {f}. Open a new shell." + _login_note(f)
+    return True, (f"Added the PATH line to {f}. Open a new shell." + login_note(f)
                   + _chosen(f, shell))
 
 
-def _login_note(f: str) -> str:
+def login_note(f: str) -> str:
     """When the line is in `.bashrc` and bash's login file (the first of .bash_profile,
     .bash_login, .profile that is a readable file, as bash picks it) does not name `.bashrc`:
     a login shell does not get the line. Nothing when that file cannot be read here."""
@@ -674,5 +684,6 @@ def _login_note(f: str) -> str:
             except (OSError, UnicodeDecodeError):
                 return ""
             return (f"\nNote: {p} does not read ~/.bashrc, so a login shell (ssh) does not get "
-                    "this PATH. Add the two lines there too, or have it read ~/.bashrc.")
+                    f"this PATH. Add the two lines from {f} there too, or have it read "
+                    "~/.bashrc.")
     return ""

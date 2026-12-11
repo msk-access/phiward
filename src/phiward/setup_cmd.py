@@ -88,9 +88,11 @@ protected roots, patterns, write places, programs, network and copy remotes, one
 empty program list gets the @genomics programs it finds, never any program). For real data and every setting, it also asks whether
 the shell commands of Claude Code sessions may reach only hosts you list ([network]). Every
 profile asks which rules mask subject and sample identifiers ([sanitize]): none ("none" is never
-the default), the msk example pack, or your own patterns. Then, if you like, the HPC questions. Each answer is
+the default), the msk example pack, or your own patterns; with nothing to keep, Enter leaves it
+for later (nothing recorded; doctor warns). Then, if you like, the HPC questions. Each answer is
 checked as the config loader checks it; a refused answer is asked again. Then it shows the whole file and the difference from the old
-one. It writes the file only after a yes (mode 0600; the old file is kept as `.bak`). Other
+one. It writes the file only after a yes (mode 0600; the old file is kept as `.bak`); after a
+no, it names the next step. Other
 sections of an existing file are kept. Its comments are not kept (the backup has them).
 
 `phiward setup --first-run` writes the first config without questions. An agent may run it
@@ -517,7 +519,9 @@ def _merge_team(data: Dict[str, Dict[str, Any]], team: Dict[str, Dict[str, Any]]
 def _ask_subjects(ask: Ask, san: Dict[str, Any], profile: int) -> None:
     """Which rules mask subject and sample identifiers ([sanitize]): a record that there are none,
     the msk example pack, or the operator's own patterns. "None" is never the default: it is
-    typed each time. Setup keeps genomics in any pack list it writes."""
+    typed each time. With nothing to keep, Enter leaves it for later: nothing is recorded (a
+    none record goes), and doctor warns as before setup. Setup keeps genomics in any pack list
+    it writes."""
     packs = list(san.get("packs", []))
     if "msk" in packs:
         current = "2"
@@ -536,11 +540,14 @@ def _ask_subjects(ask: Ask, san: Dict[str, Any], profile: int) -> None:
                "s_C_..., AB123456-T, Donor...). An example; copy it for another institution",
                "  3. Give my own rules now ([sanitize] patterns)"])
     while True:
-        a = ask.line("  Choose 1, 2 or 3" + (f" [{current}]" if current else "") + " > ") or current
-        if a in ("1", "2", "3"):
+        a = ask.line("  Choose 1, 2 or 3" + (f" [{current}]" if current else " (Enter: later)")
+                     + " > ") or current
+        if a in ("1", "2", "3", ""):
             break
-        ask.say("  Type 1, 2 or 3." if current else
-                "  Type 1, 2 or 3: say which fits your data (there is no default).")
+        ask.say("  Type 1, 2 or 3.")
+    if not a:
+        ask.say("  Not set: once you have protected roots, phiward doctor warns until you choose. "
+                "Run `phiward setup` again, or see docs/configuration.md ([sanitize]).")
     if a == "1":
         san["subjects"] = "none"
     else:
@@ -859,9 +866,8 @@ def _found_path_line(env: Dict[str, str]) -> str:
     if not _env_here():
         return ""
     home = claude_env.account_home()
-    f = claude_env.start_file(home, env.get("SHELL", ""), env)
-    if not f or claude_env.state(home) != "ours" or not claude_env.has_path_line(
-            f, env.get("SHELL", "")):
+    f = claude_env.path_line_file(home, env.get("SHELL", ""), env)
+    if not f:
         return ""
     _FIXED.append(claude_env.sandbox_bin(home))
     _READY.append(True)
@@ -1431,6 +1437,9 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         ask.say("Note: no protected paths. The guards will do nothing until you add some.")
     if not ask.yes(f"Write it to {path}?"):
         _nothing_more(ask)
+        ask.say("Next: once you know the folder that holds protected data, run `(cd ~ && phiward "
+                "setup)` again and give it." if not cfg.roots and not cfg.patterns else
+                "Next: run `(cd ~ && phiward setup)` again to write it.")
         return 1
     for folder in created:  # the results folder, made only after the yes
         os.makedirs(folder, mode=0o700, exist_ok=True)

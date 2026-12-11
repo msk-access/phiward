@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from helpers import protect
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
@@ -110,3 +112,83 @@ def test_the_hidden_list_count_follows_links_as_the_sandbox_does(tree, monkeypat
                                config.load(str(tree / "repo")))
     line = next(ln for ln in lines if "hidden list in the sandbox" in ln)
     assert "1 of 1" in line and "WARNING" not in line, line
+
+
+@pytest.mark.parametrize("where, roots, want", [
+    ("home", True, True), ("", True, True), ("repo", True, False), ("home", False, False)])
+def test_doctor_in_the_home_folder_says_its_checks_are_for_a_session_started_there(
+        tree, capsys, monkeypatch, where, roots, want):
+    """In the home folder (or above it), where install and setup leave the operator, doctor
+    says, before its checks, that they are for a session started there, and where to run it
+    instead. (With no protected paths yet, setup stays its one next step.) In process, so the
+    account's home folder is the made-up one (conftest)."""
+    from phiward import doctor
+    if roots:
+        protect(tree, [], best_effort=False)
+    else:
+        Path(os.environ["PHIWARD_CONFIG"]).write_text("")
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    monkeypatch.chdir(tree / where if where else tree)
+    doctor.main([])
+    out = capsys.readouterr().out
+    note = ("NOTE: this is your home folder (or above it). The checks below are for a Claude "
+            "Code session started here, which phiward cannot guard well. Start sessions in a "
+            "project folder, and run `phiward doctor` there.")
+    assert (note in out) is want, out
+    if want:
+        assert out.index(note) < out.index("sanitizer:"), out
+
+
+def _files(d):
+    return {str(f): (f.read_bytes(), f.stat().st_mtime_ns) for f in sorted(d.rglob("*"))
+            if f.is_file()}
+
+
+GOT_LINE = ("NOTE: your start file {f} puts ~/claude-env/sandbox-bin first on PATH, but this "
+            "shell does not have it yet; the checks below read this shell's PATH. ")
+LOGIN_STEP = "Open a new shell (`exec $SHELL -l`) and run `phiward doctor` again."
+BASHRC_STEP = "Open a shell that reads it (`exec bash -i`) and run `phiward doctor` again."
+
+
+@pytest.mark.parametrize("shell, profile, state, on_path, step", [
+    ("bash", "[ -f ~/.bashrc ] && . ~/.bashrc", "ours", False, BASHRC_STEP),
+    ("bash", "# FAKE: reads nothing else", "ours", False, BASHRC_STEP + " {login}"),
+    ("bash", None, "ours", False, BASHRC_STEP),  # no login file: login_note cannot tell
+    ("bash", None, "ours", True, None),
+    ("bash", None, "foreign", False, None),
+    ("zsh", None, "ours", False, LOGIN_STEP),
+])
+def test_doctor_says_a_new_shell_gets_the_sandbox_bin_setup_put_on_path(
+        tree, home, capsys, monkeypatch, shell, profile, state, on_path, step):
+    """setup judges Mode A and socat with the PATH a new shell has (its start file puts
+    ~/claude-env/sandbox-bin first); doctor reads this shell's. When this shell lacks that
+    folder, doctor names a shell that reads the start file: a login shell reads .zshrc, but
+    reads .bashrc only through bash's login file, so for .bashrc it is `bash -i`, and setup's
+    own note names a login file that does not read .bashrc. doctor changes no file."""
+    from phiward import claude_env, doctor
+    protect(tree, [], best_effort=False)
+    monkeypatch.setattr(claude_env, "account_home", lambda: str(home))
+    monkeypatch.setattr(claude_env, "state", lambda h: state)
+    monkeypatch.setenv("SHELL", f"/bin/{shell}")
+    monkeypatch.delenv("ZDOTDIR", raising=False)
+    rc = home / (".bashrc" if shell == "bash" else ".zshrc")
+    rc.write_text(f"# FAKE\n{claude_env.MARK}\n{claude_env.path_line(f'/bin/{shell}')}\n")
+    rc.chmod(0o644)
+    if profile is not None:
+        (home / ".bash_profile").write_text(profile + "\n")
+    sbin = claude_env.sandbox_bin(str(home))
+    monkeypatch.setenv("PATH", (sbin + os.pathsep if on_path else "") + os.environ["PATH"])
+    monkeypatch.chdir(tree / "repo")
+    before = _files(home)
+    doctor.main([])
+    out = capsys.readouterr().out
+    assert _files(home) == before
+    if step is None:
+        assert "puts ~/claude-env/sandbox-bin first on PATH" not in out, out
+        return
+    login = (f"Note: {home / '.bash_profile'} does not read ~/.bashrc, so a login shell (ssh) "
+             f"does not get this PATH. Add the two lines from {rc} there too, or have it read "
+             "~/.bashrc.")
+    assert GOT_LINE.format(f=rc) + step.format(login=login) in out, out
+    assert ("does not read ~/.bashrc" in out) is ("{login}" in step), out

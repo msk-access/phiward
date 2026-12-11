@@ -70,6 +70,25 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- A first install with every default (the install test of 2026-12-10):
+  - setup's subjects question (`[sanitize]`) no longer asks again on Enter: with nothing to
+    keep, Enter leaves it for later. setup records nothing (a `none` record goes), and doctor
+    warns as before. `"none"` is still never the default.
+  - After a no to the config write, setup names the next step.
+  - When setup does not finish, `install.sh` says that phiward is installed and keeps setup's
+    exit status; when uv's bin folder was not on PATH, it says to open a new terminal first
+    (or, when `uv tool update-shell` failed, to add the folder to PATH first).
+  - `install.sh`'s refusal of a bin folder others could change names the folder that fails and
+    a step that works for it (`chmod go-w` on yours, the path quoted when it needs it; for
+    another account's, your own home
+    folder as `HOME`, `UV_TOOL_BIN_DIR`, or the admins). A mkdir that fails, a folder missing
+    after mkdir, a loop of links, a part that is not a folder and a failing check each get
+    their own text and step.
+  - doctor, in the home folder or above it, says its checks are for a session started there.
+    When setup's `~/claude-env` is there (Linux) and your start file gives a new shell its
+    `sandbox-bin`, but this shell lacks it, doctor names a shell that reads that file:
+    `exec bash -i` for `.bashrc`. It also names bash's login file when that file does not
+    read `.bashrc`.
 - setup's PATH line, as a RHEL 8 cluster run met it:
   - When setup cannot write your start file, it names the file and the reason (a hard link,
     a link, not yours, writable by others or in such a folder) instead of only "Add these two

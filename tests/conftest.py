@@ -198,8 +198,10 @@ def _account_home_is_home(request, monkeypatch):
     wrote is marked `account_home` and keeps the real lookup, as the child does."""
     if request.node.get_closest_marker("account_home"):
         return
-    from phiward import pathid
+    from phiward import claude_env, pathid
     monkeypatch.setattr(pathid, "account_home",
+                        lambda: os.path.realpath(os.environ.get("HOME") or "/"))
+    monkeypatch.setattr(claude_env, "account_home",
                         lambda: os.path.realpath(os.environ.get("HOME") or "/"))
 
 

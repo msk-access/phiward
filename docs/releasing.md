@@ -280,7 +280,9 @@ first way to install. The test then checks that each URL names the release.
   a Python installer that needs no admin rights, and checks it against the sha256 the script
   pins. uv then installs phiward with a Python of its own. When `~/.local/bin` is not on your
   `PATH` (macOS), `uv tool update-shell` adds it: then open a new Terminal (`exec $SHELL -l`)
-  before you type `phiward` yourself. In tcsh, run the line through bash:
+  before you type `phiward` yourself. When setup does not finish (you said no to its write, for
+  one), the installer says that phiward is installed, keeps setup's exit status, and setup's last
+  lines name the next step. In tcsh, run the line through bash:
 
   ```bash
   bash -c 'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh)"'
@@ -310,7 +312,10 @@ first way to install. The test then checks that each URL names the release.
   steps below. It needs internet. The bundle ("No internet on the node: the bundle") carries
   only the sandbox tools, for a node where phiward is already installed. If `/tmp` is mounted noexec, it says so:
   run it again with `TMPDIR` set to a folder of your own. It refuses a bin folder that others
-  could change (through a folder or link on its path), before its question.
+  could change (through a folder or link on its path), before its question. It names the first
+  folder that fails and a step that works: `chmod go-w` on a folder of yours; for a folder of
+  another account (a root-owned `/scratch` that its group may write, for one), run it with your
+  account's own home folder as `HOME`, or ask the admins to remove group and other write.
 
   In tcsh, which has no `$(...)`, run it through bash:
 

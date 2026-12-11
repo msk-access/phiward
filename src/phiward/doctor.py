@@ -937,6 +937,8 @@ def main(argv: List[str]) -> int:
                     os.environ.get("CLAUDE_PROJECT_DIR") or cwd, home):
                 print(line)
             return 1  # nothing else applies yet; a running broker is reported below
+    for line in where_lines(os.environ.get("CLAUDE_PROJECT_DIR") or cwd, home):
+        print(line)
     from phiward.sanitize import Sanitizer, SanitizerError
     try:
         Sanitizer.from_config(cfg)
@@ -1224,6 +1226,33 @@ def main(argv: List[str]) -> int:
                               installed=SELFCHECK.get("installed"), show=show_paths):
         print(line)
     return 0
+
+
+def where_lines(cwd: str, home: str) -> List[str]:
+    """NOTEs on what the checks below read: a session started in the home folder (or above it),
+    where install and setup leave the operator, and this shell's PATH when the start file gives
+    a new shell ~/claude-env/sandbox-bin (setup's checks read that PATH)."""
+    from phiward import claude_env
+    out = []
+    here, mine = pathid.canon(cwd), pathid.canon(home)
+    if here == mine or mine.startswith(here.rstrip("/") + "/"):
+        out.append("NOTE: this is your home folder (or above it). The checks below are for a "
+                   "Claude Code session started here, which phiward cannot guard well. Start "
+                   "sessions in a project folder, and run `phiward doctor` there.")
+    account = claude_env.account_home()
+    f = claude_env.path_line_file(account, os.environ.get("SHELL", ""), os.environ)
+    sbin = claude_env.sandbox_bin(account)
+    if f and sbin not in os.environ.get("PATH", "").split(os.pathsep):
+        # a login shell reads .bashrc only through bash's login file: `bash -i` reads it, and
+        # setup's own note names a login file that does not
+        step = ("Open a shell that reads it (`exec bash -i`) and run `phiward doctor` again."
+                + (" " + claude_env.login_note(f).strip()).rstrip()
+                if os.path.basename(f) == ".bashrc" else
+                "Open a new shell (`exec $SHELL -l`) and run `phiward doctor` again.")
+        out.append(f"NOTE: your start file {f} puts ~/claude-env/sandbox-bin first on PATH, but "
+                   "this shell does not have it yet; the checks below read this shell's PATH. "
+                   + step)
+    return out
 
 
 def relation_line(rel: str) -> str:
