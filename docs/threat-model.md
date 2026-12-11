@@ -924,15 +924,20 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   not an `msk` ID.
 - <a id="known-names-from-files"></a>**`names_from` files** are themselves protected data. Keep them inside a protected root.
 - <a id="known-git-work-tree-root"></a>**A git work tree that holds a root** is closed to the agent's git.
-- <a id="known-claude-settings-in-write-place"></a>**Claude Code settings in a write place.** The gateway may not write a `.claude` folder,
-  `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.mcp.json` (Claude Code reads them from a folder):
-  on macOS by its profile, anywhere, made before or not. On Linux only one that exists directly in
-  a write place when the command starts is read-only (a `.claude` that is a folder, the others when
-  they are plain files); one deeper down, or one that is a link, is writable, and gateway code can
-  make a new one. On both systems, a link or a hard link made before the command (`CLAUDE.md`
-  pointing to `notes.md`) leaves its other name writable. Use write places that are not project
-  folders. A `write_to` entry that holds a `.claude` folder is skipped (at every load; `doctor`
-  counts it).
+- <a id="known-claude-settings-in-write-place"></a>**Claude Code and git files in a write place.** The gateway may not write a `.claude` folder,
+  `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.mcp.json` (Claude Code reads them from a folder),
+  or a `.git` folder or file (git runs what its config and hooks name when it only reads the
+  folder): on macOS by its profile, anywhere, made before or not. On Linux only one that exists
+  directly in a write place when the command starts is read-only (a `.claude` that is a folder, a
+  `.git` folder or file, the others when they are plain files); one deeper down, or one that is a
+  link, is writable, and gateway code can make a new one. On both systems, a link or a hard link
+  made before the command (`CLAUDE.md` pointing to `notes.md`) leaves its other name writable, and
+  git also uses a folder laid out as a repository under another name (a bare repository, or the
+  folder a `.git` file names), which gateway code can make or write. So do not run git, open an
+  editor or start Claude Code in a write place or a folder below one. A local copy refuses a source
+  that is, holds or is inside one of them (also through a link), and a destination with one in
+  its path; a pull skips them. Use write places that are not project folders. A `write_to` entry
+  that holds a `.claude` folder is skipped (at every load; `doctor` counts it).
 - <a id="known-remote-copies"></a>**Remote copies** run the system `ssh` through your shared connection (pushes and pulls are tar
   streams; [hpc.md](hpc.md)); local copies run the system `mkdir`, then `rsync` or `cp`. A pull
   unpacks with a file of the installed package, run by path. No part of a copy is code in a
@@ -1233,14 +1238,18 @@ reachable from the session's Bash, and ordinary work was unaffected. What it doe
 - **only sessions that load the wiring are protected:** project wiring applies only to a session
   opened in that folder; wire your user settings (`--user`) so every session is covered;
 - a repository can turn the phiward plugin off unless managed settings force it on;
-- a gateway command may write files that run later (`.git/hooks`, `.envrc`) inside a `write_to`
-  folder, and a copy's destination may receive them and `.mcp.json`; give `write_to` folders that
-  are not projects, and read what lands there before you run anything from it. Protected roots
+- a gateway command may write files that run later (`.envrc`, scripts) inside a `write_to` folder,
+  and a copy's destination may receive them; give `write_to` folders that are not projects, and
+  read what lands there before you run anything from it. Protected roots
   themselves are read only for the gateway;
 - on Linux, a `run --write-to` command can make a `.claude` folder, `CLAUDE.md`, `CLAUDE.local.md`,
-  `AGENTS.md` or `.mcp.json` that is missing at the top of its `write_to` folder, and write any of
-  them below the top (bubblewrap makes only those at the top that exist read only); do not open a
-  Claude Code session inside a `write_to` folder or in a folder above one;
+  `AGENTS.md`, `.mcp.json` or `.git` that is missing at the top of its `write_to` folder, and write
+  any of them below the top (bubblewrap makes only those at the top that exist read only);
+- on both systems, git runs the commands a repository's config and hooks name as soon as it reads
+  the folder (a `git status`, a shell prompt that shows git status, an editor's git view, Claude
+  Code started there), and a gateway command can lay out a repository under another name than
+  `.git`. Do not run git, open an editor or start Claude Code in a `write_to` folder or a folder
+  below one, and do not open a Claude Code session in a folder above one;
 - the hook reads the config that its environment names (`HOME`, `PHIWARD_CONFIG`, `XDG_CONFIG_HOME`,
   `CLAUDE_CONFIG_DIR` and the spool and cache variables). A project whose settings set a
   `PHIWARD_*` variable in `env` (a repository you clone can) makes the hook refuse every tool call,
@@ -1514,7 +1523,7 @@ run later" or to the macOS process model:
 | <a id="l3"></a>L3 | `.claude/settings.local.json` is read-only, but a plain run outside `launch` still reads whatever was in it before the session. | Read it once before the first `launch`. |
 | <a id="l4"></a>L4 | macOS: the per-user temp folder is writable, and it is also your own TMPDIR. A file planted there can be used by a later plain run. A session can also **read** `/private/tmp` (except Kerberos caches) and the per-user temp folder, where your own tools leave files (R's `RtmpXXXX`, Python temp files, other Claude Code sessions' scratch). | Do not run tools that load code from TMPDIR; keep protected data out of temp folders. |
 | <a id="l5"></a>L5 | macOS: a process that leaves the tool's process tree (a new session, a double fork) keeps running after the tool exits; `launch` never ends a process. Its session folder is moved to `trash/` and thrown away, and a later session's folder is new, so nothing it writes there reaches a later session. It can still write the project (after the report, not reported), the spool and the per-user temp folder, and can make a folder again at its old run path (never read). Its profile still allows its session's one proxy port on loopback, which the launcher no longer holds: a process that binds that port later (by chance or on purpose) can talk to it. The port is random for each launch, and a later session has its own port and token. | Close the terminal after a session; a separate macOS user for the agent (not part of this release). |
-| <a id="l6"></a>L6 | Carry-over (stateless): each session runs in a config folder built from a trusted copy that no session can read or write, and thrown away after it. Nothing in the tool folder is shared between sessions but this project's transcripts ([open-transcripts](#open-transcripts)): no login, no caches. On macOS two things outside it still are: the Keychain (Claude Code keeps its login there, so a session may add or change login items, including the one your plain `claude` uses) and the per-user temp folder, which your own tools also use. Instruction files a session changes, and the MCP and permission keys of `.claude.json`, go to quarantine; only what you accept (`phiward carryover accept`) or add yourself (`phiward carryover add PATH`) is trusted. A session cannot read another session's folder. Everything phiward keeps for this may be deleted at any time; you lose only what it costs to rebuild ([launch.md](launch.md)). Login: a fresh folder means a new login each time, unless you set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`, which the agent can read. Project memory (`CLAUDE.md`, `AGENTS.md`, `.claude/rules/` in the project) is reported, not put back. | Read the quarantine and the project report before you accept or run anything. |
+| <a id="l6"></a>L6 | Carry-over (stateless): each session runs in a config folder built from a trusted copy that no session can read or write, and thrown away after it. Nothing in the tool folder is shared between sessions but this project's transcripts ([open-transcripts](#open-transcripts)): no login, no caches. On macOS two things outside it still are: the Keychain (Claude Code keeps its login there, so a session may add or change login items, including the one your plain `claude` uses) and the per-user temp folder, which your own tools also use. Instruction files a session changes, and the MCP and permission keys of `.claude.json`, go to quarantine; only what you accept (`phiward carryover accept`) or add yourself (`phiward carryover add PATH`) is trusted. A session cannot read another session's folder. Everything phiward keeps for this may be deleted at any time; you lose only what it costs to rebuild ([launch.md](launch.md)). Login: a fresh folder means a new login each time, unless you set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`, which the agent can read. Project memory (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/rules/` in the project) is reported, not put back. | Read the quarantine and the project report before you accept or run anything. |
 | <a id="l7"></a>L7 | Names that a gateway command makes while it runs are not in that run's inventory, so they are not masked in its own output. The next call sees them. | Print aggregates, not names (rule 3 of the agent rules in a project's `AGENTS.md`). |
 | <a id="l9"></a>L9 | `claude --bare` and an Agent SDK app with `settingSources: []` load none of phiward's wiring (hook, sandbox block, deny rules), and nothing says so. | Do not use `--bare` on protected work; load the user settings in an SDK app or pass `phiward install claude --json` as its settings, or run it under `phiward launch` ([unattended.md](unattended.md)). |
 | <a id="l10"></a>L10 | Linux: a folder of thousands of entries above a protected folder makes `launch` show that folder whole, with its protected entries masked (the view must fit in bwrap's 9000 arguments). There, a protected entry made or replaced after the start is not hidden. `launch` says how many folders it shows whole, and refuses when the folder that holds a protected root would have to be shown whole (it would list the root's name). | Protect large data folders as roots, not one entry each among many; keep new protected data in folders that exist before the session. |

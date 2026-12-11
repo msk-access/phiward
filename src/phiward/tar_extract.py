@@ -2,7 +2,8 @@
 
 Run by path, in the gateway profile: `<python> -I <PKG>/phiward/tar_extract.py DEST` (`-I` keeps
 this file's folder off `sys.path`). It is not imported. Standard library only. What exists is
-kept; links, special files, `..` and `.claude` are skipped; nothing is followed through a link.
+kept; links, special files, `..` and what Claude Code or git reads from a folder (SKIP_NAMES)
+are skipped; nothing is followed through a link.
 A file or folder it cannot make or write in full (no permission, no space) fails the pull
 (exit 1): a partly written file is removed, and the rest is still written. A stream that ends
 early or is broken (a dropped connection, a killed remote tar) stops the pull (exit 1, one line
@@ -15,6 +16,10 @@ import tarfile
 dest = os.path.realpath(sys.argv[1])
 os.makedirs(dest, mode=0o755, exist_ok=True)
 NF = os.O_NOFOLLOW | os.O_CLOEXEC
+# confine.GATEWAY_READ_ONLY, written out (this file imports nothing of phiward; a test compares
+# them): Claude Code's settings, instructions and MCP servers, and git's folder or file
+SKIP_NAMES = (".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json", ".git")
+SKIP = {n.casefold() for n in SKIP_NAMES}
 def folder(parts):
     """The folder's descriptor, made where it is missing. FileExistsError: a step exists and is
     not a folder (a file, a link), so it is kept; any other OSError: it cannot be made."""
@@ -38,7 +43,7 @@ with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as t:
     try:
         for m in t:
             parts = [p for p in m.name.split("/") if p not in ("", ".")]
-            if not parts or ".." in parts or any(p.casefold() == ".claude" for p in parts):
+            if not parts or ".." in parts or any(p.casefold() in SKIP for p in parts):
                 skipped += 1
                 continue
             if not m.isdir() and not m.isreg():
