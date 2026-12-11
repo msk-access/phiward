@@ -169,9 +169,9 @@ The rules:
   letter also with every character but letters and digits removed (FAKE PT 0001,
   FAKE.PT.0001 for FAKE-PT-0001); one of 5 or more digits as a whole run of digits; a
   shorter one with a letter as a whole word; a shorter one of digits only as the whole
-  field; each also with every invisible mark read as a space. No field may hold an
-  invisible format character, except a zero-width joiner or non-joiner (emoji, Persian and
-  Indic text) in a body cell or a JSON value. Drop such a column or clean it first. Run it from the folder of the
+  field; each also with every invisible mark read as a space, also one an escape gives. No
+  field may hold an invisible format character, except a zero-width joiner or non-joiner
+  (emoji, Persian and Indic text) in a body cell or a JSON value (not in a VCF). Drop such a column or clean it first. Run it from the folder of the
   project whose agent will read the copy (its sandbox settings name the places refused).
 - OUT is a new file of the same kind as IN (the same extensions), inside a protected root of
   your user config and outside every write_to folder (never replaced, mode 0600).
@@ -772,14 +772,23 @@ def _forms(text: str) -> "set[str]":
     """Every form a text takes on the way to its fixed point, in any letter case: one round is
     `_plain`, then `\\u`, `\\x` and `%XX` escapes decoded; the rounds stop when the text no
     longer changes, or after ROUNDS. So an escape that NFKC makes (`％２Ｄ`), one escaped twice
-    (`%252D`) or a dash escaped (`%E2%80%90`) is decoded too."""
+    (`%252D`) or a dash escaped (`%E2%80%90`) is decoded too. When a round meets a control
+    character or an invisible mark (`_has_mark`), the rounds run again with each one read as a
+    space (`_spaced`): dropped, a mark joins its neighbours (`999%30002%E2%80%8D7`)."""
     forms = {text.casefold(), text.translate(DASHES).casefold()}
-    for _ in range(ROUNDS):
-        nxt = sanitize.unescape(_plain(text))
-        forms.add(_plain(nxt).casefold())
-        if nxt == text:
+    marked = False
+    for prep in (_plain, lambda t: _plain(_spaced(t))):
+        cur = text
+        for _ in range(ROUNDS):
+            marked = marked or _marked(cur)
+            nxt = sanitize.unescape(prep(cur))
+            forms.add(prep(nxt).casefold())
+            if nxt == cur:
+                break
+            cur = nxt
+        marked = marked or _marked(cur)
+        if not marked:
             break
-        text = nxt
     return forms
 
 
@@ -808,10 +817,8 @@ class _Matcher:
 
     def hit(self, field: str, whole: bool = True) -> bool:
         """`whole`: also the rule of a short digit ID as the whole text (a field; not a line,
-        where it would be every field's rule at once). The field is also read with each mark
-        as a space (`_spaced`): dropped, a mark joins its neighbours (`999%30002<mark>7`)."""
-        spaced = _spaced(field)
-        for norm in _forms(field) | (_forms(spaced) if spaced != field else set()):
+        where it would be every field's rule at once)."""
+        for norm in _forms(field):
             if (whole and norm.strip() in self.whole) or \
                     (self.rx is not None and self.rx.search(norm)) or \
                     (self.sx is not None and self.sx.search(_alnum(norm))) or \
@@ -851,9 +858,14 @@ def _has_cf_body(text: str) -> bool:
     return any(unicodedata.category(ch) == "Cf" and ch not in JOINERS for ch in text)
 
 
+def _marked(text: str) -> bool:
+    """`_has_mark`, with printable ASCII (no mark) answered at once."""
+    return not (text.isascii() and text.isprintable()) and _has_mark(text)
+
+
 def _spaced(text: str) -> str:
     """The text with each control character and invisible mark (`_has_mark`) as a space."""
-    if text.isascii() and text.isprintable():
+    if not _marked(text):
         return text
     return "".join(" " if _has_mark(ch) else ch for ch in text)
 
@@ -972,7 +984,7 @@ def _draw(ids: List[str], key: Key, san: Sanitizer, m: _Matcher, values: "set[st
                               "in letter case, Unicode form, digits, escapes or separators (the "
                               "scan reads them as one): make them one first.")
     used = {c.casefold() for c in key.codes.values()} | {v.casefold() for v in key.codes}
-    used |= {f.casefold() for v in values for f in (v, inventory.normalize(v))}
+    used |= {f for v in values for f in _forms(v)}  # as the scan reads them (`S٠٠٠١`)
     free = [n for n in range(1, 10 ** DIGITS)
             if f"{key.prefix}{n:0{DIGITS}d}".casefold() not in used]
     added: List[Tuple[str, str]] = []
@@ -1157,7 +1169,8 @@ def _sample_check(samples: List[str], keep: "set[int]", san: Sanitizer) -> None:
         if not s.strip() or s != s.strip() or _bad_id_text(s) or \
                 any(unicodedata.category(ch).startswith("C") for ch in s):
             raise Refused(f"the name of sample {n} (column {n + 9}) is empty, has outer spaces "
-                          "or holds an invisible or control character.")
+                          "or holds an invisible or control character or a line or paragraph "
+                          "separator.")
         if n in keep:
             if not _clean_both(san, s):
                 raise Refused(f"the kept name of sample {n} (column {n + 9}) holds what the "
