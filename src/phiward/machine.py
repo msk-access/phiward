@@ -343,6 +343,17 @@ def gateway() -> Row:
     return Row(GATEWAY, "no", why, REMOTE)
 
 
+def gateway_cannot_run(row: Row) -> bool:
+    """Whether the gateway's row is a definite "no" for this machine: no confinement backend, or
+    a kernel with no Landlock (the gateway's helper says so at its start). Only these two: any
+    other "no" may be about this process or a folder (inside another sandbox, a mode to fix).
+    It picks a message only; the broker refuses unapproved programs either way."""
+    from phiward import confine
+    landlock = confine.LANDLOCK_TOO_OLD.split("%s")[0]
+    return row.part == GATEWAY and row.answer == "no" and (
+        row.text == confine.NO_BACKEND or landlock in row.text)
+
+
 def launchers() -> Row:
     """phiward's own files as `launch` and every wrapped MCP server check them at their start
     (`selfcheck.check_isolated`, in a separate interpreter), with the same refusal and step."""

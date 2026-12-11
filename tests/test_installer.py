@@ -98,6 +98,7 @@ class Kit:
         return self.log.read_text() if self.log.exists() else ""
 
     def run(self, answer: str = "y\n", text: str = None, tty: bool = True, umask: int = 0o002,
+            cwd=None,
             **extra):
         """Run `sh -c TEXT` as the documented line does; with tty, a pty is its stdin and
         `answer` is typed ahead. No controlling terminal, so /dev/tty cannot be opened."""
@@ -108,10 +109,11 @@ class Kit:
             os.umask(umask)
         if not tty:
             p = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                               cwd=cwd,
                                text=True, timeout=60, start_new_session=True, preexec_fn=pre)
             return p.returncode, p.stdout + p.stderr
         master, slave = pty.openpty()
-        p = subprocess.Popen(argv, env=env, stdin=slave, stdout=slave, stderr=slave,
+        p = subprocess.Popen(argv, env=env, stdin=slave, stdout=slave, stderr=slave, cwd=cwd,
                              start_new_session=True, preexec_fn=pre)
         os.close(slave)
         os.write(master, answer.encode())
@@ -238,7 +240,7 @@ def test_a_bin_folder_others_can_write_is_refused_before_the_question(tmp_path, 
     assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
     shown = (str(kit.bin) if sub == ".local" else  # else one word for the shell
              "'" + str(kit.bin).replace("'", "'\\''") + "'")
-    assert f"Fix: chmod go-w {shown}, then run the line again." in out, out
+    assert f"Fix: `chmod go-w {shown}`, then run the line again." in out, out
     assert _all_files(kit.home) == [sub, f"{sub}/bin"] and _all_files(kit.tmpdir) == []
     assert "tool install" not in kit.logged() and "update-shell" not in kit.logged()
 
@@ -249,7 +251,7 @@ def test_a_parent_of_the_bin_folder_others_can_write_is_refused(tmp_path):
     (kit.home / ".local").chmod(0o775)
     rc, out = kit.run()
     assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
-    assert f"Fix: chmod go-w {kit.home / '.local'}, then run the line again." in out, out
+    assert f"Fix: `chmod go-w {kit.home / '.local'}`, then run the line again." in out, out
     assert _all_files(kit.home) == [".local"] and _all_files(kit.tmpdir) == []
     assert "tool install" not in kit.logged()
 
@@ -342,25 +344,126 @@ def test_a_folder_check_that_fails_refuses(tmp_path):
     assert "tool install" not in kit.logged()
 
 
-def test_a_folder_of_another_account_names_it_and_a_step_that_works(tmp_path):
-    """A folder on the way that is not yours (root's group-writable /scratch, for one): chmod
-    cannot fix it, so the step is your own home folder, or the admins. (A made-up `id` makes this
-    account another one, so its own folders stand in for another account's.)"""
-    kit = Kit(tmp_path)
+STEP_OTHER = ("run the line with your account's own home folder as HOME, or set "
+              "UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not "
+              "writable by others), or ask the admins to remove group and other write on ")
+
+
+def _id(kit, tmp_path, uid):
+    """A made-up `id` that says this account is `uid`."""
     shim = tmp_path / "shim"
     shim.mkdir()
-    (shim / "id").write_text('#!/bin/sh\necho 4242424\n')
+    (shim / "id").write_text(f'#!/bin/sh\necho {uid}\n')
     (shim / "id").chmod(0o755)
     kit.path = f"{shim}:{kit.path}"
-    rc, out = kit.run()
+
+
+@pytest.mark.parametrize("case", ["one", "many", "root"])
+def test_a_folder_of_another_account_names_it_and_a_step_that_works(tmp_path, case):
+    """A folder on the way that is not yours (root's group-writable /scratch, for one): chmod
+    cannot fix it, so the step is your own home folder, or the admins. One such folder: root's
+    /usr/bin as the bin folder. Several: a made-up `id` makes this account another one, so its
+    own folders on the way stand in for another account's, and all of them are named. (This
+    test used the made-up `id` alone and asserted the one-folder text; since every folder is
+    named, that case names several, and /usr/bin keeps the one-folder text covered.)
+    The /usr/bin case answers no: run as root, /usr/bin passes the check, and a yes would install
+    into it (CodeRabbit on #160). `root` plays that run with a made-up `id` of 0: the question
+    comes, the no installs nothing, and nothing is written to /usr/bin."""
+    kit = Kit(tmp_path)
+    if case == "one" and os.geteuid() == 0:
+        pytest.skip("as root, /usr/bin is the account's own: no refusal to check")
+    if case == "many":
+        _id(kit, tmp_path, 4242424)
+    else:
+        kit.bin = Path("/usr/bin")
+    if case == "root":
+        _id(kit, tmp_path, 0)
+    rc, out = kit.run(answer="n\n")
+    if case == "root":
+        assert rc != 0 and "[y/N]" in out and "Nothing installed" in out, out
+        assert "cannot write" not in out and "tool install" not in kit.logged(), out
+        return
     assert rc != 0 and "[y/N]" not in out and "tool install" not in kit.logged(), out
     line = " ".join(out.split())
-    assert "is not yours alone (another owner, or writable by others): refused" in line, out
-    assert ("belongs to another account, so chmod cannot fix it: run the line with your "
-            "account's own home folder as HOME, or set UV_TOOL_BIN_DIR to a folder of yours "
-            "(its folders yours or root's, and not writable by others), or ask the admins to "
-            "remove group and other write on ") in line, out
+    if case == "many":
+        assert ("folders on the way to uv's bin folder are not yours alone (another owner, or "
+                "writable by others): refused.") in line, out
+        for d in (tmp_path, kit.home):  # .local is not there yet: the walk ends at it
+            assert f"{d} (another account's)" in line, out
+        assert f"chmod cannot fix another account's: {STEP_OTHER}them." in line, out
+        assert line.endswith("Then run the line again."), out
+    else:
+        assert ("/usr/bin is not yours alone (another owner, or writable by others): refused. "
+                f"It belongs to another account, so chmod cannot fix it: {STEP_OTHER}/usr/bin."
+                ) in line, out
     assert "chmod go-w" not in line, out
+
+
+def test_every_folder_of_yours_others_can_write_is_named_in_one_round(tmp_path):
+    """The HPC install test: a refusal named one folder, so a second run found the next. Every
+    folder on the way that fails is named at once, with one chmod for those that are yours."""
+    kit = Kit(tmp_path)
+    kit.bin.mkdir(parents=True)
+    for d in (kit.home / ".local", kit.bin):
+        d.chmod(0o775)
+    rc, out = kit.run()
+    assert rc != 0 and "[y/N]" not in out and "tool install" not in kit.logged(), out
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    assert lines[-5:] == [
+        "phiward installer: 2 folders on the way to uv's bin folder are not yours alone "
+        "(another owner, or writable by others): refused.",
+        f"{kit.home / '.local'} (yours)", f"{kit.bin} (yours)",
+        f"Fix yours: `chmod go-w {kit.home / '.local'} {kit.bin}`.",
+        "Then run the line again."], out
+
+
+def test_a_folder_a_link_leads_back_to_is_named_once(tmp_path):
+    """Links on the way that lead through a second folder and back to one already named: each
+    folder is named once (the diff review: it was named again after another one)."""
+    kit = Kit(tmp_path)
+    one, two = tmp_path / "one", tmp_path / "two"
+    (one / "b").mkdir(parents=True)
+    two.mkdir()
+    (one / "l").symlink_to(two / "m")
+    (two / "m").symlink_to(one / "b")
+    one.chmod(0o775)
+    two.chmod(0o775)
+    kit.bin = one / "l" / "bin"
+    rc, out = kit.run()
+    assert rc != 0 and "[y/N]" not in out and "tool install" not in kit.logged(), out
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    assert lines[-5:] == [
+        "phiward installer: 2 folders on the way to uv's bin folder are not yours alone "
+        "(another owner, or writable by others): refused.",
+        f"{one} (yours)", f"{two} (yours)", f"Fix yours: `chmod go-w {one} {two}`.",
+        "Then run the line again."], out
+
+
+@pytest.mark.parametrize("case", ["name", "names", "link"])
+def test_a_line_break_in_a_name_on_the_way_is_refused(tmp_path, case):
+    """A name with a line break, on the way to the bin folder or in a link's target, is refused
+    whatever its mode: a command substitution drops a trailing one, so a check could judge
+    another folder than the one the install writes to (CodeRabbit on #160: a link to `t` + a
+    line break, read as `t`). This test said such a folder is judged by its mode; that let the
+    link through, and a list of names kept with line breaks could take one name for another."""
+    kit = Kit(tmp_path)
+    if case == "link":
+        (kit.home / "t" / "bin").mkdir(parents=True)  # private: the check would pass on it
+        (kit.home / "t\n" / "bin").mkdir(parents=True)
+        (kit.home / "t\n").chmod(0o777)
+        (kit.home / "l").symlink_to("t\n")
+        kit.bin = kit.home / "l" / "bin"
+        bad = kit.home / "t\n"
+    else:
+        bad = kit.home / ("tools\n" if case == "name" else "x\n\n")
+        bad.mkdir()
+        bad.chmod(0o755)
+        kit.bin = bad / "bin"
+    rc, out = kit.run()
+    out = out.replace("\r\n", "\n")
+    assert rc != 0 and "[y/N]" not in out and "tool install" not in kit.logged(), out
+    bad = kit.home / "l" if case == "link" else bad
+    assert f"{bad} has a line break in its name or its link's target" in out, out
 
 
 def test_no_yes_writes_nothing(tmp_path):
@@ -396,6 +499,43 @@ def test_a_setup_that_did_not_finish_says_phiward_is_installed(
     tail = [f"phiward {__version__} is installed in ~/.local/bin. setup did not finish (exit "
             f"status {setup_rc}); its last lines above say why and what to do next."] + step
     assert lines[-len(tail):] == tail, out
+
+
+def test_a_failed_update_shell_is_said_again_at_the_end(tmp_path):
+    """setup's own lines come after the update-shell failure: the step to add the folder to PATH
+    is said again at the end, also when setup finished."""
+    kit = Kit(tmp_path)
+    rc, out = kit.run(FAKE_UPDATE_SHELL_FAILS="1")
+    assert rc == 0, out
+    lines = [" ".join(ln.split()) for ln in out.splitlines() if ln.strip()]
+    assert lines[-1] == ("Add ~/.local/bin to PATH in your shell's start file, then open a new "
+                         "terminal, so that your shell finds phiward."), out
+
+
+def test_a_relative_tmpdir_is_cleaned_up_after_setup(tmp_path):
+    """The temporary folder goes at the end, also when TMPDIR is relative: the change to the
+    home folder for setup does not move it (CodeRabbit on #160)."""
+    kit = Kit(tmp_path)
+    kit.path = f"{kit.bin}:{kit.path}"
+    rc, out = kit.run(TMPDIR="tmp", cwd=str(tmp_path))
+    assert rc == 0, out
+    assert _all_files(kit.tmpdir) == [] and _all_files(kit.home / "tmp") == [], out
+
+
+def test_a_home_folder_it_cannot_enter_says_setup_did_not_start(tmp_path):
+    """A failed `cd "$HOME"` is not a setup that did not finish: setup never ran."""
+    kit = Kit(tmp_path)
+    kit.bin = tmp_path / "tools" / "bin"
+    gone = tmp_path / "gone"
+    kit.path = f"{kit.bin}:{kit.path}"
+    rc, out = kit.run(HOME=str(gone))
+    assert rc == 1, out
+    assert "phiward setup" not in kit.logged() and "did not finish" not in out, out
+    line = " ".join(out.split())
+    assert line.endswith(
+        f"phiward {__version__} is installed in {kit.bin}. setup did not start: the installer "
+        f"cannot change to your home folder ({gone}). Next: check that HOME names your home "
+        "folder, then run `(cd ~ && phiward setup)`."), out
 
 
 def test_yes_installs_uv_and_phiward_and_starts_setup(tmp_path):

@@ -378,6 +378,10 @@ def test_a_declined_team_names_what_was_written_before(lin, monkeypatch):
     text = out.getvalue()
     assert code == 1 and "Nothing was written" not in text, text
     assert "FAKE-claude-folder" in text.split("Use these team settings")[1], text
+    # a no ends setup with the next step, not only with what was written
+    assert " ".join(text.split()).endswith(
+        "Next: `(cd ~ && phiward setup)` without `--from` sets up without the team settings; "
+        "with `--from` again, it uses them."), text
 
 
 def test_the_skip_says_what_is_still_asked(lin, monkeypatch):

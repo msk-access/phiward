@@ -84,8 +84,10 @@ bin_is_safe() {
     # by others only with the sticky bit (as /tmp is); each link must be yours or root's (it
     # sits in a folder that passed). $1 itself, when it exists, must be a folder of yours that
     # no one else can write. find must name what passes, so a find that fails refuses. With
-    # $2 = made (once made), every part must exist: then no one else can swap one. On a refusal,
-    # _pw_bad is the part that failed and _pw_why what was wrong with it (refuse_bin says it).
+    # $2 = made (once made), every part must exist: then no one else can swap one. A part that
+    # is not yours or root's, or that others can write, is noted (note_bad) and the walk goes
+    # on, so refuse_bin names them all; any other fault stops it at once, with _pw_bad the part
+    # that failed and _pw_why what was wrong with it.
     _pw_why=check
     _pw_uid=$(id -u) || return 1
     _pw_cur=/
@@ -93,7 +95,14 @@ bin_is_safe() {
     _pw_hops=0
     _pw_why=owner
     _pw_bad=/
-    above_ok / || return 1
+    _pw_nbad=0
+    _pw_list=
+    _pw_fix=
+    _pw_other=
+    _pw_unk=
+    _pw_seen="
+"
+    above_ok / || note_bad / || return 1
     while :; do
         while :; do
             case $_pw_todo in
@@ -106,23 +115,29 @@ bin_is_safe() {
             */*) _pw_c=${_pw_todo%%/*}; _pw_todo=${_pw_todo#*/} ;;
             *) _pw_c=$_pw_todo; _pw_todo= ;;
         esac
+        _pw_n=${_pw_cur%/}/$_pw_c
+        _pw_bad=$_pw_n
         case $_pw_c in
             .) continue ;;
             ..) _pw_cur=${_pw_cur%/*}; [ -n "$_pw_cur" ] || _pw_cur=/; continue ;;
+            *"
+"*) _pw_why=newline; return 1 ;;  # a command substitution would drop a trailing one
         esac
-        _pw_n=${_pw_cur%/}/$_pw_c
-        _pw_bad=$_pw_n
         if [ -L "$_pw_n" ]; then
             _pw_hops=$((_pw_hops + 1))
             [ "$_pw_hops" -le 40 ] || { _pw_why=loop; return 1; }
-            _pw_ok=$(find "$_pw_n" -prune -type l \( -user "$_pw_uid" -o -user 0 \) -print) ||
-                return 1
-            [ "$_pw_ok" = "$_pw_n" ] || return 1
+            _pw_ok=$(find "$_pw_n" -prune -type l \( -user "$_pw_uid" -o -user 0 \) \
+                -exec printf '%s/' {} \;) || _pw_ok=
+            [ "$_pw_ok" = "$_pw_n/" ] || note_bad "$_pw_n" || return 1
+            # find must say the target has no line break: readlink's would be cut short
+            _pw_ok=$(find "$_pw_n" -prune ! -lname '*
+*' -exec printf '%s/' {} \;) || _pw_ok=
+            [ "$_pw_ok" = "$_pw_n/" ] || { _pw_why=newline; return 1; }
             _pw_t=$(readlink "$_pw_n") && [ -n "$_pw_t" ] || { _pw_why=link; return 1; }
             case $_pw_t in /*) _pw_cur=/ ;; esac
             _pw_todo=$_pw_t${_pw_todo:+/$_pw_todo}
         elif [ -d "$_pw_n" ]; then
-            above_ok "$_pw_n" || return 1
+            above_ok "$_pw_n" || note_bad "$_pw_n" || return 1
             _pw_cur=$_pw_n
         elif [ -e "$_pw_n" ]; then
             _pw_why=notdir
@@ -130,26 +145,67 @@ bin_is_safe() {
         else
             # Before mkdir the rest may be missing (mkdir makes it, yours); after, never.
             _pw_why=missing
-            [ "$2" != made ]
+            [ "$2" != made ] || return 1
+            _pw_why=owner
+            [ "$_pw_nbad" -eq 0 ]
             return
         fi
     done
     _pw_bad=$_pw_cur
-    _pw_ok=$(find "$_pw_cur" -prune -type d -user "$_pw_uid" ! -perm -020 ! -perm -002 -print) ||
+    _pw_ok=$(find "$_pw_cur" -prune -type d -user "$_pw_uid" ! -perm -020 ! -perm -002 \
+        -exec printf '%s/' {} \;) || _pw_ok=
+    [ "$_pw_ok" = "$_pw_cur/" ] || note_bad "$_pw_cur" || return 1
+    [ "$_pw_nbad" -eq 0 ]
+}
+
+note_bad() {
+    # $1 is not yours alone: note whose it is, for refuse_bin. Returns 1 when that cannot be
+    # checked (find failed): then nothing else on the way can be judged either.
+    case $_pw_seen in
+        *"
+$1
+"*) return 0 ;;  # named already (a link led back to it)
+    esac
+    _pw_seen="$_pw_seen$1
+"
+    _pw_nbad=$((_pw_nbad + 1))
+    [ "$_pw_nbad" -gt 1 ] || _pw_first=$1
+    if _pw_mine=$(find "$1" -prune -user "$_pw_uid" -exec printf '%s/' {} \; 2>/dev/null) &&
+        [ "$_pw_mine" = "$1/" ]; then
+        _pw_kind=mine
+        _pw_fix="$_pw_fix $(shell_word "$1")"
+        _pw_list="$_pw_list
+$1 (yours)"
+    elif [ -n "$_pw_mine" ] || ! { [ -e "$1" ] || [ -L "$1" ]; } ||
+        ! find "$1" -prune >/dev/null 2>&1; then
+        _pw_kind=unknown
+        _pw_unk=yes
+        _pw_list="$_pw_list
+$1 (whose it is could not be checked: find failed)"
         return 1
-    [ "$_pw_ok" = "$_pw_cur" ]
+    else
+        _pw_kind=other
+        _pw_other=yes
+        _pw_list="$_pw_list
+$1 (another account's)"
+    fi
 }
 
 above_ok() {
+    # (find prints the path with a / after it: the walk refuses names with a line break)
     _pw_ok=$(find "$1" -prune -type d \( -user "$_pw_uid" -o -user 0 \) \
-        \( \( ! -perm -020 ! -perm -002 \) -o -perm -1000 \) -print) || return 1
-    [ "$_pw_ok" = "$1" ]
+        \( \( ! -perm -020 ! -perm -002 \) -o -perm -1000 \) -exec printf '%s/' {} \;) ||
+        return 1
+    [ "$_pw_ok" = "$1/" ]
 }
 
 shell_word() {
     # $1 as one word for a shell: as it is when it needs no quotes, else in single quotes.
+    # (an x after it keeps a trailing newline, which a command substitution would drop)
     case $1 in
-        *[!A-Za-z0-9_./+:@-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+        *[!A-Za-z0-9_./+:@-]*)
+            _pw_q=$(printf '%sx' "$1" | sed "s/'/'\\\\''/g")
+            printf "'%s'" "${_pw_q%x}" ;;
         *) printf '%s' "$1" ;;
     esac
 }
@@ -159,18 +215,30 @@ refuse_bin() {
     case $_pw_why in
         loop) die "$_pw_bad: too many links on the way to uv's bin folder: refused. Remove the loop, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others)." ;;
         link) die "$_pw_bad is a link that cannot be read: refused. Remove it, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others)." ;;
+        newline) die "$_pw_bad has a line break in its name or its link's target (or that could not be checked): refused. Rename it, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others)." ;;
         notdir) die "$_pw_bad is on the way to uv's bin folder but is not a folder: refused. Move it, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others)." ;;
         missing) die "$_pw_bad is missing after mkdir made it: refused. Run the line again." ;;
         check) die "the folders on the way to uv's bin folder could not be checked (\`id -u\` failed): refused. Check that \`id -u\` works, then run the line again." ;;
     esac
-    _pw_pre="$_pw_bad is not yours alone (another owner, or writable by others): refused."
-    if _pw_mine=$(find "$_pw_bad" -prune -user "$_pw_uid" -print 2>/dev/null) &&
-        [ "$_pw_mine" = "$_pw_bad" ]; then
-        die "$_pw_pre Fix: chmod go-w $(shell_word "$_pw_bad"), then run the line again."
-    elif [ -n "$_pw_mine" ] || ! [ -e "$_pw_bad" ] || ! find "$_pw_bad" -prune >/dev/null 2>&1; then
-        die "$_pw_pre Whose it is could not be checked (find failed). Check that \`find\` works here (\`command -v find\`), then run the line again."
+    # The parts note_bad noted: one is said as before; several are listed, with one step each.
+    _pw_other_step="run the line with your account's own home folder as HOME, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others), or ask the admins to remove group and other write on"
+    if [ "$_pw_nbad" -eq 1 ]; then
+        _pw_pre="$_pw_first is not yours alone (another owner, or writable by others): refused."
+        case $_pw_kind in
+            mine) die "$_pw_pre Fix: \`chmod go-w $(shell_word "$_pw_first")\`, then run the line again." ;;
+            unknown) die "$_pw_pre Whose it is could not be checked (find failed). Check that \`find\` works here (\`command -v find\`), then run the line again." ;;
+        esac
+        die "$_pw_pre It belongs to another account, so chmod cannot fix it: $_pw_other_step $_pw_first."
     fi
-    die "$_pw_pre It belongs to another account, so chmod cannot fix it: run the line with your account's own home folder as HOME, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others), or ask the admins to remove group and other write on $_pw_bad."
+    _pw_msg="$_pw_nbad folders on the way to uv's bin folder are not yours alone (another owner, or writable by others): refused.$_pw_list"
+    [ -z "$_pw_fix" ] || _pw_msg="$_pw_msg
+Fix yours: \`chmod go-w$_pw_fix\`."
+    [ -z "$_pw_other" ] || _pw_msg="$_pw_msg
+chmod cannot fix another account's: $_pw_other_step them."
+    [ -z "$_pw_unk" ] || _pw_msg="$_pw_msg
+Check that \`find\` works here (\`command -v find\`)."
+    die "$_pw_msg
+Then run the line again."
 }
 
 main() {
@@ -287,19 +355,27 @@ main() {
     fi
     [ -x "$_pw_bin/phiward" ] || die "phiward is not in $_pw_bin after the install."
 
-    say ""
-    say "Starting $_pw_bin/phiward setup"
     _pw_rc=0
-    (cd "$HOME" && "$_pw_bin/phiward" setup) || _pw_rc=$?
+    # cd in subshells: the EXIT trap removes $_pw_tmp, which may be relative to this folder
+    if (cd "$HOME") 2>/dev/null; then
+        say ""
+        say "Starting $_pw_bin/phiward setup"
+        (cd "$HOME" && exec "$_pw_bin/phiward" setup) || _pw_rc=$?
+        _pw_end="setup did not finish (exit status $_pw_rc); its last lines above say why and what to do next."
+    else
+        _pw_rc=1
+        _pw_end="setup did not start: the installer cannot change to your home folder ($HOME). Next: check that HOME names your home folder, then run \`(cd ~ && phiward setup)\`."
+    fi
     if [ "$_pw_rc" -ne 0 ]; then
         # setup's own last lines name its step; the install itself is done
         say ""
-        say "phiward $PHIWARD_VERSION is installed in $_pw_show. setup did not finish (exit status $_pw_rc); its last lines above say why and what to do next."
-        case $_pw_on_path in
-            no) say "Open a new terminal first, so that your shell finds phiward." ;;
-            failed) say "Add $_pw_show to PATH in your shell's start file, then open a new terminal, so that your shell finds phiward." ;;
-        esac
+        say "phiward $PHIWARD_VERSION is installed in $_pw_show. $_pw_end"
+        [ "$_pw_on_path" != no ] ||
+            say "Open a new terminal first, so that your shell finds phiward."
     fi
+    # setup's lines came after update-shell's failure: say its step again, last
+    [ "$_pw_on_path" != failed ] ||
+        say "Add $_pw_show to PATH in your shell's start file, then open a new terminal, so that your shell finds phiward."
     return "$_pw_rc"
 }
 

@@ -920,10 +920,11 @@ def main(argv: List[str]) -> int:
     if any(r.endswith(("/.git", ".git")) for r in cfg.derived_roots):
         print("NOTE: a protected root sits in a git work tree; its .git is protected too, so the "
               "agent cannot use git in that repository.")
-    from phiward import confine
-    why = confine.self_test()
-    print(("" if why is None else "WARNING: ") + f"confinement: {confine.backend() or 'none'}: "
-          + ("ok" if why is None else f"NOT WORKING: {why}"))
+    from phiward import confine, machine
+    gw = machine.gateway()  # confine.self_test(); an error is an answer, not a stop
+    ok = gw.answer == "yes"
+    print(("" if ok else "WARNING: ") + f"confinement: {confine.backend() or 'none'}: "
+          + ("ok" if ok else f"NOT WORKING: {gw.text}"))
     if not cfg.has_protected_paths:
         # nothing is set up yet: the one step is setup (it writes the config, wires Claude Code
         # and starts the broker); the wiring and broker lines would point the other way
@@ -1089,8 +1090,15 @@ def main(argv: List[str]) -> int:
     if cfg.command_lists:
         from phiward import pin
         bad = [line for line in pin.describe(cfg) if line.endswith(")")]
-        if pin.unapproved(cfg):
-            print(f"WARNING: {len(pin.unapproved(cfg))} listed program(s) are not approved as "
+        todo = pin.unapproved(cfg)  # it reads every listed program: once
+        if todo and machine.gateway_cannot_run(gw):
+            # setup skipped the gateway's questions here: a step that changes nothing now
+            print(f"NOTE: {len(todo)} listed program(s) are not approved as the "
+                  "broker finds them, but the gateway cannot run here (confinement above), so "
+                  "nothing runs them now. Where the gateway runs: check them and run `phiward "
+                  "pin` in your own terminal, then restart the broker")
+        elif todo:
+            print(f"WARNING: {len(todo)} listed program(s) are not approved as "
                   "the broker finds them: gateway commands are refused until you check them "
                   "and run `phiward pin` in your own terminal, then restart the broker:")
             for line in bad[:20]:
@@ -1243,12 +1251,19 @@ def where_lines(cwd: str, home: str) -> List[str]:
     f = claude_env.path_line_file(account, os.environ.get("SHELL", ""), os.environ)
     sbin = claude_env.sandbox_bin(account)
     if f and sbin not in os.environ.get("PATH", "").split(os.pathsep):
-        # a login shell reads .bashrc only through bash's login file: `bash -i` reads it, and
-        # setup's own note names a login file that does not
-        step = ("Open a shell that reads it (`exec bash -i`) and run `phiward doctor` again."
-                + (" " + claude_env.login_note(f).strip()).rstrip()
-                if os.path.basename(f) == ".bashrc" else
-                "Open a new shell (`exec $SHELL -l`) and run `phiward doctor` again.")
+        cmd, note = claude_env.new_shell(f, os.environ.get("SHELL", ""))
+        if pathid.canon(home) != pathid.canon(account):
+            # a new shell reads its start files from HOME, and the line names $HOME/claude-env
+            step = (f"HOME ({home}) is not your account's home folder ({account}): a new shell "
+                    "reads its start files from HOME, so it does not get this line. Open a "
+                    f"shell whose HOME is {account} and run `phiward doctor` again.")
+        elif cmd == "exec bash -i":
+            step = ("Open a shell that reads it (`exec bash -i`) and run `phiward doctor` again."
+                    + (" " + note).rstrip())
+        elif cmd:
+            step = f"Open a new shell (`{cmd}`) and run `phiward doctor` again."
+        else:
+            step = "Open a new terminal and run `phiward doctor` again."
         out.append(f"NOTE: your start file {f} puts ~/claude-env/sandbox-bin first on PATH, but "
                    "this shell does not have it yet; the checks below read this shell's PATH. "
                    + step)

@@ -193,7 +193,10 @@ file and run doctor again. For `.bashrc` that is `exec bash -i`, because a login
 `.bashrc` only when bash's login file (`.bash_profile`, `.bash_login` or `.profile`) reads it.
 When that file is there and does not read it, the NOTE says so, as setup does. For another
 start file it is
-`exec $SHELL -l`. The WARNINGs below stay as they are.
+`exec $SHELL -l`, and with no `SHELL` set, a new terminal. When `HOME` is not your account's
+home folder, the NOTE says that a new shell reads its start files from `HOME`, so it does not
+get the line, and names a shell whose `HOME` is your account's. The WARNINGs below stay as they
+are.
 
 After the sanitizer line, doctor prints the masking check: `masking check: ok (...)`, or a
 WARNING for each value of `[sanitize] examples` that is not fully masked and each root whose

@@ -75,6 +75,15 @@ Or with `pipx`:
 (umask 022; pipx install phiward==0.2.0b3)
 ```
 
+To move to a new release, install it again by its version, with the same `umask 022`. With
+pipx, add `--force`: `(umask 022; pipx install --force phiward==VERSION)` (pipx skips a
+package that is installed already).
+`(umask 022; uv tool upgrade phiward)` upgrades only within the version the install named
+(uv keeps that constraint), so after the pinned install above it changes nothing; it is for an
+install without a pin. Then wire the agent tool again
+([Wire the agent tool](#4-wire-the-agent-tool)) and restart the broker
+([Start the broker](#5-start-the-broker)).
+
 Name the version: a beta is not chosen without it. The same release from its GitHub tag, without
 PyPI: `(umask 022; uv tool install git+https://github.com/msk-access/phiward@v0.2.0b3)`. Pin a version or a tag;
 do not install a branch. Use `uv tool` or `pipx`: they give phiward a Python folder of its own.
@@ -129,8 +138,8 @@ the agent's file tools for its usual spelling (not for every spelling: [known ga
 phiward setup
 ```
 
-setup goes through 5 steps, each under a header (`Step 2 of 5 · Config`): Machine (Linux only),
-Config, Wiring, Broker, and a Summary. Each step says what it changes before it does, with one
+setup goes through 5 steps, each under a header (`Step 2 of 5 · Config`): Machine (its checks run
+on Linux; elsewhere it says there is nothing to check), Config, Wiring, Broker, and a Summary. Each step says what it changes before it does, with one
 exception in step 1 (below). Each answer is checked as phiward checks the file later; a refused
 answer is asked again, with the reason. Answers are typed lines, as before: Enter takes the
 default in capitals.
@@ -252,7 +261,7 @@ proxy), setup prints the three commands that fetch it (`mkdir`, `curl`, `chmod`)
 way. phiward pins micromamba's sha256 and each package's sha256. micromamba first only downloads the packages;
 setup checks each one, and only then makes the env from them, offline, with no install
 scripts. Run setup from a shell whose `HOME` is your own home folder: otherwise it makes
-nothing. If the
+nothing ([When HOME is not your home folder](#when-home-is-not-your-home-folder)). If the
 network or the proxy fails, setup names the error and the other ways: run the agent on your
 laptop and use `phiward run --remote`, or, on a node with no internet, the bundle: make it on a
 machine with internet and carry it over ([hpc.md](hpc.md#no-internet-on-the-node-the-bundle)).
@@ -320,6 +329,27 @@ acceptance (choice 3 of the group screen) also ends them: its check runs that bu
 comes only after the write. Then old_bubblewrap is not offered in that run either; the next
 run of `phiward setup` offers it, and the env, when they fit. A "Keep your config as it is"
 after an acceptance wires Claude Code only when that check does not say "no".
+
+### When HOME is not your home folder
+
+phiward reads two homes: `HOME`, and your account's home folder from the password database.
+Most of the time they are the same folder. When `HOME` points elsewhere (a scratch folder on a
+cluster, a test):
+
+- The user config and Claude Code's settings are found and written under `HOME`.
+- setup makes `~/claude-env` only in your account's home folder. With another `HOME` it makes
+  nothing there and says "HOME ... is not your account's home folder". Its Machine checks read
+  your account's start file and `~/claude-env`.
+- The PATH line names `$HOME/claude-env/sandbox-bin`, and a new shell reads its start files from
+  `HOME`. So with another `HOME`, a shell does not get your account's `sandbox-bin`. doctor says
+  so, and setup's last line and doctor's step name a shell whose `HOME` is your account's home
+  folder.
+- The wiring denies writes to `.phiward`, `~/claude-env` and Claude Code's own install under
+  both folders (user settings only).
+- `phiward launch` and phiward's self-check read your account's home folder.
+  `phiward pseudonymize` refuses to run.
+
+Run setup, doctor and Claude Code from a shell whose `HOME` is your account's home folder.
 
 ### When Mode A is still "no", setup does not wire
 
@@ -554,8 +584,11 @@ lines to add to your own `~/.ssh/config` ([hpc.md](hpc.md#one-time-setup)).
    and says in one line to run `phiward broker` in a terminal of its own; the summary marks the
    step skipped.
 6. Step 5, the summary: each step done (✓, `ok`), skipped (–, `-`) or failed (✗, `FAIL`), with
-   its next step; then `phiward doctor` in a project folder; and last, `Next: exec $SHELL -l`
-   (a new login shell reads the PATH line and your new settings).
+   its next step; then `phiward doctor` in a project folder; and last, a shell that reads your
+   start file (the PATH line and your new settings): `Next: exec $SHELL -l`, or
+   `Next: exec bash -i` when that file is `.bashrc`. A bash login shell reads `.bashrc` only
+   when bash's login file (`.bash_profile`, `.bash_login` or `.profile`) reads it; when it does
+   not, setup says so first. With no `SHELL` set, the line is `Next: open a new terminal`.
 
 `setup` keeps the other sections of an existing file (`[git]`, `unresolved`) and the other
 `[sanitize]` keys; it writes `[sanitize] subjects`, `packs` or `patterns` from Question 8. It
