@@ -200,8 +200,46 @@ def test_the_written_stem_ends_where_the_unfolded_stem_ends():
         assert "zqx" in inventory._strings_of(f"Zqx{mark}\uff0ebam", set()), ascii(mark)
     # a character NFKC makes into text and a dot (`⒈` is `1.`) keeps that text in the stem
     assert "zq1" in inventory._strings_of("Zq\ufe0f\u2488txt", set())
-    # a dot inside an escape sequence that unfolding removes does not end the stem
-    assert "zqx" in inventory._strings_of("Z\x1b]\uff0e\x07qx.txt", set())
+
+
+@pytest.mark.parametrize("name, stem", [
+    ("Z\x1b[.Aqx.txt", "zqx"),              # CSI: `.` is an intermediate byte, `A` the final
+    ("\x1b[1.mqx.txt", "qx"),
+    ("\x1b[ .Aqx.txt", "qx"),
+    ("Z\x9b.Aqx.txt", "zqx"),                # the one-byte CSI
+    ("Z\x1b]\uff0e\x07qx.txt", "zqx"),       # OSC ended by BEL
+    ("Z\x1b]0;.\x07qx.txt", "zqx"),
+    ("Z\x1b]0;.\x1b\\qx.txt", "zqx"),        # OSC ended by ST
+    ("Zq\x1b[1.2FAKE", "zq1"),               # a malformed CSI: unfolding keeps the dot, it cuts
+])
+def test_a_dot_inside_an_escape_sequence_does_not_end_the_written_stem(name, stem):
+    # the stem as written is cut where the unfolded stem is cut, so the escape sequence (whole,
+    # as the whole name holds it) counts toward its length and the stem stays masked
+    assert stem in inventory._strings_of(name, set())
+
+
+def _develop_written_stem(written):
+    """develop cc87230's `_written_stem`, verbatim: the reference the fuzz below compares to."""
+    for i, c in enumerate(written):
+        d = c if c.isascii() else unicodedata.normalize("NFKC", c)
+        if "." in d and "." in inventory.unfolded(written[:i + 1]):
+            return written[:i] + d.split(".")[0]
+    return written
+
+
+_STEM_TOKENS = ["\x1b[", "\x9b", "\x1b]", "\x07", "\x1b\\", "\x1b", ".", "\uff0e", "\ufe52",
+                "\u2488", "\u249b", "1", "0;", " ", "m", "A", "Z", "q", "x", "FAKE", "\u200b", "\ufe0f"]
+
+
+def test_fuzz_the_written_stem_masks_no_less_than_develop(monkeypatch):
+    rng = random.Random(20261211)
+    names = ["".join(rng.choice(_STEM_TOKENS) for _ in range(rng.randint(1, 8)))
+             for _ in range(20000)]
+    now = {n: set(inventory._strings_of(n, set())) for n in names}
+    monkeypatch.setattr(inventory, "_written_stem", _develop_written_stem)
+    for n in names:
+        before = set(inventory._strings_of(n, set()))
+        assert before <= now[n], (ascii(n), before - now[n])
 
 
 def test_a_quoted_name_with_a_backslash_before_a_space_is_not_released():
