@@ -1634,8 +1634,12 @@ the paths, but a bug in ssh or rsync that the other end exploits could then reac
 <h2 id="phiward-copy"><code>phiward copy</code><a class="headerlink" href="#phiward-copy" title="Permanent link">&para;</a></h2>
 <p><code>phiward copy SRC... DST</code> copies without printing names. The destination must be inside one
 of your protected roots (by its real path, with no link on the way, and not a pattern match or a
-<code>.claude</code> folder), or under a remote you approved in the user config. A <code>.claude</code> folder is
-never copied:</p>
+<code>.claude</code> or <code>.git</code> folder), or under a remote you approved in the user config. What Claude Code
+or git reads from a folder (a <code>.claude</code> folder, <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code>,
+<code>.mcp.json</code>, <code>.git</code>) is not copied to this machine: a local copy whose source is or holds one is
+refused (copy without it), and a pull skips them. A push skips <code>.git</code> at any depth and every
+dot-name at the top of what it sends, but sends <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code> and a
+deeper <code>.claude</code> or <code>.mcp.json</code>: leave them out of what you push:</p>
 <div class="highlight"><pre><span></span><code><span class="k">[copy]</span>
 <span class="n">remotes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"hpc:/work/yourname/project"</span><span class="p">]</span>
 <span class="n">ssh_config</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"~/.config/phiward/ssh_config"</span>

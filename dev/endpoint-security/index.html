@@ -1879,6 +1879,9 @@ process of that account to that extent.</p>
 </ul>
 <p>A path with a space in it shows as more than one word, so <code>[^ ]+</code> does not match it. Use <code>.+</code>
 there if your users have such paths.</p>
+<p>These command lines can change from one release to the next: compare your matchers with this
+list when you upgrade. From the release after 0.2.0b3, a local copy's rsync (C2) has more
+<code>--exclude</code> arguments: update the C2 matcher when you upgrade, or local copies are blocked.</p>
 <!-- argv-shapes: tests/test_docs_endpoint_security.py and tests/test_macos_processes.py read this block -->
 <div class="highlight"><pre><span></span><code>G1 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; &lt;command&gt; ...
 G1 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /?[^ ]+
@@ -1886,8 +1889,8 @@ G2 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/true
 G2 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/true$
 C1 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /bin/mkdir -p -- &lt;path&gt;
 C1 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /bin/mkdir -p -- /
-C2 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/rsync -rt --ignore-existing --exclude=.claude/ -- &lt;source&gt; ... &lt;dest&gt;
-C2 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/rsync -rt --ignore-existing --exclude=\.claude/ -- [^ ]
+C2 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/rsync -rt --ignore-existing --exclude=.claude/ --exclude=CLAUDE.md --exclude=CLAUDE.local.md --exclude=AGENTS.md --exclude=.mcp.json --exclude=.git -- &lt;source&gt; ... &lt;dest&gt;
+C2 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/rsync -rt --ignore-existing --exclude=\.claude/ --exclude=CLAUDE\.md --exclude=CLAUDE\.local\.md --exclude=AGENTS\.md --exclude=\.mcp\.json --exclude=\.git -- [^ ]
 C3 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/ssh -F &lt;ssh-config&gt; -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S &lt;socket&gt; &lt;host&gt; -- &lt;remote-pull&gt;
 C3 regex -
 C7 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/ssh -F &lt;ssh-config&gt; -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S &lt;socket&gt; &lt;host&gt; -- &lt;remote-push&gt;
