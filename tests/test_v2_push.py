@@ -420,3 +420,146 @@ def test_a_late_stderr_reader_does_not_touch_the_next_pull(tree, hpc, monkeypatc
     assert code == 0, out.getvalue()
     assert (tree / "phi" / "pulled" / "res2" / "b.tsv").read_text() == "count\t4\n"
     assert "from the remote withheld" not in out.getvalue(), out.getvalue()
+
+
+# --- what Claude Code or git reads, and login files, never reach the remote -------------------
+
+def sent_names(tree, *specs):
+    """The names the push's own tar stream would carry for these sources (no connection)."""
+    buf = io.BytesIO()
+    sources = remote.resolve(list(specs), str(tree / "repo"))
+    remote.feeder(sources, 1 << 30, remote.Counts())(buf)
+    buf.seek(0)
+    with tarfile.open(fileobj=buf) as t:
+        return sorted(m.name for m in t.getmembers())
+
+
+def plant(base, *rels):
+    for rel in rels:
+        p = base / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("FAKE\n")
+
+
+READ_LATER_INSIDE = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "sub/.claude/settings.json",
+                     "sub/.mcp.json", "sub/AGENTS.md", "sub/CLAUDE.md", "sub/.git/config",
+                     "sub/.git/hooks/post-checkout")
+CASES_INSIDE = (".GIT/config", "sub/.Git/hooks/x", "sub/Claude.MD", "sub/.CLAUDE/x",
+                "sub/.SSH/k", "sub/.RPROFILE", "sub/.Renviron", "sub/.BASHRC", "sub/agents.md")
+
+
+def test_a_push_skips_what_claude_code_or_git_reads_at_any_depth(tree):
+    src = tree / "repo" / "src"
+    plant(src, *READ_LATER_INSIDE, "sub/keep.txt")
+    assert sent_names(tree, "src") == ["src", "src/app.py", "src/sub", "src/sub/keep.txt"]
+    assert sent_names(tree, "src/") == ["app.py", "sub", "sub/keep.txt"]
+
+
+def test_a_push_skips_these_names_in_any_letter_case(tree):
+    src = tree / "repo" / "src"
+    plant(src, *CASES_INSIDE, "sub/keep.txt")
+    assert sent_names(tree, "src") == ["src", "src/app.py", "src/sub", "src/sub/keep.txt"]
+
+
+def test_skipped_names_are_counted_and_said(tree, hpc):
+    plant(tree / "repo" / "src", "CLAUDE.md", "sub/.Git/config")
+    code, out = push(tree, "--dry-run", "src", "hpc-test:/work/me/proj")
+    assert code == 0 and "files=1 folders=2 skipped=2" in out, out
+    assert "Claude Code or git reads" in out, out
+
+
+@pytest.mark.parametrize("spec", ["src/.git", "src/.git/", "src/.git/.", "src/.GIT/",
+                                  "src/.git/hooks/", "src/.claude", "src/.claude/settings.json",
+                                  "src/CLAUDE.md", "src/Agents.MD", "src/.mcp.json"])
+def test_a_source_that_is_or_is_inside_one_is_refused_as_a_local_copy_is(tree, hpc, spec):
+    plant(tree / "repo" / "src", ".git/config", ".git/HEAD", ".git/hooks/post-checkout",
+          ".GIT/config", ".claude/settings.json", "CLAUDE.md", "Agents.MD", ".mcp.json")
+    code, out = push(tree, spec, "hpc-test:/work/me/proj")
+    assert code == 2 and "Claude Code or git reads" in out, out
+    assert not hpc["sink"].exists()
+    # the local copy refuses the same source with the same words
+    assert "Claude Code or git reads" in copying.holds_claude([spec], str(tree / "repo"))
+
+
+def test_a_link_to_a_git_folder_is_refused(tree, hpc):
+    plant(tree / "repo" / "src", ".git/config")
+    os.symlink(tree / "repo" / "src" / ".git", tree / "repo" / "via")
+    for spec in ("via", "via/", "via/."):
+        code, out = push(tree, spec, "hpc-test:/work/me/proj")
+        assert code == 2 and "Claude Code or git reads" in out, (spec, out)
+
+
+def test_a_dot_source_inside_a_git_folder_is_refused(tree, hpc):
+    plant(tree / "repo" / "src", ".git/modules/m/config")
+    out = io.StringIO()
+    code = copying.execute([".", "hpc-test:/work/me/proj"],
+                           str(tree / "repo" / "src" / ".git" / "modules" / "m"),
+                           dict(os.environ), out)
+    assert code == 2 and "Claude Code or git reads" in out.getvalue(), out.getvalue()
+
+
+def test_a_link_swapped_to_a_git_folder_after_the_check_is_refused(tree, hpc, monkeypatch):
+    # the source is checked on the path that resolve() pins, so a link changed before it is
+    # resolved cannot carry .git's contents
+    plant(tree / "repo" / "src", ".git/config", ".git/HEAD")
+    (tree / "repo" / "safe").mkdir()
+    os.symlink(tree / "repo" / "safe", tree / "repo" / "via")
+    real_resolve = remote.resolve
+
+    def swap_then_resolve(*a, **k):
+        os.unlink(tree / "repo" / "via")
+        os.symlink(tree / "repo" / "src" / ".git", tree / "repo" / "via")
+        return real_resolve(*a, **k)
+
+    monkeypatch.setattr(remote, "resolve", swap_then_resolve)
+    code, out = push(tree, "via/", "hpc-test:/work/me/proj")
+    assert code == 2 and "Claude Code or git reads" in out, out
+    assert not hpc["sink"].exists()
+
+
+def test_a_claude_folder_above_the_working_folder_does_not_refuse_a_push(tree, hpc):
+    # Claude Code's worktrees live under .claude/worktrees: what is above the working folder
+    # never arrives, so it does not decide
+    wt = tree / "repo" / ".claude" / "worktrees" / "w"
+    plant(wt, "src/app.py")
+    out = io.StringIO()
+    code = copying.execute(["--dry-run", "src", "hpc-test:/work/me/proj"], str(wt),
+                           dict(os.environ), out)
+    assert code == 0 and "would send files=1 folders=1" in out.getvalue(), out.getvalue()
+
+
+@pytest.mark.parametrize("spec", [".", "./", "./.", "WT", "WT/"])
+def test_a_push_of_the_worktree_itself_is_not_refused(tree, hpc, spec):
+    wt = tree / "repo" / ".claude" / "worktrees" / "w"
+    plant(wt, "src/app.py")
+    out = io.StringIO()
+    code = copying.execute(["--dry-run", spec.replace("WT", str(wt)), "hpc-test:/work/me/proj"],
+                           str(wt), dict(os.environ), out)
+    assert code == 0 and "would send files=1" in out.getvalue(), out.getvalue()
+
+
+def test_a_link_to_the_worktree_pushed_by_its_full_path_is_not_refused(tree, hpc):
+    # the same folder by another name: what is above it never arrives either
+    wt = tree / "repo" / ".claude" / "worktrees" / "w"
+    plant(wt, "src/app.py")
+    os.symlink(wt, wt.parent / "alias")
+    for spec in (str(wt.parent / "alias"), str(wt.parent / "alias") + "/"):
+        out = io.StringIO()
+        code = copying.execute(["--dry-run", spec, "hpc-test:/work/me/proj"], str(wt),
+                               dict(os.environ), out)
+        assert code == 0 and "would send files=1" in out.getvalue(), (spec, out.getvalue())
+
+
+@pytest.mark.parametrize("where, spec", [(".claude", "settings.json"), (".claude", "."),
+                                         (".claude/commands", "x.md"), (".claude/worktrees", "."),
+                                         (".CLAUDE/commands", "x.md")])
+def test_a_working_folder_inside_a_claude_folder_is_no_exception(tree, hpc, where, spec):
+    # only Claude Code's worktrees (.claude/worktrees/NAME) are projects inside a .claude folder
+    plant(tree / "repo", ".claude/settings.json", ".claude/commands/x.md")
+    cwd = tree / "repo" / where
+    if not cwd.exists():
+        os.rename(tree / "repo" / ".claude", tree / "repo" / ".CLAUDE")
+    out = io.StringIO()
+    code = copying.execute(["--dry-run", spec, "hpc-test:/work/me/proj"], str(cwd),
+                           dict(os.environ), out)
+    assert code == 2 and "Claude Code or git reads" in out.getvalue(), out.getvalue()
