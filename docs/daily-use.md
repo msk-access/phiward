@@ -290,8 +290,9 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
     - For the scan, every cell is also read with its HTML entities decoded (`&#45;`,
       `&amp;#45;`, `&hyphen;`, also nested up to 4 times; deeper is refused) and its
       emphasis marks removed (`**`, `_`, `~~`): `&#70;AKE-PT-0001` and `999**0001**` are
-      found. A message names a table by its number. The run reports the row count of all
-      tables.
+      found. A cell to code with emphasis or an entity (also behind a full-width `＆` or
+      an escape such as `%26`) is refused: write the ID plain. A message names a table by its
+      number. The run reports the row count of all tables.
   - Not covered: Parquet; convert it to TSV with your own tools first.
   - A file that cannot be read or written as its kind gives one fixed refusal.
 - The rows are shuffled, so a file sorted by MRN does not give away the order of the IDs.
@@ -318,7 +319,8 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
   another way (with spaces or other hyphens, `9 990 001`), an ID with its leading zeros
   dropped or added (`0001` and `1`). Check such columns yourself, or drop them. Two IDs
   that are the same once normalized, as the scan reads them (`P-1`, `p-1`, a full-width
-  `Ｐ-1`; `FAKE%2DPT-0001`, `FAKE PT 0001` for `FAKE-PT-0001`; not `FAKE-PT-00011`), in the
+  `Ｐ-1`; `FAKE%2DPT-0001`, `FAKE PT 0001` for `FAKE-PT-0001`; `999**0005**` for `9990005`,
+  as a Markdown copy reads it; not `FAKE-PT-00011`), in the
   input or in the input and the key, are refused: make them one first. A key that already
   holds two such IDs cannot code either again: start a new key. The output is a new file of the same kind inside a protected root of your user
   config, outside every `write_to` folder. It is never replaced. The agent reads it through `phiward run`, masked; the codes pass the masks.

@@ -640,7 +640,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     A bug in the BGZF writer gives a file `tabix` rejects, never a leak (the scan and the
     check-back come first). Parquet is not read.
   - A Markdown copy keeps every cell of the columns you did not name. The scan reads each cell
-    raw, with its entities decoded and its emphasis marks removed, and finds only the IDs of
+    raw, with its entities decoded and its emphasis marks removed (a cell to code with
+    either is refused, so the key holds the ID as the scan reads it), and finds only the IDs of
     the run and the key. Prose, inline HTML, links, images, code spans and escapes are
     refused, not scanned. The other tables of the file keep their row
     order, which may pair them with a shuffled table.
@@ -652,8 +653,14 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     same length sits beside the shuffled one; arrays paired by position across objects or
     files are not seen. Keys that are IDs are refused, not coded.
   - A code that is also a file name under a root reads `<ENTRY>`, and a later `[sanitize]
-    patterns` rule can mask old codes: both hide a code, never leak an ID. Wide tables with IDs
-    as headers are refused, not covered.
+    patterns` rule or names file can mask old codes: both hide a code from the agent. A new
+    code skips one the sanitizer masks, but an old code is not checked again: a run that
+    reuses one keeps it and prints one warning with the lines of the key that hold those
+    codes. The line never shows a code, since a masked code is text the sanitizer protects
+    (a code that a names file masks is also the name of an entry under a protected root). It
+    still tells a reader of that terminal that some IDs of the run were already in the key,
+    and how many. The check reads each code alone: a rule that matches a code only beside
+    other text gives no warning. Wide tables with IDs as headers are refused, not covered.
   - A run on a file the agent made or asked for, or with a key the agent chose, confirms the IDs
     it guessed (they get old codes). The command refuses inputs in the places an agent writes
     (the working folder, a git work tree, the temp folders, the sandbox's write folders,

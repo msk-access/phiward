@@ -1892,7 +1892,7 @@ def test_pin_the_id_header_rule_on_a_json_key(tree, ps):
     assert code == 0, text
 
 
-BAD_ID_TEXT = "holds a tab, a line break or an invisible format character"
+BAD_ID_TEXT = "holds a tab, a line break, a control character or an invisible mark"
 
 
 @pytest.mark.parametrize("cell", ["FAKE\tPT-0001", "FAKE\nPT-0001", "FAKE\rPT-0001",

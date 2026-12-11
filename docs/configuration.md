@@ -228,7 +228,11 @@ listed in the
   git hook refuses a commit that holds it as it would an identifier, and `phiward sanitize
   --check` counts it. To check that your rules match your data, run a command over it: the
   note at the end of `phiward run` counts the placeholders shown and says when no identifier
-  placeholder was shown.
+  placeholder was shown. A new rule (or name) can also mask codes that a `phiward pseudonymize`
+  key gave before: the agent then sees them masked. Old codes are kept, and a run that reuses
+  one prints a warning with the lines of the key that hold them (never the codes, which the
+  rule now protects); change the rule, or start a new key. The warning checks each code alone,
+  so a rule that matches a code only beside other text gives none.
 - **`examples`** (list; user config only). Made-up values in the same form as the IDs your
   own rules mask (`[sanitize] patterns` and the `paths` and `identifiers` rules of your pack
   files). Never a real ID: the agent can read the config. For example, with the pattern
