@@ -101,8 +101,8 @@ def _warnings(text):
     return [ln for ln in text.splitlines() if "warning" in ln]
 
 
-def test_a_reused_code_the_sanitizer_now_masks_is_kept_and_named_in_one_warning(tree, ps,
-                                                                               monkeypatch):
+def test_a_reused_code_the_sanitizer_now_masks_is_kept_and_its_key_line_named(tree, ps,
+                                                                             monkeypatch):
     monkeypatch.setattr(ps.secrets, "randbelow", lambda n: n - 1)
     write_table(tree / "data" / "labs.tsv", ["mrn", "site"], [["9990001", "a"], ["9990002", "b"]])
     code, text = run(tree, base(tree, more=["--keep-order"]))
@@ -118,8 +118,9 @@ def test_a_reused_code_the_sanitizer_now_masks_is_kept_and_named_in_one_warning(
     assert key_map(tree / "home", "labs") == {"9990001": "S9999", "9990002": "S9998",
                                               "9990003": "S9997"}
     lines = _warnings(text)
-    assert len(lines) == 1 and "S9999" in lines[0], text
-    assert "S9998" not in text and "S9997" not in text, text  # not reused here, or not masked
+    # the line of the key, never the code: a code the sanitizer masks is text it protects
+    assert len(lines) == 1 and "on key lines 2." in lines[0], text
+    assert "S99" not in text, text
 
 
 def test_no_warning_when_no_reused_code_is_masked(tree, ps, monkeypatch):
@@ -148,7 +149,7 @@ def test_markdown_tables_give_one_warning_for_the_masked_reused_codes(tree, ps, 
                       new=False)
     assert code == 0, text
     lines = _warnings(text)
-    assert len(lines) == 1 and ": S9997, S9999." in lines[0] and "S9998" not in text, text
+    assert len(lines) == 1 and "on key lines 2, 4." in lines[0] and "S99" not in text, text
 
 
 @pytest.mark.parametrize("ctl", ["\x07", "\x1b[0m", "\x7f", "\x85"])
@@ -216,7 +217,8 @@ def test_the_success_line_goes_to_stdout_and_the_warning_to_stderr(tree, ps, mon
     assert ps.main([str(a) for a in args], fin=Tty(), fout=fout, ferr=ferr) == 0
     assert fout.getvalue().startswith("phiward pseudonymize: wrote the coded table, 1 row(s).")
     assert "warning" not in fout.getvalue()
-    assert ferr.getvalue().count("\n") == 1 and ": S9999." in ferr.getvalue()
+    assert ferr.getvalue().count("\n") == 1 and "on key lines 2." in ferr.getvalue()
+    assert "S9999" not in ferr.getvalue()
     assert "9990001" not in fout.getvalue() + ferr.getvalue()
 
 

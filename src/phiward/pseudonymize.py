@@ -78,8 +78,9 @@ gateway command can read or write it. Keep a backup of it where no agent can rea
 key cannot be rebuilt, and new runs give new codes. A code is `PREFIX` and 4 digits, so a key
 holds at most 9999 IDs. The same ID gets the same code in every table coded with one key.
 An old code stays even when the sanitizer in force now masks it (a rule or a names file added
-later): the agent sees it masked, and the run warns, naming those codes (never an ID). Change
-that rule, or start a new key.
+later): the agent sees it masked, and the run warns, naming the lines of the key that hold
+those codes (never a code or an ID). The check reads each code alone. Change that rule, or
+start a new key.
 
 The kinds (the extensions decide; the content must fit them):
 - .tsv, .csv; .txt, read as a TSV, with 2 or more columns (free text is refused);
@@ -1648,7 +1649,7 @@ def _open_walk(folder: str) -> int:
     return fd
 
 
-def run(argv: Sequence[str]) -> Tuple[int, str, List[str]]:
+def run(argv: Sequence[str]) -> Tuple[int, str, List[int]]:
     opts = _parse(argv)
     home = _home()
     bfd, kfd = _open_state(home)
@@ -1661,9 +1662,10 @@ def run(argv: Sequence[str]) -> Tuple[int, str, List[str]]:
 
 
 def _run(opts: Dict[str, object], home: str, bfd: int, kfd: int
-         ) -> Tuple[int, str, List[str]]:
-    """(the count, the text of the success line, the codes reused from the key that the
-    sanitizer in force masks: `_draw` skips such a code for a new ID, but an old one stays)."""
+         ) -> Tuple[int, str, List[int]]:
+    """(the count, the text of the success line, the key lines of the codes reused from the key
+    that the sanitizer in force masks: `_draw` skips such a code for a new ID, but an old one
+    stays)."""
     if kfd < 0 and not opts["new"]:
         raise Refused("the key does not exist (start one with --new-key).")
     cfg = config.load(os.getcwd())
@@ -1699,8 +1701,10 @@ def _run(opts: Dict[str, object], home: str, bfd: int, kfd: int
         # member, a decode error, memory): one fixed text, never the exception's own
         raise Refused(f"the input cannot be read as a {_label(kind, gz)} file.") from None
     _commit(opts, key, bfd, kfd, file, added, out_dir, out_name, data)
-    old = set(key.codes.values())
-    masked = sorted(c for c in key.reused if c in old and not _clean_both(san, c))
+    # the line in the key (its first line is the head; the key is only appended to), not the
+    # code: a code the sanitizer masks is text it protects
+    masked = [n for n, c in enumerate(key.codes.values(), 2)
+              if c in key.reused and not _clean_both(san, c)]
     return count, {".vcf": "VCF, {} record(s)", ".json": "JSON file",
                    ".md": "Markdown tables, {} row(s)"}.get(kind, "table, {} row(s)"), masked
 
@@ -1860,9 +1864,10 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     fout.write(f"phiward pseudonymize: wrote the coded {what.format(n)}. Read it with "
                "`phiward run`.\n")
     if masked:
-        # codes only, never an ID: one line on the terminal the operator reads
+        # key lines only, never an ID or a code: one line on the terminal the operator reads
         ferr.write(f"phiward pseudonymize: warning: the sanitizer in force masks codes reused "
-                   f"from the key: {', '.join(masked)}. The agent sees them masked (nothing "
-                   "leaks, but rows with these codes cannot be linked by code). To show them, "
-                   "change the rule or names file that masks them, or start a new key.\n")
+                   f"from the key, on key lines {', '.join(map(str, masked))}. The agent "
+                   "sees them masked (nothing leaks, but rows with these codes cannot be "
+                   "linked by code). To show them, change the rule or names file that masks "
+                   "them, or start a new key.\n")
     return 0
