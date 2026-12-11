@@ -627,7 +627,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     A bug in the BGZF writer gives a file `tabix` rejects, never a leak (the scan and the
     check-back come first). Parquet is not read.
   - A Markdown copy keeps every cell of the columns you did not name. The scan reads each cell
-    raw, with its entities decoded and its emphasis marks removed, and finds only the IDs of
+    raw, with its entities decoded and its emphasis marks removed (a cell to code with
+    either is refused, so the key holds the ID as the scan reads it), and finds only the IDs of
     the run and the key. Prose, inline HTML, links, images, code spans and escapes are
     refused, not scanned. The other tables of the file keep their row
     order, which may pair them with a shuffled table.

@@ -37,6 +37,9 @@ MARKS = ["️",      # variation selector 16
          "\U000e0100"]  # variation selector 17
 
 
+ENTITY = "table 1: a cell of column 1 holds emphasis or an HTML entity"
+
+
 def _ids(mark):
     return [f"FAKE-PT{mark}-0001"]
 
@@ -172,7 +175,7 @@ def test_a_value_to_code_with_a_control_character_is_refused(tree, ps, ctl):
 
 
 @pytest.mark.parametrize("entity", ["&#x200B;", "&#xFE0F;", "&#x3164;", "&amp;#x200B;",
-                                    "&#7;", "&#x7f;", "&#45;", "&hyphen;"])
+                                    "&#7;", "&#x7f;", "&#45;", "&hyphen;", "&#45"])
 def test_a_markdown_cell_to_code_with_an_entity_is_refused(tree, ps, entity):
     """The key would keep the entity, the scan reads the cell decoded (`&#7;` reads as
     nothing, `&#45;` as `-`): the plain ID in a kept cell would not be matched."""
@@ -181,7 +184,7 @@ def test_a_markdown_cell_to_code_with_an_entity_is_refused(tree, ps, entity):
           f"| FAKE-PT{entity}-0001 | FAKE-PT-0001 |\n"
           "| FAKE-PT-0002 | ok |\n")
     code, text = mrun(tree, mput(tree, md), extra=[f"FAKE-PT{entity}-0001"])
-    assert code == 2 and "table 1: a cell of column 1 holds an HTML entity" in text, text
+    assert code == 2 and ENTITY in text, text
     none_written(tree, "out.md", "md")
 
 
@@ -226,22 +229,34 @@ def test_a_markdown_cell_to_code_with_an_entity_behind_nfkc_or_an_escape_is_refu
           f"| {ident} | x |\n"
           "| FAKE-PT-0002 | ok |\n")
     code, text = mrun(tree, mput(tree, md), extra=[ident])
-    assert code == 2 and "table 1: a cell of column 1 holds an HTML entity" in text, text
+    assert code == 2 and ENTITY in text, text
     none_written(tree, "out.md", "md")
 
 
 @pytest.mark.parametrize("ident,plain", [("999**0005**", "9990005"), ("**9990005**", "9990005"),
                                          ("~~9990005~~", "9990005"), ("_9990005_", "9990005"),
                                          ("*ab12*", "ab12"), ("**ab12**", "ab12"),
-                                         ("*1234*", "1234")])
-def test_a_markdown_id_with_emphasis_marks_is_matched_as_the_scan_reads_it(tree, ps, ident,
-                                                                          plain):
-    """The scan reads a cell with its emphasis marks removed: the matcher reads the IDs so too,
-    and the plain ID in a kept cell is found."""
+                                         ("*1234*", "1234"), ("999\uff0a\uff0a0005", "9990005")])
+def test_a_markdown_cell_to_code_with_emphasis_is_refused(tree, ps, ident, plain):
+    """The scan reads a cell with its emphasis removed (`999**0005**` as `9990005`): the key
+    would keep the marks, and the plain ID in a kept cell, or in a later table, would not be
+    matched."""
     md = ("| mrn | note |\n"
           "| --- | --- |\n"
           f"| {ident} | {plain} |\n"
           "| FAKE-PT-0002 | ok |\n")
     code, text = mrun(tree, mput(tree, md), extra=[ident, plain])
-    assert code == 2 and "column 2" in text, text
+    assert code == 2 and ENTITY in text, text
     none_written(tree, "out.md", "md")
+
+
+@pytest.mark.parametrize("ident,kept", [("A_1", "A1"), ("S_01", "S01"), ("999_0001", "9990001")])
+def test_a_markdown_id_with_an_underscore_inside_a_word_codes(tree, ps, ident, kept):
+    """An underscore inside a word is not emphasis: the ID codes as written, and a kept cell
+    that reads like it without the underscore is not taken for it."""
+    md = ("| mrn | well |\n"
+          "| --- | --- |\n"
+          f"| {ident} | {kept} |\n"
+          "| FAKE-PT-0002 | ok |\n")
+    code, text = mrun(tree, mput(tree, md), extra=[ident])
+    assert code == 0, text
