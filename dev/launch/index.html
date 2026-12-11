@@ -2045,6 +2045,10 @@ when in doubt, reinstall: the step names the command for the tool that installed
   it keeps its session's one allowed port after the proxy is gone. Close the terminal after a
   session.
 - <strong>macOS:</strong> the Keychain and the per-user temp folder are shared with your own tools.
+- <strong><code>@</code> mentions stay on</strong> on macOS and on Linux 7.1 or newer: a mention sends a file outside
+  the roots with no hook check. To turn them off, set <code>CLAUDE_CODE_DISABLE_FILE_MENTIONS</code> in
+  managed settings or in a carry-over <code>settings.json</code>
+  (<a href="../threat-model/#known-file-mentions">threat-model.md</a>).
 - <strong>Masking covers names and identifiers, not content.</strong> Through the gateway, print counts and
   summaries, not records, and hide small counts (<a href="../daily-use/#small-counts">Small counts</a>) (rule 3 of the agent rules that <code>phiward init</code> adds to <code>AGENTS.md</code>). Dates can be masked with the <code>dates</code> pack.
 - <code>tmux</code>, <code>script</code> and other tools that open a new terminal do not work yet.

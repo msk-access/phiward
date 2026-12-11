@@ -2157,9 +2157,13 @@ to that.</p>
 <p>In text mode (without <code>--table</code>) the <code>genomics</code> pack masks positions and long numbers
 (<code>&lt;LOCUS&gt;</code>, <code>&lt;NUM&gt;</code>, for example any run of 5 or more digits, also next to a comma). A run
 joined to other digits by a dot keeps its digits, as in a decimal (<code>12345.678</code>, but also
-<code>1234567.7654321</code>). <code>phiward run --table</code> reads CSV or TSV output by column instead, one table
-per output. The header is the first non-empty line, when it has 2 or more fields split by tabs
-(else by commas), each with a letter or <code>_</code> first (after an optional <code>#</code>), no quote, no run of 3
+<code>1234567.7654321</code>). A number grouped by commas is masked from a million up (<code>12,345,678</code>),
+unless a comma touches either end (<code>1,234,567,</code>). A smaller one keeps its digits (<code>123,456</code>). So does a number grouped by a dot, a space, an
+apostrophe or an underscore (<code>1.234.567</code>, <code>1 234 567</code>, <code>1'234'567</code>, <code>1_234_567</code>). If your data
+writes numbers that way, add a <code>[sanitize] patterns</code> rule for them. <code>phiward run --table</code> reads
+CSV or TSV output by column instead, one table per output. The header is the first non-empty
+line, when it has 2 or more fields split by tabs (else by commas), each with a letter or <code>_</code>
+first (after an optional <code>#</code>), no quote, no run of 3
 digits and nothing a rule masks, and when at least one of its columns is an identifier column
 (the built-in list or <code>id_columns</code>, below). Otherwise the whole output is text, so a table
 without an identifier column keeps no numbers under <code>--table</code>, and neither does output whose

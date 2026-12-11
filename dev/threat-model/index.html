@@ -2253,9 +2253,17 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
   IDE's open file and selection, which Claude Code adds to the prompt (only its best-effort
   <code>Read</code> deny rules apply; set <code>claudeCode.attachSelection</code> and <code>claudeCode.attachOpenFile</code> to
   false in VS Code); a session whose own launch environment sets the variable (the Desktop app,
-  a runner); and any Claude Code older than v2.1.299. What a person types or pastes into Claude
-  Code is checked by <a href="#known-prompt-scan">the prompt scan</a>; in another tool that runs the same
-  hooks, it may not be.</p>
+  a runner); and any Claude Code older than v2.1.299. Under <code>phiward launch</code>, Claude Code reads
+  a config folder of its own, so the setting that <code>install --user</code> writes does not reach it.
+  <code>launch</code> passes the setting itself only on Linux before 7.1 (Landlock ABI below 9), with
+  <code>--tool claude</code>. On macOS and on Linux 7.1 or newer, mentions stay on in the session, and
+  <code>doctor</code> does not check this for <code>launch</code>. phiward's confinement still denies the protected
+  roots to the whole tool, so a mention cannot put a file under a root into the prompt. A file
+  outside the roots is sent with no hook check. To turn mentions off there, set the variable in
+  managed settings, which no session can change, or in a <code>settings.json</code> that you add with
+  <code>phiward carryover add FILE --as settings.json --tool claude</code>. What a person types or pastes
+  into Claude Code is checked by <a href="#known-prompt-scan">the prompt scan</a>; in another tool that
+  runs the same hooks, it may not be.</p>
 </li>
 <li>
 <p><a id="known-prompt-scan"></a><strong>The prompt scan is a tripwire for honest pasting, not a
@@ -2829,7 +2837,14 @@ from elsewhere (for example Homebrew's OpenSSL).
   exist when an agent shell starts, that shell can create it in its way; the agent's own config
   still applies, and <code>doctor</code> reports a mismatch.
 - <a id="known-gateway-not-container"></a><strong>The gateway is not a container.</strong> It sees the whole file system read-only, the roots included;
-  it writes only to the places listed above.</p>
+  it writes only to the places listed above.
+- <a id="known-macos-profile-default"></a><strong>The macOS profiles allow what no rule names.</strong> The
+  Seatbelt profiles of the gateway and of <code>launch</code> allow by default, then deny by rule: writes
+  outside the write places, network use beyond what the profile allows, mounts, new launchd
+  jobs, signals to other processes and more. The <code>launch</code> profile also denies reads of the
+  protected roots; the gateway reads them, as said above. An operation that no rule names is
+  allowed. The write places, and for <code>launch</code> the roots in their usual spelling
+  (<a href="#gap-8">gap 8</a>), are named, so those rules hold. Deny by default is planned.</p>
 </li>
 </ul>
 <h2 id="gaps-of-the-hook-alone">Gaps of the hook alone<a class="headerlink" href="#gaps-of-the-hook-alone" title="Permanent link">&para;</a></h2>
