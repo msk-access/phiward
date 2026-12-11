@@ -139,9 +139,13 @@ to that.
 In text mode (without `--table`) the `genomics` pack masks positions and long numbers
 (`<LOCUS>`, `<NUM>`, for example any run of 5 or more digits, also next to a comma). A run
 joined to other digits by a dot keeps its digits, as in a decimal (`12345.678`, but also
-`1234567.7654321`). `phiward run --table` reads CSV or TSV output by column instead, one table
-per output. The header is the first non-empty line, when it has 2 or more fields split by tabs
-(else by commas), each with a letter or `_` first (after an optional `#`), no quote, no run of 3
+`1234567.7654321`). A number grouped by commas is masked from a million up (`12,345,678`),
+unless a comma touches either end (`1,234,567,`). A smaller one keeps its digits (`123,456`). So does a number grouped by a dot, a space, an
+apostrophe or an underscore (`1.234.567`, `1 234 567`, `1'234'567`, `1_234_567`). If your data
+writes numbers that way, add a `[sanitize] patterns` rule for them. `phiward run --table` reads
+CSV or TSV output by column instead, one table per output. The header is the first non-empty
+line, when it has 2 or more fields split by tabs (else by commas), each with a letter or `_`
+first (after an optional `#`), no quote, no run of 3
 digits and nothing a rule masks, and when at least one of its columns is an identifier column
 (the built-in list or `id_columns`, below). Otherwise the whole output is text, so a table
 without an identifier column keeps no numbers under `--table`, and neither does output whose

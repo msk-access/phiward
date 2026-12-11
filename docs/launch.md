@@ -517,6 +517,10 @@ Read [threat-model.md](threat-model.md) (Mode B, [limits L1–L10](threat-model.
   it keeps its session's one allowed port after the proxy is gone. Close the terminal after a
   session.
 - **macOS:** the Keychain and the per-user temp folder are shared with your own tools.
+- **`@` mentions stay on** on macOS and on Linux 7.1 or newer: a mention sends a file outside
+  the roots with no hook check. To turn them off, set `CLAUDE_CODE_DISABLE_FILE_MENTIONS` in
+  managed settings or in a carry-over `settings.json`
+  ([threat-model.md](threat-model.md#known-file-mentions)).
 - **Masking covers names and identifiers, not content.** Through the gateway, print counts and
   summaries, not records, and hide small counts ([Small counts](daily-use.md#small-counts)) (rule 3 of the agent rules that `phiward init` adds to `AGENTS.md`). Dates can be masked with the `dates` pack.
 - `tmux`, `script` and other tools that open a new terminal do not work yet.
