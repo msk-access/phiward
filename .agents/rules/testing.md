@@ -21,4 +21,7 @@ How tests are added, changed and audited in phiward. AGENTS.md links here.
   About 1.5 times is the signal to look. It is a guide, not a limit: a guard with many refusal
   paths may need more.
 - Never delete a test only because coverage stays the same. Confirm with mutation testing
-  (`uvx mutmut`, run as a tool and not added as a dependency) that the kill rate does not drop.
+  that the kill rate does not drop: `uvx mutmut run` (a tool, not a dependency), once before
+  and once after the deletion. Remove the `mutants/` folder before each run, or a deleted test
+  still counts. Run the module's own tests only, and check that the folders they read (for
+  example `plugin/`) are in mutmut's copy of the tree.
