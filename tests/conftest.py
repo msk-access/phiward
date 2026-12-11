@@ -191,6 +191,19 @@ def _no_download(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _account_home_is_home(request, monkeypatch):
+    """The account's home folder is the test's made-up HOME in the test process, so a deny list
+    (config.sandbox_denied) never depends on the operator's own home folder. A child process
+    still reads the password database: a test whose child checks settings that the test process
+    wrote is marked `account_home` and keeps the real lookup, as the child does."""
+    if request.node.get_closest_marker("account_home"):
+        return
+    from phiward import pathid
+    monkeypatch.setattr(pathid, "account_home",
+                        lambda: os.path.realpath(os.environ.get("HOME") or "/"))
+
+
+@pytest.fixture(autouse=True)
 def _temp_is_the_machine(monkeypatch):
     """The made-up trees lie under the temp folder, which Claude Code lets the agent write
     (claude_settings.agent_writable): in tests it stands for the rest of the machine. A test of

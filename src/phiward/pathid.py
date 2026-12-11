@@ -379,6 +379,17 @@ def home(env=None) -> str:
     return env.get("HOME") or os.path.expanduser("~")
 
 
+def account_home() -> str:
+    """The account's home folder from the password database (never `HOME`), in the file
+    system's own spelling (links resolved, the volume's letter case); "" when it cannot be
+    found."""
+    import pwd
+    try:
+        return canon(pwd.getpwuid(os.getuid()).pw_dir)
+    except (KeyError, OSError):
+        return ""
+
+
 def identity(path: str) -> Optional[Tuple[int, int]]:
     try:
         st = os.stat(path)

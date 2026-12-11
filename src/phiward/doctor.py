@@ -1057,6 +1057,10 @@ def main(argv: List[str]) -> int:
               "goes only under a remote root (what lands there is masked in remote output), so a "
               "push to the rest of such a remote is refused. Add the folder to [remote] roots of "
               "your user config (`(cd ~ && phiward setup)` does it for a new remote).")
+    if cfg.remote_hosts and cfg.remote_commands and not cfg.remote_roots:
+        print("WARNING: [remote] hosts is set but [remote] roots is empty: every remote run "
+              "(`phiward run --remote`) is refused, since no remote path would be masked. Add "
+              "the protected folders on the host to [remote] roots of your user config.")
     if show:
         for p in cfg.write_to:
             print(f"  write_to: {p}")

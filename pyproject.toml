@@ -56,7 +56,8 @@ phiward = ["packs/*.toml", "data/*.md", "data/*.sh", "data/*.awk"]
 testpaths = ["tests"]
 addopts = "-q --strict-markers"
 # `-m "not slow"` is the quick loop; every full run (and CI) runs them too
-markers = ["slow: a cost or property test over many made-up entries (seconds each)"]
+markers = ["slow: a cost or property test over many made-up entries (seconds each)",
+           "account_home: the test process keeps the real account home (a child checks settings it wrote)"]
 
 [tool.ruff]
 target-version = "py39"

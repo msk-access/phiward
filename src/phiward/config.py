@@ -148,6 +148,13 @@ SHARED_HOSTING = {"github.io", "gitlab.io", "githubusercontent.com", "amazonaws.
                   "blogspot.com", "glitch.me", "repl.co", "uk.com", "eu.org"}
 
 
+def remote_root_parts(root: str) -> List[str]:
+    """The folder names of a remote protected path, as its mask reads them (`//` and `/./` are
+    one `/`); none for a path that names no folder. `root` is already in masking's form
+    (`inventory.normalize`)."""
+    return [p for p in root.split("/") if p and p != "."]
+
+
 def domain_problem(d: str) -> str:
     """Why `d` cannot be an allowed host, or "". A wildcard needs a name of its own below a
     public suffix: `*.example.org`, never `*.org` or `*.co.uk`."""
@@ -289,6 +296,7 @@ class Config:
     remote_hosts: List[str] = field(default_factory=list)  # hosts `run --remote` may use
     remote_commands: List[str] = field(default_factory=list)  # programs it may run there
     remote_roots: List[str] = field(default_factory=list)  # protected paths there, masked
+    remote_root_entries: List[int] = field(default_factory=list)  # each one's place in the file
     ssh_config: str = ""  # the ssh config file a remote copy uses (else none: -F /dev/null)
     # HPC requests join the operator's shared SSH connection (no key, no ticket,
     # no network but its socket); false: ssh logs in itself and must read the credentials
@@ -396,7 +404,7 @@ def default_spool(home: str) -> str:
     return os.path.join(home, ".phiward-spool")
 
 
-def sandbox_denied(env: Optional[Dict[str, str]] = None) -> List[str]:
+def sandbox_denied(env: Optional[Dict[str, str]] = None, account_home: bool = True) -> List[str]:
     """Folders Claude Code's sandbox denies in full (not guard files: `phiward launch`'s own
     profile writes in them): `~/.phiward`, phiward's own state (the launch records, wrap's
     backups, the broker's status). Denied as a whole, nothing in a session can write, rename or
@@ -406,12 +414,20 @@ def sandbox_denied(env: Optional[Dict[str, str]] = None) -> List[str]:
     makes it. And Claude Code's own native install, its versions and the launcher link to one,
     whether or not it is there: its updater runs in Claude Code itself, outside the sandbox. A
     `claude` installed elsewhere (npm, Homebrew) is not named here: the wiring is the same for
-    every writer, so it names no folder found on one machine's PATH."""
+    every writer, so it names no folder found on one machine's PATH. When `HOME` is not the
+    account's home folder (the password database), the same four under that one too: setup makes
+    claude-env there, and launch's start check reads `.phiward` there. `account_home=False`: those
+    under `HOME` only (the committed project file, the same for every writer)."""
     env = os.environ if env is None else env
     home = pathid.home(env)
-    return [os.path.join(home, ".phiward"), os.path.join(home, "claude-env"),  # claude_env.env_dir
-            os.path.join(home, ".local", "share", "claude"),
-            os.path.join(home, ".local", "bin", "claude")]
+    homes = [home]
+    acct = pathid.account_home() if account_home else ""
+    if acct and os.path.realpath(home) != acct and (
+            pathid.identity(acct) is None or pathid.identity(acct) != pathid.identity(home)):
+        homes.append(acct)
+    return [p for h in homes for p in (
+        os.path.join(h, ".phiward"), os.path.join(h, "claude-env"),  # claude_env.env_dir
+        os.path.join(h, ".local", "share", "claude"), os.path.join(h, ".local", "bin", "claude"))]
 
 
 def status_path(env: Optional[Dict[str, str]] = None) -> str:
@@ -745,10 +761,19 @@ def _check_paths(cfg: Config) -> str:
     for p in cfg.roots:
         if any(ch in p for ch in "*?["):
             return f"root '{p}' has a wildcard; put it under 'patterns'"
-    for i, p in enumerate(cfg.remote_roots, 1):
+    from phiward.inventory import normalize
+    # numbered by the place in the user file (`remote_roots` drops a repeated entry), so the
+    # step never points at a good root
+    places = (cfg.remote_root_entries if len(cfg.remote_root_entries) == len(cfg.remote_roots)
+              else range(1, len(cfg.remote_roots) + 1))
+    for i, p in zip(places, cfg.remote_roots):
         if not p.startswith("/"):  # a path on the remote host: no ~ or $HOME to expand here
             return (f"[remote] roots entry {i} must be an absolute path on the remote host: "
                     "write the remote's absolute path")
+        if not remote_root_parts(normalize(p)):  # its mask would never match
+            return (f"[remote] roots entry {i} names no folder (such as `/`), so it would mask "
+                    "nothing: remove that entry from [remote] roots of your user config, or "
+                    "write a protected folder on the remote host in its place")
     for d in cfg.allowed_domains:
         why = domain_problem(d)
         if why:
@@ -1009,10 +1034,12 @@ def _merge(cfg: Config, data: Dict[str, Dict[str, Any]], home: str, repo: bool) 
         cfg.push_limit_gib = max(0, int(data["copy"]["push_limit_gib"]))
     for key, target in (("hosts", cfg.remote_hosts), ("commands", cfg.remote_commands),
                         ("roots", cfg.remote_roots)):
-        for v in rm.get(key, []):
+        for n, v in enumerate(rm.get(key, []), 1):
             v = os.path.normpath(v) if key == "roots" else v
             if v not in target:
                 target.append(v)
+                if key == "roots":
+                    cfg.remote_root_entries.append(n)
     br = data.get("broker", {})
     for v in br.get("write_to", []):  # only from the user file (USER_ONLY); checked in load()
         v = os.path.normpath(_expand_root(v, home))

@@ -54,7 +54,7 @@ what a repo config may do with it. Each key links to its section below.
 | [`[copy] push_limit_gib`](#copy) | whole number | 5 | ignored | A larger push is refused. |
 | [`[remote] hosts`](#remote) | list | none | ignored | The hosts `phiward run --remote` may name. |
 | [`[remote] commands`](#remote) | list | none: every remote run is refused | ignored | The programs a remote run may run there. |
-| [`[remote] roots`](#remote) | list of absolute paths | none: every push is refused | ignored | Protected paths there: masked, and a push goes only under one. |
+| [`[remote] roots`](#remote) | list of absolute paths | none: every push and every remote run is refused | ignored | Protected paths there: masked, and a push goes only under one. |
 | [`[remote] use_shared_connection`](#remote) | true or false | true | ignored | Join your shared SSH connection, so no request reads a key or ticket. |
 | [`[launch] pass_env`](#launch) | list | none | ignored | More environment variables for `phiward launch` (the agent can read them). |
 | [`[launch] private_networks`](#launch) | list | none | ignored | Private ranges that `phiward launch`'s network proxy may reach. |
@@ -299,10 +299,15 @@ For `phiward run --remote HOST -- CMD` ([hpc.md](hpc.md)). User config only.
 - **`commands`** (list): the programs it may run there, as bare names. The default is empty,
   which refuses every remote run. Nothing confines a command on the remote side: this list is
   what limits its effects.
-- **`roots`** (list of absolute paths on the remote host; a `~/` or relative entry is refused
-  when the config loads): masked in the output as `<PROTECTED>`. A
-  push (`phiward copy` to a remote) goes only under one of these; with none, every push is
-  refused. `phiward setup` makes each new copy remote's folder one.
+- **`roots`** (list of absolute paths on the remote host; a `~/` or relative entry, or one
+  that names no folder such as `/`, is refused when the config loads): masked in the output as
+  `<PROTECTED>`. A push (`phiward copy` to a remote) goes only under one of these. With none,
+  every push and every remote run is refused: no remote path would be masked. `phiward setup`
+  makes each new copy remote's folder one; add the other protected folders on the host yourself.
+- **After an upgrade:** an older phiward accepted a `roots` entry that names no folder (such
+  as `/`), which masks nothing. Now the whole config is refused, so every phiward command
+  refuses, local ones too. `phiward doctor` names the entry by its number: remove it, or
+  write a protected folder on the remote host in its place.
 - **`use_shared_connection`** (`true` or `false`; default `true`). Every HPC request joins your
   shared SSH connection and reads no credential ([hpc.md](hpc.md)). `false`: ssh logs in itself,
   so requests can read your key or ticket and have the network.

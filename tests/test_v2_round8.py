@@ -165,6 +165,7 @@ def test_a_folder_above_the_root_s_folder_may_be_shown_whole(tree):
     assert not any(o[-1] == str(data / "study" / "Zorro Quux") for o in ops), ops
 
 
+@pytest.mark.account_home  # a child checks the settings this process writes
 def test_many_small_folders_shrink_the_view_quickly(tree):
     runs = tree / "many"
     for i in range(1200):

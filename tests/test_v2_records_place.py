@@ -15,10 +15,12 @@ import sys
 
 import pytest
 
-from phiward import claude_settings, config, install, mcp_config
+from phiward import claude_settings, config, install, mcp_config, pathid
 from phiward.adapters import claude
 from helpers import launcher_by_path, protect
 from helpers import confinement
+
+ACCOUNT_HOME = pathid.account_home  # the real lookup (conftest makes it HOME in each test)
 
 WRAPPED = {"command": "phiward", "args": ["launch", "--", "npx", "-y", "some-server"]}
 RUN = {"command": "id"}
@@ -65,6 +67,92 @@ def test_the_sandbox_denies_all_of_phiwards_folder(tree):
     assert all(not a.startswith(os.path.join(home, ".phiward") + "/") for a in allow), allow
     project = install.wiring(cfg, project=True)["sandbox"]["filesystem"]["denyWrite"]
     assert "~/.phiward" in project
+
+
+def _account_home(monkeypatch, pw_dir):
+    """The password database names `pw_dir` as the account's home folder (made up)."""
+    import pwd
+    import types
+    monkeypatch.setattr(pathid, "account_home", ACCOUNT_HOME)
+    real = pwd.getpwuid
+
+    def fake(uid):
+        e = real(uid)
+        return types.SimpleNamespace(pw_name=e.pw_name, pw_uid=e.pw_uid, pw_gid=e.pw_gid,
+                                     pw_dir=str(pw_dir), pw_shell=e.pw_shell)
+    monkeypatch.setattr(pwd, "getpwuid", fake)
+
+
+def test_the_account_homes_phiward_folder_is_denied_when_home_differs(tree, monkeypatch):
+    # launch's start check reads `.phiward` under the account's home (the password database),
+    # never under HOME: when the two differ, that folder is denied too
+    acct = tree / "acct"
+    acct.mkdir()
+    _account_home(monkeypatch, acct)
+    want = [os.path.join(os.path.realpath(acct), x) for x in (".phiward", "claude-env")]
+    assert set(want) <= set(config.sandbox_denied())
+    cfg = config.load(str(tree / "repo"))
+    assert set(want) <= set(install.wiring(cfg)["sandbox"]["filesystem"]["denyWrite"])
+    # the committed project file names no one writer's home folder: those are in the user file
+    project = install.wiring(cfg, project=True)
+    deny = project["sandbox"]["filesystem"]["denyWrite"]
+    assert "~/.phiward" in deny and not any(str(acct) in x for x in deny), deny
+    rules = project["permissions"]["deny"]
+    assert not any(str(acct) in x or os.path.realpath(acct) in x for x in rules), rules
+
+
+def test_the_project_file_names_no_account_home_inside_home(tree, monkeypatch):
+    # an account home below HOME: its entries start with HOME, yet they are one writer's own
+    acct = tree / "home" / "acct"
+    acct.mkdir()
+    _account_home(monkeypatch, acct)
+    assert os.path.join(os.path.realpath(acct), ".phiward") in config.sandbox_denied()
+    project = install.wiring(config.load(str(tree / "repo")), project=True)
+    deny = project["sandbox"]["filesystem"]["denyWrite"]
+    assert "~/.phiward" in deny and not any("acct" in x for x in deny), deny
+    rules = project["permissions"]["deny"]
+    assert not any("acct" in x for x in rules), rules
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_the_list_is_unchanged_when_home_is_the_account_home(tree, monkeypatch, linked):
+    home = os.environ["HOME"]
+    pw_dir = tree / "home-link" if linked else tree / "home"
+    if linked:
+        os.symlink(home, pw_dir)
+    _account_home(monkeypatch, pw_dir)
+    assert config.sandbox_denied() == [
+        os.path.join(home, x) for x in (".phiward", "claude-env", ".local/share/claude",
+                                        ".local/bin/claude")]
+
+
+def test_a_sandbox_that_leaves_the_account_homes_phiward_folder_open_is_not_confined(
+        tree, monkeypatch):
+    protect(tree, [], best_effort=False)
+    cfg = config.load(str(tree / "repo"))
+    _account_home(monkeypatch, tree / "home")
+    _settings(tree, install.wiring(cfg)["sandbox"]["filesystem"])  # as written for HOME alone
+    assert _confined(tree)[0]
+    acct = tree / "acct"
+    acct.mkdir()
+    _account_home(monkeypatch, acct)
+    ok, why = _confined(tree)
+    assert not ok and "denyWrite" in why, why
+
+
+def test_the_refusal_names_the_allowwrite_entry_inside_the_account_home(tree, monkeypatch):
+    # an older spool under the account home's `.phiward`: install never removes that entry,
+    # so the refusal names the exact entry to remove
+    protect(tree, [], best_effort=False)
+    acct = tree / "acct"
+    (acct / ".phiward" / "oldspool").mkdir(parents=True)
+    _account_home(monkeypatch, acct)
+    cfg = config.load(str(tree / "repo"))
+    fs = install.wiring(cfg)["sandbox"]["filesystem"]
+    fs["allowWrite"] = list(fs.get("allowWrite", [])) + [str(acct / ".phiward" / "oldspool")]
+    _settings(tree, fs)
+    ok, why = _confined(tree)
+    assert not ok and str(acct / ".phiward" / "oldspool") in why, why
 
 
 def _settings(tree, fs):

@@ -673,7 +673,7 @@ The block has five parts.
 | `failIfUnavailable: true` | Claude Code does not start when its sandbox cannot (on Linux it needs bubblewrap and socat). Without it, commands would run unsandboxed. |
 | `allowUnsandboxedCommands: false` | The model cannot retry a command outside the sandbox. |
 | `denyRead` | Every protected root and the derived folders (the cache folder, the `.git` of a work tree that holds a root). |
-| `denyWrite` | The same roots, the phiward config and code, `~/.phiward`, `~/claude-env`, Claude Code's own install (`~/.local/share/claude` and the `~/.local/bin/claude` link), the broker's status file, the Python folder that runs phiward, the `phiward` launcher, the user site folder, and `[copy] ssh_config` when set. An agent that can change these can turn the guard off or change what the broker runs. Run `install` again after you set `ssh_config`. |
+| `denyWrite` | The same roots, the phiward config and code, `~/.phiward`, `~/claude-env`, Claude Code's own install (`~/.local/share/claude` and the `~/.local/bin/claude` link), the same four under your account's home folder when `HOME` points elsewhere (user file only), the broker's status file, the Python folder that runs phiward, the `phiward` launcher, the user site folder, and `[copy] ssh_config` when set. An agent that can change these can turn the guard off or change what the broker runs. Run `install` again after you set `ssh_config`. |
 | `allowWrite` | The broker's spool folder: a gateway call is a client in the sandbox that writes its request there. |
 
 **Patterns** (`[protected_paths] patterns`): with Claude Code 2.1.236 or newer, `install --user`

@@ -743,8 +743,8 @@ def remote_root_regex(root: str) -> "re.Pattern[str]":
     `/./`), with the rest of the path up to a tab or the end of the line: a file name may hold
     spaces."""
     sep = r"/(?:/|\./)*"
-    parts = [re.escape(p) for p in root.split("/") if p and p != "."]
-    if not parts:
+    parts = [re.escape(p) for p in config.remote_root_parts(root)]
+    if not parts:  # the config refuses such a root (`config.remote_root_parts`)
         return re.compile(r"(?!)")
     return re.compile(sep + sep.join(parts) + r"(?:/[^\t\n]*|(?=[\s'\":;,)]|$))")
 
@@ -768,6 +768,11 @@ def _execute_remote(a: RunArgs, cwd: str, env: Dict[str, str], out: TextIO, cfg:
     if "/" in prog or prog not in cfg.remote_commands:
         out.write("run refused: the program is not in [remote] commands of the user config (the "
                   "remote side is not confined: the operator lists what may run there)\n")
+        return 2
+    if not cfg.remote_roots:
+        out.write("run refused: [remote] roots of the user config is empty, so no remote path "
+                  "would be masked in the output. Add the protected folders on the host to "
+                  "[remote] roots of your user config\n")
         return 2
     if any(".." in w.replace("\\", "/").split("/") for w in a.cmd):
         out.write("run refused: a word holds a `..` part; a remote path given that way is not "

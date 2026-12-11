@@ -1021,11 +1021,13 @@ def _confined_with(lv, project: str, home: str, roots: Sequence[str], patterns: 
         allow_write = _paths([level], project, home, env, "allowWrite", deny=False)
         for d in denied:
             # by both names of a linked home: the allowWrite entries are real paths
-            if any(a == x or a.startswith(x.rstrip("/") + "/")
-                   for a in allow_write for x in (d, os.path.realpath(d))):
+            hit = next((a for a in allow_write for x in (d, os.path.realpath(d))
+                        if a == x or a.startswith(x.rstrip("/") + "/")), None)
+            if hit is not None:
                 f = _shown_file(level[1], project, home)
-                return Reason(f"sandbox.filesystem.allowWrite in {f} re-opens part of "
-                              f"{_shown_file(d, project, home)}, which the sandbox denies in full",
+                return Reason(f"sandbox.filesystem.allowWrite entry {_shown_file(hit, project, home)} "
+                              f"in {f} re-opens part of {_shown_file(d, project, home)}, which the "
+                              "sandbox denies in full",
                               _step_in(level[0], level[1], project, home, env,
                                        "that entry", False))
     if any(not _covers(deny_write, g) for g in list(guard) + denied):
