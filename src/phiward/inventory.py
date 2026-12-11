@@ -123,14 +123,17 @@ def _strings_of(name: str, stop: Set[str]) -> List[str]:
         # in that form too
         name = name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
     written, name = name, unfolded(name)
-    pieces = [p for p in re.split(r"[\x00-\x1f\x7f]", name) if p]
+    pieces = [p for p in _CONTROL.split(written) if p]
     if len(pieces) > 1:
-        # a name with a line break or a tab: tools print it split, escaped (`\n`) or with `?`,
-        # so each piece is masked too
-        for p in pieces:
+        # a name with a control character (a line break, a tab, a carriage return): tools print
+        # it split, escaped (`\n`) or with `?`, so each piece is masked too. A piece split as
+        # written is too short only if it is too short as written too; the pieces of the
+        # unfolded name are masked as well (a terminal prints `Ab\rCd` as `AbCd`)
+        pieces += [p for p in _CONTROL.split(name) if p]
+        for p in dict.fromkeys(pieces):
             out += _strings_of(p, stop)
     # too short counts the name as written too: removing its invisible marks does not unmask it
-    for t, w in {(name, written), (name.split(".")[0], written.split(".")[0])}:
+    for t, w in {(name, written), (name.split(".")[0], _written_stem(written))}:
         f = t.casefold()
         if (_short(t) and _short(w)) or f in stop or not t.strip():
             continue
@@ -138,6 +141,21 @@ def _strings_of(name: str, stop: Set[str]) -> List[str]:
         if t.lower() != f:  # re.IGNORECASE folds simply (it does not turn "ß" into "ss")
             out.append(t.lower())
     return out
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _written_stem(written: str) -> str:
+    """The stem of a name as written, cut where the stem of its unfolded form is cut: at the
+    first dot that unfolding keeps, a `.` or a character NFKC makes into a dot (full-width `．`,
+    `⒈` = `1.`, whose text before the dot is kept). A dot inside an escape sequence that
+    unfolding removes does not cut it; every written character before the cut counts."""
+    for i, c in enumerate(written):
+        d = c if c.isascii() else unicodedata.normalize("NFKC", c)
+        if "." in d and "." in unfolded(written[:i + 1]):
+            return written[:i] + d.split(".")[0]
+    return written
 
 
 # Kept between calls in a long-lived process (the broker):

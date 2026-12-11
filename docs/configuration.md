@@ -183,7 +183,9 @@ spaces, direction marks, variation selectors, Hangul fillers), so a `patterns` r
 one, and with every dash read as `-` and every decimal digit as ASCII. A name of 5 or more letters and digits, with a letter, is also masked
 with its separators (`-`, `_`, `.`, a space; not a tab) changed or left out: `FAKE-PT-0001`
 masks `FAKE_PT_0001`, `FAKE PT 0001` and `FAKEPT0001`. Shorter and digits-only names, and
-names with a separator at either end, are masked only as written. What is not matched is
+names with a separator at either end, are masked only as written. A name with a control
+character (a line break, a tab, a carriage return) is also masked piece by piece, as tools print
+it split or with `?`. What is not matched is
 listed in the
 [threat model](threat-model.md#known-sanitizer-short-names).
 

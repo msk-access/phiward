@@ -912,7 +912,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   name; anything it cannot confirm stops the request. So a write place must not be at or below
   a hidden path (credentials, traces): such a request stops.
 - <a id="known-sanitizer-short-names"></a>**The sanitizer** does not mask entry names shorter than 4 characters (6 when only digits), both as written and
-  without their invisible marks, or
+  without their invisible marks (a stem ends at the first dot, or at a character read as a dot,
+  such as the full-width `．`, both ways), or
   names that are common words of its stop list (`patient`, `normal`, `bam`, ...), and it stops
   (fails closed) when the roots hold more entries than `inventory_limit`. A name with spaces (`Doe
   Jane 1970`) is masked whole, after a root, under a pattern (`phi_*` matches `phi_Doe Jane`) and in

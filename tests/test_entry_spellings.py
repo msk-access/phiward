@@ -168,6 +168,53 @@ def test_a_name_long_enough_as_written_stays_masked_without_its_marks(mark):
     assert inventory._strings_of("Zqx", set()) == []
 
 
+@pytest.mark.parametrize("mark", MARKS, ids=lambda m: f"U+{ord(m):04X}")
+@pytest.mark.parametrize("brk", ["\n", "\t"], ids=["lf", "tab"])
+def test_a_piece_of_a_split_name_counts_its_marks_as_written(mark, brk):
+    # a name with a line break or a tab is masked piece by piece; each piece is long enough as
+    # written, so its marks do not make it too short
+    got = inventory._strings_of(f"FAKE-PT-0001{brk}Zqx{mark}{brk}FAKE-PT-0002", set())
+    assert "zqx" in got, got
+    assert "zqx" in inventory._strings_of(f"FAKE-PT-0001{brk}Zqx{mark}.bam", set())
+
+
+def test_a_name_with_any_control_character_is_masked_piece_by_piece():
+    # `ls -q` prints a carriage return (or another control) as `?`, `ls -b` as `\r`: neither
+    # line holds the whole name, so each piece is masked too
+    for ctl in ("\r", "\x0b", "\x0c", "\x1b", "\x1f", "\x7f", "\x85"):
+        got = inventory._strings_of(f"FAKE{ctl}PT0001xyz", set())
+        assert "fake" in got and "pt0001xyz" in got, (ascii(ctl), got)
+    # a piece joined once a carriage return or an escape sequence is removed is masked too
+    for name in ("Zq\rPt\nFAKE-PT-0001", "Zq\x1b[1mPt\nFAKE-PT-0001"):
+        assert "zqpt" in inventory._strings_of(name, set()), ascii(name)
+
+
+def test_the_written_stem_ends_where_the_unfolded_stem_ends():
+    # a full-width dot (and other characters NFKC makes a dot) ends the stem as written too, so
+    # a stem too short both ways is not masked
+    for dot in ("\uff0e", "\ufe52", "\u2024"):
+        got = inventory._strings_of(f"Zq{dot}FAKE-PT-0001", set())
+        assert "zq" not in got, (ascii(dot), got)
+    # a stem long enough as written up to that dot stays masked
+    for mark in MARKS:
+        assert "zqx" in inventory._strings_of(f"Zqx{mark}\uff0ebam", set()), ascii(mark)
+    # a character NFKC makes into text and a dot (`⒈` is `1.`) keeps that text in the stem
+    assert "zq1" in inventory._strings_of("Zq\ufe0f\u2488txt", set())
+    # a dot inside an escape sequence that unfolding removes does not end the stem
+    assert "zqx" in inventory._strings_of("Z\x1b]\uff0e\x07qx.txt", set())
+
+
+def test_a_quoted_name_with_a_backslash_before_a_space_is_not_released():
+    # JSON or Python quoting doubles the backslash of `FAKE\ Jane`; the escaped space is read
+    # again on the second look, so the line still holds the name (this is why `unfolded` is
+    # not idempotent for a backslash pair before a space)
+    from phiward import pseudonymize, sanitize
+    san = sanitize.Sanitizer(entries=sorted(set(inventory._strings_of("FAKE\\ Jane", set()))))
+    out = san.clean('x "FAKE\\\\ Jane" y')
+    assert "Jane" not in out, out
+    assert any("FAKE Jane" in f for f in pseudonymize._md_readings("FAKE\\\\ Jane"))
+
+
 # --- R5: controls that stay plain ---------------------------------------------------------------
 
 @pytest.mark.parametrize("line", [
