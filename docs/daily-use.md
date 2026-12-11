@@ -292,8 +292,9 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
       `&amp;#45;`, `&hyphen;`, also nested up to 4 times; deeper is refused) and its
       emphasis marks removed (`**`, `_`, `~~`): `&#70;AKE-PT-0001` and `999**0001**` are
       found. A cell to code with emphasis or an entity (also behind a full-width `＆` or
-      an escape such as `%26`) is refused: write the ID plain. A message names a table by its
-      number. The run reports the row count of all tables.
+      an escape such as `%26`) is refused: write the ID plain. An underscore between two
+      letters or digits, in any script (`A_1`, `FAKEé_1x`), is not emphasis. A message
+      names a table by its number. The run reports the row count of all tables.
   - Not covered: Parquet; convert it to TSV with your own tools first.
   - A file that cannot be read or written as its kind gives one fixed refusal.
 - The rows are shuffled, so a file sorted by MRN does not give away the order of the IDs.
@@ -314,8 +315,14 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
   `FAKE-**PT**-0001` for `FAKE-PT-0001`; digits are never joined, so `999 0001` is not
   `9990001`); one of 5 or more digits as a whole run of digits, so
   `see 9990002` refuses and `19990001` does not; a shorter one with a letter as a whole word;
-  a shorter one of digits only as the whole field. No field may hold an invisible format
-  character. Not found: a short digit ID
+  a shorter one of digits only as the whole field. No field may hold, also once its escapes
+  are decoded (`%E2%80%8D`), a control character other than a tab or a line break, or an
+  invisible mark (a format character, a variation selector, a Hangul filler). The scan reads a
+  mark as nothing; a reader may take it for an edge (`999%30002<mark>7`). In a body cell or a
+  JSON value, marks right beside an emoji or a symbol pass: `❤️`, a family emoji, a keycap, a
+  flag. Not after a letter, a digit, `™`, `ℹ`, `‼` or an arrow: remove such marks first, and
+  ANSI colour codes too. Escapes still changing after 4 rounds are refused. A line break or a
+  tab is an edge, as a space is. Not found: a short digit ID
   inside a cell (`12` in `12 mg`), an ID glued to other digits (`19990001`), an ID written
   another way (with spaces or other hyphens, `9 990 001`), an ID with its leading zeros
   dropped or added (`0001` and `1`). Check such columns yourself, or drop them. Two IDs
@@ -324,7 +331,8 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
   as a Markdown copy reads it; not `FAKE-PT-00011`), in the
   input or in the input and the key, are refused: make them one first. A key that already
   holds two such IDs cannot code either again: start a new key. The output is a new file of the same kind inside a protected root of your user
-  config, outside every `write_to` folder. It is never replaced. The agent reads it through `phiward run`, masked; the codes pass the masks.
+  config, outside every `write_to` folder. It is never replaced. The agent reads it through `phiward run`, masked; every new code passes the masks (a code
+  reused from the key that a mask added later now covers is kept, and the run warns).
 - The key is `~/.phiward/backups/keys/NAME.tsv`. No session, launch or gateway command can read
   or write it. It is only ever added to. `phiward install claude` makes `~/.phiward/backups`;
   until then the command refuses. Keep a backup of the key where no agent can reach it: a lost

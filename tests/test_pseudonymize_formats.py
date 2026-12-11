@@ -400,6 +400,7 @@ def test_a_maf_column_renamed_follows_the_tsv_rules(tree, ps):
     ("FAKE-PT-0007", "\\u0046AKE-PT-0007"),
     ("FAKE-PT-0007", "FAKE%2DPT%2D0007"),
     ("A12", "A12"),
+    ("FAKE-PT-0001", "FAKE-P\u2122\u3164\u00a9T-0001"),  # a Hangul filler is no letter
 ])
 def test_an_id_in_a_kept_cell_in_any_form_is_refused(tree, ps, ident, cell):
     write_table(tree / "data" / "labs.tsv", ["mrn", "note"], [[ident, cell], ["9990009", "ok"]])
@@ -960,10 +961,12 @@ def test_two_vcf_samples_that_differ_only_in_case_are_refused(tree, ps):
     none_written(tree, "out.vcf", "vcf")
 
 
-def test_the_vcf_draw_avoids_a_value_inside_a_field(tree, ps, monkeypatch):
-    """`X=S9999` in INFO: the code S9999 would stand beside an unrelated value."""
+@pytest.mark.parametrize("value", ["S9999", "S%39999"])
+def test_the_vcf_draw_avoids_a_value_inside_a_field(tree, ps, monkeypatch, value):
+    """`X=S9999` in INFO: the code S9999 would stand beside an unrelated value; `S%39999`
+    reads `S9999` to the scan, so it counts too."""
     monkeypatch.setattr(ps.secrets, "randbelow", lambda n: n - 1)
-    p = put(tree, "calls.vcf", vcf_text(recs=_with(1, 7, "DP=31;X=S9999")).encode())
+    p = put(tree, "calls.vcf", vcf_text(recs=_with(1, 7, f"DP=31;X={value}")).encode())
     assert vcf_run(tree, p)[0] == 0
     assert "S9999" not in key_map(tree / "home", "vcf").values()
 
