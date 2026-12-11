@@ -374,10 +374,16 @@ def test_the_styled_progress_line_counts_and_stops(fresh, tree, monkeypatch):
         return real.__wrapped__(h) if hasattr(real, "__wrapped__") else claude_env.Result(
             True, "Made ~/claude-env in 1 s: FAKE")
     monkeypatch.setattr(claude_env, "make", slow)
-    before = threading.active_count()
+    started = []
+
+    class Seen(threading.Thread):  # the threads setup starts: other tests' threads may come
+        def start(self):            # and go meanwhile, so the count of all of them is no test
+            started.append(self)
+            super().start()
+    monkeypatch.setattr(setup_cmd.threading, "Thread", Seen)
     _code, out = _run(fresh, tree, ask_class=lambda i, o: setup_cmd.Ask(i, o, style="styled"))
     assert "\r" in out and "0:01" in out, out
-    assert threading.active_count() == before
+    assert started and not [t for t in started if t.is_alive()], started
 
 
 # --- the stop message -----------------------------------------------------------------------------

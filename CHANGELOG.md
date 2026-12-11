@@ -126,6 +126,11 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   or a link. The quickstart's hand `chmod go-w ~/.local ~/.local/bin` is gone.
 - setup offered `[shell] old_bubblewrap` after it had made `~/claude-env`, when the PATH line
   could not be added. It now names the PATH step instead.
+- For contributors: the test suite keeps out of your home folder and the repository that runs
+  it. The run and the child processes its tests start have a made-up home folder (for most
+  Python children also in the password database; tests/README.md names the limits), no
+  `claude` is on PATH, and the suite refuses to start with a temp folder inside a git work tree
+  or a `.claude` folder.
 - Where `systemctl --user` reaches no service manager (an HPC login node: no `$XDG_RUNTIME_DIR`,
   not lingering), setup asked to start the broker at every login and could not. It now says so in
   one line, asks nothing, and names `phiward broker` in a terminal of its own; `phiward broker

@@ -57,7 +57,7 @@ testpaths = ["tests"]
 addopts = "-q --strict-markers"
 # `-m "not slow"` is the quick loop; every full run (and CI) runs them too
 markers = ["slow: a cost or property test over many made-up entries (seconds each)",
-           "account_home: the test process keeps the real account home (a child checks settings it wrote)"]
+           "real_home: a child process uses the real home folder on purpose (the macOS session canary)"]
 
 [tool.ruff]
 target-version = "py39"

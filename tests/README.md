@@ -15,7 +15,22 @@ uv run --with pytest --with pytest-timeout python -m pytest --timeout=300 \
 - `--basetemp` (macOS): the made-up trees go outside the per-user temp folder, as in CI. That
   folder is a session's write place, so launch would refuse the made-up Claude Code there. Not
   under your home folder either: a `.claude` there makes every tree a project. pytest empties
-  the folder on each run. (On Linux a session replaces `/tmp`; CI uses `$RUNNER_TEMP`.)
+  the folder on each run. (On Linux a session replaces `/tmp`; CI uses `$RUNNER_TEMP`.) The
+  suite refuses to start when the folder, `PYTEST_DEBUG_TEMPROOT` or `TMPDIR` is inside a git
+  work tree (a test's commit would land in that repository) or a `.claude` folder, and when
+  `PYTEST_DEBUG_TEMPROOT` (where the run's made-up `HOME` goes) is inside the basetemp, which
+  pytest empties. On Linux, the SBX_TOOLS tests of `test_sandbox_check_judge` need a
+  basetemp outside `/tmp` (CI's and linux-check's are); with one in `/tmp` they skip.
+- Your home folder stays out of the run: the run and each tree have a made-up `HOME`, and a
+  child process with your real `HOME` fails its test. A Python child also sees that `HOME` in
+  the password database (`tests/childsite/sitecustomize.py`). No `claude` is on PATH: a PATH
+  folder that holds one is left out (a NOTE names one outside your home folder); a test that
+  needs a `claude` puts a made-up one there. Settings variables that point into your home
+  folder (`PHIWARD_CONFIG`, `CLAUDE_CONFIG_DIR`, `XDG_*`) are cleared. Limits: a test marked
+  `real_home` uses the real home folder on purpose (the macOS session canary, CI only), and a
+  child with no `HOME`, or a Python child started with `-I`, `-E` or `-S` (phiward starts some
+  of its own so), still finds your home folder in the password database
+  (`_children_never_see_the_real_home` in conftest.py lists all).
 
 - `-m "not slow"`: the quick loop; it leaves out the cost and property tests over many entries
   (marked `slow`). Every full run and CI run them.
@@ -102,6 +117,7 @@ says what it holds. By feature:
 | The threat model's limit anchors against tests/limit_ids.txt | test_docs_limits |
 | The page for security teams (docs/endpoint-security.md): its command lines and regexes, and on macOS every process phiward starts, recorded and checked against the rule and the page | test_docs_endpoint_security, test_macos_processes |
 | The agent harness (AGENTS.md, .agents, .claude) | test_harness |
+| The test suite itself: made-up home folders for every child, no `claude` on PATH, no temp folder in a repository or `.claude` | test_suite_isolation |
 | The judge of the real Claude Code check (scripts/sandbox-check: per platform and mode, the facts, the token redaction) | test_sandbox_check_judge |
 | Fixes from the first CI runs on GitHub (bubblewrap mounts, two launches at once, deep scratch folders) | test_v2_github_ci |
 | Sockets of the hidden list where the bubblewrap cannot hide one: in every list unless `[shell] old_bubblewrap` (an HPC node with the KCM socket) | test_v2_old_bwrap_sockets |
