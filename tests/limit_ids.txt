@@ -66,6 +66,7 @@ known-real-sandbox-not-tested
 known-spool-folder
 known-broker-status-file
 known-gateway-not-container
+known-macos-profile-default
 open-network
 open-environment
 open-keychain

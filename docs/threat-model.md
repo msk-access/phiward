@@ -508,9 +508,17 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   IDE's open file and selection, which Claude Code adds to the prompt (only its best-effort
   `Read` deny rules apply; set `claudeCode.attachSelection` and `claudeCode.attachOpenFile` to
   false in VS Code); a session whose own launch environment sets the variable (the Desktop app,
-  a runner); and any Claude Code older than v2.1.299. What a person types or pastes into Claude
-  Code is checked by [the prompt scan](#known-prompt-scan); in another tool that runs the same
-  hooks, it may not be.
+  a runner); and any Claude Code older than v2.1.299. Under `phiward launch`, Claude Code reads
+  a config folder of its own, so the setting that `install --user` writes does not reach it.
+  `launch` passes the setting itself only on Linux before 7.1 (Landlock ABI below 9), with
+  `--tool claude`. On macOS and on Linux 7.1 or newer, mentions stay on in the session, and
+  `doctor` does not check this for `launch`. phiward's confinement still denies the protected
+  roots to the whole tool, so a mention cannot put a file under a root into the prompt. A file
+  outside the roots is sent with no hook check. To turn mentions off there, set the variable in
+  managed settings, which no session can change, or in a `settings.json` that you add with
+  `phiward carryover add FILE --as settings.json --tool claude`. What a person types or pastes
+  into Claude Code is checked by [the prompt scan](#known-prompt-scan); in another tool that
+  runs the same hooks, it may not be.
 
 - <a id="known-prompt-scan"></a>**The prompt scan is a tripwire for honest pasting, not a
   boundary.** phiward's `UserPromptSubmit` hook (`phiward prompt-scan claude`, in both modes)
@@ -1065,6 +1073,12 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   still applies, and `doctor` reports a mismatch.
 - <a id="known-gateway-not-container"></a>**The gateway is not a container.** It sees the whole file system read-only, the roots included;
   it writes only to the places listed above.
+- <a id="known-macos-profile-default"></a>**The macOS profiles allow what no rule names.** The
+  Seatbelt profiles of the gateway and of `launch` allow by default, then deny by rule: reads of
+  the protected roots, writes outside the write places, network use beyond what the profile
+  allows, mounts, new launchd jobs, signals to other processes and more. An operation that no
+  rule names is allowed. The roots, in their usual spelling ([gap 8](#gap-8)), and the write
+  places are named, so those rules hold. Deny by default is planned.
 
 ## Gaps of the hook alone
 
