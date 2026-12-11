@@ -1479,7 +1479,10 @@ class _Relay:
         try:
             self.until(self._first, "the relay did not start")
         except BaseException:
-            self.close()
+            try:
+                self.close()
+            except Exception:
+                pass  # the first error is the one to see
             raise
 
     def _launcher(self):
@@ -1546,11 +1549,28 @@ class _Relay:
         self.until(lambda: len(self.asked) == n + 1, "the new connection was not served")
 
     def close(self):
+        """Every step runs; the first error is raised at the end. The tool is ended: terminate,
+        wait, then kill."""
+        first = []
+
+        def step(f, *a):
+            try:
+                f(*a)
+            except Exception as e:
+                first.append(e)
         for s in self.held + self.ends:
-            s.close()
-        self.tool.stdin.close()
-        self.tool.wait(timeout=30)
-        self.mine.close()
+            step(s.close)
+        step(self.tool.stdin.close)
+        step(self.tool.terminate)
+        try:
+            self.tool.wait(timeout=10)
+        except subprocess.TimeoutExpired as e:
+            first.append(e)
+            step(self.tool.kill)
+            step(self.tool.wait)
+        step(self.mine.close)
+        if first:
+            raise first[0]
 
 
 @linux

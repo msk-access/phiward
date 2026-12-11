@@ -172,7 +172,6 @@ def test_inner_mode_still_counts_an_entry(tree):
     assert why is not None and "excludedCommands" in why, why
 
 
-@pytest.mark.account_home  # a child checks the settings this process writes
 def test_doctor_says_the_shell_is_text_checked(tree, docker):
     src = str(Path(__file__).resolve().parents[1] / "src")
     out = subprocess.run([sys.executable, "-m", "phiward", "doctor"], cwd=str(tree / "repo"),

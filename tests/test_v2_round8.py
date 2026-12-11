@@ -165,7 +165,6 @@ def test_a_folder_above_the_root_s_folder_may_be_shown_whole(tree):
     assert not any(o[-1] == str(data / "study" / "Zorro Quux") for o in ops), ops
 
 
-@pytest.mark.account_home  # a child checks the settings this process writes
 def test_many_small_folders_shrink_the_view_quickly(tree):
     runs = tree / "many"
     for i in range(1200):
@@ -174,6 +173,10 @@ def test_many_small_folders_shrink_the_view_quickly(tree):
     # quickly: a count of steps, not the clock (a loaded runner is slow, not wrong). Each folder
     # costs a few path steps; a scan of every split folder for each one shown whole cost
     # hundreds per folder here (2400 folders)
+    # the limit is below the view's unshrunk cost, which holds the folders above the tree
+    # (/private/tmp, /) too: a fixed limit had no slack for them
+    full, _s, _w = wholetool.hidden_view([], [str(runs) + "/*/panel"], (), limit=10 ** 9)
+    limit = sum(wholetool._OP_ARGS[o[0]] for o in full) * 3 // 4
     steps = [0]
     dirname = os.path.dirname
 
@@ -182,12 +185,12 @@ def test_many_small_folders_shrink_the_view_quickly(tree):
         return dirname(p)
     os.path.dirname = counted
     try:
-        ops, _split, whole = wholetool.hidden_view([], [str(runs) + "/*/panel"], (), limit=5000)
+        ops, _split, whole = wholetool.hidden_view([], [str(runs) + "/*/panel"], (), limit=limit)
     finally:
         os.path.dirname = dirname
     folders = 2 * 1200
     assert steps[0] < 20 * folders, steps[0]
-    assert sum(wholetool._OP_ARGS[o[0]] for o in ops) <= 5000
+    assert sum(wholetool._OP_ARGS[o[0]] for o in ops) <= limit
     assert whole
 
 

@@ -15,7 +15,14 @@ uv run --with pytest --with pytest-timeout python -m pytest --timeout=300 \
 - `--basetemp` (macOS): the made-up trees go outside the per-user temp folder, as in CI. That
   folder is a session's write place, so launch would refuse the made-up Claude Code there. Not
   under your home folder either: a `.claude` there makes every tree a project. pytest empties
-  the folder on each run. (On Linux a session replaces `/tmp`; CI uses `$RUNNER_TEMP`.)
+  the folder on each run. (On Linux a session replaces `/tmp`; CI uses `$RUNNER_TEMP`.) The
+  suite refuses to start when the folder is inside a git work tree (a test's commit would land
+  in that repository) or a `.claude` folder.
+- Nothing reads your home folder: the run and each tree have a made-up `HOME`, and a child
+  process with your real `HOME` fails its test. A Python child also sees that `HOME` in the
+  password database (`tests/childsite/sitecustomize.py`). No `claude` is on PATH; a test that
+  needs one puts a made-up one there. A test that must use the real home folder is marked
+  `real_home`.
 
 - `-m "not slow"`: the quick loop; it leaves out the cost and property tests over many entries
   (marked `slow`). Every full run and CI run them.
@@ -102,6 +109,7 @@ says what it holds. By feature:
 | The threat model's limit anchors against tests/limit_ids.txt | test_docs_limits |
 | The page for security teams (docs/endpoint-security.md): its command lines and regexes, and on macOS every process phiward starts, recorded and checked against the rule and the page | test_docs_endpoint_security, test_macos_processes |
 | The agent harness (AGENTS.md, .agents, .claude) | test_harness |
+| The test suite itself: made-up home folders for every child, no `claude` on PATH, no temp folder in a repository or `.claude` | test_suite_isolation |
 | The judge of the real Claude Code check (scripts/sandbox-check: per platform and mode, the facts, the token redaction) | test_sandbox_check_judge |
 | Fixes from the first CI runs on GitHub (bubblewrap mounts, two launches at once, deep scratch folders) | test_v2_github_ci |
 | Sockets of the hidden list where the bubblewrap cannot hide one: in every list unless `[shell] old_bubblewrap` (an HPC node with the KCM socket) | test_v2_old_bwrap_sockets |

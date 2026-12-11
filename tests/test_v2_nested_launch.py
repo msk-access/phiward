@@ -209,6 +209,7 @@ WHO = "import os; print('INNER-RAN-%d' % os.getpid())"
 
 @needs_confine
 @inside_a_session
+@pytest.mark.real_home  # on macOS: launch inside a session uses the account's home
 def test_a_wrapped_server_inside_a_session_runs_directly(tree):
     """The Linux Mode B bug: the inner `launch --entry ID --` never started its command."""
     _, out = _launch(tree, _inner(["--entry", ID, "--", PY, "-c", WHO]), account_home=True)
@@ -228,6 +229,7 @@ def test_the_command_inside_runs_under_the_outer_filter(tree):
 
 @needs_confine
 @inside_a_session
+@pytest.mark.real_home  # on macOS: launch inside a session uses the account's home
 def test_a_report_inside_a_session_is_handled_as_on_macos(tree):
     """--report inside a session: the report says the outer profile holds and the command runs
     directly, or, where the report cannot be written there, nothing runs (exit 2)."""

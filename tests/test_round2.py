@@ -256,7 +256,6 @@ def _roots_only(t):
     Path(os.environ["PHIWARD_CONFIG"]).write_text(f'[protected_paths]\nroots = ["{t}/phi"]\n')
 
 
-@pytest.mark.account_home  # a child checks the settings this process writes
 def test_e_project_settings_come_from_the_project_folder(tree):
     _roots_only(tree)
     user = tree / "home" / ".claude"
@@ -273,7 +272,6 @@ def test_e_project_settings_come_from_the_project_folder(tree):
     assert code == 2 and "excludedCommands" in text, text
 
 
-@pytest.mark.account_home  # a child checks the settings this process writes
 def test_e_user_settings_follow_claude_config_dir(tree):
     _roots_only(tree)
     alt = tree / "altclaude"

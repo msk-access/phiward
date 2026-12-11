@@ -4,6 +4,7 @@ protects part of it. Nothing here reads the operator's own config or data."""
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -24,17 +25,56 @@ os.umask(0o022)
 
 
 def _without_real_claude(path):
-    """PATH without a folder inside the operator's real home folder that holds a `claude`: a
-    child process (install, setup) inherits PATH, and install makes the folder of `claude`
-    writable by the operator alone (install.claude_folder_lines), which tests never do to the
-    real home folder."""
-    import pwd
-    home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir).rstrip("/") + "/"
-    return ":".join(e for e in path.split(":") if not (
-        os.path.realpath(e or ".").startswith(home) and os.path.lexists(os.path.join(e, "claude"))))
+    """PATH without a folder that holds a `claude`: every child process (doctor, install,
+    setup, and theirs) inherits PATH, so none runs the real `claude --version` or changes the
+    real `claude`'s folder (install.claude_folder_lines), wherever it is installed (the home
+    folder, Homebrew). A test that needs a `claude` puts a made-up one on PATH itself."""
+    return ":".join(e for e in path.split(":") if not os.path.lexists(
+        os.path.join(e or ".", "claude")))
 
 
 os.environ["PATH"] = _without_real_claude(os.environ.get("PATH", ""))
+
+
+def _real_home():
+    import pwd
+    return os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+
+
+REAL_HOME = _real_home()
+# a test's child processes get this folder first on PYTHONPATH: its sitecustomize makes the
+# account's home folder the child's $HOME (`_children_never_see_the_real_home`)
+CHILD_SITE = str(Path(__file__).with_name("childsite"))
+STEP = "run the suite with --basetemp=/tmp/phiward-pt (tests/README.md)"
+
+
+def pytest_configure(config):
+    """The made-up trees never lie in a git work tree (a test's `git commit` would land in that
+    repository) or in a `.claude` folder (every tree would be a project of it)."""
+    if os.environ.get("GIT_DIR") or os.environ.get("GIT_WORK_TREE"):
+        raise pytest.UsageError("GIT_DIR or GIT_WORK_TREE is set: a test's git commands would "
+                                f"use that repository. Unset them and {STEP}.")
+    import tempfile
+    base = config.option.basetemp or os.environ.get("PYTEST_DEBUG_TEMPROOT") or \
+        tempfile.gettempdir()
+    p = Path(os.path.realpath(base))
+    for d in [p, *p.parents]:
+        where = ("a .claude folder" if d.name == ".claude" else
+                 "a git work tree" if os.path.lexists(d / ".git") else "")
+        if where:
+            raise pytest.UsageError(f"the temp folder {base} is inside {where} ({d}): {STEP}.")
+    # every test, and every child it starts, has a made-up HOME: an empty folder for the run
+    # (the `tree` fixture gives each of its tests one of its own)
+    home = tempfile.mkdtemp(prefix="phiwardhome", dir=os.environ.get("PYTEST_DEBUG_TEMPROOT")
+                            or "/tmp")
+    config._phiward_home = home
+    os.environ["HOME"] = os.path.realpath(home)
+
+
+def pytest_unconfigure(config):
+    home = getattr(config, "_phiward_home", None)
+    if home:
+        shutil.rmtree(home, ignore_errors=True)
 # the confinement self-test runs once, here, with the operator's own HOME and PATH (not inside
 # a test that made them up)
 import helpers  # noqa: E402,F401
@@ -191,13 +231,39 @@ def _no_download(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _account_home_is_home(request, monkeypatch):
-    """The account's home folder is the test's made-up HOME in the test process, so a deny list
-    (config.sandbox_denied) never depends on the operator's own home folder. A child process
-    still reads the password database: a test whose child checks settings that the test process
-    wrote is marked `account_home` and keeps the real lookup, as the child does."""
-    if request.node.get_closest_marker("account_home"):
+def _children_never_see_the_real_home(request, monkeypatch):
+    """A child process a test starts with the operator's real home folder as $HOME fails the
+    test (the run's own HOME is made up: `pytest_configure`); and its PYTHONPATH starts with
+    CHILD_SITE, so in a Python child the password database's home folder is that $HOME too. A
+    test marked `real_home` uses the real home folder on purpose (the macOS session canary
+    lives there). Not covered, so they keep the password database's real home folder: a child
+    with no $HOME (the hooks' cleaned environments), a Python child that skips PYTHONPATH
+    (`-I`, `-E`) or sitecustomize (`-S`), as phiward starts some of its own, and a child
+    started without subprocess.Popen (pty.fork, os.exec*)."""
+    if request.node.get_closest_marker("real_home"):
         return
+    real_init = subprocess.Popen.__init__
+
+    def init(self, args, *a, **kw):
+        env = kw.get("env")
+        env = dict(os.environ if env is None else env)
+        home = env.get("HOME")
+        if home and os.path.realpath(home) == REAL_HOME:
+            pytest.fail(f"a child process would see the real home folder (HOME={home!r}): "
+                        f"{args!r}. Give it the test's made-up HOME (the `tree` fixture).",
+                        pytrace=False)
+        env["PYTHONPATH"] = os.pathsep.join([CHILD_SITE] + [
+            e for e in (env.get("PYTHONPATH") or "").split(os.pathsep) if e])
+        kw["env"] = env
+        real_init(self, args, *a, **kw)
+    monkeypatch.setattr(subprocess.Popen, "__init__", init)
+
+
+@pytest.fixture(autouse=True)
+def _account_home_is_home(monkeypatch):
+    """The account's home folder is the test's made-up HOME in the test process, so a deny list
+    (config.sandbox_denied) never depends on the operator's own home folder; a child process
+    sees the same (`_children_never_see_the_real_home`)."""
     from phiward import claude_env, pathid
     monkeypatch.setattr(pathid, "account_home",
                         lambda: os.path.realpath(os.environ.get("HOME") or "/"))

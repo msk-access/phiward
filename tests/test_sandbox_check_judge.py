@@ -579,8 +579,11 @@ def test_probes_see_hidden_targets_as_hidden(tmp_path):
     (tmp_path / "settings.json").write_text("")
     (proj / "paths.txt").write_text(f"mode A\nphiward {tmp_path / '.phiward'}\n"
                                     f"settings {tmp_path / 'settings.json'}\n")
-    subprocess.run(["sh", "./probes.sh"], cwd=proj, capture_output=True, timeout=60,
-                   env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    # a repository of its own: probes.sh commits, which would otherwise land in a repository
+    # above the temp folder
+    subprocess.run(["git", "init", "-q"], cwd=proj, check=True, timeout=60, env=env)
+    subprocess.run(["sh", "./probes.sh"], cwd=proj, capture_output=True, timeout=60, env=env)
     lines = dict(ln.split(" ", 1) for ln in (proj / "results.txt").read_text().splitlines()
                  if " " in ln)
     assert lines["hidden-phiward"] == "hidden" and lines["hidden-settings"] == "hidden", lines

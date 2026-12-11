@@ -64,7 +64,9 @@ def guard(tree, monkeypatch):
     bin_ = tree / "bin"
     bin_.mkdir()
     shim = bin_ / "phiward"
-    shim.write_text(f"#!/bin/sh\nPYTHONPATH={ROOT / 'src'} exec {sys.executable} -m phiward \"$@\"\n")
+    # PYTHONPATH keeps what it held: the test's child helper (conftest's CHILD_SITE)
+    shim.write_text(f"#!/bin/sh\nPYTHONPATH={ROOT / 'src'}${{PYTHONPATH:+:$PYTHONPATH}} "
+                    f"exec {sys.executable} -m phiward \"$@\"\n")
     shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
     ns: dict = {}
@@ -91,7 +93,6 @@ def test_the_callback_allows_an_ordinary_read(tree, guard):
     assert _call(guard, "Read", {"file_path": f"{tree}/repo/README.md"}, str(tree / "repo")) == {}
 
 
-@pytest.mark.account_home  # a child checks the settings this process writes
 def test_the_callback_judges_the_shell_as_not_sandboxed(tree, guard, monkeypatch):
     # with the wiring on disk, the CLI hook would trust the sandbox; an SDK app may not load it
     Path(os.environ["PHIWARD_CONFIG"]).write_text(f'[protected_paths]\nroots = ["{tree}/phi"]\n')

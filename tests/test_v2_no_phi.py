@@ -320,7 +320,6 @@ def _doctor(cwd, project=None):
     return r.stdout + r.stderr
 
 
-@pytest.mark.account_home  # a child checks the settings this process writes
 def test_doctor_shows_the_folders_and_this_folder(opened):
     tree = opened
     _list(tree / "repo", tree / "gone")
@@ -393,7 +392,6 @@ def test_no_folders_to_check_is_not_relaxed(opened):
     assert entry == str(opened / "repo") and why is not None and why.text, why
 
 
-@pytest.mark.account_home  # a child checks the settings this process writes
 def test_doctor_in_a_subfolder_checks_the_folders_the_hook_checks(opened, monkeypatch):
     # a nested folder with its own settings: the hook reads them for a call there
     tree = opened
