@@ -1641,7 +1641,9 @@ It shows what it will do and asks once; nothing is written before your yes. It d
 a Python installer that needs no admin rights, and checks it against the sha256 the script
 pins. uv then installs phiward with a Python of its own. When <span class="sb">`~/.local/bin`</span> is not on your
 <span class="sb">`PATH`</span> (macOS), <span class="sb">`uv tool update-shell`</span> adds it: then open a new Terminal (<span class="sb">`exec $SHELL -l`</span>)
-before you type <span class="sb">`phiward`</span> yourself. In tcsh, run the line through bash:
+before you type <span class="sb">`phiward`</span> yourself. When setup does not finish (you said no to its write, for
+one), the installer says that phiward is installed, keeps setup's exit status, and setup's last
+lines name the next step. In tcsh, run the line through bash:
 
 <span class="sb">```bash</span>
 bash<span class="w"> </span>-c<span class="w"> </span><span class="s1">'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh)"'</span>
@@ -1670,7 +1672,10 @@ folder is not on your PATH, open a new terminal (<span class="sb">`exec $SHELL -
 steps below. It needs internet. The bundle ("No internet on the node: the bundle") carries
 only the sandbox tools, for a node where phiward is already installed. If <span class="sb">`/tmp`</span> is mounted noexec, it says so:
 run it again with <span class="sb">`TMPDIR`</span> set to a folder of your own. It refuses a bin folder that others
-could change (through a folder or link on its path), before its question.
+could change (through a folder or link on its path), before its question. It names the first
+folder that fails and a step that works: <span class="sb">`chmod go-w`</span> on a folder of yours; for a folder of
+another account (a root-owned <span class="sb">`/scratch`</span> that its group may write, for one), run it with your
+account's own home folder as <span class="sb">`HOME`</span>, or ask the admins to remove group and other write.
 
 In tcsh, which has no <span class="sb">`$(...)`</span>, run it through bash:
 
