@@ -78,11 +78,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
     exit status; when uv's bin folder was not on PATH, it says to open a new terminal first.
   - `install.sh`'s refusal of a bin folder others could change names the folder that fails and
     a step that works for it (`chmod go-w` on yours; for another account's, your own home
-    folder as `HOME`, or the admins). A folder missing after mkdir, a loop of links and a
-    failing check each get their own text.
+    folder as `HOME`, `UV_TOOL_BIN_DIR`, or the admins). A mkdir that fails, a folder missing
+    after mkdir, a loop of links, a part that is not a folder and a failing check each get
+    their own text and step.
   - doctor, in the home folder or above it, says its checks are for a session started there.
-    On Linux, when your start file gives a new shell `~/claude-env/sandbox-bin` but this shell
-    lacks it, doctor says to open a new shell.
+    When setup's `~/claude-env` is there (Linux) and your start file gives a new shell its
+    `sandbox-bin`, but this shell lacks it, doctor says to open a new shell.
 - setup's PATH line, as a RHEL 8 cluster run met it:
   - When setup cannot write your start file, it names the file and the reason (a hard link,
     a link, not yours, writable by others or in such a folder) instead of only "Add these two

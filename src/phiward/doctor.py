@@ -937,7 +937,7 @@ def main(argv: List[str]) -> int:
                     os.environ.get("CLAUDE_PROJECT_DIR") or cwd, home):
                 print(line)
             return 1  # nothing else applies yet; a running broker is reported below
-    for line in where_lines(cwd, home):
+    for line in where_lines(os.environ.get("CLAUDE_PROJECT_DIR") or cwd, home):
         print(line)
     from phiward.sanitize import Sanitizer, SanitizerError
     try:

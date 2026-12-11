@@ -86,7 +86,6 @@ bin_is_safe() {
     # no one else can write. find must name what passes, so a find that fails refuses. With
     # $2 = made (once made), every part must exist: then no one else can swap one. On a refusal,
     # _pw_bad is the part that failed and _pw_why what was wrong with it (refuse_bin says it).
-    _pw_bad=$1
     _pw_why=check
     _pw_uid=$(id -u) || return 1
     _pw_cur=/
@@ -119,7 +118,7 @@ bin_is_safe() {
             _pw_ok=$(find "$_pw_n" -prune -type l \( -user "$_pw_uid" -o -user 0 \) -print) ||
                 return 1
             [ "$_pw_ok" = "$_pw_n" ] || return 1
-            _pw_t=$(readlink "$_pw_n") && [ -n "$_pw_t" ] || return 1
+            _pw_t=$(readlink "$_pw_n") && [ -n "$_pw_t" ] || { _pw_why=link; return 1; }
             case $_pw_t in /*) _pw_cur=/ ;; esac
             _pw_todo=$_pw_t${_pw_todo:+/$_pw_todo}
         elif [ -d "$_pw_n" ]; then
@@ -150,19 +149,20 @@ above_ok() {
 refuse_bin() {
     # The refusal for bin_is_safe's _pw_bad, with a step that works for it.
     case $_pw_why in
-        loop) die "$_pw_bad: too many links on the way to uv's bin folder: refused." ;;
-        notdir) die "$_pw_bad is on the way to uv's bin folder but is not a folder: refused." ;;
+        loop) die "$_pw_bad: too many links on the way to uv's bin folder: refused. Remove the loop, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others)." ;;
+        link) die "$_pw_bad is a link that cannot be read: refused. Remove it, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others)." ;;
+        notdir) die "$_pw_bad is on the way to uv's bin folder but is not a folder: refused. Move it, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others)." ;;
         missing) die "$_pw_bad is missing after mkdir made it: refused. Run the line again." ;;
-        check) die "the folders on the way to uv's bin folder could not be checked (id failed): refused." ;;
+        check) die "the folders on the way to uv's bin folder could not be checked (\`id -u\` failed): refused. Check that \`id -u\` works, then run the line again." ;;
     esac
     _pw_pre="$_pw_bad is not yours alone (another owner, or writable by others): refused."
     if _pw_mine=$(find "$_pw_bad" -prune -user "$_pw_uid" -print 2>/dev/null) &&
         [ "$_pw_mine" = "$_pw_bad" ]; then
         die "$_pw_pre Fix: chmod go-w $_pw_bad, then run the line again."
     elif [ -n "$_pw_mine" ] || ! [ -e "$_pw_bad" ] || ! find "$_pw_bad" -prune >/dev/null 2>&1; then
-        die "$_pw_pre Whose it is could not be checked (find failed); run the line again."
+        die "$_pw_pre Whose it is could not be checked (find failed). Check that \`find\` works here (\`command -v find\`), then run the line again."
     fi
-    die "$_pw_pre It belongs to another account, so chmod cannot fix it: run the line with your account's own home folder as HOME, or ask the admins to remove group and other write on $_pw_bad."
+    die "$_pw_pre It belongs to another account, so chmod cannot fix it: run the line with your account's own home folder as HOME, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others), or ask the admins to remove group and other write on $_pw_bad."
 }
 
 main() {
@@ -259,7 +259,8 @@ main() {
             if [ -e "$_pw_up" ] || [ -L "$_pw_up" ]; then break; fi
             _pw_d=$_pw_up
         done
-        mkdir "$_pw_d" 2>/dev/null
+        mkdir "$_pw_d" 2>/dev/null || [ -e "$_pw_d" ] || [ -L "$_pw_d" ] ||
+            die "cannot make $_pw_d (no right to write in the folder above it?): refused. Run the line with your account's own home folder as HOME, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others)."
         bin_is_safe "$_pw_d" made || refuse_bin
     done
     bin_is_safe "$_pw_bin" made || refuse_bin

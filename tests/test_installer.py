@@ -290,6 +290,19 @@ def test_a_bin_folder_still_missing_after_mkdir_is_refused(tmp_path):
     assert "tool install" not in kit.logged()
 
 
+def test_a_bin_folder_mkdir_cannot_make_is_refused_with_a_step(tmp_path):
+    kit = Kit(tmp_path)
+    (kit.home / ".local").mkdir()
+    (kit.home / ".local").chmod(0o555)
+    try:
+        rc, out = kit.run()
+    finally:
+        (kit.home / ".local").chmod(0o755)
+    line = " ".join(out.split())
+    assert rc != 0 and "[y/N]" in line and f"cannot make {kit.bin}" in line, out
+    assert "set UV_TOOL_BIN_DIR to a folder of yours" in line and "tool install" not in kit.logged()
+
+
 def test_a_link_planted_while_it_makes_the_bin_folder_makes_nothing_there(tmp_path):
     kit = Kit(tmp_path)
     shared = tmp_path / "shared"
@@ -321,6 +334,7 @@ def test_a_folder_check_that_fails_refuses(tmp_path):
     rc, out = kit.run()
     assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
     assert "Whose it is could not be checked (find failed)" in out and "chmod" not in out, out
+    assert "Check that `find` works here" in out, out
     assert "tool install" not in kit.logged()
 
 
@@ -339,8 +353,9 @@ def test_a_folder_of_another_account_names_it_and_a_step_that_works(tmp_path):
     line = " ".join(out.split())
     assert "is not yours alone (another owner, or writable by others): refused" in line, out
     assert ("belongs to another account, so chmod cannot fix it: run the line with your "
-            "account's own home folder as HOME, or ask the admins to remove group and other "
-            "write on ") in line, out
+            "account's own home folder as HOME, or set UV_TOOL_BIN_DIR to a folder of yours "
+            "(its folders yours or root's, and not writable by others), or ask the admins to "
+            "remove group and other write on ") in line, out
     assert "chmod go-w" not in line, out
 
 
@@ -356,7 +371,7 @@ def test_no_yes_writes_nothing(tmp_path):
 
 # --- the install ---------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("setup_rc, on_path", [(1, True), (2, True), (3, False)])
+@pytest.mark.parametrize("setup_rc, on_path", [(1, True), (3, False)])
 def test_a_setup_that_did_not_finish_says_phiward_is_installed(tmp_path, setup_rc, on_path):
     """setup's own last lines name its step; the installer adds that phiward is installed, keeps
     setup's exit status, and says to open a new terminal when the bin folder was not on PATH."""

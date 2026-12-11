@@ -623,7 +623,7 @@ def path_line_file(home: str, shell: str, env=None) -> str:
     that file holds the PATH line (`has_path_line`): a new shell has ~/claude-env/sandbox-bin.
     Else "". Read only; a file that cannot be read does not count."""
     f = start_file(home, shell, env)
-    if not f or state(home) != "ours" or not has_path_line(f, shell):
+    if not f or not has_path_line(f, shell) or state(home) != "ours":
         return ""
     return f
 

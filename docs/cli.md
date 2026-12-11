@@ -184,7 +184,8 @@ usage: phiward doctor [--verbose] [--show-paths | --headless]
 | `--json` | The same checks as one JSON object, for a script or a status page (below). It takes no other option. |
 | `-h`, `--help` | Show the help. |
 
-Once protected paths are set, doctor first prints two NOTEs when they apply. In the home folder
+Before the sanitizer line, doctor prints two NOTEs when they apply (both need protected paths,
+or a running broker). In the home folder
 or above it: the checks are for a Claude Code session started there; run doctor in a project
 folder. On Linux, when your start file gives a new shell `~/claude-env/sandbox-bin` (setup put it
 there, and setup's checks read that PATH) but this shell lacks it: open a new shell
