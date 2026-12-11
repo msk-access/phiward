@@ -1864,8 +1864,9 @@ file that mixes BGZF blocks and plain gzip members is refused.</li>
   <code>&amp;amp;#45;</code>, <code>&amp;hyphen;</code>, also nested up to 4 times; deeper is refused) and its
   emphasis marks removed (<code>**</code>, <code>_</code>, <code>~~</code>): <code>&amp;#70;AKE-PT-0001</code> and <code>999**0001**</code> are
   found. A cell to code with emphasis or an entity (also behind a full-width <code>＆</code> or
-  an escape such as <code>%26</code>) is refused: write the ID plain. A message names a table by its
-  number. The run reports the row count of all tables.</li>
+  an escape such as <code>%26</code>) is refused: write the ID plain. An underscore between two
+  letters or digits, in any script (<code>A_1</code>, <code>FAKEé_1x</code>), is not emphasis. A message
+  names a table by its number. The run reports the row count of all tables.</li>
 <li>Not covered: Parquet; convert it to TSV with your own tools first.</li>
 <li>A file that cannot be read or written as its kind gives one fixed refusal.</li>
 <li>The rows are shuffled, so a file sorted by MRN does not give away the order of the IDs.
@@ -1886,8 +1887,14 @@ file that mixes BGZF blocks and plain gzip members is refused.</li>
   <code>FAKE-**PT**-0001</code> for <code>FAKE-PT-0001</code>; digits are never joined, so <code>999 0001</code> is not
   <code>9990001</code>); one of 5 or more digits as a whole run of digits, so
   <code>see 9990002</code> refuses and <code>19990001</code> does not; a shorter one with a letter as a whole word;
-  a shorter one of digits only as the whole field. No field may hold an invisible format
-  character. Not found: a short digit ID
+  a shorter one of digits only as the whole field. No field may hold, also once its escapes
+  are decoded (<code>%E2%80%8D</code>), a control character other than a tab or a line break, or an
+  invisible mark (a format character, a variation selector, a Hangul filler). The scan reads a
+  mark as nothing; a reader may take it for an edge (<code>999%30002&lt;mark&gt;7</code>). In a body cell or a
+  JSON value, marks right beside an emoji or a symbol pass: <code>❤️</code>, a family emoji, a keycap, a
+  flag. Not after a letter, a digit, <code>™</code>, <code>ℹ</code>, <code>‼</code> or an arrow: remove such marks first, and
+  ANSI colour codes too. Escapes still changing after 4 rounds are refused. A line break or a
+  tab is an edge, as a space is. Not found: a short digit ID
   inside a cell (<code>12</code> in <code>12 mg</code>), an ID glued to other digits (<code>19990001</code>), an ID written
   another way (with spaces or other hyphens, <code>9 990 001</code>), an ID with its leading zeros
   dropped or added (<code>0001</code> and <code>1</code>). Check such columns yourself, or drop them. Two IDs
@@ -1896,7 +1903,8 @@ file that mixes BGZF blocks and plain gzip members is refused.</li>
   as a Markdown copy reads it; not <code>FAKE-PT-00011</code>), in the
   input or in the input and the key, are refused: make them one first. A key that already
   holds two such IDs cannot code either again: start a new key. The output is a new file of the same kind inside a protected root of your user
-  config, outside every <code>write_to</code> folder. It is never replaced. The agent reads it through <code>phiward run</code>, masked; the codes pass the masks.</li>
+  config, outside every <code>write_to</code> folder. It is never replaced. The agent reads it through <code>phiward run</code>, masked; every new code passes the masks (a code
+  reused from the key that a mask added later now covers is kept, and the run warns).</li>
 <li>The key is <code>~/.phiward/backups/keys/NAME.tsv</code>. No session, launch or gateway command can read
   or write it. It is only ever added to. <code>phiward install claude</code> makes <code>~/.phiward/backups</code>;
   until then the command refuses. Keep a backup of the key where no agent can reach it: a lost
