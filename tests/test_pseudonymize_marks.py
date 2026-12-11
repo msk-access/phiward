@@ -81,17 +81,17 @@ def test_a_vcf_sample_name_with_an_invisible_mark_is_refused(tree, ps, mark):
 
 
 ZWJ, ZWNJ = "\u200d", "\u200c"
-# kept free text: an emoji with a variation selector, a ZWJ family emoji, a Persian word with a
-# ZWNJ
+# kept free text: an emoji with a variation selector, and ZWJ emoji sequences (a family, a heart
+# on fire after a variation selector, a cook after a skin tone)
 NOTES = ["fine \u2764\ufe0f", f"ok \U0001f468{ZWJ}\U0001f469{ZWJ}\U0001f467",
-         f"\u0645\u06cc{ZWNJ}\u062e\u0648\u0627\u0647\u0645"]
+         f"ok \u2764\ufe0f{ZWJ}\U0001f525", f"ok \U0001f9d1\U0001f3fd{ZWJ}\U0001f373"]
 
 
 @pytest.mark.parametrize("note", NOTES)
 def test_kept_text_with_a_joiner_or_a_variation_selector_still_codes(tree, ps, note):
     """Kept text is scanned through its marks, not refused for them: a note with an emoji
-    sequence or a Persian word holds no ID. Only a joiner (ZWJ, ZWNJ) or a mark that is not a
-    format character passes, and only in a body cell or a JSON value."""
+    sequence holds no ID. Only a ZWJ between two emoji or a mark that is not a format character
+    passes, and only in a body cell or a JSON value."""
     write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
                 [["9990001", note], ["9990002", "ok"]])
     code, text = run(tree, base(tree))
@@ -123,8 +123,7 @@ def test_a_header_or_json_key_with_a_joiner_is_refused(tree, ps, mark):
 
 
 # a mark as written, and as an escape gives it (`%E2%80%8D`, `%25E2%2580%258D`, `\u200c`)
-@pytest.mark.parametrize("mark", [ZWJ, ZWNJ, "\ufe0f", "%E2%80%8D", "%25E2%2580%258D",
-                                  "\\u200c"])
+@pytest.mark.parametrize("mark", ["\ufe0f", "%E2%80%8D", "%25E2%2580%258D", "\\u200c"])
 @pytest.mark.parametrize("cell", ["ref 9990002{}7", "ref 999%30002{}7", "ab12{}x",
                                   "FAKE{}-PT-0001", "ref 999%2530002{}7",
                                   "ref 999{0}0002{0}7", "a{0}b12{0}x"])
@@ -156,11 +155,38 @@ def test_an_id_beside_a_mark_in_a_kept_cell_is_refused(tree, ps, mark, cell):
         none_written(tree, "out.json", "js")
 
 
+# a joiner beside a letter, a digit, an accent, a `%` or a private-use character
+@pytest.mark.parametrize("mark", [ZWJ, ZWNJ])
+@pytest.mark.parametrize("cell", ["ref 9990002{}7", "ab12{}x", "ref 999{0}0002{0}7",
+                                  "a{0}b12{0}x", "e{0}\u03011{0}x", "%{0}39990002{0}7",
+                                  "ab{0}\ue0001{0}x", "\u0645\u06cc{0}\u062e\u0648"])
+def test_a_joiner_outside_an_emoji_sequence_in_a_kept_cell_is_refused(tree, ps, mark, cell):
+    """A joiner passes only between two emoji. Beside a letter, a digit, an accent or an
+    escape it can hide an ID from every reading the scan has (`e<ZWJ><acute>1<ZWJ>x` holds
+    `\u00e91`, `%<ZWJ>39990002<ZWJ>7` holds `9990002`), so the cell is refused for it."""
+    cell = cell.format(mark)
+    write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
+                [["9990002", cell], ["ab12", "ok"], ["\u00e91", "ok"], ["ab\ue0001", "ok"]])
+    code, text = run(tree, base(tree), extra=["ab12", "9990002", "\u00e91", "ab\ue0001"])
+    assert code == 2 and "column 2 holds an invisible format character" in text, text
+    none_written(tree)
+    md = ("| mrn | note |\n"
+          "| --- | --- |\n"
+          f"| 9990002 | {cell} |\n"
+          "| ab12 | ok |\n")
+    code, text = mrun(tree, mput(tree, md), extra=["ab12"])
+    assert code == 2 and "invisible format character" in text, text
+    none_written(tree, "out.md", "md")
+    code, text = jrun(tree, jput(tree, jdoc(note=cell)))
+    assert code == 2 and "invisible format character" in text, text
+    none_written(tree, "out.json", "js")
+
+
 def test_a_new_code_is_never_a_kept_value_with_a_mark(tree, ps, monkeypatch):
-    """The draw skips a code that is a value of the input; a kept `S9999<ZWJ>` reads as
+    """The draw skips a code that is a value of the input; a kept `S9999<VS16>` reads as
     `S9999` to the scan and the sanitizer, so it is skipped too."""
     monkeypatch.setattr(ps.secrets, "randbelow", lambda n: n - 1)  # the last free: S9999
-    write_table(tree / "data" / "labs.tsv", ["mrn", "note"], [["9990001", f"S9999{ZWJ}"]])
+    write_table(tree / "data" / "labs.tsv", ["mrn", "note"], [["9990001", "S9999\ufe0f"]])
     code, text = run(tree, base(tree))
     assert code == 0, text
     assert key_map(tree / "home", "labs") == {"9990001": "S9998"}

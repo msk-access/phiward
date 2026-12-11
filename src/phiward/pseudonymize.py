@@ -172,9 +172,9 @@ The rules:
   shorter one with a letter as a whole word; a shorter one of digits only as the whole
   field; each also with every invisible mark (also one an escape gives) read as nothing or
   as an edge, as it suits the ID (999<mark>0002<mark>7 holds 9990002). No field may hold
-  an invisible format character, except a zero-width joiner or non-joiner (emoji, Persian
-  and Indic text) in a body cell or a JSON value (not in a VCF). Drop such a column or
-  clean it first. Run it from the folder of the project whose agent will read the copy (its
+  an invisible format character, except a zero-width joiner between two emoji (a family
+  emoji) in a body cell or a JSON value (not in a VCF). Drop such a column or clean it
+  first. Run it from the folder of the project whose agent will read the copy (its
   sandbox settings name the places refused).
 - OUT is a new file of the same kind as IN (the same extensions), inside a protected root of
   your user config and outside every write_to folder (never replaced, mode 0600).
@@ -888,14 +888,28 @@ def _has_cf(text: str) -> bool:
     return any(unicodedata.category(ch) == "Cf" for ch in text)
 
 
-JOINERS = "\u200c\u200d"  # ZWNJ, ZWJ: emoji sequences, Persian and Indic words
+ZWJ = "\u200d"
+
+
+def _emoji_zwj(text: str, i: int) -> bool:
+    """The ZWJ at `i` joins two emoji: a symbol (So), its variation selector or its skin tone
+    before it, a symbol after it. A symbol is never part of a word, so reading the ZWJ as
+    nothing or as an edge changes no ID the scan can find."""
+    if i == 0 or i + 1 == len(text):
+        return False
+    before, after = text[i - 1], text[i + 1]
+    return ((unicodedata.category(before) == "So" or before == "\ufe0f"
+             or "\U0001f3fb" <= before <= "\U0001f3ff")
+            and unicodedata.category(after) == "So")
 
 
 def _has_cf_body(text: str) -> bool:
-    """`_has_cf` for kept text in a body cell or a JSON value: a joiner (`JOINERS`) passes.
-    A header, a key or a `#` line keeps `_has_cf`: `col_key` keeps a joiner, so a marked
-    header would miss its glob and its column would stay uncoded."""
-    return any(unicodedata.category(ch) == "Cf" and ch not in JOINERS for ch in text)
+    """`_has_cf` for kept text in a body cell or a JSON value: a ZWJ between two emoji
+    (`_emoji_zwj`) passes. A joiner beside a letter, a digit, an accent or an escape can hide
+    an ID from every reading of the scan, so it is refused. A header, a key or a `#` line keeps
+    `_has_cf`: `col_key` keeps a joiner, so a marked header would miss its glob."""
+    return any(unicodedata.category(ch) == "Cf" and not (ch == ZWJ and _emoji_zwj(text, i))
+               for i, ch in enumerate(text))
 
 
 def _marked(text: str) -> bool:

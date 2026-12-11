@@ -317,9 +317,10 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
   a shorter one of digits only as the whole field. Each invisible mark in a field, also one
   an escape gives (`%E2%80%8D`), is read as nothing or as an edge, as it suits the ID: marks
   glued around an ID or inside it do not hide it (`999<mark>0002<mark>7` holds `9990002`).
-  No field may hold an invisible format character, except a zero-width joiner or non-joiner
-  (emoji sequences, Persian and Indic words) in a body cell or a JSON value; a header, a
-  JSON key, a `#` line or any part of a VCF with one is refused. Not found: a short digit ID
+  No field may hold an invisible format character, except a zero-width joiner between two
+  emoji (a family emoji) in a body cell or a JSON value; a header, a JSON key, a `#` line or
+  any part of a VCF with one is refused, and so is a joiner beside a letter, a digit or an
+  escape, where it could hide an ID. Not found: a short digit ID
   inside a cell (`12` in `12 mg`), an ID glued to other digits (`19990001`), an ID written
   another way (with spaces or other hyphens, `9 990 001`), an ID with its leading zeros
   dropped or added (`0001` and `1`). Check such columns yourself, or drop them. Two IDs

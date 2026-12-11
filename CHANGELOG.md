@@ -71,9 +71,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 ### Fixed
 
 - `phiward pseudonymize`:
-  - Kept free text with an emoji sequence (a zero-width joiner, as in a family emoji) or a
-    Persian or Indic word (a zero-width non-joiner) is no longer refused, in a body cell or a
-    JSON value. A header, a JSON key or a `#` line with one is still refused.
+  - Kept free text with an emoji sequence (a zero-width joiner between two emoji, as in a
+    family emoji) is no longer refused, in a body cell or a JSON value. A joiner anywhere
+    else, and a header, a JSON key or a `#` line with one, is still refused.
   - The output scan reads each invisible mark, also one an escape gives, as nothing or as an
     edge, as it suits the ID: an ID with marks around or inside it (`999%30002<mark>7`,
     `999<mark>0002<mark>7` with a variation selector or `%E2%80%8D`) was not found.
