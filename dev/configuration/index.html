@@ -1967,7 +1967,7 @@ what a repo config may do with it. Each key links to its section below.</p>
 <tr>
 <td><a href="#remote"><code>[remote] roots</code></a></td>
 <td>list of absolute paths</td>
-<td>none: every push is refused</td>
+<td>none: every push and every remote run is refused</td>
 <td>ignored</td>
 <td>Protected paths there: masked, and a push goes only under one.</td>
 </tr>
@@ -2312,10 +2312,15 @@ and the derived protected folders. Details and limits:
 - <strong><code>commands</code></strong> (list): the programs it may run there, as bare names. The default is empty,
   which refuses every remote run. Nothing confines a command on the remote side: this list is
   what limits its effects.
-- <strong><code>roots</code></strong> (list of absolute paths on the remote host; a <code>~/</code> or relative entry is refused
-  when the config loads): masked in the output as <code>&lt;PROTECTED&gt;</code>. A
-  push (<code>phiward copy</code> to a remote) goes only under one of these; with none, every push is
-  refused. <code>phiward setup</code> makes each new copy remote's folder one.
+- <strong><code>roots</code></strong> (list of absolute paths on the remote host; a <code>~/</code> or relative entry, or one
+  that names no folder such as <code>/</code>, is refused when the config loads): masked in the output as
+  <code>&lt;PROTECTED&gt;</code>. A push (<code>phiward copy</code> to a remote) goes only under one of these. With none,
+  every push and every remote run is refused: no remote path would be masked. <code>phiward setup</code>
+  makes each new copy remote's folder one; add the other protected folders on the host yourself.
+- <strong>After an upgrade:</strong> an older phiward accepted a <code>roots</code> entry that names no folder (such
+  as <code>/</code>), which masks nothing. Now the whole config is refused, so every phiward command
+  refuses, local ones too. <code>phiward doctor</code> names the entry by its number: remove it, or
+  write a protected folder on the remote host in its place.
 - <strong><code>use_shared_connection</code></strong> (<code>true</code> or <code>false</code>; default <code>true</code>). Every HPC request joins your
   shared SSH connection and reads no credential (<a href="../hpc/">hpc.md</a>). <code>false</code>: ssh logs in itself,
   so requests can read your key or ticket and have the network.</p>

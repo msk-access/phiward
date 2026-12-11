@@ -1705,7 +1705,8 @@ is refused. A copy between two remotes is refused.</p>
 <div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>run<span class="w"> </span>--remote<span class="w"> </span>cluster<span class="w"> </span>--<span class="w"> </span>squeue<span class="w"> </span>-u<span class="w"> </span>yourname
 </code></pre></div>
 <ul>
-<li>Only hosts in <code>[remote] hosts</code> and programs in <code>[remote] commands</code> are allowed. These keys
+<li>Only hosts in <code>[remote] hosts</code> and programs in <code>[remote] commands</code> are allowed, and only
+  when <code>[remote] roots</code> names at least one folder. These keys
   come from your user config only; a repo config cannot set them. The program is one bare name.
   Every word reaches the remote shell quoted, so <code>;</code>, <code>$()</code> and the like are plain text there.
   A word with <code>!</code>, a newline or another control character is refused: a csh or tcsh login

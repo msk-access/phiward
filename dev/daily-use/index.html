@@ -2082,6 +2082,11 @@ anything: the broker's log has the reason.</p>
 <td>The operator runs <code>phiward doctor</code>.</td>
 </tr>
 <tr>
+<td><code>run refused: [remote] roots of the user config is empty ...</code></td>
+<td>No remote path would be masked in the output of a remote run.</td>
+<td>Ask the operator to add the protected folders on the host to <code>[remote] roots</code>.</td>
+</tr>
+<tr>
 <td><code>copy refused: the destination is not under [remote] roots of the user config ...</code></td>
 <td>A push goes only under a remote root, where remote output is masked.</td>
 <td>Ask the operator to add the folder to <code>[remote] roots</code> (<code>phiward setup</code> does it).</td>
