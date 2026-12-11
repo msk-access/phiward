@@ -141,7 +141,7 @@ READ_LATER_WHY = ("a source is or holds a file or folder that Claude Code or git
 
 
 def _judged_parts(path: str) -> List[str]:
-    """The parts of `path` that decide whether a push source is what Claude Code or git reads:
+    """The parts of `path` that decide whether a copy source is what Claude Code or git reads:
     all of them, except a `.claude` that holds Claude Code's worktrees (`.claude/worktrees/NAME`
     and below: a project checked out there is not Claude Code's folder)."""
     parts = path.split("/")
@@ -500,8 +500,8 @@ def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sani
                       os.path.join(cwd, os.path.expanduser(spec)))), os.path.basename(s.path))
                   if rmt.never_sent(n)), "")
     if login:
-        out.write(f"copy refused: a source is the login folder {login} given as its contents (a "
-                  "trailing / or /.), so its files would land as that folder's own; push the "
+        out.write(f"copy refused: a source is the login folder {login} given as its contents, so "
+                  "its files would land as that folder's own; push the "
                   "files you need by name, or copy them into a folder with another name first\n")
         return 2
     hidden = paths.ProtectedSet(run.gateway_hidden(cfg), [])

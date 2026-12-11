@@ -519,15 +519,13 @@ def test_a_link_swapped_to_a_git_folder_after_the_check_is_refused(tree, hpc, mo
 
 def test_a_claude_folder_above_the_working_folder_does_not_refuse_a_copy(tree, hpc):
     # Claude Code's worktrees live under .claude/worktrees: what is above the working folder
-    # never arrives, so it does not decide, for a push or a local copy
+    # never arrives, so it does not decide (a local copy: test_v2_copy_paths)
     wt = tree / "repo" / ".claude" / "worktrees" / "w"
     plant(wt, "src/app.py")
     out = io.StringIO()
     code = copying.execute(["--dry-run", "src", "hpc-test:/work/me/proj"], str(wt),
                            dict(os.environ), out)
     assert code == 0 and "would send files=1 folders=1" in out.getvalue(), out.getvalue()
-    for spec in ("src", "src/", ".", str(wt / "src")):
-        assert copying.holds_claude([spec], str(wt)) == "", spec
 
 
 @pytest.mark.parametrize("spec", [".", "./", "./.", "WT", "WT/"])

@@ -158,8 +158,8 @@ rsync with `cp -R -n`, single files only: two steps in the same profile, and the
 the folder was made. A source that is or holds what Claude Code or git reads from a folder
 (`.claude`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.git`) is refused: copy
 without it. The `.claude` that holds Claude Code's worktrees (`.claude/worktrees/NAME`) does not
-count, so a copy from a worktree to a protected folder outside it works. A copy to or from a remote is a tar stream through your shared SSH connection
-([hpc.md](hpc.md#phiward-copy)). The copy runs in the gateway profile and cannot read credentials.
+count, so a copy from a worktree to a protected folder outside it works. A copy to or from a
+remote is a tar stream through your shared SSH connection ([hpc.md](hpc.md#phiward-copy)). The copy runs in the gateway profile and cannot read credentials.
 Its output is sanitized. The only option is `--dry-run`, as the first word: it counts what a push
 would send, and for a local copy with rsync it shows what rsync would copy (without rsync it shows
 nothing).
