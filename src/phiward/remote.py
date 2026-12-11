@@ -24,7 +24,7 @@ import tarfile
 from dataclasses import dataclass
 from typing import BinaryIO, Callable, List, Optional, Sequence, Tuple
 
-from phiward import config
+from phiward import config, confine, pathid
 
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ProxyCommand=none", "-o", "ProxyJump=none",
                "-o", "PermitLocalCommand=no", "-o", "ClearAllForwardings=yes",
@@ -193,6 +193,16 @@ RUNS_AT_LOGIN = frozenset({
     # a repository's config and hooks: git runs what they name when someone runs git there
     ".git"})
 
+# what a push never sends, at any depth: the login files above and what Claude Code or git reads
+# from a folder (confine.GATEWAY_READ_ONLY: `.claude`, CLAUDE.md, ..., `.git`), folded, so
+# `.GIT` or `.Rprofile` in another case is left out too (a remote may ignore letter case)
+_NEVER_SENT = {n.casefold() for n in RUNS_AT_LOGIN.union(confine.GATEWAY_READ_ONLY)}
+
+
+def never_sent(name: str) -> bool:
+    """Whether a push leaves out the entry `name`, in any letter case (also as macOS folds it)."""
+    return name.casefold() in _NEVER_SENT or pathid.fold(name).casefold() in _NEVER_SENT
+
 
 def open_by_parts(path: str, forbid: Optional[set] = None) -> int:
     """A read descriptor of the file or folder at the absolute `path`, reached part by part
@@ -224,10 +234,10 @@ def _walk(fd: int, name: str, counts: Counts, limit: int,
     file with a second name is skipped and counted, never followed."""
     if depth > 256:
         raise PushError("the folder tree is too deep")
-    if name and (os.path.basename(name) in RUNS_AT_LOGIN
+    if name and (never_sent(os.path.basename(name))
                  or ("/" not in name and name.startswith("."))):
-        # a login file at any depth; and every dot-name at the top of the destination, which
-        # may be a home folder on the cluster (`.gitconfig`, `.vimrc`)
+        # a login file or what Claude Code or git reads, at any depth; and every dot-name at the
+        # top of the destination, which may be a home folder on the cluster (`.vimrc`)
         counts.skipped += 1
         return
     st = os.fstat(fd)
@@ -236,9 +246,6 @@ def _walk(fd: int, name: str, counts: Counts, limit: int,
         if visit and name:
             visit(name, fd, st)
         for n in sorted(os.listdir(fd)):
-            if n in RUNS_AT_LOGIN or (not name and n.startswith(".")):
-                counts.skipped += 1
-                continue
             try:
                 c = os.open(n, os.O_RDONLY | os.O_NONBLOCK | _NOFOLLOW, dir_fd=fd)
             except OSError:  # a link (ELOOP), or gone

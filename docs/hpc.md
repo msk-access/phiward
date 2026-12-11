@@ -149,9 +149,9 @@ of your protected roots (by its real path, with no link on the way, and not a pa
 `.claude` or `.git` folder), or under a remote you approved in the user config. What Claude Code
 or git reads from a folder (a `.claude` folder, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
 `.mcp.json`, `.git`) is not copied to this machine: a local copy whose source is or holds one is
-refused (copy without it), and a pull skips them. A push skips `.git` at any depth and every
-dot-name at the top of what it sends, but sends `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and a
-deeper `.claude` or `.mcp.json`: leave them out of what you push:
+refused (copy without it), and a pull skips them. A push refuses a source that is or is inside
+one of them (`proj/.git/`, `proj/.claude`, a link to one) and skips them inside what it sends:
+
 
 ```toml
 [copy]
@@ -191,6 +191,13 @@ resolves it once, opens it without following links, and sends what it reads as a
   counted, at any depth: `.ssh`, `.bashrc`, `.profile`, `.zshrc`, `.gitconfig`, `.envrc`,
   `.config`, `.local`, `.ipython`, `.Rprofile` and similar; and every name that starts with `.`
   at the top of the destination. Copy them yourself if you need them there;
+- what Claude Code or git reads from a folder (`.claude`, `CLAUDE.md`, `CLAUDE.local.md`,
+  `AGENTS.md`, `.mcp.json`, `.git`) is skipped and counted at any depth. These names and the
+  login files are compared in any letter case (`.GIT`, `.RPROFILE`). A source that is or is
+  inside one of them is refused, as a local copy refuses it; a `.claude` above the folder you
+  push from (Claude Code's worktrees) does not count. Names cannot tell a folder that is laid
+  out as a git repository under another name (`HEAD`, `config`, `objects`): read what an agent
+  pushed before you run git there;
 - the remote side cannot ask for anything: the stream goes one way;
 - `src` lands as `DEST/src`, `src/` and `src/.` land as its contents; the destination is a
   folder;

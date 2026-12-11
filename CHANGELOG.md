@@ -60,9 +60,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - A gateway command may not write a `.git` folder or file in a write place, as `.claude` (on
   Linux, one that exists at the top of the place). A local copy refuses a source that is, holds or
   is inside `.claude`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json` or `.git` (copy
-  without it); a pull skips them. A push skips `.git` at any depth and every dot-name at the top
-  of what it sends, but sends `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and a deeper `.claude`
-  or `.mcp.json`: leave them out of what you push.
+  without it); a pull skips them. A push refuses a source that is or is inside one of them (also
+  `x/.git/`, `x/.git/.` and a link to one), skips them inside what it sends, at any depth, and
+  compares these names and the login files it skips in any letter case (`.GIT`, `.Rprofile`). A
+  `.claude` folder above the folder you push from does not count (Claude Code's worktrees).
 - Upgrading with an endpoint security tool: a local copy's rsync command line (C2 in
   `docs/endpoint-security.md`) has more `--exclude` arguments. Update the C2 matcher when you
   upgrade, or local copies are blocked.

@@ -193,7 +193,9 @@ refused where your own tools load code later (the home folder or above it, its d
 `~/Library`, `PATH` folders) and where it would hold a names or pack file. A copy remote must name a
 work folder. A copy never goes into a dot-folder. A push refuses a destination that is your home
 folder on the cluster or above it (checked there, by real path). A push never sends files that run
-at login (`.bashrc`, `.ssh`, `.gitconfig`, `.envrc`) or any dot-name at the top of its destination.
+at login (`.bashrc`, `.ssh`, `.gitconfig`, `.envrc`), what Claude Code or git reads from a folder
+(`.claude`, `CLAUDE.md`, `AGENTS.md`, `.git`, ...), in any letter case, or any dot-name at the top
+of its destination; it refuses a source that is or is inside one of them.
 
 **The broker takes the config it started with.** It records a fingerprint of the user config, the
 pins, and the names and pack files the config names at start, and refuses every request after their
@@ -485,7 +487,10 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
 - On a cluster, what a push puts there is protected only by phiward's masking of remote output
   (`[remote] roots`) and the cluster's own permissions; a link on the cluster can lead a push
   elsewhere. A push goes only under `[remote] roots`; with none, every push and every remote run
-  is refused.
+  is refused. A push leaves out what Claude Code or git reads by name only: a folder laid out as a
+  git repository under another name (`HEAD`, `config`, `objects`) is sent, and git run there
+  reads its config. Names are compared case-folded; a remote file system that also ignores other
+  marks (HFS+ ignorable characters, SMB short names or trailing dots) is not covered.
 - Code that the agent writes and the operator later runs outside the guards: shell startup files,
   git hooks, scripts. Read such code before you run it. (The broker itself runs only the phiward
   code and the system `rsync`/`ssh`; it reads the repo config, names files and pack files only as

@@ -136,14 +136,36 @@ def _read_later(name: str) -> bool:
     return name.casefold() in _READ_LATER or pathid.fold(name) in _READ_LATER
 
 
+READ_LATER_WHY = ("a source is or holds a file or folder that Claude Code or git reads (.claude, "
+                  "CLAUDE.md, CLAUDE.local.md, AGENTS.md, .mcp.json, .git); copy without it")
+
+
+def _parts_below(path: str, base: str) -> List[str]:
+    """The parts of `path` below the folder `base`, or all of them when it is not below it."""
+    base = base.rstrip("/") + "/"
+    return path[len(base):].split("/") if path.startswith(base) else path.split("/")
+
+
+def push_source_reads_later(spec: str, resolved: str, cwd: str) -> bool:
+    """Whether the push source `spec` (resolved, once, to `resolved`) is or is inside what Claude
+    Code or git reads, in any letter case: a part of it as written or as resolved, below the
+    working folder (what is above it never arrives: Claude Code's worktrees are under
+    `.claude`), or its own name (`.` in a `.git` folder); or a `.git` anywhere above it (a
+    folder inside one is git's, never a project)."""
+    given = os.path.normpath(os.path.join(cwd, os.path.expanduser(spec)))
+    parts = _parts_below(given, os.path.normpath(cwd)) + \
+        _parts_below(resolved, os.path.realpath(cwd)) + [os.path.basename(resolved)]
+    return any(_read_later(p) for p in parts) or \
+        any(pathid.fold(p.casefold()) == ".git" for p in resolved.split("/"))
+
+
 def holds_claude(srcs: Sequence[str], cwd: str, limit: int = 200000) -> str:
     """Why a copy source cannot be copied as it is, or "": it is or holds what Claude Code or
     git reads from a folder (GATEWAY_READ_ONLY: `.claude`, CLAUDE.md, `.git`, ...) in any letter
     case (rsync's exclude matches one spelling only), or is inside one, also when written as its
     contents (`.git/.`) or reached through a link; or it cannot be checked (a folder that cannot
     be read, or one with more entries than `limit`)."""
-    why = ("a source is or holds a file or folder that Claude Code or git reads (.claude, "
-           "CLAUDE.md, CLAUDE.local.md, AGENTS.md, .mcp.json, .git); copy without it")
+    why = READ_LATER_WHY
     seen = 0
     for src in srcs:
         full = os.path.join(cwd, os.path.expanduser(src))
@@ -443,6 +465,11 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
         return 3
 
 
+# what the counts of a push leave out
+NOT_SENT = ("links, special files, files with a second name, login files and what Claude Code "
+            "or git reads are not sent")
+
+
 def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sanitizer,
           dry_run: bool, env: Dict[str, str], out: TextIO,
           cancelled: Callable[[], bool]) -> int:
@@ -456,6 +483,12 @@ def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sani
     # resolved once, here, and checked here: plan()'s check came earlier, and a link put on a
     # path since then must not change what is sent
     sources = rmt.resolve(srcs, cwd)
+    # judged on the path just resolved, which the push then opens without following a link: a
+    # source that is or is inside what Claude Code or git reads is refused, as a local copy
+    # refuses it; such names inside a folder are left out as it is sent (remote.never_sent)
+    if any(push_source_reads_later(spec, s.path, cwd) for spec, s in zip(srcs, sources)):
+        out.write(f"copy refused: {READ_LATER_WHY}\n")
+        return 2
     hidden = paths.ProtectedSet(run.gateway_hidden(cfg), [])
     if any(hidden.relation(s.path) in (paths.INSIDE, paths.ABOVE) for s in sources):
         out.write("copy refused: a source is or holds a credential or a trace that no copy may "
@@ -475,8 +508,7 @@ def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sani
         return 2
     if dry_run:
         out.write(f"copy (dry run): would send files={counts.files} folders={counts.folders} "
-                  f"skipped={counts.skipped} (links, special files and files with a second "
-                  "name are not sent)\n")
+                  f"skipped={counts.skipped} ({NOT_SENT})\n")
         return 0
     rt, why = rmt.route(cfg, host)
     if rt is None:
@@ -491,7 +523,7 @@ def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sani
                             stdin_feed=rmt.feeder(sources, limit, sent))
     if code == 0:
         out.write(f"copy sent: files={sent.files} folders={sent.folders} "
-                  f"skipped={sent.skipped}\n")
+                  f"skipped={sent.skipped} ({NOT_SENT})\n")
     else:
         out.write("copy failed: nothing is known to have arrived (see the line above)\n")
     return code
