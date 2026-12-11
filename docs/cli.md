@@ -188,8 +188,12 @@ Before the sanitizer line, doctor prints two NOTEs when they apply (both need pr
 or a running broker). In the home folder
 or above it: the checks are for a Claude Code session started there; run doctor in a project
 folder. On Linux, when your start file gives a new shell `~/claude-env/sandbox-bin` (setup put it
-there, and setup's checks read that PATH) but this shell lacks it: open a new shell
-(`exec $SHELL -l`) and run doctor again. The WARNINGs below stay as they are.
+there, and setup's checks read that PATH) but this shell lacks it: open a shell that reads that
+file and run doctor again. For `.bashrc` that is `exec bash -i`, because a login shell reads
+`.bashrc` only when bash's login file (`.bash_profile`, `.bash_login` or `.profile`) reads it.
+When that file is there and does not read it, the NOTE says so, as setup does. For another
+start file it is
+`exec $SHELL -l`. The WARNINGs below stay as they are.
 
 After the sanitizer line, doctor prints the masking check: `masking check: ok (...)`, or a
 WARNING for each value of `[sanitize] examples` that is not fully masked and each root whose

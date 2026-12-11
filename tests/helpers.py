@@ -42,8 +42,16 @@ CONFINE_WHY = _self_test()
 # the Linux container have bubblewrap but no socat, so the socat offer (PR 6d) would add a
 # question there; it is tested in-process (test_v2_setup_socat). setup_cmd imports `machine`
 # inside its function, so the change is seen at call time.
-SETUP_LAUNCH = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
+# The child is a new interpreter, so conftest's patches do not reach it. It gets two of them
+# here: the account's home folder is the made-up HOME (so it reads no start file or
+# ~/claude-env of the operator's) and no download. The others (conftest's _no_real_claude)
+# it does not get.
+SETUP_LAUNCH = ("import os, sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
                 "import phiward.machine as m; m.socat = lambda *a, **k: None; "
+                "import phiward.claude_env as ce, phiward.pathid as pi; "
+                "home = lambda: os.path.realpath(os.environ.get('HOME') or '/'); "
+                "ce.account_home = pi.account_home = home; "
+                "ce._urlopen = lambda *a, **k: (_ for _ in ()).throw(OSError('FAKE: no network')); "
                 "from phiward.cli import main; sys.exit(main())")
 # setup's fix-only question (PR 6e), asked on Linux when a user config exists: the pty drivers
 # answer "n" to it (they drive the whole dialogue); it is tested in-process

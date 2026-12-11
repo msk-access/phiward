@@ -146,6 +146,14 @@ above_ok() {
     [ "$_pw_ok" = "$1" ]
 }
 
+shell_word() {
+    # $1 as one word for a shell: as it is when it needs no quotes, else in single quotes.
+    case $1 in
+        *[!A-Za-z0-9_./+:@-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
 refuse_bin() {
     # The refusal for bin_is_safe's _pw_bad, with a step that works for it.
     case $_pw_why in
@@ -158,7 +166,7 @@ refuse_bin() {
     _pw_pre="$_pw_bad is not yours alone (another owner, or writable by others): refused."
     if _pw_mine=$(find "$_pw_bad" -prune -user "$_pw_uid" -print 2>/dev/null) &&
         [ "$_pw_mine" = "$_pw_bad" ]; then
-        die "$_pw_pre Fix: chmod go-w $_pw_bad, then run the line again."
+        die "$_pw_pre Fix: chmod go-w $(shell_word "$_pw_bad"), then run the line again."
     elif [ -n "$_pw_mine" ] || ! [ -e "$_pw_bad" ] || ! find "$_pw_bad" -prune >/dev/null 2>&1; then
         die "$_pw_pre Whose it is could not be checked (find failed). Check that \`find\` works here (\`command -v find\`), then run the line again."
     fi
@@ -272,8 +280,10 @@ main() {
     UV_NO_MODIFY_PATH=1 "$_pw_uv" tool install --python-preference only-managed \
         "phiward==$PHIWARD_VERSION" || die "uv could not install phiward $PHIWARD_VERSION."
     if [ "$_pw_on_path" = no ]; then
-        "$_pw_uv" tool update-shell ||
+        "$_pw_uv" tool update-shell || {
+            _pw_on_path=failed
             say "Could not add $_pw_bin to PATH; add it to your shell's start file yourself."
+        }
     fi
     [ -x "$_pw_bin/phiward" ] || die "phiward is not in $_pw_bin after the install."
 
@@ -285,9 +295,10 @@ main() {
         # setup's own last lines name its step; the install itself is done
         say ""
         say "phiward $PHIWARD_VERSION is installed in $_pw_show. setup did not finish (exit status $_pw_rc); its last lines above say why and what to do next."
-        if [ "$_pw_on_path" = no ]; then
-            say "Open a new terminal first, so that your shell finds phiward."
-        fi
+        case $_pw_on_path in
+            no) say "Open a new terminal first, so that your shell finds phiward." ;;
+            failed) say "Add $_pw_show to PATH in your shell's start file, then open a new terminal, so that your shell finds phiward." ;;
+        esac
     fi
     return "$_pw_rc"
 }

@@ -1243,9 +1243,15 @@ def where_lines(cwd: str, home: str) -> List[str]:
     f = claude_env.path_line_file(account, os.environ.get("SHELL", ""), os.environ)
     sbin = claude_env.sandbox_bin(account)
     if f and sbin not in os.environ.get("PATH", "").split(os.pathsep):
+        # a login shell reads .bashrc only through bash's login file: `bash -i` reads it, and
+        # setup's own note names a login file that does not
+        step = ("Open a shell that reads it (`exec bash -i`) and run `phiward doctor` again."
+                + (" " + claude_env.login_note(f).strip()).rstrip()
+                if os.path.basename(f) == ".bashrc" else
+                "Open a new shell (`exec $SHELL -l`) and run `phiward doctor` again.")
         out.append(f"NOTE: your start file {f} puts ~/claude-env/sandbox-bin first on PATH, but "
                    "this shell does not have it yet; the checks below read this shell's PATH. "
-                   "Open a new shell (`exec $SHELL -l`) and run `phiward doctor` again.")
+                   + step)
     return out
 
 

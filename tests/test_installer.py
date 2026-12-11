@@ -46,7 +46,7 @@ case "$1 $2" in
       'exit "${FAKE_SETUP_RC:-0}"' \
       > "$FAKE_BIN/phiward"
     chmod 755 "$FAKE_BIN/phiward" ;;
-  "tool update-shell") : ;;
+  "tool update-shell") [ -z "$FAKE_UPDATE_SHELL_FAILS" ] ;;
 esac
 """
 
@@ -227,15 +227,19 @@ def test_without_a_sha256_tool_it_refuses(tmp_path):
     assert _all_files(kit.home) == [] and kit.logged() == ""
 
 
-@pytest.mark.parametrize("mode", [0o775, 0o757])
-def test_a_bin_folder_others_can_write_is_refused_before_the_question(tmp_path, mode):
+@pytest.mark.parametrize("mode, sub", [
+    (0o775, ".local"), (0o757, ".local"), (0o775, "my tools"), (0o775, "it's")])
+def test_a_bin_folder_others_can_write_is_refused_before_the_question(tmp_path, mode, sub):
     kit = Kit(tmp_path)
+    kit.bin = kit.home / sub / "bin"
     kit.bin.mkdir(parents=True)
     kit.bin.chmod(mode)
     rc, out = kit.run()
     assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
-    assert f"Fix: chmod go-w {kit.bin}, then run the line again." in out, out
-    assert _all_files(kit.home) == [".local", ".local/bin"] and _all_files(kit.tmpdir) == []
+    shown = (str(kit.bin) if sub == ".local" else  # else one word for the shell
+             "'" + str(kit.bin).replace("'", "'\\''") + "'")
+    assert f"Fix: chmod go-w {shown}, then run the line again." in out, out
+    assert _all_files(kit.home) == [sub, f"{sub}/bin"] and _all_files(kit.tmpdir) == []
     assert "tool install" not in kit.logged() and "update-shell" not in kit.logged()
 
 
@@ -371,20 +375,26 @@ def test_no_yes_writes_nothing(tmp_path):
 
 # --- the install ---------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("setup_rc, on_path", [(1, True), (3, False)])
-def test_a_setup_that_did_not_finish_says_phiward_is_installed(tmp_path, setup_rc, on_path):
+@pytest.mark.parametrize("setup_rc, on_path, update_fails", [
+    (1, True, False), (3, False, False), (1, False, True)])
+def test_a_setup_that_did_not_finish_says_phiward_is_installed(
+        tmp_path, setup_rc, on_path, update_fails):
     """setup's own last lines name its step; the installer adds that phiward is installed, keeps
-    setup's exit status, and says to open a new terminal when the bin folder was not on PATH."""
+    setup's exit status, and, when the bin folder was not on PATH, says to open a new terminal
+    (or, when `uv tool update-shell` failed, to add the folder to PATH first)."""
     kit = Kit(tmp_path)
     if on_path:
         kit.path = f"{kit.bin}:{kit.path}"
-    rc, out = kit.run(FAKE_SETUP_RC=str(setup_rc))
+    extra = {"FAKE_UPDATE_SHELL_FAILS": "1"} if update_fails else {}
+    rc, out = kit.run(FAKE_SETUP_RC=str(setup_rc), **extra)
     assert rc == setup_rc, out
     lines = [" ".join(ln.split()) for ln in out.splitlines() if ln.strip()]
-    tail = ([f"phiward {__version__} is installed in ~/.local/bin. setup did not finish (exit "
-             f"status {setup_rc}); its last lines above say why and what to do next."]
-            + ([] if on_path else ["Open a new terminal first, so that your shell finds "
-                                   "phiward."]))
+    step = ([] if on_path else
+            ["Add ~/.local/bin to PATH in your shell's start file, then open a new terminal, so "
+             "that your shell finds phiward."] if update_fails else
+            ["Open a new terminal first, so that your shell finds phiward."])
+    tail = [f"phiward {__version__} is installed in ~/.local/bin. setup did not finish (exit "
+            f"status {setup_rc}); its last lines above say why and what to do next."] + step
     assert lines[-len(tail):] == tail, out
 
 
