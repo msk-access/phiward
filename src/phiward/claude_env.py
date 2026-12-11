@@ -618,6 +618,16 @@ def has_path_line(f: str, shell: str) -> bool:
         return False
 
 
+def path_line_file(home: str, shell: str, env=None) -> str:
+    """The start file of `shell` when setup's ~/claude-env is there (its record matches) and
+    that file holds the PATH line (`has_path_line`): a new shell has ~/claude-env/sandbox-bin.
+    Else "". Read only; a file that cannot be read does not count."""
+    f = start_file(home, shell, env)
+    if not f or state(home) != "ours" or not has_path_line(f, shell):
+        return ""
+    return f
+
+
 def _chosen(f: str, shell: str) -> str:
     """Which start file setup chose, and why; another shell needs the lines too."""
     name = os.path.basename(shell or "") or "sh"

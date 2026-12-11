@@ -364,9 +364,14 @@ def _imports(f):
 
 def test_only_setup_imports_the_fix():
     mods = {f.stem: _imports(f) for f in SRC.rglob("*.py") if "__pycache__" not in f.parts}
-    # the offline bundle (bundle.py) makes the same env; only setup imports it
-    assert {m for m, i in mods.items() if "claude_env" in i} == {"setup_cmd", "bundle"}
+    # the offline bundle (bundle.py) makes the same env; only setup imports it. doctor reads
+    # only: whether a new shell gets ~/claude-env/sandbox-bin (its "open a new shell" NOTE)
+    assert {m for m, i in mods.items() if "claude_env" in i} == {"setup_cmd", "bundle", "doctor"}
     assert {m for m, i in mods.items() if "bundle" in i} == {"setup_cmd"}
+    used = {n.attr for n in ast.walk(ast.parse((SRC / "doctor.py").read_text()))
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+            and n.value.id == "claude_env"}
+    assert used == {"account_home", "path_line_file", "sandbox_bin"}, used
 
 
 def test_machines_steps_name_setup_first():

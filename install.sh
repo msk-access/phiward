@@ -84,11 +84,16 @@ bin_is_safe() {
     # by others only with the sticky bit (as /tmp is); each link must be yours or root's (it
     # sits in a folder that passed). $1 itself, when it exists, must be a folder of yours that
     # no one else can write. find must name what passes, so a find that fails refuses. With
-    # $2 = made (once made), every part must exist: then no one else can swap one.
+    # $2 = made (once made), every part must exist: then no one else can swap one. On a refusal,
+    # _pw_bad is the part that failed and _pw_why what was wrong with it (refuse_bin says it).
+    _pw_bad=$1
+    _pw_why=check
     _pw_uid=$(id -u) || return 1
     _pw_cur=/
     _pw_todo=$1
     _pw_hops=0
+    _pw_why=owner
+    _pw_bad=/
     above_ok / || return 1
     while :; do
         while :; do
@@ -107,9 +112,10 @@ bin_is_safe() {
             ..) _pw_cur=${_pw_cur%/*}; [ -n "$_pw_cur" ] || _pw_cur=/; continue ;;
         esac
         _pw_n=${_pw_cur%/}/$_pw_c
+        _pw_bad=$_pw_n
         if [ -L "$_pw_n" ]; then
             _pw_hops=$((_pw_hops + 1))
-            [ "$_pw_hops" -le 40 ] || return 1
+            [ "$_pw_hops" -le 40 ] || { _pw_why=loop; return 1; }
             _pw_ok=$(find "$_pw_n" -prune -type l \( -user "$_pw_uid" -o -user 0 \) -print) ||
                 return 1
             [ "$_pw_ok" = "$_pw_n" ] || return 1
@@ -120,13 +126,16 @@ bin_is_safe() {
             above_ok "$_pw_n" || return 1
             _pw_cur=$_pw_n
         elif [ -e "$_pw_n" ]; then
+            _pw_why=notdir
             return 1
         else
             # Before mkdir the rest may be missing (mkdir makes it, yours); after, never.
+            _pw_why=missing
             [ "$2" != made ]
             return
         fi
     done
+    _pw_bad=$_pw_cur
     _pw_ok=$(find "$_pw_cur" -prune -type d -user "$_pw_uid" ! -perm -020 ! -perm -002 -print) ||
         return 1
     [ "$_pw_ok" = "$_pw_cur" ]
@@ -136,6 +145,24 @@ above_ok() {
     _pw_ok=$(find "$1" -prune -type d \( -user "$_pw_uid" -o -user 0 \) \
         \( \( ! -perm -020 ! -perm -002 \) -o -perm -1000 \) -print) || return 1
     [ "$_pw_ok" = "$1" ]
+}
+
+refuse_bin() {
+    # The refusal for bin_is_safe's _pw_bad, with a step that works for it.
+    case $_pw_why in
+        loop) die "$_pw_bad: too many links on the way to uv's bin folder: refused." ;;
+        notdir) die "$_pw_bad is on the way to uv's bin folder but is not a folder: refused." ;;
+        missing) die "$_pw_bad is missing after mkdir made it: refused. Run the line again." ;;
+        check) die "the folders on the way to uv's bin folder could not be checked (id failed): refused." ;;
+    esac
+    _pw_pre="$_pw_bad is not yours alone (another owner, or writable by others): refused."
+    if _pw_mine=$(find "$_pw_bad" -prune -user "$_pw_uid" -print 2>/dev/null) &&
+        [ "$_pw_mine" = "$_pw_bad" ]; then
+        die "$_pw_pre Fix: chmod go-w $_pw_bad, then run the line again."
+    elif [ -n "$_pw_mine" ] || ! [ -e "$_pw_bad" ] || ! find "$_pw_bad" -prune >/dev/null 2>&1; then
+        die "$_pw_pre Whose it is could not be checked (find failed); run the line again."
+    fi
+    die "$_pw_pre It belongs to another account, so chmod cannot fix it: run the line with your account's own home folder as HOME, or ask the admins to remove group and other write on $_pw_bad."
 }
 
 main() {
@@ -180,8 +207,7 @@ main() {
         /*) ;;
         *) die "uv's bin folder is not an absolute path: $_pw_bin" ;;
     esac
-    bin_is_safe "$_pw_bin" ||
-        die "$_pw_bin, or a folder above it, is not yours alone (another owner, or writable by others): refused. Fix it (chmod go-w), or set UV_TOOL_BIN_DIR to a folder of yours."
+    bin_is_safe "$_pw_bin" || refuse_bin
     case ":$PATH:" in
         *":$_pw_bin:"*) _pw_on_path=yes ;;
         *) _pw_on_path=no ;;
@@ -234,11 +260,9 @@ main() {
             _pw_d=$_pw_up
         done
         mkdir "$_pw_d" 2>/dev/null
-        bin_is_safe "$_pw_d" made ||
-            die "$_pw_d is not yours alone (another owner, or writable by others): refused."
+        bin_is_safe "$_pw_d" made || refuse_bin
     done
-    bin_is_safe "$_pw_bin" made ||
-        die "$_pw_bin, or a folder above it, is not yours alone (another owner, or writable by others): refused. Fix it (chmod go-w), or set UV_TOOL_BIN_DIR to a folder of yours."
+    bin_is_safe "$_pw_bin" made || refuse_bin
     for _pw_name in $_pw_new; do
         put "$_pw_tmp/uv/uv-$_pw_target/$_pw_name" "$_pw_bin/$_pw_name" ||
             die "cannot write $_pw_name into $_pw_bin."
@@ -254,7 +278,17 @@ main() {
 
     say ""
     say "Starting $_pw_bin/phiward setup"
-    (cd "$HOME" && "$_pw_bin/phiward" setup)
+    _pw_rc=0
+    (cd "$HOME" && "$_pw_bin/phiward" setup) || _pw_rc=$?
+    if [ "$_pw_rc" -ne 0 ]; then
+        # setup's own last lines name its step; the install itself is done
+        say ""
+        say "phiward $PHIWARD_VERSION is installed in $_pw_show. setup did not finish (exit status $_pw_rc); its last lines above say why and what to do next."
+        if [ "$_pw_on_path" = no ]; then
+            say "Open a new terminal first, so that your shell finds phiward."
+        fi
+    fi
+    return "$_pw_rc"
 }
 
 { main "$@"; exit; }

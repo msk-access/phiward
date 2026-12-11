@@ -401,6 +401,24 @@ def test_a_stop_before_any_write_says_nothing_was_written(fresh, tree, monkeypat
     assert "setup stopped; nothing was written." in out.getvalue(), out.getvalue()
 
 
+@pytest.mark.parametrize("root, step", [
+    (False, "Next: once you know the folder that holds protected data, run `(cd ~ && phiward "
+            "setup)` again and give it."),
+    (True, "Next: run `(cd ~ && phiward setup)` again to write it."),
+])
+def test_enter_at_every_question_ends_with_the_next_step(tree, tmp_path, root, step):
+    """A new user who presses Enter at every question (the subjects question included) gets
+    through, writes nothing (the write question's default is No), and ends on one next step."""
+    from test_v2_release_review import _drive_setup
+    cfg = tmp_path / "cfg" / "config.toml"
+    cfg.parent.mkdir()
+    answers = (["", str(tree / "phi")] if root else []) + [""] * 40
+    code, out = _drive_setup(tree, answers, cfg)
+    assert code == 1 and not cfg.exists(), out[-1500:]
+    assert " ".join(out.split()).endswith(step), out[-1500:]
+    assert out.count("Next:") == 1, out[-1500:]
+
+
 # --- the download, under the fix's one yes --------------------------------------------------------
 
 def test_setup_downloads_micromamba_under_the_fix_yes(fresh, tree, monkeypatch):

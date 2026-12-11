@@ -43,6 +43,7 @@ case "$1 $2" in
     mkdir -p "$FAKE_BIN"
     printf '%s\n' '#!/bin/sh' \
       'echo "phiward $* cwd=$(pwd) tty=$([ -t 0 ] && echo yes || echo no) umask=$(umask)" >> "$FAKE_LOG"' \
+      'exit "${FAKE_SETUP_RC:-0}"' \
       > "$FAKE_BIN/phiward"
     chmod 755 "$FAKE_BIN/phiward" ;;
   "tool update-shell") : ;;
@@ -233,6 +234,7 @@ def test_a_bin_folder_others_can_write_is_refused_before_the_question(tmp_path, 
     kit.bin.chmod(mode)
     rc, out = kit.run()
     assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
+    assert f"Fix: chmod go-w {kit.bin}, then run the line again." in out, out
     assert _all_files(kit.home) == [".local", ".local/bin"] and _all_files(kit.tmpdir) == []
     assert "tool install" not in kit.logged() and "update-shell" not in kit.logged()
 
@@ -243,6 +245,7 @@ def test_a_parent_of_the_bin_folder_others_can_write_is_refused(tmp_path):
     (kit.home / ".local").chmod(0o775)
     rc, out = kit.run()
     assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
+    assert f"Fix: chmod go-w {kit.home / '.local'}, then run the line again." in out, out
     assert _all_files(kit.home) == [".local"] and _all_files(kit.tmpdir) == []
     assert "tool install" not in kit.logged()
 
@@ -283,7 +286,7 @@ def test_a_bin_folder_still_missing_after_mkdir_is_refused(tmp_path):
     (shim / "mkdir").chmod(0o755)
     kit.path = f"{shim}:{kit.path}"
     rc, out = kit.run()
-    assert rc != 0 and "[y/N]" in out and "writable by others" in out, out
+    assert rc != 0 and "[y/N]" in out and f"{kit.bin} is missing after mkdir" in out, out
     assert "tool install" not in kit.logged()
 
 
@@ -317,7 +320,28 @@ def test_a_folder_check_that_fails_refuses(tmp_path):
     kit.path = f"{broken}:{kit.path}"
     rc, out = kit.run()
     assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
+    assert "Whose it is could not be checked (find failed)" in out and "chmod" not in out, out
     assert "tool install" not in kit.logged()
+
+
+def test_a_folder_of_another_account_names_it_and_a_step_that_works(tmp_path):
+    """A folder on the way that is not yours (root's group-writable /scratch, for one): chmod
+    cannot fix it, so the step is your own home folder, or the admins. (A made-up `id` makes this
+    account another one, so its own folders stand in for another account's.)"""
+    kit = Kit(tmp_path)
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "id").write_text('#!/bin/sh\necho 4242424\n')
+    (shim / "id").chmod(0o755)
+    kit.path = f"{shim}:{kit.path}"
+    rc, out = kit.run()
+    assert rc != 0 and "[y/N]" not in out and "tool install" not in kit.logged(), out
+    line = " ".join(out.split())
+    assert "is not yours alone (another owner, or writable by others): refused" in line, out
+    assert ("belongs to another account, so chmod cannot fix it: run the line with your "
+            "account's own home folder as HOME, or ask the admins to remove group and other "
+            "write on ") in line, out
+    assert "chmod go-w" not in line, out
 
 
 def test_no_yes_writes_nothing(tmp_path):
@@ -331,6 +355,23 @@ def test_no_yes_writes_nothing(tmp_path):
 
 
 # --- the install ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("setup_rc, on_path", [(1, True), (2, True), (3, False)])
+def test_a_setup_that_did_not_finish_says_phiward_is_installed(tmp_path, setup_rc, on_path):
+    """setup's own last lines name its step; the installer adds that phiward is installed, keeps
+    setup's exit status, and says to open a new terminal when the bin folder was not on PATH."""
+    kit = Kit(tmp_path)
+    if on_path:
+        kit.path = f"{kit.bin}:{kit.path}"
+    rc, out = kit.run(FAKE_SETUP_RC=str(setup_rc))
+    assert rc == setup_rc, out
+    lines = [" ".join(ln.split()) for ln in out.splitlines() if ln.strip()]
+    tail = ([f"phiward {__version__} is installed in ~/.local/bin. setup did not finish (exit "
+             f"status {setup_rc}); its last lines above say why and what to do next."]
+            + ([] if on_path else ["Open a new terminal first, so that your shell finds "
+                                   "phiward."]))
+    assert lines[-len(tail):] == tail, out
+
 
 def test_yes_installs_uv_and_phiward_and_starts_setup(tmp_path):
     kit = Kit(tmp_path)

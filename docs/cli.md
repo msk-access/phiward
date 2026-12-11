@@ -184,6 +184,12 @@ usage: phiward doctor [--verbose] [--show-paths | --headless]
 | `--json` | The same checks as one JSON object, for a script or a status page (below). It takes no other option. |
 | `-h`, `--help` | Show the help. |
 
+Once protected paths are set, doctor first prints two NOTEs when they apply. In the home folder
+or above it: the checks are for a Claude Code session started there; run doctor in a project
+folder. On Linux, when your start file gives a new shell `~/claude-env/sandbox-bin` (setup put it
+there, and setup's checks read that PATH) but this shell lacks it: open a new shell
+(`exec $SHELL -l`) and run doctor again. The WARNINGs below stay as they are.
+
 After the sanitizer line, doctor prints the masking check: `masking check: ok (...)`, or a
 WARNING for each value of `[sanitize] examples` that is not fully masked and each root whose
 made-up path came out unmasked or is not refused by the hook, each `[network] limit` host the

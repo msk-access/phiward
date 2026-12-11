@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from helpers import protect
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
@@ -110,3 +112,49 @@ def test_the_hidden_list_count_follows_links_as_the_sandbox_does(tree, monkeypat
                                config.load(str(tree / "repo")))
     line = next(ln for ln in lines if "hidden list in the sandbox" in ln)
     assert "1 of 1" in line and "WARNING" not in line, line
+
+
+@pytest.mark.parametrize("where, roots, want", [
+    ("home", True, True), ("", True, True), ("repo", True, False), ("home", False, False)])
+def test_doctor_in_the_home_folder_says_its_checks_are_for_a_session_started_there(
+        tree, where, roots, want):
+    """In the home folder (or above it), where install and setup leave the operator, doctor
+    says, before its checks, that they are for a session started there, and where to run it
+    instead. (With no protected paths yet, setup stays its one next step.)"""
+    if roots:
+        protect(tree, [], best_effort=False)
+    else:
+        Path(os.environ["PHIWARD_CONFIG"]).write_text("")
+    out = _phiward("doctor", cwd=tree / where if where else tree).stdout
+    note = ("NOTE: this is your home folder (or above it). The checks below are for a Claude "
+            "Code session started here, which phiward cannot guard well. Start sessions in a "
+            "project folder, and run `phiward doctor` there.")
+    assert (note in out) is want, out
+    if want:
+        assert out.index(note) < out.index("sanitizer:"), out
+
+
+@pytest.mark.parametrize("state, on_path, want", [
+    ("ours", False, True), ("ours", True, False), ("foreign", False, False)])
+def test_doctor_says_a_new_shell_gets_the_sandbox_bin_setup_put_on_path(
+        tree, home, capsys, monkeypatch, state, on_path, want):
+    """setup judges Mode A and socat with the PATH a new shell has (its start file puts
+    ~/claude-env/sandbox-bin first); doctor reads this shell's. When this shell lacks that
+    folder, doctor says to open a new shell."""
+    from phiward import claude_env, doctor
+    protect(tree, [], best_effort=False)
+    monkeypatch.setattr(claude_env, "account_home", lambda: str(home))
+    monkeypatch.setattr(claude_env, "state", lambda h: state)
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    rc = home / ".bashrc"
+    rc.write_text(f"# FAKE\n{claude_env.MARK}\n{claude_env.path_line('/bin/bash')}\n")
+    rc.chmod(0o644)
+    sbin = claude_env.sandbox_bin(str(home))
+    monkeypatch.setenv("PATH", (sbin + os.pathsep if on_path else "") + os.environ["PATH"])
+    monkeypatch.chdir(tree / "repo")
+    doctor.main([])
+    out = capsys.readouterr().out
+    note = (f"NOTE: your start file {rc} puts ~/claude-env/sandbox-bin first on PATH, but this "
+            "shell does not have it yet; the checks below read this shell's PATH. Open a new "
+            "shell (`exec $SHELL -l`) and run `phiward doctor` again.")
+    assert (note in out) is want, out
