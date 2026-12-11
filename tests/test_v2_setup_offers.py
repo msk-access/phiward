@@ -594,12 +594,13 @@ def test_a_folder_made_at_claude_env_while_setup_places_it_is_never_written_over
     folder and no record, and names the error."""
     target = lin / "claude-env"
     if what == "empty-folder":
-        real = claude_env.safeio.write_new
+        real_mkdir = os.mkdir
 
-        def write_new(path, text, *a, **k):
-            real(path, text, *a, **k)
-            target.mkdir()
-        monkeypatch.setattr(claude_env.safeio, "write_new", write_new)
+        def mkdir(path, *a, **k):
+            if path == str(target):
+                real_mkdir(path)  # theirs, just before setup's own claim
+            real_mkdir(path, *a, **k)
+        monkeypatch.setattr(claude_env.os, "mkdir", mkdir)
     else:
         real = os.rename
 
@@ -621,6 +622,48 @@ def test_a_folder_made_at_claude_env_while_setup_places_it_is_never_written_over
     assert "mv ~/claude-env ~/claude-env.old" in r.text, r.text
     assert sorted(os.listdir(target)) == ([] if what == "empty-folder" else ["FAKE-x"])
     assert claude_env.state(str(lin)) == "foreign"
+
+
+@pytest.mark.parametrize("first", ["full", "socat-only", "lands-while-setup-undoes"])
+def test_a_setup_that_finished_first_keeps_its_env_and_record(lin, monkeypatch, first):
+    """Two setups pass the first look while ~/claude-env is absent; one finishes first. The
+    later one never touches the record of the env that is there. It asks for no `mv` when that
+    env holds what it needs; an env made for socat only, when bubblewrap is needed too, gets the
+    step that moves it aside. An env that lands while a failed setup undoes its claim keeps its
+    record."""
+    home = str(lin)
+    rec = Path(claude_env.record_path(home))
+    if first == "lands-while-setup-undoes":
+        target = lin / "claude-env"
+        real_rmdir, real_rename = os.rmdir, os.rename
+
+        def rename(src, dst, *a, **k):
+            if dst == str(target):
+                raise PermissionError(13, "FAKE-refused")
+            real_rename(src, dst, *a, **k)
+
+        def rmdir(path, *a, **k):
+            real_rmdir(path, *a, **k)
+            if path == str(target):  # the other setup claims the name and finishes
+                target.mkdir()
+                (target / "FAKE-x").write_text("FAKE-theirs")
+                rec.write_text(claude_env.manifest(str(target)))
+        monkeypatch.setattr(claude_env.os, "rename", rename)
+        monkeypatch.setattr(claude_env.os, "rmdir", rmdir)
+        r = claude_env.make(home)
+        assert not r.ok and "FAKE-refused" in r.text, r.text
+        assert claude_env.state(home) == "ours"
+        return
+    assert claude_env.make(home, only_socat=first == "socat-only").ok
+    kept = rec.read_bytes()
+    monkeypatch.setattr(claude_env, "preflight", lambda home: None)  # it looked before the first
+    r = claude_env.make(home)
+    assert rec.read_bytes() == kept
+    assert claude_env.state(home) == "ours"
+    if first == "socat-only":
+        assert not r.ok and "mv ~/claude-env ~/claude-env.old" in r.text, r.text
+    else:
+        assert r.ok and "mv ~/claude-env" not in r.text, r.text
 
 
 def test_the_path_line_names_a_login_file_that_does_not_read_bashrc(lin):
