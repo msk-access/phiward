@@ -225,14 +225,14 @@ refuse_bin() {
     if [ "$_pw_nbad" -eq 1 ]; then
         _pw_pre="$_pw_first is not yours alone (another owner, or writable by others): refused."
         case $_pw_kind in
-            mine) die "$_pw_pre Fix: chmod go-w $(shell_word "$_pw_first"), then run the line again." ;;
+            mine) die "$_pw_pre Fix: \`chmod go-w $(shell_word "$_pw_first")\`, then run the line again." ;;
             unknown) die "$_pw_pre Whose it is could not be checked (find failed). Check that \`find\` works here (\`command -v find\`), then run the line again." ;;
         esac
         die "$_pw_pre It belongs to another account, so chmod cannot fix it: $_pw_other_step $_pw_first."
     fi
     _pw_msg="$_pw_nbad folders on the way to uv's bin folder are not yours alone (another owner, or writable by others): refused.$_pw_list"
     [ -z "$_pw_fix" ] || _pw_msg="$_pw_msg
-Fix yours: chmod go-w$_pw_fix."
+Fix yours: \`chmod go-w$_pw_fix\`."
     [ -z "$_pw_other" ] || _pw_msg="$_pw_msg
 chmod cannot fix another account's: $_pw_other_step them."
     [ -z "$_pw_unk" ] || _pw_msg="$_pw_msg

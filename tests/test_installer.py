@@ -240,7 +240,7 @@ def test_a_bin_folder_others_can_write_is_refused_before_the_question(tmp_path, 
     assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
     shown = (str(kit.bin) if sub == ".local" else  # else one word for the shell
              "'" + str(kit.bin).replace("'", "'\\''") + "'")
-    assert f"Fix: chmod go-w {shown}, then run the line again." in out, out
+    assert f"Fix: `chmod go-w {shown}`, then run the line again." in out, out
     assert _all_files(kit.home) == [sub, f"{sub}/bin"] and _all_files(kit.tmpdir) == []
     assert "tool install" not in kit.logged() and "update-shell" not in kit.logged()
 
@@ -251,7 +251,7 @@ def test_a_parent_of_the_bin_folder_others_can_write_is_refused(tmp_path):
     (kit.home / ".local").chmod(0o775)
     rc, out = kit.run()
     assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
-    assert f"Fix: chmod go-w {kit.home / '.local'}, then run the line again." in out, out
+    assert f"Fix: `chmod go-w {kit.home / '.local'}`, then run the line again." in out, out
     assert _all_files(kit.home) == [".local"] and _all_files(kit.tmpdir) == []
     assert "tool install" not in kit.logged()
 
@@ -413,7 +413,7 @@ def test_every_folder_of_yours_others_can_write_is_named_in_one_round(tmp_path):
         "phiward installer: 2 folders on the way to uv's bin folder are not yours alone "
         "(another owner, or writable by others): refused.",
         f"{kit.home / '.local'} (yours)", f"{kit.bin} (yours)",
-        f"Fix yours: chmod go-w {kit.home / '.local'} {kit.bin}.",
+        f"Fix yours: `chmod go-w {kit.home / '.local'} {kit.bin}`.",
         "Then run the line again."], out
 
 
@@ -435,7 +435,7 @@ def test_a_folder_a_link_leads_back_to_is_named_once(tmp_path):
     assert lines[-5:] == [
         "phiward installer: 2 folders on the way to uv's bin folder are not yours alone "
         "(another owner, or writable by others): refused.",
-        f"{one} (yours)", f"{two} (yours)", f"Fix yours: chmod go-w {one} {two}.",
+        f"{one} (yours)", f"{two} (yours)", f"Fix yours: `chmod go-w {one} {two}`.",
         "Then run the line again."], out
 
 
