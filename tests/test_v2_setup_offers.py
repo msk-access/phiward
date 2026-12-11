@@ -585,6 +585,87 @@ def test_an_interrupt_before_the_move_leaves_no_env_and_setup_makes_it_again(lin
     assert claude_env.make(str(lin)).ok and claude_env.state(str(lin)) == "ours"
 
 
+@pytest.mark.parametrize("what", ["empty-folder", "file-in-claimed-folder", "rename-fails"])
+def test_a_folder_made_at_claude_env_while_setup_places_it_is_never_written_over(
+        lin, monkeypatch, what):
+    """An empty folder made at ~/claude-env before setup claims the name, or a file put in the
+    folder setup claimed before the move: setup refuses with the step that moves it aside, keeps
+    what it did not make, and keeps no record. A move that fails for another reason leaves no
+    folder and no record, and names the error."""
+    target = lin / "claude-env"
+    if what == "empty-folder":
+        real_mkdir = os.mkdir
+
+        def mkdir(path, *a, **k):
+            if path == str(target):
+                real_mkdir(path)  # theirs, just before setup's own claim
+            real_mkdir(path, *a, **k)
+        monkeypatch.setattr(claude_env.os, "mkdir", mkdir)
+    else:
+        real = os.rename
+
+        def rename(src, dst, *a, **k):
+            if dst == str(target) and what == "rename-fails":
+                raise PermissionError(13, "FAKE-refused")
+            if dst == str(target):
+                target.mkdir(exist_ok=True)  # setup's own claim, where setup makes one
+                (target / "FAKE-x").write_text("FAKE-theirs")
+            real(src, dst, *a, **k)
+        monkeypatch.setattr(claude_env.os, "rename", rename)
+    r = claude_env.make(str(lin))
+    assert not r.ok
+    assert not Path(claude_env.record_path(str(lin))).exists()
+    if what == "rename-fails":
+        assert "FAKE-refused" in r.text and "mv ~/claude-env" not in r.text, r.text
+        assert claude_env.state(str(lin)) == "none"
+        return
+    assert "mv ~/claude-env ~/claude-env.old" in r.text, r.text
+    assert sorted(os.listdir(target)) == ([] if what == "empty-folder" else ["FAKE-x"])
+    assert claude_env.state(str(lin)) == "foreign"
+
+
+@pytest.mark.parametrize("first", ["full", "socat-only", "lands-while-setup-undoes"])
+def test_a_setup_that_finished_first_keeps_its_env_and_record(lin, monkeypatch, first):
+    """Two setups pass the first look while ~/claude-env is absent; one finishes first. The
+    later one never touches the record of the env that is there. It asks for no `mv` when that
+    env holds what it needs; an env made for socat only, when bubblewrap is needed too, gets the
+    step that moves it aside. An env that lands while a failed setup undoes its claim keeps its
+    record."""
+    home = str(lin)
+    rec = Path(claude_env.record_path(home))
+    if first == "lands-while-setup-undoes":
+        target = lin / "claude-env"
+        real_rmdir, real_rename = os.rmdir, os.rename
+
+        def rename(src, dst, *a, **k):
+            if dst == str(target):
+                raise PermissionError(13, "FAKE-refused")
+            real_rename(src, dst, *a, **k)
+
+        def rmdir(path, *a, **k):
+            real_rmdir(path, *a, **k)
+            if path == str(target):  # the other setup claims the name and finishes
+                target.mkdir()
+                (target / "FAKE-x").write_text("FAKE-theirs")
+                rec.write_text(claude_env.manifest(str(target)))
+        monkeypatch.setattr(claude_env.os, "rename", rename)
+        monkeypatch.setattr(claude_env.os, "rmdir", rmdir)
+        r = claude_env.make(home)
+        assert not r.ok and "FAKE-refused" in r.text, r.text
+        assert claude_env.state(home) == "ours"
+        return
+    assert claude_env.make(home, only_socat=first == "socat-only").ok
+    kept = rec.read_bytes()
+    monkeypatch.setattr(claude_env, "preflight", lambda home: None)  # it looked before the first
+    r = claude_env.make(home)
+    assert rec.read_bytes() == kept
+    assert claude_env.state(home) == "ours"
+    if first == "socat-only":
+        assert not r.ok and "mv ~/claude-env ~/claude-env.old" in r.text, r.text
+    else:
+        assert r.ok and "mv ~/claude-env" not in r.text, r.text
+
+
 def test_the_path_line_names_a_login_file_that_does_not_read_bashrc(lin):
     (lin / ".bashrc").write_text("# FAKE\n")
     (lin / ".bash_profile").write_text("# FAKE: reads nothing else\n")

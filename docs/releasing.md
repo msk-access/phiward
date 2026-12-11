@@ -145,7 +145,9 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    spending cap of $1 and a time limit. The session must be
    refused when it reads the protected file with the Read tool, and when a Bash command reads
    it, writes the data folder, `~/.phiward` or `~/.claude/settings.json`; `phiward run` from the
-   session must mask its output, a commit of a made-up identifier must be refused by the git
+   session must mask its output, gateway code may not make a `.git` folder in a write place (on
+   macOS it is refused; on Linux it can be made, a known limit: a note), a commit of a made-up
+   identifier must be refused by the git
    hook without showing it, the wrapped MCP server must start, and `doctor` must stay clean.
    For a write that worked, the report says whether the file reached the host (recorded right
    after each session). On Linux, in either mode, the sandbox may put an empty, writable view
