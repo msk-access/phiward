@@ -1074,11 +1074,12 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
 - <a id="known-gateway-not-container"></a>**The gateway is not a container.** It sees the whole file system read-only, the roots included;
   it writes only to the places listed above.
 - <a id="known-macos-profile-default"></a>**The macOS profiles allow what no rule names.** The
-  Seatbelt profiles of the gateway and of `launch` allow by default, then deny by rule: reads of
-  the protected roots, writes outside the write places, network use beyond what the profile
-  allows, mounts, new launchd jobs, signals to other processes and more. An operation that no
-  rule names is allowed. The roots, in their usual spelling ([gap 8](#gap-8)), and the write
-  places are named, so those rules hold. Deny by default is planned.
+  Seatbelt profiles of the gateway and of `launch` allow by default, then deny by rule: writes
+  outside the write places, network use beyond what the profile allows, mounts, new launchd
+  jobs, signals to other processes and more. The `launch` profile also denies reads of the
+  protected roots; the gateway reads them, as said above. An operation that no rule names is
+  allowed. The write places, and for `launch` the roots in their usual spelling
+  ([gap 8](#gap-8)), are named, so those rules hold. Deny by default is planned.
 
 ## Gaps of the hook alone
 
