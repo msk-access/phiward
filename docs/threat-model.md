@@ -639,7 +639,10 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     same length sits beside the shuffled one; arrays paired by position across objects or
     files are not seen. Keys that are IDs are refused, not coded.
   - A code that is also a file name under a root reads `<ENTRY>`, and a later `[sanitize]
-    patterns` rule can mask old codes: both hide a code, never leak an ID. Wide tables with IDs
+    patterns` rule or names file can mask old codes: both hide a code, never leak an ID. A new
+    code skips one the sanitizer masks, but an old code is not checked again: a run that
+    reuses one keeps it and prints one warning that names those codes. That line, on a
+    terminal the agent may read, tells that their IDs were already in the key. Wide tables with IDs
     as headers are refused, not covered.
   - A run on a file the agent made or asked for, or with a key the agent chose, confirms the IDs
     it guessed (they get old codes). The command refuses inputs in the places an agent writes

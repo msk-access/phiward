@@ -1,0 +1,201 @@
+"""`phiward pseudonymize`: an ID to code with an invisible mark the scan drops (not only a format
+character) is refused in every kind of input; a code reused from the key that the sanitizer in
+force now masks is kept, and the run warns with the code only. Made-up IDs only."""
+
+import os
+from pathlib import Path
+
+import pytest
+
+from phiward import config
+from test_pseudonymize import base, key_map, mrns, read_table, run, write_table
+from test_pseudonymize_formats import (LABS_MD, SAMPLES, jdoc, jput, jrun, md_text, mput, mrun,
+                                       none_written, put, vcf_run, vcf_text)
+
+
+@pytest.fixture()
+def ps(tree, monkeypatch):
+    """As in test_pseudonymize: the scratch home as the account's home, the backups folder made,
+    the working folder in the home, a table of 20 made-up MRNs."""
+    from phiward import pseudonymize
+    home = tree / "home"
+    config.make_state_dirs(str(home))
+    monkeypatch.setattr(pseudonymize, "_account_home", lambda: str(home))
+    monkeypatch.chdir(home)
+    write_table(tree / "data" / "labs.tsv", ["mrn", "site", "value"],
+                [[m, "lab", str(i)] for i, m in enumerate(mrns(20))])
+    return pseudonymize
+
+
+# invisible marks that are not format characters (Cf): the sanitizer and the scan drop them
+MARKS = ["️",      # variation selector 16
+         "͏",      # combining grapheme joiner
+         "ㅤ",      # Hangul filler
+         "ᅟ",      # Hangul choseong filler
+         "ﾠ",      # half-width Hangul filler
+         "᠋",      # Mongolian free variation selector
+         "\U000e0100"]  # variation selector 17
+
+
+def _ids(mark):
+    return [f"FAKE-PT{mark}-0001"]
+
+
+@pytest.mark.parametrize("mark", MARKS)
+def test_a_cell_to_code_with_an_invisible_mark_is_refused(tree, ps, mark):
+    write_table(tree / "data" / "labs.tsv", ["mrn", "site"],
+                [[f"FAKE-PT{mark}-0001", "lab"], ["FAKE-PT-0002", "lab"]])
+    code, text = run(tree, base(tree), extra=_ids(mark))
+    assert code == 2 and "column 1" in text and "invisible mark" in text, text
+    none_written(tree)
+
+
+@pytest.mark.parametrize("mark", MARKS)
+def test_a_json_value_to_code_with_an_invisible_mark_is_refused(tree, ps, mark):
+    doc = jdoc()
+    doc["samples"][0]["id"] = f"FAKE-PT{mark}-0001"
+    code, text = jrun(tree, jput(tree, doc), extra=_ids(mark))
+    assert code == 2 and "invisible mark" in text, text
+    none_written(tree, "out.json", "js")
+
+
+@pytest.mark.parametrize("mark", MARKS)
+def test_a_markdown_cell_to_code_with_an_invisible_mark_is_refused(tree, ps, mark):
+    text_in = LABS_MD.replace("FAKE-PT-0001", f"FAKE-PT{mark}-0001")
+    code, text = mrun(tree, mput(tree, md_text(text_in)), extra=_ids(mark))
+    assert code == 2 and "invisible mark" in text, text
+    none_written(tree, "out.md", "md")
+
+
+@pytest.mark.parametrize("mark", MARKS)
+def test_a_vcf_sample_name_with_an_invisible_mark_is_refused(tree, ps, mark):
+    samples = [SAMPLES[0], f"P-9990002{mark}-T01"]
+    p = put(tree, "calls.vcf", vcf_text(samples=samples).encode())
+    code, text = vcf_run(tree, p, extra=(f"P-9990002{mark}-T01",))
+    assert code == 2 and "sample 2" in text, text
+    none_written(tree, "out.vcf", "vcf")
+
+
+def test_a_kept_cell_with_an_emoji_variation_selector_still_codes(tree, ps):
+    """Kept text is scanned through its marks, not refused for them: a note with a
+    variation selector is common and holds no ID."""
+    write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
+                [["9990001", "fine ❤️"], ["9990002", "ok"]])
+    code, text = run(tree, base(tree))
+    assert code == 0, text
+
+
+# --- a reused code the sanitizer in force now masks ----------------------------------------
+
+def _mask(codes):
+    cfg = Path(os.environ["PHIWARD_CONFIG"])
+    rules = ", ".join(f"'{c} => <SUBJ>'" for c in codes)
+    cfg.write_text(cfg.read_text() + f"[sanitize]\npatterns = [{rules}]\n")
+
+
+def _warnings(text):
+    return [ln for ln in text.splitlines() if "warning" in ln]
+
+
+def test_a_reused_code_the_sanitizer_now_masks_is_kept_and_named_in_one_warning(tree, ps,
+                                                                               monkeypatch):
+    monkeypatch.setattr(ps.secrets, "randbelow", lambda n: n - 1)
+    write_table(tree / "data" / "labs.tsv", ["mrn", "site"], [["9990001", "a"], ["9990002", "b"]])
+    code, text = run(tree, base(tree, more=["--keep-order"]))
+    assert code == 0 and not _warnings(text), text
+    assert key_map(tree / "home", "labs") == {"9990001": "S9999", "9990002": "S9998"}
+    _mask(["S9999"])
+    write_table(tree / "data" / "more.tsv", ["mrn", "site"], [["9990001", "c"], ["9990003", "d"]])
+    code, text = run(tree, base(tree, new=False, inp=tree / "data" / "more.tsv",
+                                out=tree / "phi" / "more.tsv", more=["--keep-order"]),
+                     extra=["9990003"])
+    assert code == 0, text
+    assert [r[0] for r in read_table(tree / "phi" / "more.tsv")[1:]] == ["S9999", "S9997"]
+    assert key_map(tree / "home", "labs") == {"9990001": "S9999", "9990002": "S9998",
+                                              "9990003": "S9997"}
+    lines = _warnings(text)
+    assert len(lines) == 1 and "S9999" in lines[0], text
+    assert "S9998" not in text and "S9997" not in text, text  # not reused here, or not masked
+
+
+def test_no_warning_when_no_reused_code_is_masked(tree, ps, monkeypatch):
+    monkeypatch.setattr(ps.secrets, "randbelow", lambda n: n - 1)
+    write_table(tree / "data" / "labs.tsv", ["mrn", "site"], [["9990001", "a"], ["9990002", "b"]])
+    assert run(tree, base(tree))[0] == 0
+    _mask(["S9998"])  # a code of the key this run does not reuse
+    write_table(tree / "data" / "more.tsv", ["mrn", "site"], [["9990001", "c"]])
+    code, text = run(tree, base(tree, new=False, inp=tree / "data" / "more.tsv",
+                                out=tree / "phi" / "more.tsv"))
+    assert code == 0 and not _warnings(text), text
+
+
+def test_markdown_tables_give_one_warning_for_the_masked_reused_codes(tree, ps, monkeypatch):
+    monkeypatch.setattr(ps.secrets, "randbelow", lambda n: n - 1)
+    code, text = mrun(tree, mput(tree, md_text(LABS_MD)), more=("--keep-order",))
+    assert code == 0, text
+    got = key_map(tree / "home", "md")
+    assert got == {"FAKE-PT-0001": "S9999", "9990002": "S9998", "FAKE-PT-0003": "S9997"}
+    _mask(["S9999", "S9997"])
+    second = ("| mrn | n |\n"
+              "| --- | --- |\n"
+              "| FAKE-PT-0001 | 4 |\n"
+              "| FAKE-PT-0003 | 5 |\n")
+    code, text = mrun(tree, mput(tree, md_text(LABS_MD, second), name="b.md"), out="b.md",
+                      new=False)
+    assert code == 0, text
+    lines = _warnings(text)
+    assert len(lines) == 1 and ": S9997, S9999." in lines[0] and "S9998" not in text, text
+
+
+@pytest.mark.parametrize("ctl", ["\x07", "\x1b[0m", "\x7f", "\x85"])
+def test_a_value_to_code_with_a_control_character_is_refused(tree, ps, ctl):
+    """The scan drops control characters and escape sequences too (`inventory.normalize`)."""
+    write_table(tree / "data" / "labs.tsv", ["mrn", "site"],
+                [[f"FAKE-PT{ctl}-0001", "lab"], ["FAKE-PT-0002", "lab"]])
+    code, text = run(tree, base(tree), extra=[f"FAKE-PT{ctl}-0001"])
+    assert code == 2 and "column 1" in text and "control character" in text, text
+    none_written(tree)
+    doc = jdoc()
+    doc["samples"][0]["id"] = f"FAKE-PT{ctl}-0001"
+    code, text = jrun(tree, jput(tree, doc), extra=[f"FAKE-PT{ctl}-0001"])
+    assert code == 2 and "control character" in text, text
+    none_written(tree, "out.json", "js")
+
+
+@pytest.mark.parametrize("entity", ["&#x200B;", "&#xFE0F;", "&#x3164;", "&amp;#x200B;"])
+def test_a_markdown_cell_to_code_with_a_mark_written_as_an_entity_is_refused(tree, ps, entity):
+    text_in = LABS_MD.replace("FAKE-PT-0001", f"FAKE-PT{entity}-0001")
+    code, text = mrun(tree, mput(tree, md_text(text_in)), extra=[f"FAKE-PT{entity}-0001"])
+    assert code == 2 and "table 1: a cell of column 1" in text and "invisible mark" in text, text
+    none_written(tree, "out.md", "md")
+
+
+def test_a_new_id_in_two_markdown_tables_gives_no_warning(tree, ps, monkeypatch):
+    """The second table reuses a code the first one drew in this run: not a code of the key."""
+    _mask(["S9999"])  # the draw skips S9999; no code of the key exists yet
+    monkeypatch.setattr(ps.secrets, "randbelow", lambda n: n - 1)
+    second = ("| mrn | n |\n"
+              "| --- | --- |\n"
+              "| FAKE-PT-0001 | 4 |\n")
+    code, text = mrun(tree, mput(tree, md_text(LABS_MD, second)))
+    assert code == 0 and not _warnings(text), text
+    assert "S9999" not in key_map(tree / "home", "md").values()
+
+
+def test_the_success_line_goes_to_stdout_and_the_warning_to_stderr(tree, ps, monkeypatch):
+    import io
+
+    from helpers import Tty
+    from test_pseudonymize import TtyOut
+    monkeypatch.setattr(ps.secrets, "randbelow", lambda n: n - 1)
+    write_table(tree / "data" / "labs.tsv", ["mrn", "site"], [["9990001", "a"]])
+    assert run(tree, base(tree))[0] == 0
+    _mask(["S9999"])
+    write_table(tree / "data" / "more.tsv", ["mrn", "site"], [["9990001", "c"]])
+    fout, ferr = TtyOut(), io.StringIO()
+    args = base(tree, new=False, inp=tree / "data" / "more.tsv", out=tree / "phi" / "more.tsv")
+    assert ps.main([str(a) for a in args], fin=Tty(), fout=fout, ferr=ferr) == 0
+    assert fout.getvalue().startswith("phiward pseudonymize: wrote the coded table, 1 row(s).")
+    assert "warning" not in fout.getvalue()
+    assert ferr.getvalue().count("\n") == 1 and ": S9999." in ferr.getvalue()
+    assert "9990001" not in fout.getvalue() + ferr.getvalue()

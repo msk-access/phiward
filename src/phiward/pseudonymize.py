@@ -77,6 +77,9 @@ The key: ~/.phiward/backups/keys/NAME.tsv (ID, a tab, the code). No agent sessio
 gateway command can read or write it. Keep a backup of it where no agent can reach it: a lost
 key cannot be rebuilt, and new runs give new codes. A code is `PREFIX` and 4 digits, so a key
 holds at most 9999 IDs. The same ID gets the same code in every table coded with one key.
+An old code stays even when the sanitizer in force now masks it (a rule or a names file added
+later): the agent sees it masked, and the run warns, naming those codes (never an ID). Change
+that rule, or start a new key.
 
 The kinds (the extensions decide; the content must fit them):
 - .tsv, .csv; .txt, read as a TSV, with 2 or more columns (free text is refused);
@@ -147,7 +150,9 @@ The rules:
 - Every column whose header looks like an identifier (the built-in list and [sanitize]
   id_columns) is named in --columns, --drop or --keep. A header the sanitizer would mask is
   refused. A cell's ID is the cell without outer spaces; an empty cell stays empty; a cell
-  with an invisible format character is refused. Two IDs that are the same once normalized
+  with a control character or an invisible mark (a format character, a variation selector, a
+  Hangul filler; in Markdown also as an entity) is refused: remove it first (for an ID the key
+  already holds with the mark, start a new key). Two IDs that are the same once normalized
   as the scan below reads them (P-1, p-1, a full-width P, an en dash; FAKE%2DPT-0001,
   FAKE PT 0001 for FAKE-PT-0001; not FAKE-PT-00011), in IN or in IN and the key, are
   refused: make them one first. A key that already holds two such IDs cannot code either
@@ -505,6 +510,7 @@ class Key:
         self.prefix = prefix
         self.codes = codes  # ID -> code
         self.ident = ident  # (dev, inode, size) when read
+        self.reused: set[str] = set()  # codes of the key this run gives again (`_draw`)
 
 
 def _read_key(kfd: int, file: str) -> Key:
@@ -823,9 +829,21 @@ def _has_cf(text: str) -> bool:
     return any(unicodedata.category(ch) == "Cf" for ch in text)
 
 
+def _has_mark(text: str) -> bool:
+    """Whether a text holds a control character or an invisible mark the scan and the sanitizer
+    drop (`inventory.drop_invisible`: format characters, variation selectors, Hangul
+    fillers...)."""
+    return inventory.drop_invisible(text) != text or \
+        any(unicodedata.category(ch) == "Cc" for ch in text)
+
+
+BAD_ID = "holds a tab, a line break, a control character or an invisible mark"
+
+
 def _bad_id_text(text: str) -> bool:
-    """Whether a value to code holds a tab, a line break or an invisible format character."""
-    return "\t" in text or "\n" in text or "\r" in text or _has_cf(text)
+    """Whether a value to code holds a tab, a line break, a control character or an invisible
+    mark (`_has_mark`): the key would keep a spelling the scan reads without it."""
+    return _has_mark(text)
 
 
 def _is_id_header(name: str, globs: List[str]) -> bool:
@@ -911,6 +929,8 @@ def _draw(ids: List[str], key: Key, san: Sanitizer, m: _Matcher, values: "set[st
     codes = dict(key.codes)
     for v in ids:
         if v in codes:
+            if v in key.codes:
+                key.reused.add(codes[v])
             continue
         while True:
             if not free:
@@ -982,8 +1002,7 @@ def build(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, rows: Lis
     seen = set()
     for i, v in _coded_cells(rows[1:], list(coded)):
         if _bad_id_text(v):
-            raise Refused(f"a cell of column {i + 1} holds a tab, a line break or an "
-                          "invisible format character.")
+            raise Refused(f"a cell of column {i + 1} {BAD_ID}.")
         if v not in seen:
             seen.add(v)
             ids.append(v)
@@ -1085,7 +1104,7 @@ def _sample_check(samples: List[str], keep: "set[int]", san: Sanitizer) -> None:
     if any(n > len(samples) for n in keep):
         raise Refused("--keep-samples names a sample number the VCF does not have.")
     for n, s in enumerate(samples, 1):
-        if not s.strip() or s != s.strip() or \
+        if not s.strip() or s != s.strip() or _has_mark(s) or \
                 any(unicodedata.category(ch).startswith("C") for ch in s):
             raise Refused(f"the name of sample {n} (column {n + 9}) is empty, has outer spaces "
                           "or holds an invisible or control character.")
@@ -1373,8 +1392,7 @@ def _code_json(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text
                               "or null.")
             s = (v if isinstance(v, str) else str(v)).strip()
             if _bad_id_text(s):
-                raise Refused(f"a value at path {n} of --columns holds a tab, a line break or "
-                              "an invisible format character.")
+                raise Refused(f"a value at path {n} of --columns {BAD_ID}.")
             fills.append((parent, slot, s))
         for parent, slot in arrays:
             shuffled[id(parent[slot])] = (n, parent, slot)  # type: ignore[index]
@@ -1541,7 +1559,11 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
             found |= {(opt, s) for s in sub[opt]}  # type: ignore[attr-defined]
         coded = [keys.index(col_key(s.partition("=")[0]))
                  for s in sub["columns"]]  # type: ignore[attr-defined]
-        ids |= {v for _, v in _coded_cells(rows[2:], coded)}
+        for i, v in _coded_cells(rows[2:], coded):
+            # an entity (`&#xFE0F;`) is a mark too: the scan reads the cell decoded
+            if any(_bad_id_text(f) for f in _md_readings(v)):
+                raise Refused(f"table {t}: a cell of column {i + 1} {BAD_ID}.")
+            ids.add(v)
         sub["keep_order"] = opts["keep_order"] or not sub["columns"]
         subs.append(sub)
     if any((opt, s) not in found for opt, specs in names.items() for s in specs):
@@ -1549,6 +1571,7 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
     m = _Matcher(ids | set(key.codes))
     values = {f.strip() for rows in tables for r in rows for c in r for f in _md_readings(c)}
     work = Key(key.prefix, dict(key.codes), key.ident)
+    work.reused = key.reused  # one set: `_run` warns of the key's own codes only
     out: List[List[List[str]]] = []
     cols_of: List[List[int]] = []
     added: List[Tuple[str, str]] = []
@@ -1619,7 +1642,7 @@ def _open_walk(folder: str) -> int:
     return fd
 
 
-def run(argv: Sequence[str]) -> Tuple[int, str]:
+def run(argv: Sequence[str]) -> Tuple[int, str, List[str]]:
     opts = _parse(argv)
     home = _home()
     bfd, kfd = _open_state(home)
@@ -1631,7 +1654,10 @@ def run(argv: Sequence[str]) -> Tuple[int, str]:
             os.close(kfd)
 
 
-def _run(opts: Dict[str, object], home: str, bfd: int, kfd: int) -> Tuple[int, str]:
+def _run(opts: Dict[str, object], home: str, bfd: int, kfd: int
+         ) -> Tuple[int, str, List[str]]:
+    """(the count, the text of the success line, the codes reused from the key that the
+    sanitizer in force masks: `_draw` skips such a code for a new ID, but an old one stays)."""
     if kfd < 0 and not opts["new"]:
         raise Refused("the key does not exist (start one with --new-key).")
     cfg = config.load(os.getcwd())
@@ -1667,8 +1693,10 @@ def _run(opts: Dict[str, object], home: str, bfd: int, kfd: int) -> Tuple[int, s
         # member, a decode error, memory): one fixed text, never the exception's own
         raise Refused(f"the input cannot be read as a {_label(kind, gz)} file.") from None
     _commit(opts, key, bfd, kfd, file, added, out_dir, out_name, data)
+    old = set(key.codes.values())
+    masked = sorted(c for c in key.reused if c in old and not _clean_both(san, c))
     return count, {".vcf": "VCF, {} record(s)", ".json": "JSON file",
-                   ".md": "Markdown tables, {} row(s)"}.get(kind, "table, {} row(s)")
+                   ".md": "Markdown tables, {} row(s)"}.get(kind, "table, {} row(s)"), masked
 
 
 def _code(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, raw: bytes, kind: str,
@@ -1809,7 +1837,7 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
                    "terminal, not through an agent tool. Nothing was written.\n")
         return 2
     try:
-        n, what = run(argv)
+        n, what, masked = run(argv)
     except Refused as exc:
         done = "" if isinstance(exc, Removed) else " Nothing was written."
         ferr.write(f"phiward pseudonymize: {exc}{done}\n")
@@ -1825,4 +1853,10 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
         return 1
     fout.write(f"phiward pseudonymize: wrote the coded {what.format(n)}. Read it with "
                "`phiward run`.\n")
+    if masked:
+        # codes only, never an ID: one line on the terminal the operator reads
+        ferr.write(f"phiward pseudonymize: warning: the sanitizer in force masks codes reused "
+                   f"from the key: {', '.join(masked)}. The agent sees them masked (nothing "
+                   "leaks, but rows with these codes cannot be linked by code). To show them, "
+                   "change the rule or names file that masks them, or start a new key.\n")
     return 0
