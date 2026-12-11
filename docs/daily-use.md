@@ -292,8 +292,8 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
       emphasis marks removed (`**`, `_`, `~~`): `&#70;AKE-PT-0001` and `999**0001**` are
       found. A cell to code with emphasis or an entity (also behind a full-width `＆` or
       an escape such as `%26`) is refused: write the ID plain. An underscore between two
-      letters or digits, in any script (`A_1`, `FAKEé_1x`), is not emphasis. A message names a table by its
-      number. The run reports the row count of all tables.
+      letters or digits, in any script (`A_1`, `FAKEé_1x`), is not emphasis. A message
+      names a table by its number. The run reports the row count of all tables.
   - Not covered: Parquet; convert it to TSV with your own tools first.
   - A file that cannot be read or written as its kind gives one fixed refusal.
 - The rows are shuffled, so a file sorted by MRN does not give away the order of the IDs.
@@ -316,10 +316,10 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
   `see 9990002` refuses and `19990001` does not; a shorter one with a letter as a whole word;
   a shorter one of digits only as the whole field. Each invisible mark in a field, also one
   an escape gives (`%E2%80%8D`), is read as nothing or as an edge, as it suits the ID: marks
-  glued around an ID or inside it do not hide it (`999<mark>0002<mark>7` holds `9990002`). No field may hold an invisible format character,
-  except a zero-width joiner or non-joiner (emoji sequences, Persian and Indic words) in a
-  body cell or a JSON value; a header, a JSON key, a `#` line or any part of a VCF with one
-  is refused. Not found: a short digit ID
+  glued around an ID or inside it do not hide it (`999<mark>0002<mark>7` holds `9990002`).
+  No field may hold an invisible format character, except a zero-width joiner or non-joiner
+  (emoji sequences, Persian and Indic words) in a body cell or a JSON value; a header, a
+  JSON key, a `#` line or any part of a VCF with one is refused. Not found: a short digit ID
   inside a cell (`12` in `12 mg`), an ID glued to other digits (`19990001`), an ID written
   another way (with spaces or other hyphens, `9 990 001`), an ID with its leading zeros
   dropped or added (`0001` and `1`). Check such columns yourself, or drop them. Two IDs

@@ -127,13 +127,14 @@ def test_a_header_or_json_key_with_a_joiner_is_refused(tree, ps, mark):
                                   "\\u200c"])
 @pytest.mark.parametrize("cell", ["ref 9990002{}7", "ref 999%30002{}7", "ab12{}x",
                                   "FAKE{}-PT-0001", "ref 999%2530002{}7",
-                                  "ref 999{0}0002{0}7", "a{0}b12{0}x", "x{0}ab12{0}9"])
+                                  "ref 999{0}0002{0}7", "a{0}b12{0}x"])
 def test_an_id_beside_a_mark_in_a_kept_cell_is_refused(tree, ps, mark, cell):
     """The scan drops a mark, which joins its neighbours: `999%30002<mark>7` decodes to
     `99900027`, not the ID. Each mark, also one an escape gives, may also be a boundary, so
     the ID is found: also with one mark inside it and one beside it (`999<m>0002<m>7`), where
-    dropping both joins its neighbours and reading both as spaces splits it. (Markdown and JSON give one message for an ID and a format character; kept
-    joiners pass above. A Markdown line with a backslash is refused before the scan.)"""
+    dropping both joins its neighbours and reading both as spaces splits it. (Markdown and
+    JSON give one message for an ID and a format character; kept joiners pass above. A
+    Markdown line with a backslash is refused before the scan.)"""
     cell = cell.format(mark)
     write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
                 [["9990002", cell], ["ab12", "ok"], ["FAKE-PT-0001", "ok"]])

@@ -155,8 +155,9 @@ The rules:
   id_columns) is named in --columns, --drop or --keep. A header the sanitizer would mask is
   refused. A cell's ID is the cell without outer spaces; an empty cell stays empty; a cell
   with a control character, a line or paragraph separator (U+2028, U+2029) or an invisible
-  mark (a format character, a variation selector, a Hangul filler) is refused: remove it first (for an ID the key already holds with the mark,
-  start a new key). In Markdown, a cell to code with emphasis or an HTML entity is refused.
+  mark (a format character, a variation selector, a Hangul filler) is refused: remove it
+  first (for an ID the key already holds with the mark, start a new key). In Markdown, a
+  cell to code with emphasis or an HTML entity is refused.
   Two IDs that are the same once normalized as the scan below reads them (P-1, p-1, a
   full-width P, an en dash; FAKE%2DPT-0001, FAKE PT 0001 for FAKE-PT-0001; 999**0005** for
   9990005, as a Markdown copy reads it; not FAKE-PT-00011), in IN or in IN and the key, are
@@ -170,10 +171,11 @@ The rules:
   FAKE.PT.0001 for FAKE-PT-0001); one of 5 or more digits as a whole run of digits; a
   shorter one with a letter as a whole word; a shorter one of digits only as the whole
   field; each also with every invisible mark (also one an escape gives) read as nothing or
-  as an edge, as it suits the ID (999<mark>0002<mark>7 holds 9990002). No
-  field may hold an invisible format character, except a zero-width joiner or non-joiner
-  (emoji, Persian and Indic text) in a body cell or a JSON value (not in a VCF). Drop such a column or clean it first. Run it from the folder of the
-  project whose agent will read the copy (its sandbox settings name the places refused).
+  as an edge, as it suits the ID (999<mark>0002<mark>7 holds 9990002). No field may hold
+  an invisible format character, except a zero-width joiner or non-joiner (emoji, Persian
+  and Indic text) in a body cell or a JSON value (not in a VCF). Drop such a column or
+  clean it first. Run it from the folder of the project whose agent will read the copy (its
+  sandbox settings name the places refused).
 - OUT is a new file of the same kind as IN (the same extensions), inside a protected root of
   your user config and outside every write_to folder (never replaced, mode 0600).
 - Messages never name a cell, a header, a key path or a path; a run reports the row (or VCF
@@ -816,7 +818,9 @@ class _Matcher:
         self.sx = re.compile("|".join(re.escape(v) for v in bare)) if bare else None
         self.wx = re.compile(r"(?<![0-9a-z])(?:" + "|".join(re.escape(v) for v in words) +
                              r")(?![0-9a-z])") if words else None
-        self.words = words
+        self.words = set(words)
+        self.number_lens = sorted({len(v) for v in self.numbers})
+        self.word_lens = sorted({len(v) for v in self.words})
 
     def hit(self, field: str, whole: bool = True) -> bool:
         """`whole`: also the rule of a short digit ID as the whole text (a field; not a line,
@@ -828,9 +832,8 @@ class _Matcher:
                 if self._hit(norm, whole):
                     return True
                 continue
-            joined = norm.replace(MARK_AT, "")
-            if self._hit(joined, whole) or self._hit(norm.replace(MARK_AT, " "), whole) or \
-                    self._edge_hit(norm):
+            if self._hit(norm, whole) or self._hit(norm.replace(MARK_AT, ""), whole) or \
+                    self._hit(norm.replace(MARK_AT, " "), whole) or self._edge_hit(norm):
                 return True
         return False
 
@@ -844,22 +847,25 @@ class _Matcher:
 
     def _edge_hit(self, norm: str) -> bool:
         """A digit ID (as a whole run of digits) or a short ID with a letter (as a whole word)
-        in `norm` with its marks dropped, where the place of a mark may also be an edge."""
-        text, edges = "", set()
-        for ch in norm:
-            if ch == MARK_AT:
-                edges.add(len(text))
-            else:
-                text += ch
-        for ids, inner in ((self.numbers, "0123456789"), (self.words, _WORD_CHARS)):
-            for v in ids:
-                i = text.find(v)
-                while i >= 0:
-                    j = i + len(v)
-                    if (i == 0 or text[i - 1] not in inner or i in edges) and \
-                            (j == len(text) or text[j] not in inner or j in edges):
+        in `norm` with its marks dropped, where the place of a mark may also be an edge. Each
+        place that may start an ID is looked up with each length of an ID: linear in the text
+        and the number of lengths, not of IDs."""
+        parts = norm.split(MARK_AT)
+        text = "".join(parts)
+        edges, n = set(), 0
+        for part in parts[:-1]:
+            n += len(part)
+            edges.add(n)
+        for ids, lens, inner in ((self.numbers, self.number_lens, "0123456789"),
+                                 (self.words, self.word_lens, _WORD_CHARS)):
+            for i in range(len(text)):
+                if i and text[i - 1] in inner and i not in edges:
+                    continue
+                for k in lens:
+                    j = i + k
+                    if j <= len(text) and (j == len(text) or text[j] not in inner or
+                                           j in edges) and text[i:j] in ids:
                         return True
-                    i = text.find(v, i + 1)
         return False
 
 
@@ -1022,8 +1028,11 @@ def _draw(ids: List[str], key: Key, san: Sanitizer, m: _Matcher, values: "set[st
                               "in letter case, Unicode form, digits, escapes or separators (the "
                               "scan reads them as one): make them one first.")
     used = {c.casefold() for c in key.codes.values()} | {v.casefold() for v in key.codes}
-    # as the scan reads them (`S٠٠٠١`, `S%39999`, `S9999<mark>`)
-    used |= {f.replace(MARK_AT, "") for v in values for f in _forms(v)}
+    # as the scan reads them (`S٠٠٠١`, `S%39999`, `S9999<mark>`); only a form of a code's
+    # length can be one
+    n = len(key.prefix) + DIGITS
+    used |= {g for v in values for f in _forms(v) for g in [f.replace(MARK_AT, "")]
+             if len(g) == n}
     free = [n for n in range(1, 10 ** DIGITS)
             if f"{key.prefix}{n:0{DIGITS}d}".casefold() not in used]
     added: List[Tuple[str, str]] = []
