@@ -124,9 +124,9 @@ bin_is_safe() {
         if [ -L "$_pw_n" ]; then
             _pw_hops=$((_pw_hops + 1))
             [ "$_pw_hops" -le 40 ] || { _pw_why=loop; return 1; }
-            _pw_ok=$(find "$_pw_n" -prune -type l \( -user "$_pw_uid" -o -user 0 \) -print) ||
-                _pw_ok=
-            [ "$_pw_ok" = "$_pw_n" ] || note_bad "$_pw_n" || return 1
+            _pw_ok=$(find "$_pw_n" -prune -type l \( -user "$_pw_uid" -o -user 0 \) \
+                -exec printf '%s/' {} \;) || _pw_ok=
+            [ "$_pw_ok" = "$_pw_n/" ] || note_bad "$_pw_n" || return 1
             _pw_t=$(readlink "$_pw_n") && [ -n "$_pw_t" ] || { _pw_why=link; return 1; }
             case $_pw_t in /*) _pw_cur=/ ;; esac
             _pw_todo=$_pw_t${_pw_todo:+/$_pw_todo}
@@ -146,9 +146,9 @@ bin_is_safe() {
         fi
     done
     _pw_bad=$_pw_cur
-    _pw_ok=$(find "$_pw_cur" -prune -type d -user "$_pw_uid" ! -perm -020 ! -perm -002 -print) ||
-        _pw_ok=
-    [ "$_pw_ok" = "$_pw_cur" ] || note_bad "$_pw_cur" || return 1
+    _pw_ok=$(find "$_pw_cur" -prune -type d -user "$_pw_uid" ! -perm -020 ! -perm -002 \
+        -exec printf '%s/' {} \;) || _pw_ok=
+    [ "$_pw_ok" = "$_pw_cur/" ] || note_bad "$_pw_cur" || return 1
     [ "$_pw_nbad" -eq 0 ]
 }
 
@@ -164,8 +164,8 @@ $1
 "
     _pw_nbad=$((_pw_nbad + 1))
     [ "$_pw_nbad" -gt 1 ] || _pw_first=$1
-    if _pw_mine=$(find "$1" -prune -user "$_pw_uid" -print 2>/dev/null) &&
-        [ "$_pw_mine" = "$1" ]; then
+    if _pw_mine=$(find "$1" -prune -user "$_pw_uid" -exec printf '%s/' {} \; 2>/dev/null) &&
+        [ "$_pw_mine" = "$1/" ]; then
         _pw_kind=mine
         _pw_fix="$_pw_fix $(shell_word "$1")"
         _pw_list="$_pw_list
@@ -186,9 +186,11 @@ $1 (another account's)"
 }
 
 above_ok() {
+    # (find prints the path with a / after it, so a trailing newline of a name is kept)
     _pw_ok=$(find "$1" -prune -type d \( -user "$_pw_uid" -o -user 0 \) \
-        \( \( ! -perm -020 ! -perm -002 \) -o -perm -1000 \) -print) || return 1
-    [ "$_pw_ok" = "$1" ]
+        \( \( ! -perm -020 ! -perm -002 \) -o -perm -1000 \) -exec printf '%s/' {} \;) ||
+        return 1
+    [ "$_pw_ok" = "$1/" ]
 }
 
 shell_word() {
@@ -347,10 +349,11 @@ main() {
     [ -x "$_pw_bin/phiward" ] || die "phiward is not in $_pw_bin after the install."
 
     _pw_rc=0
-    if cd "$HOME" 2>/dev/null; then
+    # cd in subshells: the EXIT trap removes $_pw_tmp, which may be relative to this folder
+    if (cd "$HOME") 2>/dev/null; then
         say ""
         say "Starting $_pw_bin/phiward setup"
-        "$_pw_bin/phiward" setup || _pw_rc=$?
+        (cd "$HOME" && exec "$_pw_bin/phiward" setup) || _pw_rc=$?
         _pw_end="setup did not finish (exit status $_pw_rc); its last lines above say why and what to do next."
     else
         _pw_rc=1

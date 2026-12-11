@@ -75,7 +75,9 @@ Or with `pipx`:
 (umask 022; pipx install phiward==0.2.0b3)
 ```
 
-To move to a new release, install it again by its version, with the same `umask 022`.
+To move to a new release, install it again by its version, with the same `umask 022`. With
+pipx, add `--force`: `(umask 022; pipx install --force phiward==VERSION)` (pipx skips a
+package that is installed already).
 `(umask 022; uv tool upgrade phiward)` upgrades only within the version the install named
 (uv keeps that constraint), so after the pinned install above it changes nothing; it is for an
 install without a pin. Then wire the agent tool again

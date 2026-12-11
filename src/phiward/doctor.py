@@ -1090,14 +1090,15 @@ def main(argv: List[str]) -> int:
     if cfg.command_lists:
         from phiward import pin
         bad = [line for line in pin.describe(cfg) if line.endswith(")")]
-        if pin.unapproved(cfg) and machine.gateway_cannot_run(gw):
+        todo = pin.unapproved(cfg)  # it reads every listed program: once
+        if todo and machine.gateway_cannot_run(gw):
             # setup skipped the gateway's questions here: a step that changes nothing now
-            print(f"NOTE: {len(pin.unapproved(cfg))} listed program(s) are not approved as the "
+            print(f"NOTE: {len(todo)} listed program(s) are not approved as the "
                   "broker finds them, but the gateway cannot run here (confinement above), so "
                   "nothing runs them now. Where the gateway runs: check them and run `phiward "
                   "pin` in your own terminal, then restart the broker")
-        elif pin.unapproved(cfg):
-            print(f"WARNING: {len(pin.unapproved(cfg))} listed program(s) are not approved as "
+        elif todo:
+            print(f"WARNING: {len(todo)} listed program(s) are not approved as "
                   "the broker finds them: gateway commands are refused until you check them "
                   "and run `phiward pin` in your own terminal, then restart the broker:")
             for line in bad[:20]:

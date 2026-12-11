@@ -98,6 +98,7 @@ class Kit:
         return self.log.read_text() if self.log.exists() else ""
 
     def run(self, answer: str = "y\n", text: str = None, tty: bool = True, umask: int = 0o002,
+            cwd=None,
             **extra):
         """Run `sh -c TEXT` as the documented line does; with tty, a pty is its stdin and
         `answer` is typed ahead. No controlling terminal, so /dev/tty cannot be opened."""
@@ -108,10 +109,11 @@ class Kit:
             os.umask(umask)
         if not tty:
             p = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                               cwd=cwd,
                                text=True, timeout=60, start_new_session=True, preexec_fn=pre)
             return p.returncode, p.stdout + p.stderr
         master, slave = pty.openpty()
-        p = subprocess.Popen(argv, env=env, stdin=slave, stdout=slave, stderr=slave,
+        p = subprocess.Popen(argv, env=env, stdin=slave, stdout=slave, stderr=slave, cwd=cwd,
                              start_new_session=True, preexec_fn=pre)
         os.close(slave)
         os.write(master, answer.encode())
@@ -347,27 +349,43 @@ STEP_OTHER = ("run the line with your account's own home folder as HOME, or set 
               "writable by others), or ask the admins to remove group and other write on ")
 
 
-@pytest.mark.parametrize("many", [False, True])
-def test_a_folder_of_another_account_names_it_and_a_step_that_works(tmp_path, many):
+def _id(kit, tmp_path, uid):
+    """A made-up `id` that says this account is `uid`."""
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "id").write_text(f'#!/bin/sh\necho {uid}\n')
+    (shim / "id").chmod(0o755)
+    kit.path = f"{shim}:{kit.path}"
+
+
+@pytest.mark.parametrize("case", ["one", "many", "root"])
+def test_a_folder_of_another_account_names_it_and_a_step_that_works(tmp_path, case):
     """A folder on the way that is not yours (root's group-writable /scratch, for one): chmod
     cannot fix it, so the step is your own home folder, or the admins. One such folder: root's
     /usr/bin as the bin folder. Several: a made-up `id` makes this account another one, so its
     own folders on the way stand in for another account's, and all of them are named. (This
     test used the made-up `id` alone and asserted the one-folder text; since every folder is
-    named, that case names several, and /usr/bin keeps the one-folder text covered.)"""
+    named, that case names several, and /usr/bin keeps the one-folder text covered.)
+    The /usr/bin case answers no: run as root, /usr/bin passes the check, and a yes would install
+    into it (CodeRabbit on #160). `root` plays that run with a made-up `id` of 0: the question
+    comes, the no installs nothing, and nothing is written to /usr/bin."""
     kit = Kit(tmp_path)
-    if many:
-        shim = tmp_path / "shim"
-        shim.mkdir()
-        (shim / "id").write_text('#!/bin/sh\necho 4242424\n')
-        (shim / "id").chmod(0o755)
-        kit.path = f"{shim}:{kit.path}"
+    if case == "one" and os.geteuid() == 0:
+        pytest.skip("as root, /usr/bin is the account's own: no refusal to check")
+    if case == "many":
+        _id(kit, tmp_path, 4242424)
     else:
         kit.bin = Path("/usr/bin")
-    rc, out = kit.run()
+    if case == "root":
+        _id(kit, tmp_path, 0)
+    rc, out = kit.run(answer="n\n")
+    if case == "root":
+        assert rc != 0 and "[y/N]" in out and "Nothing installed" in out, out
+        assert "cannot write" not in out and "tool install" not in kit.logged(), out
+        return
     assert rc != 0 and "[y/N]" not in out and "tool install" not in kit.logged(), out
     line = " ".join(out.split())
-    if many:
+    if case == "many":
         assert ("folders on the way to uv's bin folder are not yours alone (another owner, or "
                 "writable by others): refused.") in line, out
         for d in (tmp_path, kit.home):  # .local is not there yet: the walk ends at it
@@ -421,16 +439,24 @@ def test_a_folder_a_link_leads_back_to_is_named_once(tmp_path):
         "Then run the line again."], out
 
 
-@pytest.mark.parametrize("word, want", [
-    ("/a/plain-name_1.x", "/a/plain-name_1.x"), ("/a b", "'/a b'"),
-    ("/it's", "'/it'\\''s'"), ("/tools\n", "'/tools\n'"), ("/x\n\n", "'/x\n\n'")])
-def test_a_path_is_one_word_for_the_shell(word, want):
-    """shell_word, as the steps quote a path: a trailing newline in a folder's name is kept (a
-    command substitution drops it)."""
-    text = SCRIPT.read_text().rsplit("{ main", 1)[0] + 'shell_word "$1"; printf "|"\n'
-    p = subprocess.run(["/bin/sh", "-c", text, "sh", word], capture_output=True, text=True,
-                       timeout=30, env={"PATH": "/usr/bin:/bin"})
-    assert p.stdout == want + "|", p
+@pytest.mark.parametrize("name, mode", [
+    ("tools\n", 0o775), ("x\n\n", 0o775), ("tools\n", 0o755)])
+def test_a_folder_name_that_ends_in_a_newline_is_judged_by_its_mode(tmp_path, name, mode):
+    """Each check compares find's answer with the path; a command substitution drops a trailing
+    newline, so such a folder could not be checked, whatever its mode. It is judged by its mode,
+    and the step quotes its name with the newline (CodeRabbit on #160)."""
+    kit = Kit(tmp_path)
+    top = kit.home / name
+    top.mkdir()
+    top.chmod(mode)
+    kit.bin = top / "bin"
+    rc, out = kit.run()
+    out = out.replace("\r\n", "\n")
+    if mode == 0o755:
+        assert rc == 0 and "tool install" in kit.logged(), out
+        return
+    assert rc != 0 and "[y/N]" not in out and "tool install" not in kit.logged(), out
+    assert f"Fix: chmod go-w '{top}', then run the line again." in out, out
 
 
 def test_no_yes_writes_nothing(tmp_path):
@@ -477,6 +503,16 @@ def test_a_failed_update_shell_is_said_again_at_the_end(tmp_path):
     lines = [" ".join(ln.split()) for ln in out.splitlines() if ln.strip()]
     assert lines[-1] == ("Add ~/.local/bin to PATH in your shell's start file, then open a new "
                          "terminal, so that your shell finds phiward."), out
+
+
+def test_a_relative_tmpdir_is_cleaned_up_after_setup(tmp_path):
+    """The temporary folder goes at the end, also when TMPDIR is relative: the change to the
+    home folder for setup does not move it (CodeRabbit on #160)."""
+    kit = Kit(tmp_path)
+    kit.path = f"{kit.bin}:{kit.path}"
+    rc, out = kit.run(TMPDIR="tmp", cwd=str(tmp_path))
+    assert rc == 0, out
+    assert _all_files(kit.tmpdir) == [] and _all_files(kit.home / "tmp") == [], out
 
 
 def test_a_home_folder_it_cannot_enter_says_setup_did_not_start(tmp_path):
