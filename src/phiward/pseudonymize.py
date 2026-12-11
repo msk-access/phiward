@@ -1030,9 +1030,9 @@ def _draw(ids: List[str], key: Key, san: Sanitizer, m: _Matcher, values: "set[st
     used = {c.casefold() for c in key.codes.values()} | {v.casefold() for v in key.codes}
     # as the scan reads them (`S٠٠٠١`, `S%39999`, `S9999<mark>`); only a form of a code's
     # length can be one
-    n = len(key.prefix) + DIGITS
+    code_len = len(key.prefix) + DIGITS
     used |= {g for v in values for f in _forms(v) for g in [f.replace(MARK_AT, "")]
-             if len(g) == n}
+             if len(g) == code_len}
     free = [n for n in range(1, 10 ** DIGITS)
             if f"{key.prefix}{n:0{DIGITS}d}".casefold() not in used]
     added: List[Tuple[str, str]] = []
