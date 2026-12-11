@@ -74,6 +74,23 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 ### Fixed
 
 - A first install with every default (the install test of 2026-12-10):
+  - On macOS, setup's step count starts at `Step 1 of 5 · Machine` ("Nothing to check on this
+    system"); before, it started at Step 2.
+  - setup's last line opens a shell that reads your start file: `Next: exec bash -i` when it is
+    `.bashrc` (with setup's note when bash's login file does not read it), `Next: exec $SHELL -l`
+    for another file, and `Next: open a new terminal` when `SHELL` is not set. doctor's NOTE
+    uses the same step. When `HOME` is not your account's home folder, doctor says a new shell
+    reads its start files from `HOME` and does not get the PATH line.
+  - After a no to the team template (`setup --from`), setup names the next step.
+  - doctor shows listed programs that are not approved as a NOTE, not a WARNING, where the
+    gateway cannot run on this machine (no backend, no Landlock). When its check cannot decide
+    (it did not finish, or the profile did not run for this process), the WARNING stays. An
+    error in the check is a WARNING on the confinement line, not a stop.
+  - `install.sh` names every folder on the way to uv's bin folder that others can change, in
+    one refusal, with one `chmod go-w` for yours. A path that ends in a newline keeps it in the
+    quoted step. When it cannot change to your home folder, it says setup did not start (not
+    "did not finish"). When `uv tool update-shell` failed, the step to add the folder to PATH
+    is said again at the end, also when setup finished.
   - setup's subjects question (`[sanitize]`) no longer asks again on Enter: with nothing to
     keep, Enter leaves it for later. setup records nothing (a `none` record goes), and doctor
     warns as before. `"none"` is still never the default.

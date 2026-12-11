@@ -1135,6 +1135,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                     "use them here too). The program list is kept, or set to @genomics, with no "
                     "question.")
     else:
+        ask.header("Machine")  # its rows are Linux's: the step still shows, so the count holds
+        ask.say("Nothing to check on this system.")
         ask.header("Config")
     if team:
         ask.say("")
@@ -1153,6 +1155,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                     ask.say("    (added to your own list)")
         if not ask.yes("Use these team settings?", False):
             _nothing_more(ask)
+            ask.say("Next: `(cd ~ && phiward setup)` without `--from` sets up without the team "
+                    "settings; with `--from` again, it uses them.")
             return 1
         n = _merge_team(data, team)
         pp, br, cp = (data.setdefault(s, {}) for s in ("protected_paths", "broker", "copy"))
@@ -1730,7 +1734,13 @@ def _summary(ask: Ask, row: Any, kept: Optional[config.Config], blocked: bool, w
     ask.say("")
     ask.say("Then, in a project folder: `phiward doctor`, and a new Claude Code session; in each "
             "project with protected work: `phiward init` (docs/quickstart.md).")
-    ask.code("Next: exec $SHELL -l")
+    # the shell that reads the start file a new shell starts from (HOME's, as bash reads it)
+    from phiward import claude_env
+    shell = os.environ.get("SHELL", "")
+    cmd, note = claude_env.new_shell(claude_env.start_file(pathid.home(), shell), shell)
+    if note:
+        ask.say(note)
+    ask.code(f"Next: {cmd or 'open a new terminal'}")
 
 
 def first_run(argv: List[str], fout: TextIO) -> int:

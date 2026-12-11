@@ -687,3 +687,13 @@ def login_note(f: str) -> str:
                     f"this PATH. Add the two lines from {f} there too, or have it read "
                     "~/.bashrc.")
     return ""
+
+
+def new_shell(f: str, shell: str) -> Tuple[str, str]:
+    """(the command that opens a shell which reads the start file `f`, login_note's text): for
+    .bashrc `exec bash -i`, since a bash login shell reads it only through bash's login file;
+    else `exec $SHELL -l`. With no SHELL, "" (that line would run `exec -l`): open a new
+    terminal."""
+    if os.path.basename(f) == ".bashrc":
+        return "exec bash -i", login_note(f).strip()
+    return ("exec $SHELL -l" if shell else ""), ""

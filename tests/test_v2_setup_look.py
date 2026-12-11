@@ -223,10 +223,15 @@ def test_the_parts_have_fixed_headers_in_order(fresh, tree):
 
 
 def test_on_macos_the_machine_part_is_not_run_and_shows_as_skipped(fresh, tree, monkeypatch):
+    # it asserted no "Step 1 of 5" here, so a macOS run started at "Step 2 of 5" (found by the
+    # macOS install test); the Machine step now shows, with nothing to check, before Config
     monkeypatch.setattr(sys, "platform", "darwin")
     code, out = _run(fresh, tree, FRESH[2:])
     assert code == 0, out
-    assert "Step 1 of 5" not in out and "Step 2 of 5 - Config" in out, out
+    heads = re.findall(r"^Step (\d) of 5 - (\w+)$", out, re.M)
+    assert heads[:2] == [("1", "Machine"), ("2", "Config")], out
+    machine_part = out.split("Step 1 of 5 - Machine", 1)[1].split("Step 2 of 5", 1)[0]
+    assert machine_part.strip() == "Nothing to check on this system.", machine_part
     summary = out.split("Step 5 of 5 - Summary", 1)[1]
     assert re.search(r"^  -\s+Machine\b", summary, re.M), summary
 
@@ -300,6 +305,34 @@ def test_the_summary_marks_each_part_and_ends_with_a_new_shell(fresh, tree):
     for part in ("Machine", "Config", "Wiring", "Broker"):
         assert re.search(rf"^  ok\s+{part}\b", summary, re.M), (part, summary)
     assert out.rstrip().splitlines()[-1] == "Next: exec $SHELL -l", out
+
+
+@pytest.mark.parametrize("shell, files, note, last", [
+    ("/bin/bash", {".bashrc": "# FAKE\n", ".bash_profile": ". ~/.bashrc\n"}, False,
+     "Next: exec bash -i"),
+    ("/bin/bash", {".bashrc": "# FAKE\n", ".bash_profile": "# FAKE: reads nothing else\n"},
+     True, "Next: exec bash -i"),
+    ("/bin/bash", {".bash_profile": "# FAKE\n"}, False, "Next: exec $SHELL -l"),
+    ("/bin/zsh", {".zshrc": "# FAKE\n"}, False, "Next: exec $SHELL -l"),
+    ("", {".profile": "# FAKE\n"}, False, "Next: open a new terminal"),
+])
+def test_the_last_step_gives_a_shell_that_reads_the_start_file(
+        fresh, tree, monkeypatch, shell, files, note, last):
+    """#154's fix for doctor, in setup's last line: a bash login shell reads .bashrc only through
+    bash's login file, so for .bashrc it is `exec bash -i`, with setup's note when that login
+    file does not read it. With no SHELL, `exec $SHELL -l` would run `exec -l`: open a new
+    terminal."""
+    if shell:
+        monkeypatch.setenv("SHELL", shell)
+    else:
+        monkeypatch.delenv("SHELL", raising=False)
+    monkeypatch.delenv("ZDOTDIR", raising=False)
+    for name, text in files.items():
+        (fresh / name).write_text(text)
+    _code, out = _run(fresh, tree)
+    lines = out.rstrip().splitlines()
+    assert lines[-1] == last, out
+    assert ("does not read ~/.bashrc" in out.split("Step 5 of 5", 1)[1]) is note, out
 
 
 def test_the_summary_marks_a_failed_wiring_and_a_skipped_broker(fresh, tree, monkeypatch):

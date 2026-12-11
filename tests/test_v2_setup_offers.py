@@ -372,7 +372,8 @@ def test_only_setup_imports_the_fix():
     used = {n.attr for n in ast.walk(ast.parse((SRC / "doctor.py").read_text()))
             if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
             and n.value.id == "claude_env"}
-    assert used == {"account_home", "login_note", "path_line_file", "sandbox_bin"}, used
+    # login_note became new_shell (it calls login_note): one step for doctor and setup's end
+    assert used == {"account_home", "new_shell", "path_line_file", "sandbox_bin"}, used
 
 
 def test_machines_steps_name_setup_first():

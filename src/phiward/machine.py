@@ -343,6 +343,20 @@ def gateway() -> Row:
     return Row(GATEWAY, "no", why, REMOTE)
 
 
+# self_test's words when the profile was built but did not run for this process (inside another
+# sandbox, or bwrap refused here): a broker started elsewhere may still run it
+RUN_FAILED = ("the gateway profile cannot start a process here",
+              "this process is inside another sandbox",
+              "the profile does not compile or cannot be applied here")
+
+
+def gateway_cannot_run(row: Row) -> bool:
+    """Whether the gateway's row is a definite "no" for this machine: phiward found no way to
+    confine a command here (no backend, no Landlock), not a profile that failed to run for this
+    process. Fail-closed: any other answer is False."""
+    return row.part == GATEWAY and row.answer == "no" and not row.text.startswith(RUN_FAILED)
+
+
 def launchers() -> Row:
     """phiward's own files as `launch` and every wrapped MCP server check them at their start
     (`selfcheck.check_isolated`, in a separate interpreter), with the same refusal and step."""
