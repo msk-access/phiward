@@ -104,11 +104,17 @@ def unfolded(text: str) -> str:
     The invisible marks go first, so a mark between a letter and its accent (or inside `\\ `)
     does not keep them apart, and a second call changes nothing (NFKC makes no mark from a
     character that is kept: a test checks). The escaped space goes last, after NFKC has made
-    any full-width `\\` or space a plain one."""
+    any full-width `\\` or space a plain one. It is read in one pass with the escaped
+    backslash (`\\\\`, kept as written), so a backslash pair before a space stays."""
     text = _ESCAPES.sub("", text)
     if not text.isascii():  # NFKC leaves ASCII text as it is
         text = unicodedata.normalize("NFKC", drop_invisible(text))
-    return text.replace("\\ ", " ")  # `ls -b`, `printf %q`: an escaped space is a space
+    # `ls -b`, `printf %q`: an escaped space is a space. A backslash pair stays as it is, read in
+    # the same pass, so a pair before a space is not read again as an escaped space
+    return _ESCAPED.sub(lambda m: " " if m.group(0) == "\\ " else m.group(0), text)
+
+
+_ESCAPED = re.compile(r"\\[\\ ]")
 
 
 def _short(t: str) -> bool:
@@ -123,14 +129,17 @@ def _strings_of(name: str, stop: Set[str]) -> List[str]:
         # in that form too
         name = name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
     written, name = name, unfolded(name)
-    pieces = [p for p in re.split(r"[\x00-\x1f\x7f]", name) if p]
+    pieces = [p for p in _CONTROL.split(written) if p]
     if len(pieces) > 1:
-        # a name with a line break or a tab: tools print it split, escaped (`\n`) or with `?`,
-        # so each piece is masked too
-        for p in pieces:
+        # a name with a control character (a line break, a tab, a carriage return): tools print
+        # it split, escaped (`\n`) or with `?`, so each piece is masked too. A piece split as
+        # written is too short only if it is too short as written too; the pieces of the
+        # unfolded name are masked as well (a terminal prints `Ab\rCd` as `AbCd`)
+        pieces += [p for p in _CONTROL.split(name) if p]
+        for p in dict.fromkeys(pieces):
             out += _strings_of(p, stop)
     # too short counts the name as written too: removing its invisible marks does not unmask it
-    for t, w in {(name, written), (name.split(".")[0], written.split(".")[0])}:
+    for t, w in {(name, written), (name.split(".")[0], _written_stem(written))}:
         f = t.casefold()
         if (_short(t) and _short(w)) or f in stop or not t.strip():
             continue
@@ -138,6 +147,22 @@ def _strings_of(name: str, stop: Set[str]) -> List[str]:
         if t.lower() != f:  # re.IGNORECASE folds simply (it does not turn "ß" into "ss")
             out.append(t.lower())
     return out
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _written_stem(written: str) -> str:
+    """The stem of a name as written, cut where the stem of its unfolded form is cut: at the
+    first `.`, or at a character NFKC makes into a dot (full-width `．`, `⒈` = `1.`), whose
+    text before the dot is kept."""
+    w = written.split(".")[0]
+    for i, c in enumerate(w):
+        if not c.isascii():
+            d = unicodedata.normalize("NFKC", c)
+            if "." in d:
+                return w[:i] + d.split(".")[0]
+    return w
 
 
 # Kept between calls in a long-lived process (the broker):
