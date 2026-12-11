@@ -959,14 +959,16 @@ def _inner(args):
     return (f"import subprocess, os\n"
             f"p = subprocess.run([{PY!r}, '-m', 'phiward', 'launch'] + {list(args)!r}, "
             f"stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, "
-            f"env=dict(os.environ, PYTHONPATH={SRC!r}))\nprint(p.stdout)\n")
+            f"env=dict(os.environ, PYTHONPATH={SRC!r} + ':' + os.environ.get('PYTHONPATH', '')))"
+            f"\nprint(p.stdout)\n")
 
 
 # macOS: a launch inside a session uses the account's home, which only a CI runner may give a test
 # (as in test_v2_nested_launch)
-_NESTED = pytest.param("nested", marks=pytest.mark.skipif(
+_NESTED = pytest.param("nested", marks=[pytest.mark.skipif(
     sys.platform == "darwin" and not os.environ.get("GITHUB_ACTIONS"),
-    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a launch inside a session uses the account's home"))
+    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a launch inside a session uses the account's home"),
+    pytest.mark.real_home])
 
 
 @needs_confine
@@ -1564,7 +1566,7 @@ class _Relay:
         step(self.tool.terminate)
         try:
             self.tool.wait(timeout=10)
-        except subprocess.TimeoutExpired as e:
+        except Exception as e:
             first.append(e)
             step(self.tool.kill)
             step(self.tool.wait)

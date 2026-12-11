@@ -175,7 +175,8 @@ def test_many_small_folders_shrink_the_view_quickly(tree):
     # hundreds per folder here (2400 folders)
     # the limit is below the view's unshrunk cost, which holds the folders above the tree
     # (/private/tmp, /) too: a fixed limit had no slack for them
-    full, _s, _w = wholetool.hidden_view([], [str(runs) + "/*/panel"], (), limit=10 ** 9)
+    full, _s, unshrunk = wholetool.hidden_view([], [str(runs) + "/*/panel"], (), limit=10 ** 9)
+    assert not unshrunk
     limit = sum(wholetool._OP_ARGS[o[0]] for o in full) * 3 // 4
     steps = [0]
     dirname = os.path.dirname

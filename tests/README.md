@@ -18,11 +18,16 @@ uv run --with pytest --with pytest-timeout python -m pytest --timeout=300 \
   the folder on each run. (On Linux a session replaces `/tmp`; CI uses `$RUNNER_TEMP`.) The
   suite refuses to start when the folder is inside a git work tree (a test's commit would land
   in that repository) or a `.claude` folder.
-- Nothing reads your home folder: the run and each tree have a made-up `HOME`, and a child
-  process with your real `HOME` fails its test. A Python child also sees that `HOME` in the
-  password database (`tests/childsite/sitecustomize.py`). No `claude` is on PATH; a test that
-  needs one puts a made-up one there. A test that must use the real home folder is marked
-  `real_home`.
+- Your home folder stays out of the run: the run and each tree have a made-up `HOME`, and a
+  child process with your real `HOME` fails its test. A Python child also sees that `HOME` in
+  the password database (`tests/childsite/sitecustomize.py`). No `claude` is on PATH: a PATH
+  folder that holds one is left out (a NOTE names one outside your home folder); a test that
+  needs a `claude` puts a made-up one there. Settings variables that point into your home
+  folder (`PHIWARD_CONFIG`, `CLAUDE_CONFIG_DIR`, `XDG_*`) are cleared. Limits: a test marked
+  `real_home` uses the real home folder on purpose (the macOS session canary, CI only), and a
+  child with no `HOME`, or a Python child started with `-I`, `-E` or `-S` (phiward starts some
+  of its own so), still finds your home folder in the password database
+  (`_children_never_see_the_real_home` in conftest.py lists all).
 
 - `-m "not slow"`: the quick loop; it leaves out the cost and property tests over many entries
   (marked `slow`). Every full run and CI run them.

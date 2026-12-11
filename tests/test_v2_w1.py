@@ -150,13 +150,15 @@ def test_w1_shared_tmp_is_not_a_write_place(tree):
 @pytest.mark.skipif(sys.platform == "darwin" and not os.environ.get("GITHUB_ACTIONS"),
                     reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a launch inside a session uses the "
                            "account's home")
+@pytest.mark.real_home  # on macOS: launch inside a session uses the account's home
 def test_w1_launch_inside_launch_runs_directly(tree, monkeypatch):
     if sys.platform == "darwin":
         import pwd
         monkeypatch.setenv("HOME", pwd.getpwuid(os.getuid()).pw_dir)
     inner = (f"import subprocess, os; r = subprocess.run([{PY!r}, '-m', 'phiward', 'launch', '--', "
              f"{PY!r}, '-c', 'print(\"INNER-RAN\")'], capture_output=True, text=True, env=dict(os.environ, "
-             f"PYTHONPATH={SRC!r})); print(r.stdout + r.stderr)")
+             f"PYTHONPATH={SRC!r} + ':' + os.environ.get('PYTHONPATH', ''))); "
+             "print(r.stdout + r.stderr)")
     _, out = launch(tree, inner)
     # Linux too: the tool's seccomp fingerprint says it is inside a session, so it does not
     # wrap again (test_v2_nested_launch.py)

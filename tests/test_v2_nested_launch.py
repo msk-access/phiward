@@ -199,7 +199,7 @@ def _inner(args):
     return (f"import subprocess, os\n"
             f"p = subprocess.Popen([{PY!r}, '-m', 'phiward', 'launch'] + {list(args)!r}, "
             f"stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, "
-            f"env=dict(os.environ, PYTHONPATH={SRC!r}))\n"
+            f"env=dict(os.environ, PYTHONPATH={SRC!r} + ':' + os.environ.get('PYTHONPATH', '')))\n"
             f"out = p.communicate()[0]\n"
             f"print('CHILD-%d' % p.pid)\nprint(out)\nprint('INNER-EXIT-%d' % p.returncode)\n")
 
