@@ -181,8 +181,7 @@ with its separators (`-`, `_`, `.`, a space; not a tab) changed or left out: `FA
 masks `FAKE_PT_0001`, `FAKE PT 0001` and `FAKEPT0001`. Shorter and digits-only names, and
 names with a separator at either end, are masked only as written. A name with a control
 character (a line break, a tab, a carriage return) is also masked piece by piece, as tools print
-it split or with `?`. An escaped space (`\ `) is read as a space; an escaped backslash (`\\`)
-stays as written. What is not matched is
+it split or with `?`. What is not matched is
 listed in the
 [threat model](threat-model.md#known-sanitizer-short-names).
 

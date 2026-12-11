@@ -316,3 +316,8 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   go to a folder the agent can write. Refuse instead.
 - **Repository roots only inside the repository:** a repo config protects folders next to it
   (`../secret`); the name listing this allows is stated in the threat model.
+- **An idempotent read of the escaped space** (`\\` and `\ ` in one pass, or `\ ` until nothing
+  changes): `unfolded` reads a backslash pair before a space again on a second call, and the
+  sanitizer's decoded look and the pseudonymize scan rely on that to find a quoted name
+  (`"FAKE\\ Jane"` for `FAKE\ Jane`). Each idempotent rule tried masks less in some quoted
+  spelling; a test pins the quoted case.

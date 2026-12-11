@@ -104,17 +104,11 @@ def unfolded(text: str) -> str:
     The invisible marks go first, so a mark between a letter and its accent (or inside `\\ `)
     does not keep them apart, and a second call changes nothing (NFKC makes no mark from a
     character that is kept: a test checks). The escaped space goes last, after NFKC has made
-    any full-width `\\` or space a plain one. It is read in one pass with the escaped
-    backslash (`\\\\`, kept as written), so a backslash pair before a space stays."""
+    any full-width `\\` or space a plain one."""
     text = _ESCAPES.sub("", text)
     if not text.isascii():  # NFKC leaves ASCII text as it is
         text = unicodedata.normalize("NFKC", drop_invisible(text))
-    # `ls -b`, `printf %q`: an escaped space is a space. A backslash pair stays as it is, read in
-    # the same pass, so a pair before a space is not read again as an escaped space
-    return _ESCAPED.sub(lambda m: " " if m.group(0) == "\\ " else m.group(0), text)
-
-
-_ESCAPED = re.compile(r"\\[\\ ]")
+    return text.replace("\\ ", " ")  # `ls -b`, `printf %q`: an escaped space is a space
 
 
 def _short(t: str) -> bool:
@@ -154,15 +148,14 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 def _written_stem(written: str) -> str:
     """The stem of a name as written, cut where the stem of its unfolded form is cut: at the
-    first `.`, or at a character NFKC makes into a dot (full-width `．`, `⒈` = `1.`), whose
-    text before the dot is kept."""
-    w = written.split(".")[0]
-    for i, c in enumerate(w):
-        if not c.isascii():
-            d = unicodedata.normalize("NFKC", c)
-            if "." in d:
-                return w[:i] + d.split(".")[0]
-    return w
+    first dot that unfolding keeps, a `.` or a character NFKC makes into a dot (full-width `．`,
+    `⒈` = `1.`, whose text before the dot is kept). A dot inside an escape sequence that
+    unfolding removes does not cut it; every written character before the cut counts."""
+    for i, c in enumerate(written):
+        d = c if c.isascii() else unicodedata.normalize("NFKC", c)
+        if "." in d and "." in unfolded(written[:i + 1]):
+            return written[:i] + d.split(".")[0]
+    return written
 
 
 # Kept between calls in a long-lived process (the broker):

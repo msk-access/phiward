@@ -200,22 +200,19 @@ def test_the_written_stem_ends_where_the_unfolded_stem_ends():
         assert "zqx" in inventory._strings_of(f"Zqx{mark}\uff0ebam", set()), ascii(mark)
     # a character NFKC makes into text and a dot (`⒈` is `1.`) keeps that text in the stem
     assert "zq1" in inventory._strings_of("Zq\ufe0f\u2488txt", set())
+    # a dot inside an escape sequence that unfolding removes does not end the stem
+    assert "zqx" in inventory._strings_of("Z\x1b]\uff0e\x07qx.txt", set())
 
 
-@pytest.mark.parametrize("text", ["a\\\\ b", "a\\\\\\ b", "\\\\\\\\ x", "a\\\\\\\\\\ b",
-                                  "a\uff3c\\ b", "a\\\uff3c\u3000b",
-                                  "\uff3c\uff3c\u3000x"])
-def test_an_escaped_backslash_before_a_space_reads_the_same_twice(text):
-    # `\\` is a backslash pair, kept as written; only `\ ` is an escaped space
-    once = inventory.unfolded(text)
-    assert inventory.unfolded(once) == once, (ascii(text), ascii(once))
-    assert inventory.normalize(inventory.normalize(text)) == inventory.normalize(text)
-
-
-def test_an_escaped_space_is_a_space_and_a_backslash_pair_stays():
-    assert inventory.unfolded("a\\ b") == "a b"
-    assert inventory.unfolded("a\\\\ b") == "a\\\\ b"
-    assert inventory.unfolded("a\\\\\\ b") == "a\\\\ b"
+def test_a_quoted_name_with_a_backslash_before_a_space_is_not_released():
+    # JSON or Python quoting doubles the backslash of `FAKE\ Jane`; the escaped space is read
+    # again on the second look, so the line still holds the name (this is why `unfolded` is
+    # not idempotent for a backslash pair before a space)
+    from phiward import pseudonymize, sanitize
+    san = sanitize.Sanitizer(entries=sorted(set(inventory._strings_of("FAKE\\ Jane", set()))))
+    out = san.clean('x "FAKE\\\\ Jane" y')
+    assert "Jane" not in out, out
+    assert any("FAKE Jane" in f for f in pseudonymize._md_readings("FAKE\\\\ Jane"))
 
 
 # --- R5: controls that stay plain ---------------------------------------------------------------
