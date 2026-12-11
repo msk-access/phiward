@@ -193,8 +193,8 @@ resolves it once, opens it without following links, and sends what it reads as a
 - what Claude Code or git reads from a folder (`.claude`, `CLAUDE.md`, `CLAUDE.local.md`,
   `AGENTS.md`, `.mcp.json`, `.git`) is skipped and counted at any depth. These names and the
   login files are compared in any letter case (`.GIT`, `.RPROFILE`). A source that is or is
-  inside one of them is refused, as a local copy refuses it; a `.claude` above the folder you
-  push from (Claude Code's worktrees) does not count. Names cannot tell a folder that is laid
+  inside one of them is refused, as a local copy refuses it; the `.claude` that holds Claude
+  Code's worktrees (`.claude/worktrees/NAME`) does not count for a source in one. Names cannot tell a folder that is laid
   out as a git repository under another name (`HEAD`, `config`, `objects`): read what an agent
   pushed before you run git there;
 - the remote side cannot ask for anything: the stream goes one way;

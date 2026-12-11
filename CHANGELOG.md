@@ -62,8 +62,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   is inside `.claude`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json` or `.git` (copy
   without it); a pull skips them. A push refuses a source that is or is inside one of them (also
   `x/.git/`, `x/.git/.` and a link to one), skips them inside what it sends, at any depth, and
-  compares these names and the login files it skips in any letter case (`.GIT`, `.Rprofile`). A
-  `.claude` folder above the folder you push from does not count (Claude Code's worktrees).
+  compares these names and the login files it skips in any letter case (`.GIT`, `.Rprofile`). The
+  `.claude` that holds Claude Code's worktrees (`.claude/worktrees/NAME`) does not count.
 - Upgrading with an endpoint security tool: a local copy's rsync command line (C2 in
   `docs/endpoint-security.md`) has more `--exclude` arguments. Update the C2 matcher when you
   upgrade, or local copies are blocked.

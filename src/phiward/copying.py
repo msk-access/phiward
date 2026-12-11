@@ -140,27 +140,23 @@ READ_LATER_WHY = ("a source is or holds a file or folder that Claude Code or git
                   "CLAUDE.md, CLAUDE.local.md, AGENTS.md, .mcp.json, .git); copy without it")
 
 
-def _parts_below(path: str, base: str, outside: Callable[[str], List[str]]) -> List[str]:
-    """The parts of `path` below the folder `base` (none when it is `base`), or `outside(path)`
-    when it is not below it."""
-    base = base.rstrip("/")
-    if path == base:
-        return []
-    return path[len(base) + 1:].split("/") if path.startswith(base + "/") else outside(path)
+def _judged_parts(path: str) -> List[str]:
+    """The parts of `path` that decide whether a push source is what Claude Code or git reads:
+    all of them, except a `.claude` that holds Claude Code's worktrees (`.claude/worktrees/NAME`
+    and below: a project checked out there is not Claude Code's folder)."""
+    parts = path.split("/")
+    return [p for i, p in enumerate(parts)
+            if not (_read_later(p) and p.casefold() == ".claude" and i + 2 < len(parts)
+                    and parts[i + 1].casefold() == "worktrees")]
 
 
 def push_source_reads_later(spec: str, resolved: str, cwd: str) -> bool:
     """Whether the push source `spec` (resolved, once, to `resolved`) is or is inside what Claude
-    Code or git reads, in any letter case: a part of it as written or as resolved, below the
-    working folder (what is above it never arrives: Claude Code's worktrees are under
-    `.claude`), or its own name (`.` in a `.git` folder); or a `.git` anywhere above it (a
-    folder inside one is git's, never a project). A spelling outside the working folder is
-    judged by its own name only: its folders are the resolved path's, judged whole."""
+    Code or git reads, in any letter case: a part of its path as written or as resolved, except
+    the `.claude` above Claude Code's worktrees; or a `.git` anywhere (a folder inside one is
+    git's, never a project)."""
     given = os.path.normpath(os.path.join(cwd, os.path.expanduser(spec)))
-    parts = _parts_below(given, os.path.normpath(cwd), lambda p: [os.path.basename(p)]) + \
-        _parts_below(resolved, os.path.realpath(cwd), lambda p: p.split("/")) + \
-        [os.path.basename(resolved)]
-    return any(_read_later(p) for p in parts) or \
+    return any(_read_later(p) for p in _judged_parts(given) + _judged_parts(resolved)) or \
         any(pathid.fold(p.casefold()) == ".git" for p in resolved.split("/"))
 
 

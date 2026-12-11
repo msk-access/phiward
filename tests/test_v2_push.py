@@ -548,3 +548,18 @@ def test_a_link_to_the_worktree_pushed_by_its_full_path_is_not_refused(tree, hpc
         code = copying.execute(["--dry-run", spec, "hpc-test:/work/me/proj"], str(wt),
                                dict(os.environ), out)
         assert code == 0 and "would send files=1" in out.getvalue(), (spec, out.getvalue())
+
+
+@pytest.mark.parametrize("where, spec", [(".claude", "settings.json"), (".claude", "."),
+                                         (".claude/commands", "x.md"), (".claude/worktrees", "."),
+                                         (".CLAUDE/commands", "x.md")])
+def test_a_working_folder_inside_a_claude_folder_is_no_exception(tree, hpc, where, spec):
+    # only Claude Code's worktrees (.claude/worktrees/NAME) are projects inside a .claude folder
+    plant(tree / "repo", ".claude/settings.json", ".claude/commands/x.md")
+    cwd = tree / "repo" / where
+    if not cwd.exists():
+        os.rename(tree / "repo" / ".claude", tree / "repo" / ".CLAUDE")
+    out = io.StringIO()
+    code = copying.execute(["--dry-run", spec, "hpc-test:/work/me/proj"], str(cwd),
+                           dict(os.environ), out)
+    assert code == 2 and "Claude Code or git reads" in out.getvalue(), out.getvalue()
