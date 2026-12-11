@@ -319,7 +319,8 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
   another way (with spaces or other hyphens, `9 990 001`), an ID with its leading zeros
   dropped or added (`0001` and `1`). Check such columns yourself, or drop them. Two IDs
   that are the same once normalized, as the scan reads them (`P-1`, `p-1`, a full-width
-  `Ｐ-1`; `FAKE%2DPT-0001`, `FAKE PT 0001` for `FAKE-PT-0001`; not `FAKE-PT-00011`), in the
+  `Ｐ-1`; `FAKE%2DPT-0001`, `FAKE PT 0001` for `FAKE-PT-0001`; `999**0005**` for `9990005`,
+  as a Markdown copy reads it; not `FAKE-PT-00011`), in the
   input or in the input and the key, are refused: make them one first. A key that already
   holds two such IDs cannot code either again: start a new key. The output is a new file of the same kind inside a protected root of your user
   config, outside every `write_to` folder. It is never replaced. The agent reads it through `phiward run`, masked; the codes pass the masks.

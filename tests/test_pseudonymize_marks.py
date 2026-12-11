@@ -1,6 +1,7 @@
 """`phiward pseudonymize`: an ID to code with an invisible mark the scan drops (not only a format
 character) is refused in every kind of input; a code reused from the key that the sanitizer in
-force now masks is kept, and the run warns with the code only. Made-up IDs only."""
+force now masks is kept, and the run warns with its key line only; an ID with Markdown
+emphasis or an entity and its plain spelling never get two codes. Made-up IDs only."""
 
 import os
 from pathlib import Path
@@ -263,3 +264,35 @@ def test_a_markdown_id_with_an_underscore_inside_a_word_codes(tree, ps, ident, k
           "| FAKE-PT-0002 | ok |\n")
     code, text = mrun(tree, mput(tree, md), extra=[ident])
     assert code == 0, text
+
+
+def test_an_id_with_emphasis_in_the_key_and_its_plain_spelling_get_no_second_code(tree, ps):
+    # a table (not Markdown) may code `999**0005**`; the scan of a Markdown copy reads it as
+    # `9990005`, so the plain spelling later is the same subject, never a second code
+    write_table(tree / "data" / "labs.tsv", ["mrn", "site"], [["999**0005**", "a"]])
+    assert run(tree, base(tree))[0] == 0
+    before = key_map(tree / "home", "labs")
+    for i, spelling in enumerate(["9990005", "999_0005_", "999&#48;005"]):
+        write_table(tree / "data" / f"p{i}.tsv", ["mrn", "site"], [[spelling, "b"]])
+        code, text = run(tree, base(tree, new=False, inp=tree / "data" / f"p{i}.tsv",
+                                    out=tree / "phi" / f"p{i}.tsv"))
+        assert code == 2 and "Markdown emphasis or an HTML entity" in text, (spelling, text)
+        assert key_map(tree / "home", "labs") == before
+
+
+def test_a_plain_id_in_the_key_and_its_spelling_with_emphasis_get_no_second_code(tree, ps):
+    write_table(tree / "data" / "labs.tsv", ["mrn", "site"], [["9990005", "a"]])
+    assert run(tree, base(tree))[0] == 0
+    write_table(tree / "data" / "more.tsv", ["mrn", "site"], [["999**0005**", "b"]])
+    code, text = run(tree, base(tree, new=False, inp=tree / "data" / "more.tsv",
+                                out=tree / "phi" / "more.tsv"))
+    assert code == 2 and "Markdown emphasis or an HTML entity" in text, text
+    assert list(key_map(tree / "home", "labs")) == ["9990005"]
+
+
+def test_an_id_with_emphasis_alone_still_codes_and_an_underscore_in_a_word_twins_nothing(tree,
+                                                                                       ps):
+    write_table(tree / "data" / "labs.tsv", ["mrn", "site"],
+                [["999**0005**", "a"], ["A_1", "b"], ["A1", "c"]])
+    assert run(tree, base(tree))[0] == 0
+    assert set(key_map(tree / "home", "labs")) == {"999**0005**", "A_1", "A1"}
