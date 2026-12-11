@@ -151,9 +151,9 @@ The rules:
   id_columns) is named in --columns, --drop or --keep. A header the sanitizer would mask is
   refused. A cell's ID is the cell without outer spaces; an empty cell stays empty; a cell
   with a control character or an invisible mark (a format character, a variation selector, a
-  Hangul filler; in Markdown also as an entity) is refused: remove it first (for an ID the key
-  already holds with the mark, start a new key). Two IDs that are the same once normalized
-  as the scan below reads them (P-1, p-1, a full-width P, an en dash; FAKE%2DPT-0001,
+  Hangul filler) is refused: remove it first (for an ID the key already holds with the mark,
+  start a new key). In Markdown, a cell to code with an HTML entity is refused. Two IDs
+  that are the same once normalized as the scan below reads them (P-1, p-1, a full-width P, an en dash; FAKE%2DPT-0001,
   FAKE PT 0001 for FAKE-PT-0001; not FAKE-PT-00011), in IN or in IN and the key, are
   refused: make them one first. A key that already holds two such IDs cannot code either
   again: start a new key. No field of the output (a
@@ -1560,9 +1560,11 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
         coded = [keys.index(col_key(s.partition("=")[0]))
                  for s in sub["columns"]]  # type: ignore[attr-defined]
         for i, v in _coded_cells(rows[2:], coded):
-            # an entity (`&#xFE0F;`) is a mark too: the scan reads the cell decoded
-            if any(_bad_id_text(f) for f in _md_readings(v)):
-                raise Refused(f"table {t}: a cell of column {i + 1} {BAD_ID}.")
+            # the key keeps the cell as written, the scan reads it decoded (`&#45;` as `-`,
+            # `&#7;` and `&#x200B;` as nothing): an ID is written plain, as a header is
+            if html.unescape(v) != v:
+                raise Refused(f"table {t}: a cell of column {i + 1} holds an HTML entity: "
+                              "write the ID plain.")
             ids.add(v)
         sub["keep_order"] = opts["keep_order"] or not sub["columns"]
         subs.append(sub)

@@ -642,7 +642,9 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     patterns` rule or names file can mask old codes: both hide a code, never leak an ID. A new
     code skips one the sanitizer masks, but an old code is not checked again: a run that
     reuses one keeps it and prints one warning that names those codes. That line, on a
-    terminal the agent may read, tells that their IDs were already in the key. Wide tables with IDs
+    terminal the agent may read, tells that their IDs were already in the key, and shows the
+    codes unmasked (a code that a names file masks is also the name of an entry under a
+    protected root). Wide tables with IDs
     as headers are refused, not covered.
   - A run on a file the agent made or asked for, or with a key the agent chose, confirms the IDs
     it guessed (they get old codes). The command refuses inputs in the places an agent writes

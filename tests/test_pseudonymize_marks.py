@@ -72,7 +72,7 @@ def test_a_vcf_sample_name_with_an_invisible_mark_is_refused(tree, ps, mark):
     samples = [SAMPLES[0], f"P-9990002{mark}-T01"]
     p = put(tree, "calls.vcf", vcf_text(samples=samples).encode())
     code, text = vcf_run(tree, p, extra=(f"P-9990002{mark}-T01",))
-    assert code == 2 and "sample 2" in text, text
+    assert code == 2 and "sample 2" in text and "invisible" in text, text
     none_written(tree, "out.vcf", "vcf")
 
 
@@ -160,13 +160,28 @@ def test_a_value_to_code_with_a_control_character_is_refused(tree, ps, ctl):
     code, text = jrun(tree, jput(tree, doc), extra=[f"FAKE-PT{ctl}-0001"])
     assert code == 2 and "control character" in text, text
     none_written(tree, "out.json", "js")
+    text_in = LABS_MD.replace("FAKE-PT-0001", f"FAKE-PT{ctl}-0001")
+    code, text = mrun(tree, mput(tree, md_text(text_in)), extra=[f"FAKE-PT{ctl}-0001"])
+    # `\x1b[0m`: the Markdown reader refuses its `[` first
+    assert code == 2 and ("control character" in text or "[" in ctl), text
+    none_written(tree, "out.md", "md")
+    p = put(tree, "calls.vcf", vcf_text(samples=[SAMPLES[0], f"P-9990002{ctl}-T01"]).encode())
+    code, text = vcf_run(tree, p, extra=(f"P-9990002{ctl}-T01",))
+    assert code == 2 and "sample 2" in text and "control character" in text, text
+    none_written(tree, "out.vcf", "vcf")
 
 
-@pytest.mark.parametrize("entity", ["&#x200B;", "&#xFE0F;", "&#x3164;", "&amp;#x200B;"])
-def test_a_markdown_cell_to_code_with_a_mark_written_as_an_entity_is_refused(tree, ps, entity):
-    text_in = LABS_MD.replace("FAKE-PT-0001", f"FAKE-PT{entity}-0001")
-    code, text = mrun(tree, mput(tree, md_text(text_in)), extra=[f"FAKE-PT{entity}-0001"])
-    assert code == 2 and "table 1: a cell of column 1" in text and "invisible mark" in text, text
+@pytest.mark.parametrize("entity", ["&#x200B;", "&#xFE0F;", "&#x3164;", "&amp;#x200B;",
+                                    "&#7;", "&#x7f;", "&#45;", "&hyphen;"])
+def test_a_markdown_cell_to_code_with_an_entity_is_refused(tree, ps, entity):
+    """The key would keep the entity, the scan reads the cell decoded (`&#7;` reads as
+    nothing, `&#45;` as `-`): the plain ID in a kept cell would not be matched."""
+    md = ("| mrn | note |\n"
+          "| --- | --- |\n"
+          f"| FAKE-PT{entity}-0001 | FAKE-PT-0001 |\n"
+          "| FAKE-PT-0002 | ok |\n")
+    code, text = mrun(tree, mput(tree, md), extra=[f"FAKE-PT{entity}-0001"])
+    assert code == 2 and "table 1: a cell of column 1 holds an HTML entity" in text, text
     none_written(tree, "out.md", "md")
 
 
