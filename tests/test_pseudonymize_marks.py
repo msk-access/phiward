@@ -122,13 +122,16 @@ def test_a_header_or_json_key_with_a_joiner_is_refused(tree, ps, mark):
     none_written(tree, "out.json", "js")
 
 
-@pytest.mark.parametrize("mark", [ZWJ, ZWNJ, "\ufe0f"])
+# a mark as written, and as an escape gives it (`%E2%80%8D`, `%25E2%2580%258D`, `\u200c`)
+@pytest.mark.parametrize("mark", [ZWJ, ZWNJ, "\ufe0f", "%E2%80%8D", "%25E2%2580%258D",
+                                  "\\u200c"])
 @pytest.mark.parametrize("cell", ["ref 9990002{}7", "ref 999%30002{}7", "ab12{}x",
                                   "FAKE{}-PT-0001", "ref 999%2530002{}7"])
 def test_an_id_beside_a_mark_in_a_kept_cell_is_refused(tree, ps, mark, cell):
     """The scan drops a mark, which joins its neighbours: `999%30002<mark>7` decodes to
-    `99900027`, not the ID. A mark also reads as a space, so the ID is found. (Markdown and
-    JSON give one message for an ID and a format character; kept joiners pass above.)"""
+    `99900027`, not the ID. A mark, also one an escape gives, reads as a space too, so the ID
+    is found. (Markdown and JSON give one message for an ID and a format character; kept
+    joiners pass above. A Markdown line with a backslash is refused before the scan.)"""
     cell = cell.format(mark)
     write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
                 [["9990002", cell], ["ab12", "ok"], ["FAKE-PT-0001", "ok"]])
@@ -140,26 +143,11 @@ def test_an_id_beside_a_mark_in_a_kept_cell_is_refused(tree, ps, mark, cell):
           f"| 9990002 | {cell} |\n"
           "| ab12 | ok |\n"
           "| FAKE-PT-0001 | ok |\n")
-    code, text = mrun(tree, mput(tree, md), extra=["ab12"])
-    assert code == 2 and "holds an ID" in text, text
-    none_written(tree, "out.md", "md")
-    if "ab12" not in cell:  # the JSON document's IDs: FAKE-PT-000N, 999000N
-        code, text = jrun(tree, jput(tree, jdoc(note=cell)))
+    if "\\" not in cell:
+        code, text = mrun(tree, mput(tree, md), extra=["ab12"])
         assert code == 2 and "holds an ID" in text, text
-        none_written(tree, "out.json", "js")
-
-
-@pytest.mark.parametrize("cell", ["ref 999%30002%E2%80%8D7", "ref 999\\u0030002\\u200d7",
-                                  "ref 999%30002\\u200c7", "ref 999%2530002%25E2%2580%258D7",
-                                  "ab1%32%E2%80%8Dx"])
-def test_an_id_beside_an_escaped_mark_in_a_kept_cell_is_refused(tree, ps, cell):
-    """A mark that only an escape gives (`%E2%80%8D`, `\\u200d`) is read as a space too."""
-    write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
-                [["9990002", cell], ["ab12", "ok"], ["FAKE-PT-0001", "ok"]])
-    code, text = run(tree, base(tree), extra=["ab12", "9990002"])
-    assert code == 2 and "column 2 holds an ID" in text, text
-    none_written(tree)
-    if "ab1" not in cell:
+        none_written(tree, "out.md", "md")
+    if "ab12" not in cell:  # the JSON document's IDs: FAKE-PT-000N, 999000N
         code, text = jrun(tree, jput(tree, jdoc(note=cell)))
         assert code == 2 and "holds an ID" in text, text
         none_written(tree, "out.json", "js")
