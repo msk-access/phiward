@@ -212,10 +212,12 @@ def test_the_written_stem_ends_where_the_unfolded_stem_ends():
     ("Z\x1b]0;.\x1b\\qx.txt", "zqx"),        # OSC ended by ST
     ("Zq\x1b[1.2FAKE", "zq1"),               # a malformed CSI: unfolding keeps the dot, it cuts
 ])
-def test_a_dot_inside_an_escape_sequence_does_not_end_the_written_stem(name, stem):
+def test_a_dot_inside_an_escape_sequence_does_not_end_the_written_stem(tmp_path, name, stem):
     # the stem as written is cut where the unfolded stem is cut, so the escape sequence (whole,
     # as the whole name holds it) counts toward its length and the stem stays masked
-    assert stem in inventory._strings_of(name, set())
+    (tmp_path / "phi").mkdir()
+    (tmp_path / "phi" / name).write_text("")
+    assert stem in inventory.build([str(tmp_path / "phi")], [], 100, set())
 
 
 def _develop_written_stem(written):
