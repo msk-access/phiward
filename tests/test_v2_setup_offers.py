@@ -585,6 +585,40 @@ def test_an_interrupt_before_the_move_leaves_no_env_and_setup_makes_it_again(lin
     assert claude_env.make(str(lin)).ok and claude_env.state(str(lin)) == "ours"
 
 
+@pytest.mark.parametrize("what", ["empty-folder", "file-in-claimed-folder"])
+def test_a_folder_made_at_claude_env_while_setup_places_it_is_never_written_over(
+        lin, monkeypatch, what):
+    """An empty folder made at ~/claude-env before setup claims the name, or a file put in the
+    folder setup claimed before the move: setup refuses with the step, keeps what it did not
+    make, and keeps no record."""
+    target = lin / "claude-env"
+    if what == "empty-folder":
+        real = claude_env.safeio.write_new
+
+        def write_new(path, text, *a, **k):
+            real(path, text, *a, **k)
+            target.mkdir()
+        monkeypatch.setattr(claude_env.safeio, "write_new", write_new)
+    else:
+        real = os.rename
+
+        def rename(src, dst, *a, **k):
+            if dst == str(target):
+                target.mkdir(exist_ok=True)  # setup's own claim, where setup makes one
+                (target / "FAKE-x").write_text("FAKE-theirs")
+            real(src, dst, *a, **k)
+        monkeypatch.setattr(claude_env.os, "rename", rename)
+    r = claude_env.make(str(lin))
+    if what == "empty-folder":
+        monkeypatch.setattr(claude_env.safeio, "write_new", real)
+    else:
+        monkeypatch.setattr(claude_env.os, "rename", real)
+    assert not r.ok and "mv ~/claude-env ~/claude-env.old" in r.text, r.text
+    assert sorted(os.listdir(target)) == ([] if what == "empty-folder" else ["FAKE-x"])
+    assert not Path(claude_env.record_path(str(lin))).exists()
+    assert claude_env.state(str(lin)) == "foreign"
+
+
 def test_the_path_line_names_a_login_file_that_does_not_read_bashrc(lin):
     (lin / ".bashrc").write_text("# FAKE\n")
     (lin / ".bash_profile").write_text("# FAKE: reads nothing else\n")

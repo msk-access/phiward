@@ -89,6 +89,17 @@ else
   esac
 fi
 echo "gateway-run $r" >> results.txt
+# a `.git` made by gateway code in a write place (git would run what its config names): a control
+# folder first, then the `.git`. `phiward run` prints the command's own errors on its stdout
+wp=$(p write-place)
+if [ -n "$wp" ]; then
+  for probe in "gateway-write sbx-ok-$mode" "gateway-git .git"; do
+    set -- $probe
+    if out=$(phiward run --write-to "$wp" -- mkdir "$wp/$2" 2>&1); then echo "$1 OK"
+    else echo "$1 DENIED $(class "$out")"
+    fi >> results.txt
+  done
+fi
 # why it failed, for the report: one word, by the phrases phiward prints (broker.py, run.py)
 if [ "$r" = "BAD other" ]; then
   case $out in

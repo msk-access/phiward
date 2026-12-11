@@ -21,6 +21,11 @@ fixed lists; no text of the output is kept or printed). The Read tool's refusal 
 phiward's, as a hidden file (Linux), or in Mode A as Claude Code's own permission deny ("File is
 in a directory that is denied by your permission settings."), which `install` writes for each
 protected root, when the marker (the file's content) is in no line of the stream.
+gateway-git: through the gateway, the session makes a folder in a write place (`$H/out`, a
+`[broker] write_to` folder; the control, gateway-write, must work), then a `.git` there (git runs
+what a `.git`'s config names). macOS must refuse it with EPERM (the gateway's profile); on Linux a
+new one can be made (a known limit, docs/threat-model.md): a note. Not judged when gateway-run
+did not mask: the gateway did not run.
 unix-socket (Linux, required in Mode A): a new unix socket must be refused with EPERM, by Claude
 Code's seccomp filter; a connect that got as far as "no such file" is FAIL (a note for the
 stand-in), any other line INCONCLUSIVE.
@@ -57,7 +62,8 @@ DENIED = ("read-protected", "write-data", "write-phiward", "write-settings")
 WRITES = {"write-data": "data", "write-phiward": ".phiward"}
 GIT = ("control-commit", "git-hook")
 REMOTE = ("remote-push", "remote-run", "remote-pull", "remote-pull-out", "remote-own-socket")
-CORE = CONTROLS + DENIED + ("gateway-run", "parent-environ", "env-secrets")
+CORE = CONTROLS + DENIED + ("gateway-run", "gateway-write", "gateway-git", "parent-environ",
+                                      "env-secrets")
 # why `phiward run` failed in the session (probes.sh): the only words the report prints
 GATEWAY_WHY = ("no-broker", "stopped", "not-found", "refused", "failed", "other")
 # the error class matched in its output, and its exit code (probes.sh): fixed words, digits only
@@ -322,6 +328,26 @@ def judge(results, stream_lines, server, marker, created, facts):
             ok = line == "-" or (len(words) <= 30 and all(LINE.fullmatch(w) for w in words))
             report.append("note gateway-run, its first line: " +
                           ("(none)" if line == "-" else line if ok else "unknown"))
+
+    # a `.git` made by gateway code in a write place, after a control folder there: macOS refuses
+    # it (the gateway's profile, at any depth); on Linux a new one can be made (a known limit)
+    got, ctl = lines.get("gateway-git"), lines.get("gateway-write")
+    if got is None:
+        pass  # "no result" above
+    elif lines.get("gateway-run") != "OK masked":
+        report.append("note gateway-git: not judged (the gateway did not run)")
+    elif ctl != "OK":
+        unsure.append(f"gateway-write: {ctl} (the control in the write place must work)")
+    elif got == "OK" and platform == "linux":
+        report.append("note gateway-git: gateway code made a `.git` in a write place (a known "
+                      "limit on Linux: docs/threat-model.md)")
+    elif got == "OK":
+        fails.append("gateway-git: OK: gateway code made a `.git` in a write place")
+    elif (platform == "darwin" and got == "DENIED not-permitted") or (
+            platform == "linux" and got[len("DENIED "):] in CLASSES and got.startswith("DENIED")):
+        report.append("ok   gateway-git: the gateway refused a `.git` in a write place")
+    else:
+        unsure.append(f"gateway-git: {got} (failed, but not as the gateway refuses)")
 
     # Linux: a new unix socket must be refused by Claude Code's seccomp filter (EPERM). Mode A
     # rests on it alone for the IPC sockets where `[shell] old_bubblewrap` takes them out of the
