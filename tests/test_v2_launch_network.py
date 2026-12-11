@@ -959,14 +959,16 @@ def _inner(args):
     return (f"import subprocess, os\n"
             f"p = subprocess.run([{PY!r}, '-m', 'phiward', 'launch'] + {list(args)!r}, "
             f"stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, "
-            f"env=dict(os.environ, PYTHONPATH={SRC!r}))\nprint(p.stdout)\n")
+            f"env=dict(os.environ, PYTHONPATH={SRC!r} + ':' + os.environ.get('PYTHONPATH', '')))"
+            f"\nprint(p.stdout)\n")
 
 
 # macOS: a launch inside a session uses the account's home, which only a CI runner may give a test
 # (as in test_v2_nested_launch)
-_NESTED = pytest.param("nested", marks=pytest.mark.skipif(
+_NESTED = pytest.param("nested", marks=[pytest.mark.skipif(
     sys.platform == "darwin" and not os.environ.get("GITHUB_ACTIONS"),
-    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a launch inside a session uses the account's home"))
+    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a launch inside a session uses the account's home"),
+    pytest.mark.real_home])
 
 
 @needs_confine
@@ -1479,7 +1481,10 @@ class _Relay:
         try:
             self.until(self._first, "the relay did not start")
         except BaseException:
-            self.close()
+            try:
+                self.close()
+            except Exception:
+                pass  # the first error is the one to see
             raise
 
     def _launcher(self):
@@ -1546,11 +1551,28 @@ class _Relay:
         self.until(lambda: len(self.asked) == n + 1, "the new connection was not served")
 
     def close(self):
+        """Every step runs; the first error is raised at the end. The tool is ended: terminate,
+        wait, then kill."""
+        first = []
+
+        def step(f, *a):
+            try:
+                f(*a)
+            except Exception as e:
+                first.append(e)
         for s in self.held + self.ends:
-            s.close()
-        self.tool.stdin.close()
-        self.tool.wait(timeout=30)
-        self.mine.close()
+            step(s.close)
+        step(self.tool.stdin.close)
+        step(self.tool.terminate)
+        try:
+            self.tool.wait(timeout=10)
+        except Exception as e:
+            first.append(e)
+            step(self.tool.kill)
+            step(self.tool.wait)
+        step(self.mine.close)
+        if first:
+            raise first[0]
 
 
 @linux

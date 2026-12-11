@@ -202,7 +202,6 @@ def test_copilot_payloads_are_never_confined(tree, monkeypatch):
     assert hook(p)[0] == 2
 
 
-@pytest.mark.account_home  # a child checks the settings this process writes
 def test_doctor_reports_confinement(tree):
     roots_only(tree)
     r = ag(["doctor", "--verbose"], tree / "repo")
