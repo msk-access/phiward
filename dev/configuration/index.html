@@ -2200,7 +2200,9 @@ spaces, direction marks, variation selectors, Hangul fillers), so a <code>patter
 one, and with every dash read as <code>-</code> and every decimal digit as ASCII. A name of 5 or more letters and digits, with a letter, is also masked
 with its separators (<code>-</code>, <code>_</code>, <code>.</code>, a space; not a tab) changed or left out: <code>FAKE-PT-0001</code>
 masks <code>FAKE_PT_0001</code>, <code>FAKE PT 0001</code> and <code>FAKEPT0001</code>. Shorter and digits-only names, and
-names with a separator at either end, are masked only as written. What is not matched is
+names with a separator at either end, are masked only as written. A name with a control
+character (a line break, a tab, a carriage return) is also masked piece by piece, as tools print
+it split or with <code>?</code>. What is not matched is
 listed in the
 <a href="../threat-model/#known-sanitizer-short-names">threat model</a>.</p>
 <ul>
