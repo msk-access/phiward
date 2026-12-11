@@ -173,8 +173,8 @@ The rules:
   field; each also with every invisible mark (also one an escape gives) read as nothing or
   as an edge, as it suits the ID (999<mark>0002<mark>7 holds 9990002). No field may hold
   an invisible format character, except a zero-width joiner between two emoji (a family
-  emoji) in a body cell or a JSON value (not in a VCF). Drop such a column or clean it
-  first. Run it from the folder of the project whose agent will read the copy (its
+  emoji; a circled letter is not one) in a body cell or a JSON value (not in a VCF). Drop
+  such a column or clean it first. Run it from the folder of the project whose agent will read the copy (its
   sandbox settings name the places refused).
 - OUT is a new file of the same kind as IN (the same extensions), inside a protected root of
   your user config and outside every write_to folder (never replaced, mode 0600).
@@ -893,11 +893,14 @@ ZWJ = "\u200d"
 
 def _emoji_zwj(text: str, i: int) -> bool:
     """The ZWJ at `i` joins two emoji: a symbol (So), its variation selector or its skin tone
-    before it, a symbol after it. A symbol is never part of a word, so reading the ZWJ as
-    nothing or as an edge changes no ID the scan can find."""
+    before it, a symbol after it, each one NFKC keeps (a circled letter is So, but NFKC makes
+    it a letter). A symbol is never part of a word, so reading the ZWJ as nothing or as an
+    edge changes no ID the scan can find."""
     if i == 0 or i + 1 == len(text):
         return False
     before, after = text[i - 1], text[i + 1]
+    if any(unicodedata.normalize("NFKC", ch) != ch for ch in (before, after)):
+        return False
     return ((unicodedata.category(before) == "So" or before == "\ufe0f"
              or "\U0001f3fb" <= before <= "\U0001f3ff")
             and unicodedata.category(after) == "So")

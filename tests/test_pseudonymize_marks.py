@@ -159,11 +159,13 @@ def test_an_id_beside_a_mark_in_a_kept_cell_is_refused(tree, ps, mark, cell):
 @pytest.mark.parametrize("mark", [ZWJ, ZWNJ])
 @pytest.mark.parametrize("cell", ["ref 9990002{}7", "ab12{}x", "ref 999{0}0002{0}7",
                                   "a{0}b12{0}x", "e{0}\u03011{0}x", "%{0}39990002{0}7",
-                                  "ab{0}\ue0001{0}x", "\u0645\u06cc{0}\u062e\u0648"])
+                                  "ab{0}\ue0001{0}x", "\u0645\u06cc{0}\u062e\u0648",
+                                  "\u24d0{0}\u24d1"])
 def test_a_joiner_outside_an_emoji_sequence_in_a_kept_cell_is_refused(tree, ps, mark, cell):
-    """A joiner passes only between two emoji. Beside a letter, a digit, an accent or an
-    escape it can hide an ID from every reading the scan has (`e<ZWJ><acute>1<ZWJ>x` holds
-    `\u00e91`, `%<ZWJ>39990002<ZWJ>7` holds `9990002`), so the cell is refused for it."""
+    """A joiner passes only between two emoji. Beside a letter (also a circled one, which NFKC
+    makes a letter), a digit, an accent or an escape it can hide an ID from every reading the
+    scan has (`e<ZWJ><acute>1<ZWJ>x` holds `\u00e91`, `%<ZWJ>39990002<ZWJ>7` holds
+    `9990002`), so the cell is refused for it."""
     cell = cell.format(mark)
     write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
                 [["9990002", cell], ["ab12", "ok"], ["\u00e91", "ok"], ["ab\ue0001", "ok"]])
