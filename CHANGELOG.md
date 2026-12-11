@@ -63,7 +63,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   without it); a pull skips them. A push refuses a source that is or is inside one of them (also
   `x/.git/`, `x/.git/.` and a link to one), skips them inside what it sends, at any depth, and
   compares these names and the login files it skips in any letter case (`.GIT`, `.Rprofile`). The
-  `.claude` that holds Claude Code's worktrees (`.claude/worktrees/NAME`) does not count.
+  `.claude` that holds Claude Code's worktrees (`.claude/worktrees/NAME`) does not count, for a
+  push or a local copy. A push refuses a login folder given as its contents (`sub/.ssh/`,
+  `sub/.config/.`), whose files would land without the folder's name; the folders above the one
+  named do not count (`~/.julia/dev/PKG/` is pushed).
 - Upgrading with an endpoint security tool: a local copy's rsync command line (C2 in
   `docs/endpoint-security.md`) has more `--exclude` arguments. Update the C2 matcher when you
   upgrade, or local copies are blocked.
