@@ -201,7 +201,9 @@ resolves it once, opens it without following links, and sends what it reads as a
 - `src` lands as `DEST/src`, `src/` and `src/.` land as its contents; the destination is a
   folder. A login folder given as its contents (`sub/.ssh/`, `sub/.config/.`) is refused, since
   its files would land without its name: push the files you need by name, or copy them into a
-  folder with another name first. Only the folder named counts: `~/.julia/dev/PKG/` is pushed;
+  folder with another name first. The rules above still apply to what you send that way: a file
+  of the list (`.envrc`) is skipped at any depth, and one whose name starts with `.` is skipped
+  when it lands at the top. Only the folder named counts: `~/.julia/dev/PKG/` is pushed;
 - every push sends everything named (no resume), but **files that exist on the cluster are
   kept, never replaced**, and pushed files arrive without the executable bit (`0644`; folders
   `0755`): an agent cannot replace a job script you run later. To update a file there, delete
