@@ -150,10 +150,13 @@ def _written_stem(written: str) -> str:
     """The stem of a name as written, cut where the stem of its unfolded form is cut: at the
     first dot that unfolding keeps, a `.` or a character NFKC makes into a dot (full-width `．`,
     `⒈` = `1.`, whose text before the dot is kept). A dot inside an escape sequence that
-    unfolding removes does not cut it; every written character before the cut counts."""
+    unfolding removes does not cut it: the sequences are found in the whole name, as unfolding
+    finds them (a CSI ends at its final byte, after any `.`), and no other character that holds
+    a dot is removed. Every written character before the cut counts."""
+    removed = {i for m in _ESCAPES.finditer(written) for i in range(m.start(), m.end())}
     for i, c in enumerate(written):
         d = c if c.isascii() else unicodedata.normalize("NFKC", c)
-        if "." in d and "." in unfolded(written[:i + 1]):
+        if "." in d and i not in removed:
             return written[:i] + d.split(".")[0]
     return written
 
