@@ -86,9 +86,13 @@ def test_a_relative_source_keeps_its_contents_marker(tree, spec):
 
 
 @pytest.mark.skipif(CONFINE_WHY is not None, reason="no confinement backend")
-def test_a_relative_path_without_dotdot_still_copies(tree):
-    (tree / "repo" / "notes.txt").write_text("made-up note\n")
-    code, out = _copy(tree, "notes.txt", str(tree / "phi" / "copies") + "/")
+@pytest.mark.parametrize("where", ["", ".claude/worktrees/w"])
+def test_a_relative_path_without_dotdot_still_copies(tree, where):
+    # also from a Claude Code worktree: the `.claude` above it does not count
+    cwd = tree / "repo" / where
+    cwd.mkdir(parents=True, exist_ok=True)
+    (cwd / "notes.txt").write_text("made-up note\n")
+    code, out = _copy(tree, "notes.txt", str(tree / "phi" / "copies") + "/", cwd=cwd)
     assert code == 0, out
     assert (tree / "phi" / "copies" / "notes.txt").read_text() == "made-up note\n"
 
