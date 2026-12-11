@@ -495,7 +495,10 @@ file, or in a name outside the roots, is masked only by a rule for its form. Cho
 2. The `msk` pack: one institution's forms. It is an example; copy it for another institution.
 3. Your own rules, one per line (`[sanitize] patterns`), each checked as you type it.
 
-Every profile asks this (in choice 3 it is numbered 8). Setup keeps `genomics` in any pack
+With nothing to keep (a first run, or a re-run over a `none` record), Enter leaves it for
+later: setup records nothing here (it removes a `none` record; type 1 to keep it), and
+`phiward doctor` warns once you have protected roots. With a pack or your own rules set, Enter
+keeps them. Every profile asks this (in choice 3 it is numbered 8). Setup keeps `genomics` in any pack
 list it writes, also on a re-run over a list you wrote without it. Until one of these is set,
 `phiward doctor` warns.
 
@@ -509,7 +512,9 @@ lines to add to your own `~/.ssh/config` ([hpc.md](hpc.md#one-time-setup)).
 ### The end of the dialogue
 
 1. `setup` shows the whole new file and the difference from the old one, and asks whether to
-   write it.
+   write it. The default is **No**. After a no it names the next step: with no protected root,
+   run `(cd ~ && phiward setup)` again once you know the folder that holds protected data; else,
+   run it again to write the file. It exits with status 1.
 2. It pins the derived folders ([step 6](#6-pin-the-derived-folders)).
 3. When a program is new or changed, it lists the programs of `[broker] commands` as they are
    now, each with its path, and the count ("N found, M not installed here"). Then it asks

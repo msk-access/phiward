@@ -22,6 +22,8 @@ import pytest
 
 from phiward import claude_env, hidden, machine, mcp_config, pin, service, setup_cmd
 
+from helpers import needs_confine
+
 SRC = Path(__file__).resolve().parents[1] / "src" / "phiward" / "setup_cmd.py"
 
 
@@ -399,6 +401,27 @@ def test_a_stop_before_any_write_says_nothing_was_written(fresh, tree, monkeypat
     out = TtyOut()
     assert setup_cmd.main([], TtyOut("n\n"), out) == 1  # no fix; then the input ends
     assert "setup stopped; nothing was written." in out.getvalue(), out.getvalue()
+
+
+@pytest.mark.parametrize("root, step", [
+    (False, "Next: once you know the folder that holds protected data, run `(cd ~ && phiward "
+            "setup)` again and give it."),
+    (True, "Next: run `(cd ~ && phiward setup)` again to write it."),
+])
+@needs_confine  # without confinement, setup asks first whether to fix it
+def test_enter_at_every_question_ends_with_the_next_step(tree, tmp_path, root, step):
+    """A new user who presses Enter at every question (the subjects question included) gets
+    through, writes nothing (the write question's default is No), and ends on one next step."""
+    from test_v2_release_review import _drive_setup
+    cfg = tmp_path / "cfg" / "config.toml"
+    cfg.parent.mkdir()
+    answers = (["", str(tree / "phi")] if root else []) + [""] * 40
+    code, out = _drive_setup(tree, answers, cfg)
+    assert code == 1 and not cfg.exists(), out[-1500:]
+    assert " ".join(out.split()).endswith(step), out[-1500:]
+    # one step after the declined write (the Machine screen's rows, on Linux, name their own)
+    assert "Nothing was written." in out, out[-1500:]
+    assert out.split("Nothing was written.")[-1].count("Next:") == 1, out[-1500:]
 
 
 # --- the download, under the fix's one yes --------------------------------------------------------

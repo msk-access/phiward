@@ -43,9 +43,10 @@ case "$1 $2" in
     mkdir -p "$FAKE_BIN"
     printf '%s\n' '#!/bin/sh' \
       'echo "phiward $* cwd=$(pwd) tty=$([ -t 0 ] && echo yes || echo no) umask=$(umask)" >> "$FAKE_LOG"' \
+      'exit "${FAKE_SETUP_RC:-0}"' \
       > "$FAKE_BIN/phiward"
     chmod 755 "$FAKE_BIN/phiward" ;;
-  "tool update-shell") : ;;
+  "tool update-shell") [ -z "$FAKE_UPDATE_SHELL_FAILS" ] ;;
 esac
 """
 
@@ -226,14 +227,19 @@ def test_without_a_sha256_tool_it_refuses(tmp_path):
     assert _all_files(kit.home) == [] and kit.logged() == ""
 
 
-@pytest.mark.parametrize("mode", [0o775, 0o757])
-def test_a_bin_folder_others_can_write_is_refused_before_the_question(tmp_path, mode):
+@pytest.mark.parametrize("mode, sub", [
+    (0o775, ".local"), (0o757, ".local"), (0o775, "my tools"), (0o775, "it's")])
+def test_a_bin_folder_others_can_write_is_refused_before_the_question(tmp_path, mode, sub):
     kit = Kit(tmp_path)
+    kit.bin = kit.home / sub / "bin"
     kit.bin.mkdir(parents=True)
     kit.bin.chmod(mode)
     rc, out = kit.run()
     assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
-    assert _all_files(kit.home) == [".local", ".local/bin"] and _all_files(kit.tmpdir) == []
+    shown = (str(kit.bin) if sub == ".local" else  # else one word for the shell
+             "'" + str(kit.bin).replace("'", "'\\''") + "'")
+    assert f"Fix: chmod go-w {shown}, then run the line again." in out, out
+    assert _all_files(kit.home) == [sub, f"{sub}/bin"] and _all_files(kit.tmpdir) == []
     assert "tool install" not in kit.logged() and "update-shell" not in kit.logged()
 
 
@@ -243,6 +249,7 @@ def test_a_parent_of_the_bin_folder_others_can_write_is_refused(tmp_path):
     (kit.home / ".local").chmod(0o775)
     rc, out = kit.run()
     assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
+    assert f"Fix: chmod go-w {kit.home / '.local'}, then run the line again." in out, out
     assert _all_files(kit.home) == [".local"] and _all_files(kit.tmpdir) == []
     assert "tool install" not in kit.logged()
 
@@ -283,8 +290,21 @@ def test_a_bin_folder_still_missing_after_mkdir_is_refused(tmp_path):
     (shim / "mkdir").chmod(0o755)
     kit.path = f"{shim}:{kit.path}"
     rc, out = kit.run()
-    assert rc != 0 and "[y/N]" in out and "writable by others" in out, out
+    assert rc != 0 and "[y/N]" in out and f"{kit.bin} is missing after mkdir" in out, out
     assert "tool install" not in kit.logged()
+
+
+def test_a_bin_folder_mkdir_cannot_make_is_refused_with_a_step(tmp_path):
+    kit = Kit(tmp_path)
+    (kit.home / ".local").mkdir()
+    (kit.home / ".local").chmod(0o555)
+    try:
+        rc, out = kit.run()
+    finally:
+        (kit.home / ".local").chmod(0o755)
+    line = " ".join(out.split())
+    assert rc != 0 and "[y/N]" in line and f"cannot make {kit.bin}" in line, out
+    assert "set UV_TOOL_BIN_DIR to a folder of yours" in line and "tool install" not in kit.logged()
 
 
 def test_a_link_planted_while_it_makes_the_bin_folder_makes_nothing_there(tmp_path):
@@ -317,7 +337,30 @@ def test_a_folder_check_that_fails_refuses(tmp_path):
     kit.path = f"{broken}:{kit.path}"
     rc, out = kit.run()
     assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
+    assert "Whose it is could not be checked (find failed)" in out and "chmod" not in out, out
+    assert "Check that `find` works here" in out, out
     assert "tool install" not in kit.logged()
+
+
+def test_a_folder_of_another_account_names_it_and_a_step_that_works(tmp_path):
+    """A folder on the way that is not yours (root's group-writable /scratch, for one): chmod
+    cannot fix it, so the step is your own home folder, or the admins. (A made-up `id` makes this
+    account another one, so its own folders stand in for another account's.)"""
+    kit = Kit(tmp_path)
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "id").write_text('#!/bin/sh\necho 4242424\n')
+    (shim / "id").chmod(0o755)
+    kit.path = f"{shim}:{kit.path}"
+    rc, out = kit.run()
+    assert rc != 0 and "[y/N]" not in out and "tool install" not in kit.logged(), out
+    line = " ".join(out.split())
+    assert "is not yours alone (another owner, or writable by others): refused" in line, out
+    assert ("belongs to another account, so chmod cannot fix it: run the line with your "
+            "account's own home folder as HOME, or set UV_TOOL_BIN_DIR to a folder of yours "
+            "(its folders yours or root's, and not writable by others), or ask the admins to "
+            "remove group and other write on ") in line, out
+    assert "chmod go-w" not in line, out
 
 
 def test_no_yes_writes_nothing(tmp_path):
@@ -331,6 +374,29 @@ def test_no_yes_writes_nothing(tmp_path):
 
 
 # --- the install ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("setup_rc, on_path, update_fails", [
+    (1, True, False), (3, False, False), (1, False, True)])
+def test_a_setup_that_did_not_finish_says_phiward_is_installed(
+        tmp_path, setup_rc, on_path, update_fails):
+    """setup's own last lines name its step; the installer adds that phiward is installed, keeps
+    setup's exit status, and, when the bin folder was not on PATH, says to open a new terminal
+    (or, when `uv tool update-shell` failed, to add the folder to PATH first)."""
+    kit = Kit(tmp_path)
+    if on_path:
+        kit.path = f"{kit.bin}:{kit.path}"
+    extra = {"FAKE_UPDATE_SHELL_FAILS": "1"} if update_fails else {}
+    rc, out = kit.run(FAKE_SETUP_RC=str(setup_rc), **extra)
+    assert rc == setup_rc, out
+    lines = [" ".join(ln.split()) for ln in out.splitlines() if ln.strip()]
+    step = ([] if on_path else
+            ["Add ~/.local/bin to PATH in your shell's start file, then open a new terminal, so "
+             "that your shell finds phiward."] if update_fails else
+            ["Open a new terminal first, so that your shell finds phiward."])
+    tail = [f"phiward {__version__} is installed in ~/.local/bin. setup did not finish (exit "
+            f"status {setup_rc}); its last lines above say why and what to do next."] + step
+    assert lines[-len(tail):] == tail, out
+
 
 def test_yes_installs_uv_and_phiward_and_starts_setup(tmp_path):
     kit = Kit(tmp_path)
