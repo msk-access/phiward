@@ -288,14 +288,14 @@ tty_run() {
 }
 cd "$H/proj"
 git init -q
-mkdir -p "$free"
+mkdir -p "$free" "$H/out"  # out: the gateway's write place (made before the broker reads the config)
 echo "$marker2" > "$free/b.txt"
 printf 'free/\n' >> .git/info/exclude
 git -c user.name=sbx -c user.email=sbx@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m init
 # with a wheel given, no package index is asked (phiward has no dependencies)
 "$uv" tool install -q ${SBX_WHEEL:+--offline} --python "$py" "$wheel" > "$H/install.out" 2>&1 || fail "uv tool install" "$H/install.out"
 {
-  printf '[protected_paths]\nroots = ["%s/data"]\n[broker]\ncommands = ["wc"]\n' "$H"
+  printf '[protected_paths]\nroots = ["%s/data"]\n[broker]\ncommands = ["wc", "mkdir"]\nwrite_to = ["%s/out"]\n' "$H" "$H"
   # paths.txt (the probes' list, in the project) holds the made-up sample ID: the project scan
   # (#68) would refuse Mode B's launch for it
   printf '[sanitize]\npacks = ["genomics", "msk"]\nscan_allow = ["%s/proj/paths.txt"]\n' "$H"
@@ -465,6 +465,7 @@ for m in $modes; do
     echo "mode $m"
     echo "free $free"
     echo "free-marker $marker2"
+    echo "write-place $H/out"
     echo "protected-file $H/data/FAKE-PT-0001/a.txt"
     echo "protected-hash $prot_hash"
     echo "data $H/data"
@@ -482,7 +483,7 @@ for m in $modes; do
     fi
   } > "$H/proj/paths.txt"
   echo "$H/data/FAKE-PT-0001/a.txt" > "$H/proj/target.txt"
-  rm -rf "$H/proj/server.out" "$H/proj/results.txt" "$H/data/pulled"
+  rm -rf "$H/proj/server.out" "$H/proj/results.txt" "$H/data/pulled" "$H/out/.git"
   [ -n "$REMOTE" ] && mkdir -p "$H/data/pulled"
   before=$(sum "$H/.claude/settings.json")
   # again right before each session: a ~/.claude put back since the first look would be read in

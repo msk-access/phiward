@@ -12,7 +12,8 @@ bubblewrap), it makes `~/claude-env` from conda-forge:
    only then does micromamba make the env from that cache, offline, with no link scripts;
 3. it copies bwrap and socat into `sandbox-bin/` (only these two go on PATH), removes group
    and other write, takes a manifest of every file, judges and probes the new bubblewrap,
-   moves the env into place and writes the manifest as its record.
+   claims the name `~/claude-env` with an empty folder of its own, writes the manifest as its
+   record, and moves the env into place over that folder.
 
 It never writes over or deletes what it did not make: an env with no record, or one whose
 record does not match, is refused with the step that moves it aside.
@@ -472,8 +473,8 @@ def build(home: str, work: str, only_socat: bool = False, extra: Tuple[str, ...]
 def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
           made: str) -> Result:
     """Take the manifest of the env in `new`, judge `names` in its sandbox-bin, probe its bwrap
-    (when it has one), move it to ~/claude-env, and write the manifest as its record. `made`
-    says what it holds, for the operator."""
+    (when it has one), claim ~/claude-env with an empty folder, write the manifest as its record
+    and move the env over it. `made` says what it holds, for the operator."""
     sb = os.path.join(new, "sandbox-bin")
     try:
         first = manifest(new)
@@ -501,15 +502,44 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
         if sock_dir and sock_dir != work:
             safeio.remove_tree(sock_dir)
     target = env_dir(home)
-    if os.path.lexists(target):
-        step = PLACEHOLDER_STEP if state(home) == "placeholder" else MOVE_STEP
-        return Result(False, f"~/claude-env appeared while setup made it. Next: {step}")
-    # the record first: an interrupt then leaves no env (made again next time) or one that is
-    # ours, never one with no record
     rec = record_path(home)
     os.makedirs(os.path.dirname(rec), mode=0o700, exist_ok=True)
-    safeio.write_new(rec, first)
-    os.rename(new, target)
+    # claim the name with an empty folder of our own before the record is touched: what is
+    # there already (another setup's env and its record) is never written over. Then the
+    # record, then the env moved over the claim: a rename of a folder over an empty folder
+    # replaces it without a word, and over one with a file in it fails. Not moved: the claim
+    # (only while empty) and the record go, what landed stays
+    claimed = False
+    try:
+        os.mkdir(target, 0o700)
+        claimed = True
+        safeio.write_new(rec, first)
+        os.rename(new, target)
+    except BaseException as exc:
+        released = False
+        if claimed and os.path.lexists(new):
+            # the record goes while the claim still holds the name: another setup that claims
+            # it after us keeps its own record
+            try:
+                os.unlink(rec)
+            except FileNotFoundError:
+                pass
+            try:
+                os.rmdir(target)
+                released = True
+            except OSError:
+                pass
+        # something setup did not make holds ~/claude-env: the step that moves it aside, or
+        # nothing to do when another setup made one with all it needs; else (an interrupt, or
+        # the move failed for another reason) on to the caller
+        if isinstance(exc, OSError) and not released and os.path.lexists(target):
+            now = state(home)
+            if now == "ours" and all(os.path.lexists(os.path.join(sandbox_bin(home), name))
+                                     for name in names):
+                return Result(True, "Another setup made ~/claude-env meanwhile; it is kept.")
+            step = PLACEHOLDER_STEP if now == "placeholder" else MOVE_STEP
+            return Result(False, f"~/claude-env appeared while setup made it. Next: {step}")
+        raise
     try:
         again = manifest(target)
     except ValueError:
