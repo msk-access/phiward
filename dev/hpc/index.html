@@ -1681,7 +1681,11 @@ resolves it once, opens it without following links, and sends what it reads as a
   pushed before you run git there;
 - the remote side cannot ask for anything: the stream goes one way;
 - <code>src</code> lands as <code>DEST/src</code>, <code>src/</code> and <code>src/.</code> land as its contents; the destination is a
-  folder;
+  folder. A login folder given as its contents (<code>sub/.ssh/</code>, <code>sub/.config/.</code>) is refused, since
+  its files would land without its name: push the files you need by name, or copy them into a
+  folder with another name first. The rules above still apply to what you send that way: a file
+  of the list (<code>.envrc</code>) is skipped at any depth, and one whose name starts with <code>.</code> is skipped
+  when it lands at the top. Only the folder named counts: <code>~/.julia/dev/PKG/</code> is pushed;
 - every push sends everything named (no resume), but <strong>files that exist on the cluster are
   kept, never replaced</strong>, and pushed files arrive without the executable bit (<code>0644</code>; folders
   <code>0755</code>): an agent cannot replace a job script you run later. To update a file there, delete
