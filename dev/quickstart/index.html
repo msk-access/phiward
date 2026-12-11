@@ -1622,7 +1622,8 @@ the config and records the folders it protects with your roots (<code>phiward pi
    <code>phiward broker</code> yourself in a terminal that stays open.)</li>
 </ol>
 <p>Say yes to each (type <code>y</code> at the wiring). The summary marks each step done, skipped or failed, with its next step, and
-ends with <code>Next: exec $SHELL -l</code>: run it, so your shell reads the new settings. The wiring ends with an <code>alias claude='claude --settings ...'</code> line. Add it to
+ends with a <code>Next:</code> line that opens a new shell (<code>exec $SHELL -l</code>, or <code>exec bash -i</code> when your
+start file is <code>.bashrc</code>): run it, so your shell reads the new settings. The wiring ends with an <code>alias claude='claude --settings ...'</code> line. Add it to
 your shell startup file (for example <code>~/.zshrc</code>) yourself, if you start <code>claude</code> in Terminal:
 then a repository's settings cannot turn the sandbox off. Without it phiward still works; the
 hook checks the project's settings itself (<a href="../setup/#claude-code">setup.md</a>).

@@ -743,6 +743,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#when-home-is-not-your-home-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When HOME is not your home folder
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#when-mode-a-is-still-no-setup-does-not-wire" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1685,6 +1696,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#when-home-is-not-your-home-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When HOME is not your home folder
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#when-mode-a-is-still-no-setup-does-not-wire" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2072,6 +2094,14 @@ on a cluster): phiward's self-check refuses a folder a group may write.</p>
 <p>Or with <code>pipx</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">022</span><span class="p">;</span><span class="w"> </span>pipx<span class="w"> </span>install<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b3<span class="o">)</span>
 </code></pre></div>
+<p>To move to a new release, install it again by its version, with the same <code>umask 022</code>. With
+pipx, add <code>--force</code>: <code>(umask 022; pipx install --force phiward==VERSION)</code> (pipx skips a
+package that is installed already).
+<code>(umask 022; uv tool upgrade phiward)</code> upgrades only within the version the install named
+(uv keeps that constraint), so after the pinned install above it changes nothing; it is for an
+install without a pin. Then wire the agent tool again
+(<a href="#4-wire-the-agent-tool">Wire the agent tool</a>) and restart the broker
+(<a href="#5-start-the-broker">Start the broker</a>).</p>
 <p>Name the version: a beta is not chosen without it. The same release from its GitHub tag, without
 PyPI: <code>(umask 022; uv tool install git+https://github.com/msk-access/phiward@v0.2.0b3)</code>. Pin a version or a tag;
 do not install a branch. Use <code>uv tool</code> or <code>pipx</code>: they give phiward a Python folder of its own.
@@ -2117,8 +2147,8 @@ the agent's file tools for its usual spelling (not for every spelling: <a href="
 2</a>). Write it with:</p>
 <div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>setup
 </code></pre></div>
-<p>setup goes through 5 steps, each under a header (<code>Step 2 of 5 · Config</code>): Machine (Linux only),
-Config, Wiring, Broker, and a Summary. Each step says what it changes before it does, with one
+<p>setup goes through 5 steps, each under a header (<code>Step 2 of 5 · Config</code>): Machine (its checks run
+on Linux; elsewhere it says there is nothing to check), Config, Wiring, Broker, and a Summary. Each step says what it changes before it does, with one
 exception in step 1 (below). Each answer is checked as phiward checks the file later; a refused
 answer is asked again, with the reason. Answers are typed lines, as before: Enter takes the
 default in capitals.</p>
@@ -2231,7 +2261,7 @@ proxy), setup prints the three commands that fetch it (<code>mkdir</code>, <code
 way. phiward pins micromamba's sha256 and each package's sha256. micromamba first only downloads the packages;
 setup checks each one, and only then makes the env from them, offline, with no install
 scripts. Run setup from a shell whose <code>HOME</code> is your own home folder: otherwise it makes
-nothing. If the
+nothing (<a href="#when-home-is-not-your-home-folder">When HOME is not your home folder</a>). If the
 network or the proxy fails, setup names the error and the other ways: run the agent on your
 laptop and use <code>phiward run --remote</code>, or, on a node with no internet, the bundle: make it on a
 machine with internet and carry it over (<a href="../hpc/#no-internet-on-the-node-the-bundle">hpc.md</a>).</p>
@@ -2292,6 +2322,25 @@ acceptance (choice 3 of the group screen) also ends them: its check runs that bu
 comes only after the write. Then old_bubblewrap is not offered in that run either; the next
 run of <code>phiward setup</code> offers it, and the env, when they fit. A "Keep your config as it is"
 after an acceptance wires Claude Code only when that check does not say "no".</p>
+<h3 id="when-home-is-not-your-home-folder">When HOME is not your home folder<a class="headerlink" href="#when-home-is-not-your-home-folder" title="Permanent link">&para;</a></h3>
+<p>phiward reads two homes: <code>HOME</code>, and your account's home folder from the password database.
+Most of the time they are the same folder. When <code>HOME</code> points elsewhere (a scratch folder on a
+cluster, a test):</p>
+<ul>
+<li>The user config and Claude Code's settings are found and written under <code>HOME</code>.</li>
+<li>setup makes <code>~/claude-env</code> only in your account's home folder. With another <code>HOME</code> it makes
+  nothing there and says "HOME ... is not your account's home folder". Its Machine checks read
+  your account's start file and <code>~/claude-env</code>.</li>
+<li>The PATH line names <code>$HOME/claude-env/sandbox-bin</code>, and a new shell reads its start files from
+  <code>HOME</code>. So with another <code>HOME</code>, a shell does not get your account's <code>sandbox-bin</code>. doctor says
+  so, and setup's last line and doctor's step name a shell whose <code>HOME</code> is your account's home
+  folder.</li>
+<li>The wiring denies writes to <code>.phiward</code>, <code>~/claude-env</code> and Claude Code's own install under
+  both folders (user settings only).</li>
+<li><code>phiward launch</code> and phiward's self-check read your account's home folder.
+  <code>phiward pseudonymize</code> refuses to run.</li>
+</ul>
+<p>Run setup, doctor and Claude Code from a shell whose <code>HOME</code> is your account's home folder.</p>
 <h3 id="when-mode-a-is-still-no-setup-does-not-wire">When Mode A is still "no", setup does not wire<a class="headerlink" href="#when-mode-a-is-still-no-setup-does-not-wire" title="Permanent link">&para;</a></h3>
 <p>When you say no to every fix (or a fix fails) and Mode A is still "no", setup does not wire
 Claude Code: wired, every shell command of a Claude Code session would stop. A wiring from
@@ -2496,8 +2545,11 @@ Write these changes? (? shows the full diff) [y/N]
    and says in one line to run <code>phiward broker</code> in a terminal of its own; the summary marks the
    step skipped.
 6. Step 5, the summary: each step done (✓, <code>ok</code>), skipped (–, <code>-</code>) or failed (✗, <code>FAIL</code>), with
-   its next step; then <code>phiward doctor</code> in a project folder; and last, <code>Next: exec $SHELL -l</code>
-   (a new login shell reads the PATH line and your new settings).</p>
+   its next step; then <code>phiward doctor</code> in a project folder; and last, a shell that reads your
+   start file (the PATH line and your new settings): <code>Next: exec $SHELL -l</code>, or
+   <code>Next: exec bash -i</code> when that file is <code>.bashrc</code>. A bash login shell reads <code>.bashrc</code> only
+   when bash's login file (<code>.bash_profile</code>, <code>.bash_login</code> or <code>.profile</code>) reads it; when it does
+   not, setup says so first. With no <code>SHELL</code> set, the line is <code>Next: open a new terminal</code>.</p>
 <p><code>setup</code> keeps the other sections of an existing file (<code>[git]</code>, <code>unresolved</code>) and the other
 <code>[sanitize]</code> keys; it writes <code>[sanitize] subjects</code>, <code>packs</code> or <code>patterns</code> from Question 8. It
 does not keep comments; the <code>.bak</code> file of this run has them. To set those other keys, edit the file by hand; see

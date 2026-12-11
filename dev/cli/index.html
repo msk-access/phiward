@@ -2222,7 +2222,10 @@ file and run doctor again. For <code>.bashrc</code> that is <code>exec bash -i</
 <code>.bashrc</code> only when bash's login file (<code>.bash_profile</code>, <code>.bash_login</code> or <code>.profile</code>) reads it.
 When that file is there and does not read it, the NOTE says so, as setup does. For another
 start file it is
-<code>exec $SHELL -l</code>. The WARNINGs below stay as they are.</p>
+<code>exec $SHELL -l</code>, and with no <code>SHELL</code> set, a new terminal. When <code>HOME</code> is not your account's
+home folder, the NOTE says that a new shell reads its start files from <code>HOME</code>, so it does not
+get the line, and names a shell whose <code>HOME</code> is your account's. The WARNINGs below stay as they
+are.</p>
 <p>After the sanitizer line, doctor prints the masking check: <code>masking check: ok (...)</code>, or a
 WARNING for each value of <code>[sanitize] examples</code> that is not fully masked and each root whose
 made-up path came out unmasked or is not refused by the hook, each <code>[network] limit</code> host the
