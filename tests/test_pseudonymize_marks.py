@@ -80,8 +80,9 @@ def test_a_vcf_sample_name_with_an_invisible_mark_is_refused(tree, ps, mark):
 
 
 def test_a_kept_cell_with_an_emoji_variation_selector_still_codes(tree, ps):
-    """Kept text is scanned through its marks, not refused for them: a note with a
-    variation selector is common and holds no ID."""
+    """Kept text is scanned through its marks, not refused for a non-Cf one: a note with a
+    variation selector holds no ID. (A Cf mark in kept text, such as the ZWJ of an emoji
+    sequence, is still refused, as before.)"""
     write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
                 [["9990001", "fine ❤️"], ["9990002", "ok"]])
     code, text = run(tree, base(tree))

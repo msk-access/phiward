@@ -291,8 +291,8 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
       `&amp;#45;`, `&hyphen;`, also nested up to 4 times; deeper is refused) and its
       emphasis marks removed (`**`, `_`, `~~`): `&#70;AKE-PT-0001` and `999**0001**` are
       found. A cell to code with emphasis or an entity (also behind a full-width `＆` or
-      an escape such as `%26`) is refused: write the ID plain. A message names a table by its number. The run reports the row count of all
-      tables.
+      an escape such as `%26`) is refused: write the ID plain. A message names a table by its
+      number. The run reports the row count of all tables.
   - Not covered: Parquet; convert it to TSV with your own tools first.
   - A file that cannot be read or written as its kind gives one fixed refusal.
 - The rows are shuffled, so a file sorted by MRN does not give away the order of the IDs.
