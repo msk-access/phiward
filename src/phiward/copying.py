@@ -140,13 +140,13 @@ READ_LATER_WHY = ("a source is or holds a file or folder that Claude Code or git
                   "CLAUDE.md, CLAUDE.local.md, AGENTS.md, .mcp.json, .git); copy without it")
 
 
-def _parts_below(path: str, base: str) -> List[str]:
-    """The parts of `path` below the folder `base` (none when it is `base`), or all of them
+def _parts_below(path: str, base: str, outside: Callable[[str], List[str]]) -> List[str]:
+    """The parts of `path` below the folder `base` (none when it is `base`), or `outside(path)`
     when it is not below it."""
     base = base.rstrip("/")
     if path == base:
         return []
-    return path[len(base) + 1:].split("/") if path.startswith(base + "/") else path.split("/")
+    return path[len(base) + 1:].split("/") if path.startswith(base + "/") else outside(path)
 
 
 def push_source_reads_later(spec: str, resolved: str, cwd: str) -> bool:
@@ -154,10 +154,12 @@ def push_source_reads_later(spec: str, resolved: str, cwd: str) -> bool:
     Code or git reads, in any letter case: a part of it as written or as resolved, below the
     working folder (what is above it never arrives: Claude Code's worktrees are under
     `.claude`), or its own name (`.` in a `.git` folder); or a `.git` anywhere above it (a
-    folder inside one is git's, never a project)."""
+    folder inside one is git's, never a project). A spelling outside the working folder is
+    judged by its own name only: its folders are the resolved path's, judged whole."""
     given = os.path.normpath(os.path.join(cwd, os.path.expanduser(spec)))
-    parts = _parts_below(given, os.path.normpath(cwd)) + \
-        _parts_below(resolved, os.path.realpath(cwd)) + [os.path.basename(resolved)]
+    parts = _parts_below(given, os.path.normpath(cwd), lambda p: [os.path.basename(p)]) + \
+        _parts_below(resolved, os.path.realpath(cwd), lambda p: p.split("/")) + \
+        [os.path.basename(resolved)]
     return any(_read_later(p) for p in parts) or \
         any(pathid.fold(p.casefold()) == ".git" for p in resolved.split("/"))
 

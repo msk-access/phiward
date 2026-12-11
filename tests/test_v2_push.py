@@ -536,3 +536,15 @@ def test_a_push_of_the_worktree_itself_is_not_refused(tree, hpc, spec):
     code = copying.execute(["--dry-run", spec.replace("WT", str(wt)), "hpc-test:/work/me/proj"],
                            str(wt), dict(os.environ), out)
     assert code == 0 and "would send files=1" in out.getvalue(), out.getvalue()
+
+
+def test_a_link_to_the_worktree_pushed_by_its_full_path_is_not_refused(tree, hpc):
+    # the same folder by another name: what is above it never arrives either
+    wt = tree / "repo" / ".claude" / "worktrees" / "w"
+    plant(wt, "src/app.py")
+    os.symlink(wt, wt.parent / "alias")
+    for spec in (str(wt.parent / "alias"), str(wt.parent / "alias") + "/"):
+        out = io.StringIO()
+        code = copying.execute(["--dry-run", spec, "hpc-test:/work/me/proj"], str(wt),
+                               dict(os.environ), out)
+        assert code == 0 and "would send files=1" in out.getvalue(), (spec, out.getvalue())
