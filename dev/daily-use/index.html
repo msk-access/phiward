@@ -1862,8 +1862,9 @@ file that mixes BGZF blocks and plain gzip members is refused.</li>
 <li>For the scan, every cell is also read with its HTML entities decoded (<code>&amp;#45;</code>,
   <code>&amp;amp;#45;</code>, <code>&amp;hyphen;</code>, also nested up to 4 times; deeper is refused) and its
   emphasis marks removed (<code>**</code>, <code>_</code>, <code>~~</code>): <code>&amp;#70;AKE-PT-0001</code> and <code>999**0001**</code> are
-  found. A message names a table by its number. The run reports the row count of all
-  tables.</li>
+  found. A cell to code with emphasis or an entity (also behind a full-width <code>＆</code> or
+  an escape such as <code>%26</code>) is refused: write the ID plain. A message names a table by its
+  number. The run reports the row count of all tables.</li>
 <li>Not covered: Parquet; convert it to TSV with your own tools first.</li>
 <li>A file that cannot be read or written as its kind gives one fixed refusal.</li>
 <li>The rows are shuffled, so a file sorted by MRN does not give away the order of the IDs.
@@ -1890,7 +1891,8 @@ file that mixes BGZF blocks and plain gzip members is refused.</li>
   another way (with spaces or other hyphens, <code>9 990 001</code>), an ID with its leading zeros
   dropped or added (<code>0001</code> and <code>1</code>). Check such columns yourself, or drop them. Two IDs
   that are the same once normalized, as the scan reads them (<code>P-1</code>, <code>p-1</code>, a full-width
-  <code>Ｐ-1</code>; <code>FAKE%2DPT-0001</code>, <code>FAKE PT 0001</code> for <code>FAKE-PT-0001</code>; not <code>FAKE-PT-00011</code>), in the
+  <code>Ｐ-1</code>; <code>FAKE%2DPT-0001</code>, <code>FAKE PT 0001</code> for <code>FAKE-PT-0001</code>; <code>999**0005**</code> for <code>9990005</code>,
+  as a Markdown copy reads it; not <code>FAKE-PT-00011</code>), in the
   input or in the input and the key, are refused: make them one first. A key that already
   holds two such IDs cannot code either again: start a new key. The output is a new file of the same kind inside a protected root of your user
   config, outside every <code>write_to</code> folder. It is never replaced. The agent reads it through <code>phiward run</code>, masked; the codes pass the masks.</li>
