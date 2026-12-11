@@ -174,8 +174,8 @@ The rules:
   as an edge, as it suits the ID (999<mark>0002<mark>7 holds 9990002). No field may hold
   an invisible format character, except a zero-width joiner between two emoji (a family
   emoji; a circled letter is not one) in a body cell or a JSON value (not in a VCF). Drop
-  such a column or clean it first. Run it from the folder of the project whose agent will read the copy (its
-  sandbox settings name the places refused).
+  such a column or clean it first. Run it from the folder of the project whose agent will
+  read the copy (its sandbox settings name the places refused).
 - OUT is a new file of the same kind as IN (the same extensions), inside a protected root of
   your user config and outside every write_to folder (never replaced, mode 0600).
 - Messages never name a cell, a header, a key path or a path; a run reports the row (or VCF
