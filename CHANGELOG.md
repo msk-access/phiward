@@ -88,8 +88,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
     (it did not finish, or the profile did not run for this process), the WARNING stays. An
     error in the check is a WARNING on the confinement line, not a stop.
   - `install.sh` names every folder on the way to uv's bin folder that others can change, in
-    one refusal, with one `chmod go-w` for yours. A folder whose name ends in a newline is
-    judged by its mode (before, it could not be checked), and the step quotes its name. When it
+    one refusal, with one `chmod go-w` for yours. A name with a line break on the way (or in a
+    link's target) is refused with its own message. When it
     cannot change to your home folder, it says setup did not start (not
     "did not finish"). When `uv tool update-shell` failed, the step to add the folder to PATH
     is said again at the end, also when setup finished.

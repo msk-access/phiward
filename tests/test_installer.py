@@ -439,24 +439,31 @@ def test_a_folder_a_link_leads_back_to_is_named_once(tmp_path):
         "Then run the line again."], out
 
 
-@pytest.mark.parametrize("name, mode", [
-    ("tools\n", 0o775), ("x\n\n", 0o775), ("tools\n", 0o755)])
-def test_a_folder_name_that_ends_in_a_newline_is_judged_by_its_mode(tmp_path, name, mode):
-    """Each check compares find's answer with the path; a command substitution drops a trailing
-    newline, so such a folder could not be checked, whatever its mode. It is judged by its mode,
-    and the step quotes its name with the newline (CodeRabbit on #160)."""
+@pytest.mark.parametrize("case", ["name", "names", "link"])
+def test_a_line_break_in_a_name_on_the_way_is_refused(tmp_path, case):
+    """A name with a line break, on the way to the bin folder or in a link's target, is refused
+    whatever its mode: a command substitution drops a trailing one, so a check could judge
+    another folder than the one the install writes to (CodeRabbit on #160: a link to `t` + a
+    line break, read as `t`). This test said such a folder is judged by its mode; that let the
+    link through, and a list of names kept with line breaks could take one name for another."""
     kit = Kit(tmp_path)
-    top = kit.home / name
-    top.mkdir()
-    top.chmod(mode)
-    kit.bin = top / "bin"
+    if case == "link":
+        (kit.home / "t" / "bin").mkdir(parents=True)  # private: the check would pass on it
+        (kit.home / "t\n" / "bin").mkdir(parents=True)
+        (kit.home / "t\n").chmod(0o777)
+        (kit.home / "l").symlink_to("t\n")
+        kit.bin = kit.home / "l" / "bin"
+        bad = kit.home / "t\n"
+    else:
+        bad = kit.home / ("tools\n" if case == "name" else "x\n\n")
+        bad.mkdir()
+        bad.chmod(0o755)
+        kit.bin = bad / "bin"
     rc, out = kit.run()
     out = out.replace("\r\n", "\n")
-    if mode == 0o755:
-        assert rc == 0 and "tool install" in kit.logged(), out
-        return
     assert rc != 0 and "[y/N]" not in out and "tool install" not in kit.logged(), out
-    assert f"Fix: chmod go-w '{top}', then run the line again." in out, out
+    bad = kit.home / "l" if case == "link" else bad
+    assert f"{bad} has a line break in its name or its link's target" in out, out
 
 
 def test_no_yes_writes_nothing(tmp_path):

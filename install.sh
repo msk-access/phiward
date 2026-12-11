@@ -115,18 +115,24 @@ bin_is_safe() {
             */*) _pw_c=${_pw_todo%%/*}; _pw_todo=${_pw_todo#*/} ;;
             *) _pw_c=$_pw_todo; _pw_todo= ;;
         esac
+        _pw_n=${_pw_cur%/}/$_pw_c
+        _pw_bad=$_pw_n
         case $_pw_c in
             .) continue ;;
             ..) _pw_cur=${_pw_cur%/*}; [ -n "$_pw_cur" ] || _pw_cur=/; continue ;;
+            *"
+"*) _pw_why=newline; return 1 ;;  # a command substitution would drop a trailing one
         esac
-        _pw_n=${_pw_cur%/}/$_pw_c
-        _pw_bad=$_pw_n
         if [ -L "$_pw_n" ]; then
             _pw_hops=$((_pw_hops + 1))
             [ "$_pw_hops" -le 40 ] || { _pw_why=loop; return 1; }
             _pw_ok=$(find "$_pw_n" -prune -type l \( -user "$_pw_uid" -o -user 0 \) \
                 -exec printf '%s/' {} \;) || _pw_ok=
             [ "$_pw_ok" = "$_pw_n/" ] || note_bad "$_pw_n" || return 1
+            # find must say the target has no line break: readlink's would be cut short
+            _pw_ok=$(find "$_pw_n" -prune ! -lname '*
+*' -exec printf '%s/' {} \;) || _pw_ok=
+            [ "$_pw_ok" = "$_pw_n/" ] || { _pw_why=newline; return 1; }
             _pw_t=$(readlink "$_pw_n") && [ -n "$_pw_t" ] || { _pw_why=link; return 1; }
             case $_pw_t in /*) _pw_cur=/ ;; esac
             _pw_todo=$_pw_t${_pw_todo:+/$_pw_todo}
@@ -186,7 +192,7 @@ $1 (another account's)"
 }
 
 above_ok() {
-    # (find prints the path with a / after it, so a trailing newline of a name is kept)
+    # (find prints the path with a / after it: the walk refuses names with a line break)
     _pw_ok=$(find "$1" -prune -type d \( -user "$_pw_uid" -o -user 0 \) \
         \( \( ! -perm -020 ! -perm -002 \) -o -perm -1000 \) -exec printf '%s/' {} \;) ||
         return 1
@@ -209,6 +215,7 @@ refuse_bin() {
     case $_pw_why in
         loop) die "$_pw_bad: too many links on the way to uv's bin folder: refused. Remove the loop, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others)." ;;
         link) die "$_pw_bad is a link that cannot be read: refused. Remove it, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others)." ;;
+        newline) die "$_pw_bad has a line break in its name or its link's target (or that could not be checked): refused. Rename it, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others)." ;;
         notdir) die "$_pw_bad is on the way to uv's bin folder but is not a folder: refused. Move it, or set UV_TOOL_BIN_DIR to a folder of yours (its folders yours or root's, and not writable by others)." ;;
         missing) die "$_pw_bad is missing after mkdir made it: refused. Run the line again." ;;
         check) die "the folders on the way to uv's bin folder could not be checked (\`id -u\` failed): refused. Check that \`id -u\` works, then run the line again." ;;
