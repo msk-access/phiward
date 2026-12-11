@@ -17,7 +17,10 @@ uv run --with pytest --with pytest-timeout python -m pytest --timeout=300 \
   under your home folder either: a `.claude` there makes every tree a project. pytest empties
   the folder on each run. (On Linux a session replaces `/tmp`; CI uses `$RUNNER_TEMP`.) The
   suite refuses to start when the folder, `PYTEST_DEBUG_TEMPROOT` or `TMPDIR` is inside a git
-  work tree (a test's commit would land in that repository) or a `.claude` folder.
+  work tree (a test's commit would land in that repository) or a `.claude` folder, and when
+  `PYTEST_DEBUG_TEMPROOT` (where the run's made-up `HOME` goes) is inside the basetemp, which
+  pytest empties. On Linux, the SBX_TOOLS tests of `test_sandbox_check_judge` need a
+  basetemp outside `/tmp` (CI's and linux-check's are); with one in `/tmp` they skip.
 - Your home folder stays out of the run: the run and each tree have a made-up `HOME`, and a
   child process with your real `HOME` fails its test. A Python child also sees that `HOME` in
   the password database (`tests/childsite/sitecustomize.py`). No `claude` is on PATH: a PATH

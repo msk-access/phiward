@@ -1717,21 +1717,25 @@ def _tools_safe(tmp_path, tools):
 
 
 @pytest.fixture
-def outside_temp():
-    """A made-up folder outside every temp folder phiward knows. The tests' own folders are in
-    /tmp, which every account may write (sticky, mode 1777) and which phiward counts as a temp
-    folder, so a PATH folder or a wheel there is refused for that alone. On macOS: the per-user
-    temp folder, which the check's run does not count as one (its TMPDIR is the made-up home's).
-    Where TMPDIR is /tmp (Linux): a new folder in your account's home folder (not $HOME, which
-    the run makes up in /tmp). No child is given that folder as its HOME. Made 0700, removed
-    after."""
+def outside_temp(tmp_path):
+    """A made-up folder outside every temp folder phiward knows: /tmp, /var/tmp and /dev/shm
+    (every account may write them, and phiward counts them as temp folders, so a PATH folder or
+    a wheel there is refused for that alone). In the test's own folder where the basetemp is
+    outside them (CI, linux-check); else in TMPDIR where that is outside them (macOS: the
+    per-user temp folder, which the check's run does not count as one, as its TMPDIR is the
+    made-up home's). Never loose in the account's home folder, outside the basetemp pytest
+    owns. Made 0700, removed after."""
     import shutil
     import tempfile
-    from conftest import REAL_HOME
-    base = os.environ.get("TMPDIR", "")
-    tmp = os.path.realpath("/tmp")
-    if not base or os.path.realpath(base) == tmp or os.path.realpath(base).startswith(tmp + "/"):
-        base = REAL_HOME
+
+    def outside(p):
+        r = os.path.realpath(p)
+        return not any(r == t or r.startswith(t + "/") for t in
+                       {os.path.realpath(t) for t in ("/tmp", "/var/tmp", "/dev/shm")})
+    base = next((b for b in (str(tmp_path), os.environ.get("TMPDIR", "")) if b and outside(b)),
+                "")
+    if not base:
+        pytest.skip("needs a basetemp outside /tmp (as CI and linux-check run the suite)")
     d = Path(tempfile.mkdtemp(prefix="phiward-sbx-tools-", dir=base)).resolve()
     d.chmod(0o700)
     yield d
@@ -1739,6 +1743,14 @@ def outside_temp():
         if p.is_dir():
             p.chmod(0o755)
     shutil.rmtree(d)
+
+
+def test_the_folder_outside_temp_is_not_loose_in_the_home_folder(tmp_path, outside_temp):
+    """The fake programs and wheels the SBX_TOOLS tests make go in the test's own folder or the
+    temp folder, never loose in the account's home folder (an interrupted run would leave them
+    there). CI's basetemp is itself in the runner's home folder; that tree is pytest's."""
+    tmpdir = os.path.realpath(os.environ.get("TMPDIR") or "/nonexistent")
+    assert outside_temp.parent in {tmp_path.resolve(), Path(tmpdir)}
 
 
 @pytest.mark.parametrize("bad", ["tools", "parent"])

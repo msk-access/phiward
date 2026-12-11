@@ -46,10 +46,11 @@ def test_a_child_with_the_real_home_fails_the_test():
         subprocess.run(["true"], env=env, timeout=60)
 
 
-@pytest.mark.parametrize("place", ["git", "claude", "temproot"])
+@pytest.mark.parametrize("place", ["git", "claude", "temproot", "same"])
 def test_the_suite_refuses_a_basetemp_in_a_repository_or_a_claude_folder(tmp_path, place):
     """temproot: the basetemp is safe, but PYTEST_DEBUG_TEMPROOT (where the run's made-up HOME
-    goes) is in a repository."""
+    goes) is in a repository. same: PYTEST_DEBUG_TEMPROOT is the basetemp, which pytest empties
+    after the run's HOME is made there."""
     home = tmp_path / "home"
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -65,14 +66,18 @@ def test_the_suite_refuses_a_basetemp_in_a_repository_or_a_claude_folder(tmp_pat
         base = tmp_path / "safe"
     elif place == "claude":
         base = tmp_path / "proj" / ".claude" / "tmp"
+    elif place == "same":
+        base = tmp_path / "pt"
+        base.mkdir()
+        env["PYTEST_DEBUG_TEMPROOT"] = str(base)
     r = subprocess.run([PY, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--basetemp={base}",
                         "tests/test_sandbox_check_judge.py::test_a_failed_control_commit_is_"
                         "inconclusive"], cwd=str(ROOT), capture_output=True, text=True,
                        timeout=300, env=env)
     assert r.returncode != 0, r.stdout + r.stderr
     assert "--basetemp=/tmp/phiward-pt" in r.stdout + r.stderr, r.stdout + r.stderr
-    assert not base.exists()
-    if place != "claude":
+    assert not base.exists() or not list(base.glob("*"))
+    if place in ("git", "temproot"):
         assert not list((tmp_path / "repo" / "tmp").glob("*"))
         log = subprocess.run(["git", "-C", str(tmp_path / "repo"), "log", "--oneline"],
                              capture_output=True, text=True, env=env, timeout=60)

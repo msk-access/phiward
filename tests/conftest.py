@@ -79,6 +79,14 @@ def pytest_configure(config):
             if where:
                 raise pytest.UsageError(f"the temp folder {base} is inside {where} ({d}): "
                                         f"{STEP}, and a TMPDIR outside it.")
+    # pytest empties the basetemp when a test first asks for a folder: the run's HOME is made
+    # in PYTEST_DEBUG_TEMPROOT, so that may not be in it
+    root = os.environ.get("PYTEST_DEBUG_TEMPROOT")
+    if config.option.basetemp and root:
+        b, r = os.path.realpath(config.option.basetemp), os.path.realpath(root)
+        if r == b or r.startswith(b + "/"):
+            raise pytest.UsageError(f"PYTEST_DEBUG_TEMPROOT {root} is inside the basetemp, which "
+                                    f"pytest empties: unset it and {STEP}.")
     for k in _PLACES:
         v = os.environ.get(k)
         if v and (os.path.realpath(v) + "/").startswith(REAL_HOME + "/"):
