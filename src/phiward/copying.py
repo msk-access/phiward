@@ -164,16 +164,18 @@ def holds_claude(srcs: Sequence[str], cwd: str, limit: int = 200000) -> str:
     """Why a copy source cannot be copied as it is, or "": it is or holds what Claude Code or
     git reads from a folder (GATEWAY_READ_ONLY: `.claude`, CLAUDE.md, `.git`, ...) in any letter
     case (rsync's exclude matches one spelling only), or is inside one, also when written as its
-    contents (`.git/.`) or reached through a link; or it cannot be checked (a folder that cannot
-    be read, or one with more entries than `limit`)."""
+    contents (`.git/.`) or reached through a link (the `.claude` above Claude Code's worktrees
+    does not count); or it cannot be checked (a folder that cannot be read, or one with more
+    entries than `limit`)."""
     why = READ_LATER_WHY
     seen = 0
     for src in srcs:
         full = os.path.join(cwd, os.path.expanduser(src))
-        # every part of the path as given and as resolved: `.git/.` names the folder's contents,
-        # and a link with another name may lead into one
+        # every part of the path as given and as resolved (but the `.claude` above Claude
+        # Code's worktrees, as for a push): `.git/.` names the folder's contents, and a link
+        # with another name may lead into one
         if any(_read_later(p) for x in (os.path.normpath(full), os.path.realpath(full))
-               for p in x.split("/")):
+               for p in _judged_parts(x)):
             return why
         stack = [full]
         while stack:
@@ -489,6 +491,18 @@ def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sani
     # refuses it; such names inside a folder are left out as it is sent (remote.never_sent)
     if any(push_source_reads_later(spec, s.path, cwd) for spec, s in zip(srcs, sources)):
         out.write(f"copy refused: {READ_LATER_WHY}\n")
+        return 2
+    # a folder given as its contents (`sub/.ssh/`) lands without its own name, so the name the
+    # walk would judge never reaches it: judge it here, as written and as resolved (a link named
+    # `.ssh`), and only it (`~/.julia/dev/PKG/` is pushed)
+    login = next((n for spec, s in zip(srcs, sources) if not s.top
+                  for n in (os.path.basename(os.path.normpath(
+                      os.path.join(cwd, os.path.expanduser(spec)))), os.path.basename(s.path))
+                  if rmt.never_sent(n)), "")
+    if login:
+        out.write(f"copy refused: a source is the login folder {login} given as its contents (a "
+                  "trailing / or /.), so its files would land as that folder's own; push the "
+                  "files you need by name, or copy them into a folder with another name first\n")
         return 2
     hidden = paths.ProtectedSet(run.gateway_hidden(cfg), [])
     if any(hidden.relation(s.path) in (paths.INSIDE, paths.ABOVE) for s in sources):

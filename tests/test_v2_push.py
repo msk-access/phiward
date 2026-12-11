@@ -517,15 +517,17 @@ def test_a_link_swapped_to_a_git_folder_after_the_check_is_refused(tree, hpc, mo
     assert not hpc["sink"].exists()
 
 
-def test_a_claude_folder_above_the_working_folder_does_not_refuse_a_push(tree, hpc):
+def test_a_claude_folder_above_the_working_folder_does_not_refuse_a_copy(tree, hpc):
     # Claude Code's worktrees live under .claude/worktrees: what is above the working folder
-    # never arrives, so it does not decide
+    # never arrives, so it does not decide, for a push or a local copy
     wt = tree / "repo" / ".claude" / "worktrees" / "w"
     plant(wt, "src/app.py")
     out = io.StringIO()
     code = copying.execute(["--dry-run", "src", "hpc-test:/work/me/proj"], str(wt),
                            dict(os.environ), out)
     assert code == 0 and "would send files=1 folders=1" in out.getvalue(), out.getvalue()
+    for spec in ("src", "src/", ".", str(wt / "src")):
+        assert copying.holds_claude([spec], str(wt)) == "", spec
 
 
 @pytest.mark.parametrize("spec", [".", "./", "./.", "WT", "WT/"])
@@ -563,3 +565,37 @@ def test_a_working_folder_inside_a_claude_folder_is_no_exception(tree, hpc, wher
     code = copying.execute(["--dry-run", spec, "hpc-test:/work/me/proj"], str(cwd),
                            dict(os.environ), out)
     assert code == 2 and "Claude Code or git reads" in out.getvalue(), out.getvalue()
+    # the local copy refuses the same source
+    assert "Claude Code or git reads" in copying.holds_claude([spec], str(cwd))
+
+
+@pytest.mark.parametrize("spec", ["sub/.ssh/", "sub/.ssh/.", "sub/.SSH/", "sub/.config/",
+                                  "VIA/", "DOT", "other/.ssh/"])
+def test_a_login_folder_given_as_its_contents_is_refused(tree, hpc, spec):
+    # `sub/.ssh/` names the folder's contents (rsync's rule), so its own name never reaches the
+    # stream, and `authorized_keys` would land in the destination
+    plant(tree / "repo" / "sub", ".ssh/authorized_keys", ".SSH/authorized_keys",
+          ".config/app/conf.yaml")
+    os.symlink(tree / "repo" / "sub" / ".ssh", tree / "repo" / "via")
+    plant(tree / "repo" / "keys", "authorized_keys")  # a link named .ssh to another name
+    (tree / "repo" / "other").mkdir()
+    os.symlink(tree / "repo" / "keys", tree / "repo" / "other" / ".ssh")
+    cwd = tree / "repo" / "sub" / ".ssh" if spec == "DOT" else tree / "repo"
+    out = io.StringIO()
+    code = copying.execute([spec.replace("VIA", "via").replace("DOT", "."),
+                            "hpc-test:/work/me/proj"], str(cwd), dict(os.environ), out)
+    name = ".config" if "config" in spec else ".SSH" if "SSH" in spec else ".ssh"
+    assert code == 2 and f"the login folder {name} given as its contents" in out.getvalue(), \
+        out.getvalue()
+    assert str(tree) not in out.getvalue()
+    assert not hpc["sink"].exists()
+
+
+@pytest.mark.parametrize("spec", [".julia/dev/FAKEPKG/", ".conda/envs/x/", "sub/.ssh",
+                                  ".julia/dev/FAKEPKG/."])
+def test_a_folder_inside_a_login_folder_given_as_its_contents_is_pushed(tree, hpc, spec):
+    # only the folder whose contents are named is judged, not the folders above it
+    plant(tree / "repo", ".julia/dev/FAKEPKG/src/FAKEPKG.jl", ".conda/envs/x/bin/tool",
+          "sub/.ssh/authorized_keys")
+    code, out = push(tree, "--dry-run", spec, "hpc-test:/work/me/proj")
+    assert code == 0 and "would send" in out, out
