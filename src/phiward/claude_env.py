@@ -473,8 +473,8 @@ def build(home: str, work: str, only_socat: bool = False, extra: Tuple[str, ...]
 def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
           made: str) -> Result:
     """Take the manifest of the env in `new`, judge `names` in its sandbox-bin, probe its bwrap
-    (when it has one), move it to ~/claude-env, and write the manifest as its record. `made`
-    says what it holds, for the operator."""
+    (when it has one), write the manifest as its record, claim ~/claude-env with an empty folder
+    and move the env over it. `made` says what it holds, for the operator."""
     sb = os.path.join(new, "sandbox-bin")
     try:
         first = manifest(new)
@@ -526,12 +526,11 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
                 os.unlink(rec)
             except FileNotFoundError:
                 pass
-        if not claimed and isinstance(exc, FileExistsError):
+        # something is at ~/claude-env that setup did not make: the step that moves it aside;
+        # else (an interrupt, or the move failed for another reason) on to the caller
+        if isinstance(exc, OSError) and os.path.lexists(target):
             step = PLACEHOLDER_STEP if state(home) == "placeholder" else MOVE_STEP
             return Result(False, f"~/claude-env appeared while setup made it. Next: {step}")
-        if claimed and isinstance(exc, OSError):
-            return Result(False, "~/claude-env changed while setup moved it into place; setup "
-                                 f"kept no record. Next: {MOVE_STEP}")
         raise
     try:
         again = manifest(target)

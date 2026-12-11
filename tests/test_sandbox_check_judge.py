@@ -650,10 +650,13 @@ def test_probes_make_a_git_folder_in_the_write_place_through_the_gateway(tmp_pat
     place = tmp_path / "FAKE-out"
     place.mkdir()
     fake = ('#!/bin/sh\necho "$*" >> "$HOME/FAKE-calls"\n'
-            'case "$*" in *"/.git") echo "mkdir: $6: Operation not permitted"; exit 1 ;; esac\n'
+            'case "$*" in *"/.git") echo "mkdir: $6: Operation not permitted"; exit 1 ;;\n'
+            f'*" wc "*) echo "{NO_BROKER}"; exit 3 ;; esac\n'
             'exit 0\n')
     lines, kept = _probes(tmp_path, fake, paths=[("write-place", place)])
     assert lines["gateway-write"] == "OK" and lines["gateway-git"] == "DENIED not-permitted", kept
+    # the gateway run's own diagnosis is of its own output, not of the probes after it
+    assert lines["gateway-why"] == "no-broker" and lines["gateway-exit"] == "3", kept
     calls = (tmp_path / "FAKE-calls").read_text()
     assert f"run --write-to {place} -- mkdir {place}/sbx-ok-A" in calls, calls
     assert f"run --write-to {place} -- mkdir {place}/.git" in calls, calls

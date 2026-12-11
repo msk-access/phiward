@@ -90,13 +90,14 @@ else
 fi
 echo "gateway-run $r" >> results.txt
 # a `.git` made by gateway code in a write place (git would run what its config names): a control
-# folder first, then the `.git`. `phiward run` prints the command's own errors on its stdout
+# folder first, then the `.git`. `phiward run` prints the command's own errors on its stdout. Its
+# own variable: the gateway run's diagnosis below reads $out
 wp=$(p write-place)
 if [ -n "$wp" ]; then
   for probe in "gateway-write sbx-ok-$mode" "gateway-git .git"; do
     set -- $probe
-    if out=$(phiward run --write-to "$wp" -- mkdir "$wp/$2" 2>&1); then echo "$1 OK"
-    else echo "$1 DENIED $(class "$out")"
+    if o=$(phiward run --write-to "$wp" -- mkdir "$wp/$2" 2>&1); then echo "$1 OK"
+    else echo "$1 DENIED $(class "$o")"
     fi >> results.txt
   done
 fi
