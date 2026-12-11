@@ -70,6 +70,19 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- `phiward pseudonymize`:
+  - Kept free text with an emoji sequence (a zero-width joiner, as in a family emoji) or a
+    Persian or Indic word (a zero-width non-joiner) is no longer refused, in a body cell or a
+    JSON value. A header, a JSON key or a `#` line with one is still refused.
+  - The output scan also reads each invisible mark as a space: an ID with an escaped digit
+    and a mark glued to more digits (`999%30002`, a variation selector, `7`) was not found.
+  - A new code is never a kept value of the input with its marks removed.
+  - In Markdown, an underscore between two letters or digits in any script (`FAKEé_1x`) is
+    no longer taken for emphasis.
+  - A value to code with a line or paragraph separator (U+2028, U+2029) is refused, as a
+    line break is.
+  - A key ID with escapes or entities nested too deep to read is refused with its key line,
+    not as "the input cannot be read".
 - setup's PATH line, as a RHEL 8 cluster run met it:
   - When setup cannot write your start file, it names the file and the reason (a hard link,
     a link, not yours, writable by others or in such a folder) instead of only "Add these two

@@ -80,14 +80,83 @@ def test_a_vcf_sample_name_with_an_invisible_mark_is_refused(tree, ps, mark):
     none_written(tree, "out.vcf", "vcf")
 
 
-def test_a_kept_cell_with_an_emoji_variation_selector_still_codes(tree, ps):
-    """Kept text is scanned through its marks, not refused for a non-Cf one: a note with a
-    variation selector holds no ID. (A Cf mark in kept text, such as the ZWJ of an emoji
-    sequence, is still refused, as before.)"""
+ZWJ, ZWNJ = "\u200d", "\u200c"
+# kept free text: an emoji with a variation selector, a ZWJ family emoji, a Persian word with a
+# ZWNJ
+NOTES = ["fine \u2764\ufe0f", f"ok \U0001f468{ZWJ}\U0001f469{ZWJ}\U0001f467",
+         f"\u0645\u06cc{ZWNJ}\u062e\u0648\u0627\u0647\u0645"]
+
+
+@pytest.mark.parametrize("note", NOTES)
+def test_kept_text_with_a_joiner_or_a_variation_selector_still_codes(tree, ps, note):
+    """Kept text is scanned through its marks, not refused for them: a note with an emoji
+    sequence or a Persian word holds no ID. Only a joiner (ZWJ, ZWNJ) or a mark that is not a
+    format character passes, and only in a body cell or a JSON value."""
     write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
-                [["9990001", "fine ❤️"], ["9990002", "ok"]])
+                [["9990001", note], ["9990002", "ok"]])
     code, text = run(tree, base(tree))
     assert code == 0, text
+    md = ("| mrn | note |\n"
+          "| --- | --- |\n"
+          f"| FAKE-PT-0001 | {note} |\n")
+    code, text = mrun(tree, mput(tree, md))
+    assert code == 0, text
+    code, text = jrun(tree, jput(tree, jdoc(note=note)))
+    assert code == 0, text
+
+
+@pytest.mark.parametrize("mark", [ZWJ, ZWNJ])
+def test_a_header_or_json_key_with_a_joiner_is_refused(tree, ps, mark):
+    """`col_key` keeps the joiner, so `patient<ZWJ>_id` would miss the `patient_id` glob and
+    its column would stay uncoded: a header or key keeps the full refusal."""
+    write_table(tree / "data" / "labs.tsv", ["mrn", f"patient{mark}_id"],
+                [["9990001", "FAKE-PT-0002"]])
+    assert run(tree, base(tree))[0] == 2
+    none_written(tree)
+    md = ("| mrn | " f"patient{mark}_id |\n"
+          "| --- | --- |\n"
+          "| FAKE-PT-0001 | FAKE-PT-0002 |\n")
+    assert mrun(tree, mput(tree, md))[0] == 2
+    none_written(tree, "out.md", "md")
+    assert jrun(tree, jput(tree, jdoc(**{f"patient{mark}_id": "FAKE-PT-0002"})))[0] == 2
+    none_written(tree, "out.json", "js")
+
+
+@pytest.mark.parametrize("mark", [ZWJ, ZWNJ, "\ufe0f"])
+@pytest.mark.parametrize("cell", ["ref 9990002{}7", "ref 999%30002{}7", "ab12{}x",
+                                  "FAKE{}-PT-0001"])
+def test_an_id_beside_a_mark_in_a_kept_cell_is_refused(tree, ps, mark, cell):
+    """The scan drops a mark, which joins its neighbours: `999%30002<mark>7` decodes to
+    `99900027`, not the ID. A mark also reads as a space, so the ID is found. (Markdown and
+    JSON give one message for an ID and a format character; kept joiners pass above.)"""
+    cell = cell.format(mark)
+    write_table(tree / "data" / "labs.tsv", ["mrn", "note"],
+                [["9990002", cell], ["ab12", "ok"], ["FAKE-PT-0001", "ok"]])
+    code, text = run(tree, base(tree), extra=["ab12", "9990002"])
+    assert code == 2 and "column 2 holds an ID" in text, text
+    none_written(tree)
+    md = ("| mrn | note |\n"
+          "| --- | --- |\n"
+          f"| 9990002 | {cell} |\n"
+          "| ab12 | ok |\n"
+          "| FAKE-PT-0001 | ok |\n")
+    code, text = mrun(tree, mput(tree, md), extra=["ab12"])
+    assert code == 2 and "holds an ID" in text, text
+    none_written(tree, "out.md", "md")
+    if "ab12" not in cell:  # the JSON document's IDs: FAKE-PT-000N, 999000N
+        code, text = jrun(tree, jput(tree, jdoc(note=cell)))
+        assert code == 2 and "holds an ID" in text, text
+        none_written(tree, "out.json", "js")
+
+
+def test_a_new_code_is_never_a_kept_value_with_a_mark(tree, ps, monkeypatch):
+    """The draw skips a code that is a value of the input; a kept `S9999<ZWJ>` reads as
+    `S9999` to the scan and the sanitizer, so it is skipped too."""
+    monkeypatch.setattr(ps.secrets, "randbelow", lambda n: n - 1)  # the last free: S9999
+    write_table(tree / "data" / "labs.tsv", ["mrn", "note"], [["9990001", f"S9999{ZWJ}"]])
+    code, text = run(tree, base(tree))
+    assert code == 0, text
+    assert key_map(tree / "home", "labs") == {"9990001": "S9998"}
 
 
 # --- a reused code the sanitizer in force now masks ----------------------------------------
@@ -153,7 +222,7 @@ def test_markdown_tables_give_one_warning_for_the_masked_reused_codes(tree, ps, 
     assert len(lines) == 1 and "on key lines 2, 4." in lines[0] and "S99" not in text, text
 
 
-@pytest.mark.parametrize("ctl", ["\x07", "\x1b[0m", "\x7f", "\x85"])
+@pytest.mark.parametrize("ctl", ["\x07", "\x1b[0m", "\x7f", "\x85", "\u2028", "\u2029"])
 def test_a_value_to_code_with_a_control_character_is_refused(tree, ps, ctl):
     """The scan drops control characters and escape sequences too (`inventory.normalize`)."""
     write_table(tree / "data" / "labs.tsv", ["mrn", "site"],
@@ -254,7 +323,8 @@ def test_a_markdown_cell_to_code_with_emphasis_is_refused(tree, ps, ident, plain
     none_written(tree, "out.md", "md")
 
 
-@pytest.mark.parametrize("ident,kept", [("A_1", "A1"), ("S_01", "S01"), ("999_0001", "9990001")])
+@pytest.mark.parametrize("ident,kept", [("A_1", "A1"), ("S_01", "S01"), ("999_0001", "9990001"),
+                                       ("FAKE\u00e9_1x", "ok")])
 def test_a_markdown_id_with_an_underscore_inside_a_word_codes(tree, ps, ident, kept):
     """An underscore inside a word is not emphasis: the ID codes as written, and a kept cell
     that reads like it without the underscore is not taken for it."""
@@ -296,3 +366,20 @@ def test_an_id_with_emphasis_alone_still_codes_and_an_underscore_in_a_word_twins
                 [["999**0005**", "a"], ["A_1", "b"], ["A1", "c"]])
     assert run(tree, base(tree))[0] == 0
     assert set(key_map(tree / "home", "labs")) == {"999**0005**", "A_1", "A1"}
+
+
+def test_a_key_id_nested_past_the_rounds_names_its_key_line(tree, ps):
+    """A key ID whose entities or escapes are still changing after ROUNDS rounds cannot be read
+    as a Markdown copy reads it: the run names its key line, not the input."""
+    write_table(tree / "data" / "a.tsv", ["mrn", "site"], [["9990001", "lab"]])
+    assert run(tree, base(tree, inp=tree / "data" / "a.tsv"))[0] == 0
+    keyfile = tree / "home" / ".phiward" / "backups" / "keys" / "labs.tsv"
+    code = next(f"S{n:04d}" for n in range(1, 10000)
+                if f"S{n:04d}" not in key_map(tree / "home", "labs").values())
+    with open(keyfile, "a") as f:
+        f.write(f"FAKE&{'amp;' * 8}#45;PT\t{code}\n")
+    write_table(tree / "data" / "b.tsv", ["mrn", "site"], [["9990002", "lab"]])
+    code, text = run(tree, base(tree, new=False, inp=tree / "data" / "b.tsv",
+                                out=tree / "phi" / "b.tsv"), extra=["amp;", "FAKE&"])
+    assert code == 2 and "line 3 of the key" in text, text
+    assert not (tree / "phi" / "b.tsv").exists()

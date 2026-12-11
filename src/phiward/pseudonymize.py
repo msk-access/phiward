@@ -7,7 +7,8 @@ digits drawn with `secrets` from the codes not used yet, so neither an ID nor it
 file decides its code. The key (ID -> code) is kept in `~/.phiward/backups/keys/NAME.tsv`, below
 a folder that every session, launch and gateway command has hidden from install on; it is only
 ever appended to. The output is a new file inside a protected root of the user config: the agent
-reads it through `phiward run`, masked, and every code passes the sanitizer in force unchanged.
+reads it through `phiward run`, masked. Every new code passes the sanitizer in force unchanged; a
+code reused from the key that it now masks is kept, and the run warns.
 
 Only the operator runs it, in a terminal: it refuses without one, and the hook refuses it as an
 agent command. Its messages never name a cell, a header or a path, and on success give the
@@ -127,7 +128,8 @@ The kinds (the extensions decide; the content must fit them):
   matter, an HTML comment) is free text, refused. A line with a backslash or a backtick (an
   escaped pipe, a code span), with <, [ or ] (inline HTML, a link, an image), or a second
   alignment row (two tables need a blank line between them) is refused, and so is a header
-  with emphasis or an entity (**id**, _mrn_, &#95;). Each table follows the table rules
+  with emphasis or an entity (**id**, _mrn_, &#95;; an _ between two letters or digits
+  is not emphasis). Each table follows the table rules
   with the names of --columns, --drop and --keep that its header holds; each name is in
   some table, and one ID gets one code in all of them. The body rows of a table with a
   coded column are shuffled; the header and the alignment row are kept. For the scan, each
@@ -152,8 +154,8 @@ The rules:
 - Every column whose header looks like an identifier (the built-in list and [sanitize]
   id_columns) is named in --columns, --drop or --keep. A header the sanitizer would mask is
   refused. A cell's ID is the cell without outer spaces; an empty cell stays empty; a cell
-  with a control character or an invisible mark (a format character, a variation selector, a
-  Hangul filler) is refused: remove it first (for an ID the key already holds with the mark,
+  with a control character, a line or paragraph separator (U+2028, U+2029) or an invisible
+  mark (a format character, a variation selector, a Hangul filler) is refused: remove it first (for an ID the key already holds with the mark,
   start a new key). In Markdown, a cell to code with emphasis or an HTML entity is refused.
   Two IDs that are the same once normalized as the scan below reads them (P-1, p-1, a
   full-width P, an en dash; FAKE%2DPT-0001, FAKE PT 0001 for FAKE-PT-0001; 999**0005** for
@@ -167,7 +169,9 @@ The rules:
   letter also with every character but letters and digits removed (FAKE PT 0001,
   FAKE.PT.0001 for FAKE-PT-0001); one of 5 or more digits as a whole run of digits; a
   shorter one with a letter as a whole word; a shorter one of digits only as the whole
-  field. Drop such a column or clean it first. Run it from the folder of the
+  field; each also with every invisible mark read as a space. No field may hold an
+  invisible format character, except a zero-width joiner or non-joiner (emoji, Persian and
+  Indic text) in a body cell or a JSON value. Drop such a column or clean it first. Run it from the folder of the
   project whose agent will read the copy (its sandbox settings name the places refused).
 - OUT is a new file of the same kind as IN (the same extensions), inside a protected root of
   your user config and outside every write_to folder (never replaced, mode 0600).
@@ -214,7 +218,9 @@ MD_MARKS = re.compile(r"[*_~]")  # the marks of emphasis and strike-through
 # twin rule only (one table with the sanitizer's form, `inventory.normalize`)
 DASHES = inventory.DASHES
 ROUNDS = 4  # rounds of normalizing and decoding escapes, at most
-MD_MARKUP = re.compile(r"[*~]|(?<![0-9A-Za-z])_|_(?![0-9A-Za-z])")  # emphasis: not in a header
+# emphasis: not in a header. `_` between two letters or digits of any script is not emphasis
+# (CommonMark: no intraword `_`); `[^\W_]` is a letter or a digit
+MD_MARKUP = re.compile(r"[*~]|(?<![^\W_])_|_(?![^\W_])")
 
 
 class Refused(Exception):
@@ -802,8 +808,10 @@ class _Matcher:
 
     def hit(self, field: str, whole: bool = True) -> bool:
         """`whole`: also the rule of a short digit ID as the whole text (a field; not a line,
-        where it would be every field's rule at once)."""
-        for norm in _forms(field):
+        where it would be every field's rule at once). The field is also read with each mark
+        as a space (`_spaced`): dropped, a mark joins its neighbours (`999%30002<mark>7`)."""
+        spaced = _spaced(field)
+        for norm in _forms(field) | (_forms(spaced) if spaced != field else set()):
             if (whole and norm.strip() in self.whole) or \
                     (self.rx is not None and self.rx.search(norm)) or \
                     (self.sx is not None and self.sx.search(_alnum(norm))) or \
@@ -833,6 +841,23 @@ def _has_cf(text: str) -> bool:
     return any(unicodedata.category(ch) == "Cf" for ch in text)
 
 
+JOINERS = "\u200c\u200d"  # ZWNJ, ZWJ: emoji sequences, Persian and Indic words
+
+
+def _has_cf_body(text: str) -> bool:
+    """`_has_cf` for kept text in a body cell or a JSON value: a joiner (`JOINERS`) passes.
+    A header, a key or a `#` line keeps `_has_cf`: `col_key` keeps a joiner, so a marked
+    header would miss its glob and its column would stay uncoded."""
+    return any(unicodedata.category(ch) == "Cf" and ch not in JOINERS for ch in text)
+
+
+def _spaced(text: str) -> str:
+    """The text with each control character and invisible mark (`_has_mark`) as a space."""
+    if text.isascii() and text.isprintable():
+        return text
+    return "".join(" " if _has_mark(ch) else ch for ch in text)
+
+
 def _has_mark(text: str) -> bool:
     """Whether a text holds a control character or an invisible mark the scan and the sanitizer
     drop (`inventory.drop_invisible`: format characters, variation selectors, Hangul
@@ -845,9 +870,10 @@ BAD_ID = "holds a tab, a line break, a control character or an invisible mark"
 
 
 def _bad_id_text(text: str) -> bool:
-    """Whether a value to code holds a tab, a line break, a control character or an invisible
-    mark (`_has_mark`): the key would keep a spelling the scan reads without it."""
-    return _has_mark(text)
+    """Whether a value to code holds a tab, a line break (also U+2028, U+2029), a control
+    character or an invisible mark (`_has_mark`): the key would keep a spelling the scan reads
+    without it."""
+    return _has_mark(text) or any(unicodedata.category(ch) in ("Zl", "Zp") for ch in text)
 
 
 def _is_id_header(name: str, globs: List[str]) -> bool:
@@ -881,7 +907,7 @@ def _scan(meta: List[str], table: List[List[str]], cols: List[int], coded: "set[
                           "invisible format character.")
         for r in table[1:]:
             cell = r[j]
-            if _has_cf(cell):
+            if _has_cf_body(cell):
                 raise Refused(f"a cell of column {i + 1} holds an invisible format character.")
             if m.hit(cell):
                 if i in coded:
@@ -924,8 +950,13 @@ def _draw(ids: List[str], key: Key, san: Sanitizer, m: _Matcher, values: "set[st
         marked.add(v)
         return _twin_forms(v) | {f for r in _md_readings(v) for f in _twin_forms(r)}
 
-    for v in key.codes:
-        for f in id_forms(v):
+    for n, v in enumerate(key.codes, 2):  # the line in the key: its first line is the head
+        try:
+            key_forms = id_forms(v)
+        except ValueError:
+            raise Refused(f"line {n} of the key holds an ID with escapes or entities nested too "
+                          "deep to read: start a new key (--new-key).") from None
+        for f in key_forms:
             forms.setdefault(f, set()).add(v)
     for v in ids:
         for f in id_forms(v):
@@ -941,7 +972,7 @@ def _draw(ids: List[str], key: Key, san: Sanitizer, m: _Matcher, values: "set[st
                               "in letter case, Unicode form, digits, escapes or separators (the "
                               "scan reads them as one): make them one first.")
     used = {c.casefold() for c in key.codes.values()} | {v.casefold() for v in key.codes}
-    used |= {v.casefold() for v in values}
+    used |= {f.casefold() for v in values for f in (v, inventory.normalize(v))}
     free = [n for n in range(1, 10 ** DIGITS)
             if f"{key.prefix}{n:0{DIGITS}d}".casefold() not in used]
     added: List[Tuple[str, str]] = []
@@ -1123,7 +1154,7 @@ def _sample_check(samples: List[str], keep: "set[int]", san: Sanitizer) -> None:
     if any(n > len(samples) for n in keep):
         raise Refused("--keep-samples names a sample number the VCF does not have.")
     for n, s in enumerate(samples, 1):
-        if not s.strip() or s != s.strip() or _has_mark(s) or \
+        if not s.strip() or s != s.strip() or _bad_id_text(s) or \
                 any(unicodedata.category(ch).startswith("C") for ch in s):
             raise Refused(f"the name of sample {n} (column {n + 9}) is empty, has outer spaces "
                           "or holds an invisible or control character.")
@@ -1340,7 +1371,8 @@ def _scan_json(doc: object, m: _Matcher) -> None:
             raise Refused("a key of the output holds an ID of a coded path or of the key, or an "
                           "invisible format character.")
         text = _json_text(v)
-        if text is not None and (_has_cf(text) or any(m.hit(f) for f in _json_readings(text))):
+        if text is not None and (_has_cf_body(text) or
+                                 any(m.hit(f) for f in _json_readings(text))):
             raise Refused("a value of the output holds an ID of a coded path or of the key, or "
                           "an invisible format character: drop it, or clean it first.")
 
@@ -1550,9 +1582,10 @@ def _scan_md(tables: List[List[List[str]]], cols: List[List[int]], m: _Matcher) 
     rows included, in each of its forms (`_md_readings`). A place is named by the table and the
     input's column number, never by a value."""
     for t, rows in enumerate(tables, 1):
-        for row in rows:
+        for r, row in enumerate(rows):
+            cf = _has_cf if r == 0 else _has_cf_body  # the header keeps the full refusal
             for c, cell in enumerate(row):
-                if any(_has_cf(f) or m.hit(f) for f in _md_readings(cell)):
+                if any(cf(f) or m.hit(f) for f in _md_readings(cell)):
                     raise Refused(f"table {t}: column {cols[t - 1][c] + 1} of the output holds "
                                   "an ID of a coded column or of the key, or an invisible "
                                   "format character (also behind an entity or markup): drop "
