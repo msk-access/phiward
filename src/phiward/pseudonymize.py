@@ -1514,6 +1514,12 @@ def _md_readings(text: str) -> List[str]:
     raise ValueError("entities nested too deep")
 
 
+def _md_ids(ids: "set[str]") -> "set[str]":
+    """The IDs as the Markdown scan reads a cell (`_md_readings`: emphasis marks removed,
+    entities decoded), so `999**0005**` coded finds `9990005` in a kept cell."""
+    return {f for v in ids for f in _md_readings(v)}
+
+
 def _md_header_markup(header: str) -> bool:
     """Whether a Markdown header holds emphasis markup (`MD_MARKUP`) or an HTML entity."""
     return bool(MD_MARKUP.search(header)) or html.unescape(header) != header
@@ -1561,8 +1567,10 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
                  for s in sub["columns"]]  # type: ignore[attr-defined]
         for i, v in _coded_cells(rows[2:], coded):
             # the key keeps the cell as written, the scan reads it decoded (`&#45;` as `-`,
-            # `&#7;` and `&#x200B;` as nothing): an ID is written plain, as a header is
-            if html.unescape(v) != v:
+            # `&#7;` and `&#x200B;` as nothing, also behind NFKC or an escape: `＆#45;`,
+            # `%26%2345%3B`): an ID is written plain, as a header is
+            if any(html.unescape(x) != x for f in _md_readings(v)
+                   for x in (f, sanitize.unescape(inventory.normalize(f)))):
                 raise Refused(f"table {t}: a cell of column {i + 1} holds an HTML entity: "
                               "write the ID plain.")
             ids.add(v)
@@ -1570,7 +1578,7 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
         subs.append(sub)
     if any((opt, s) not in found for opt, specs in names.items() for s in specs):
         raise Refused("a column named in --columns, --drop or --keep is not found in any table.")
-    m = _Matcher(ids | set(key.codes))
+    m = _Matcher(_md_ids(ids | set(key.codes)))
     values = {f.strip() for rows in tables for r in rows for c in r for f in _md_readings(c)}
     work = Key(key.prefix, dict(key.codes), key.ident)
     work.reused = key.reused  # one set: `_run` warns of the key's own codes only
@@ -1595,7 +1603,7 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
     back = _read_md(written)
     if back != out:
         raise Refused("the copy does not read back as the coded tables.")
-    m = _Matcher(set(work.codes))  # every ID of the key and of this run
+    m = _Matcher(_md_ids(set(work.codes)))  # every ID of the key and of this run
     _scan_md(back, cols_of, m)
     return written, added, sum(len(t) - 2 for t in out), m
 

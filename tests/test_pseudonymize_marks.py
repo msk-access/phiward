@@ -214,3 +214,34 @@ def test_the_success_line_goes_to_stdout_and_the_warning_to_stderr(tree, ps, mon
     assert "warning" not in fout.getvalue()
     assert ferr.getvalue().count("\n") == 1 and ": S9999." in ferr.getvalue()
     assert "9990001" not in fout.getvalue() + ferr.getvalue()
+
+
+@pytest.mark.parametrize("ident", ["FAKE＆#45;PT-0005", "FAKE%26%2345%3BPT-0005",
+                                   "999＆#48;0005", "999%26%2348%3B0005",
+                                   "FAKE-PT＆#7;-0005"])
+def test_a_markdown_cell_to_code_with_an_entity_behind_nfkc_or_an_escape_is_refused(tree, ps,
+                                                                                   ident):
+    md = ("| mrn | note |\n"
+          "| --- | --- |\n"
+          f"| {ident} | x |\n"
+          "| FAKE-PT-0002 | ok |\n")
+    code, text = mrun(tree, mput(tree, md), extra=[ident])
+    assert code == 2 and "table 1: a cell of column 1 holds an HTML entity" in text, text
+    none_written(tree, "out.md", "md")
+
+
+@pytest.mark.parametrize("ident,plain", [("999**0005**", "9990005"), ("**9990005**", "9990005"),
+                                         ("~~9990005~~", "9990005"), ("_9990005_", "9990005"),
+                                         ("*ab12*", "ab12"), ("**ab12**", "ab12"),
+                                         ("*1234*", "1234")])
+def test_a_markdown_id_with_emphasis_marks_is_matched_as_the_scan_reads_it(tree, ps, ident,
+                                                                          plain):
+    """The scan reads a cell with its emphasis marks removed: the matcher reads the IDs so too,
+    and the plain ID in a kept cell is found."""
+    md = ("| mrn | note |\n"
+          "| --- | --- |\n"
+          f"| {ident} | {plain} |\n"
+          "| FAKE-PT-0002 | ok |\n")
+    code, text = mrun(tree, mput(tree, md), extra=[ident, plain])
+    assert code == 2 and "column 2" in text, text
+    none_written(tree, "out.md", "md")

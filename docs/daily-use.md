@@ -290,7 +290,9 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
     - For the scan, every cell is also read with its HTML entities decoded (`&#45;`,
       `&amp;#45;`, `&hyphen;`, also nested up to 4 times; deeper is refused) and its
       emphasis marks removed (`**`, `_`, `~~`): `&#70;AKE-PT-0001` and `999**0001**` are
-      found. A message names a table by its number. The run reports the row count of all
+      found. The IDs to code are read the same way, so a coded `999**0001**` finds `9990001`
+      in another cell. A cell to code with an entity (also one behind a full-width `＆` or an
+      escape such as `%26`) is refused: write the ID plain. A message names a table by its number. The run reports the row count of all
       tables.
   - Not covered: Parquet; convert it to TSV with your own tools first.
   - A file that cannot be read or written as its kind gives one fixed refusal.
