@@ -1637,9 +1637,8 @@ of your protected roots (by its real path, with no link on the way, and not a pa
 <code>.claude</code> or <code>.git</code> folder), or under a remote you approved in the user config. What Claude Code
 or git reads from a folder (a <code>.claude</code> folder, <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code>,
 <code>.mcp.json</code>, <code>.git</code>) is not copied to this machine: a local copy whose source is or holds one is
-refused (copy without it), and a pull skips them. A push skips <code>.git</code> at any depth and every
-dot-name at the top of what it sends, but sends <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code> and a
-deeper <code>.claude</code> or <code>.mcp.json</code>: leave them out of what you push:</p>
+refused (copy without it), and a pull skips them. A push refuses a source that is or is inside
+one of them (<code>proj/.git/</code>, <code>proj/.claude</code>, a link to one) and skips them inside what it sends:</p>
 <div class="highlight"><pre><span></span><code><span class="k">[copy]</span>
 <span class="n">remotes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"hpc:/work/yourname/project"</span><span class="p">]</span>
 <span class="n">ssh_config</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"~/.config/phiward/ssh_config"</span>
@@ -1673,6 +1672,13 @@ resolves it once, opens it without following links, and sends what it reads as a
   counted, at any depth: <code>.ssh</code>, <code>.bashrc</code>, <code>.profile</code>, <code>.zshrc</code>, <code>.gitconfig</code>, <code>.envrc</code>,
   <code>.config</code>, <code>.local</code>, <code>.ipython</code>, <code>.Rprofile</code> and similar; and every name that starts with <code>.</code>
   at the top of the destination. Copy them yourself if you need them there;
+- what Claude Code or git reads from a folder (<code>.claude</code>, <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>,
+  <code>AGENTS.md</code>, <code>.mcp.json</code>, <code>.git</code>) is skipped and counted at any depth. These names and the
+  login files are compared in any letter case (<code>.GIT</code>, <code>.RPROFILE</code>). A source that is or is
+  inside one of them is refused, as a local copy refuses it; the <code>.claude</code> that holds Claude
+  Code's worktrees (<code>.claude/worktrees/NAME</code>) does not count for a source in one. Names cannot tell a folder that is laid
+  out as a git repository under another name (<code>HEAD</code>, <code>config</code>, <code>objects</code>): read what an agent
+  pushed before you run git there;
 - the remote side cannot ask for anything: the stream goes one way;
 - <code>src</code> lands as <code>DEST/src</code>, <code>src/</code> and <code>src/.</code> land as its contents; the destination is a
   folder;
@@ -1681,7 +1687,7 @@ resolves it once, opens it without following links, and sends what it reads as a
   <code>0755</code>): an agent cannot replace a job script you run later. To update a file there, delete
   it yourself first, or <code>chmod +x</code> a script you pushed;
 - over <code>push_limit_gib</code>, the push is refused: copy it yourself.</p>
-<p>The result is counts (<code>copy sent: files=N folders=N skipped=N</code>) and whatever the remote side
+<p>The result is counts (<code>copy sent: files=N folders=N skipped=N</code>, then what <code>skipped</code> covers) and whatever the remote side
 prints, masked like <code>run --remote</code> output (your <code>[remote] roots</code> included).</p>
 <p><strong>A pull</strong> (remote sources to a protected folder) does not use rsync either: <code>tar -c</code> on the
 remote streams through the shared connection into phiward's own extractor, a file in the

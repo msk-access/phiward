@@ -1956,7 +1956,9 @@ refused where your own tools load code later (the home folder or above it, its d
 <code>~/Library</code>, <code>PATH</code> folders) and where it would hold a names or pack file. A copy remote must name a
 work folder. A copy never goes into a dot-folder. A push refuses a destination that is your home
 folder on the cluster or above it (checked there, by real path). A push never sends files that run
-at login (<code>.bashrc</code>, <code>.ssh</code>, <code>.gitconfig</code>, <code>.envrc</code>) or any dot-name at the top of its destination.</p>
+at login (<code>.bashrc</code>, <code>.ssh</code>, <code>.gitconfig</code>, <code>.envrc</code>), what Claude Code or git reads from a folder
+(<code>.claude</code>, <code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>.git</code>, ...), in any letter case, or any dot-name at the top
+of its destination; it refuses a source that is or is inside one of them.</p>
 <p><strong>The broker takes the config it started with.</strong> It records a fingerprint of the user config, the
 pins, and the names and pack files the config names at start, and refuses every request after their
 content changes, until the operator restarts it. So a change that the agent manages to make does not
@@ -2229,7 +2231,10 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
 <li>On a cluster, what a push puts there is protected only by phiward's masking of remote output
   (<code>[remote] roots</code>) and the cluster's own permissions; a link on the cluster can lead a push
   elsewhere. A push goes only under <code>[remote] roots</code>; with none, every push and every remote run
-  is refused.</li>
+  is refused. A push leaves out what Claude Code or git reads by name only: a folder laid out as a
+  git repository under another name (<code>HEAD</code>, <code>config</code>, <code>objects</code>) is sent, and git run there
+  reads its config. Names are compared case-folded; a remote file system that also ignores other
+  marks (HFS+ ignorable characters, SMB short names or trailing dots) is not covered.</li>
 <li>Code that the agent writes and the operator later runs outside the guards: shell startup files,
   git hooks, scripts. Read such code before you run it. (The broker itself runs only the phiward
   code and the system <code>rsync</code>/<code>ssh</code>; it reads the repo config, names files and pack files only as
