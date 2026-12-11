@@ -1722,13 +1722,16 @@ def outside_temp():
     /tmp, which every account may write (sticky, mode 1777) and which phiward counts as a temp
     folder, so a PATH folder or a wheel there is refused for that alone. On macOS: the per-user
     temp folder, which the check's run does not count as one (its TMPDIR is the made-up home's).
-    Where TMPDIR is /tmp (Linux): a new folder in your home folder. Made 0700, removed after."""
+    Where TMPDIR is /tmp (Linux): a new folder in your account's home folder (not $HOME, which
+    the run makes up in /tmp). No child is given that folder as its HOME. Made 0700, removed
+    after."""
     import shutil
     import tempfile
+    from conftest import REAL_HOME
     base = os.environ.get("TMPDIR", "")
     tmp = os.path.realpath("/tmp")
     if not base or os.path.realpath(base) == tmp or os.path.realpath(base).startswith(tmp + "/"):
-        base = str(Path.home())
+        base = REAL_HOME
     d = Path(tempfile.mkdtemp(prefix="phiward-sbx-tools-", dir=base)).resolve()
     d.chmod(0o700)
     yield d

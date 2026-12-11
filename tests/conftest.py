@@ -66,7 +66,9 @@ def pytest_configure(config):
         raise pytest.UsageError("GIT_DIR or GIT_WORK_TREE is set: a test's git commands would "
                                 f"use that repository. Unset them and {STEP}.")
     import tempfile
-    for base in (config.option.basetemp or os.environ.get("PYTEST_DEBUG_TEMPROOT"),
+    # the basetemp, the root of the run's made-up HOME (and of pytest's own folder when there
+    # is no basetemp), and the temp folder
+    for base in (config.option.basetemp, os.environ.get("PYTEST_DEBUG_TEMPROOT"),
                  tempfile.gettempdir()):
         if not base:
             continue

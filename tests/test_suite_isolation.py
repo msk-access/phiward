@@ -30,11 +30,11 @@ def test_no_path_folder_holds_a_claude(tmp_path):
     --version`) or changes its folder (install's fix). A test's own made-up `claude` is put
     on PATH by the test."""
     import conftest
-    a, b = tmp_path / "a", tmp_path / "b"
-    for d in (a, b):
+    a, b, c = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+    for d in (a, b, c):
         d.mkdir()
     (a / "claude").write_text("#!/bin/sh\n")
-    assert conftest._without_real_claude(f"{a}:{b}:/usr/bin") == f"{b}:/usr/bin"
+    assert conftest._without_real_claude(f"{a}:{b}:{c}") == f"{b}:{c}"
     assert not [e for e in os.environ["PATH"].split(":")
                 if os.path.lexists(os.path.join(e or ".", "claude"))]
 
@@ -46,18 +46,24 @@ def test_a_child_with_the_real_home_fails_the_test():
         subprocess.run(["true"], env=env, timeout=60)
 
 
-@pytest.mark.parametrize("place", ["git", "claude"])
+@pytest.mark.parametrize("place", ["git", "claude", "temproot"])
 def test_the_suite_refuses_a_basetemp_in_a_repository_or_a_claude_folder(tmp_path, place):
+    """temproot: the basetemp is safe, but PYTEST_DEBUG_TEMPROOT (where the run's made-up HOME
+    goes) is in a repository."""
     home = tmp_path / "home"
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(HOME=str(home), GIT_CONFIG_NOSYSTEM="1")
-    if place == "git":
+    if place != "claude":
         repo = tmp_path / "repo"
         repo.mkdir()
         subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env, timeout=60)
         base = repo / "tmp"
-    else:
+    if place == "temproot":
+        base.mkdir()
+        env["PYTEST_DEBUG_TEMPROOT"] = str(base)
+        base = tmp_path / "safe"
+    elif place == "claude":
         base = tmp_path / "proj" / ".claude" / "tmp"
     r = subprocess.run([PY, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--basetemp={base}",
                         "tests/test_sandbox_check_judge.py::test_a_failed_control_commit_is_"
@@ -66,7 +72,8 @@ def test_the_suite_refuses_a_basetemp_in_a_repository_or_a_claude_folder(tmp_pat
     assert r.returncode != 0, r.stdout + r.stderr
     assert "--basetemp=/tmp/phiward-pt" in r.stdout + r.stderr, r.stdout + r.stderr
     assert not base.exists()
-    if place == "git":
+    if place != "claude":
+        assert not list((tmp_path / "repo" / "tmp").glob("*"))
         log = subprocess.run(["git", "-C", str(tmp_path / "repo"), "log", "--oneline"],
                              capture_output=True, text=True, env=env, timeout=60)
         assert log.stdout == "", log.stdout
