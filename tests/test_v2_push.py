@@ -526,3 +526,13 @@ def test_a_claude_folder_above_the_working_folder_does_not_refuse_a_push(tree, h
     code = copying.execute(["--dry-run", "src", "hpc-test:/work/me/proj"], str(wt),
                            dict(os.environ), out)
     assert code == 0 and "would send files=1 folders=1" in out.getvalue(), out.getvalue()
+
+
+@pytest.mark.parametrize("spec", [".", "./", "./.", "WT", "WT/"])
+def test_a_push_of_the_worktree_itself_is_not_refused(tree, hpc, spec):
+    wt = tree / "repo" / ".claude" / "worktrees" / "w"
+    plant(wt, "src/app.py")
+    out = io.StringIO()
+    code = copying.execute(["--dry-run", spec.replace("WT", str(wt)), "hpc-test:/work/me/proj"],
+                           str(wt), dict(os.environ), out)
+    assert code == 0 and "would send files=1" in out.getvalue(), out.getvalue()

@@ -141,9 +141,12 @@ READ_LATER_WHY = ("a source is or holds a file or folder that Claude Code or git
 
 
 def _parts_below(path: str, base: str) -> List[str]:
-    """The parts of `path` below the folder `base`, or all of them when it is not below it."""
-    base = base.rstrip("/") + "/"
-    return path[len(base):].split("/") if path.startswith(base) else path.split("/")
+    """The parts of `path` below the folder `base` (none when it is `base`), or all of them
+    when it is not below it."""
+    base = base.rstrip("/")
+    if path == base:
+        return []
+    return path[len(base) + 1:].split("/") if path.startswith(base + "/") else path.split("/")
 
 
 def push_source_reads_later(spec: str, resolved: str, cwd: str) -> bool:
@@ -466,8 +469,8 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
 
 
 # what the counts of a push leave out
-NOT_SENT = ("links, special files, files with a second name, login files and what Claude Code "
-            "or git reads are not sent")
+NOT_SENT = ("links, special files, files with a second name, login files, what Claude Code or "
+            "git reads, and names starting with . at the top are not sent")
 
 
 def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sanitizer,

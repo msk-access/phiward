@@ -152,7 +152,6 @@ or git reads from a folder (a `.claude` folder, `CLAUDE.md`, `CLAUDE.local.md`, 
 refused (copy without it), and a pull skips them. A push refuses a source that is or is inside
 one of them (`proj/.git/`, `proj/.claude`, a link to one) and skips them inside what it sends:
 
-
 ```toml
 [copy]
 remotes = ["hpc:/work/yourname/project"]
@@ -207,7 +206,7 @@ resolves it once, opens it without following links, and sends what it reads as a
   it yourself first, or `chmod +x` a script you pushed;
 - over `push_limit_gib`, the push is refused: copy it yourself.
 
-The result is counts (`copy sent: files=N folders=N skipped=N`) and whatever the remote side
+The result is counts (`copy sent: files=N folders=N skipped=N`, then what `skipped` covers) and whatever the remote side
 prints, masked like `run --remote` output (your `[remote] roots` included).
 
 **A pull** (remote sources to a protected folder) does not use rsync either: `tar -c` on the
