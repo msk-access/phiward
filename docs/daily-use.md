@@ -314,9 +314,9 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
   `FAKE-**PT**-0001` for `FAKE-PT-0001`; digits are never joined, so `999 0001` is not
   `9990001`); one of 5 or more digits as a whole run of digits, so
   `see 9990002` refuses and `19990001` does not; a shorter one with a letter as a whole word;
-  a shorter one of digits only as the whole field. Each field is also read with each
-  invisible mark as a space, also one an escape gives (`%E2%80%8D`), so a mark glued between
-  an ID and more digits does not hide it. No field may hold an invisible format character,
+  a shorter one of digits only as the whole field. Each invisible mark in a field, also one
+  an escape gives (`%E2%80%8D`), is read as nothing or as an edge, as it suits the ID: marks
+  glued around an ID or inside it do not hide it (`999<mark>0002<mark>7` holds `9990002`). No field may hold an invisible format character,
   except a zero-width joiner or non-joiner (emoji sequences, Persian and Indic words) in a
   body cell or a JSON value; a header, a JSON key, a `#` line or any part of a VCF with one
   is refused. Not found: a short digit ID

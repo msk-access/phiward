@@ -74,9 +74,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   - Kept free text with an emoji sequence (a zero-width joiner, as in a family emoji) or a
     Persian or Indic word (a zero-width non-joiner) is no longer refused, in a body cell or a
     JSON value. A header, a JSON key or a `#` line with one is still refused.
-  - The output scan also reads each invisible mark as a space, also one an escape gives: an
-    ID with an escaped digit and a mark glued to more digits (`999%30002`, a variation
-    selector or `%E2%80%8D`, `7`) was not found.
+  - The output scan reads each invisible mark, also one an escape gives, as nothing or as an
+    edge, as it suits the ID: an ID with marks around or inside it (`999%30002<mark>7`,
+    `999<mark>0002<mark>7` with a variation selector or `%E2%80%8D`) was not found.
   - A new code is never a kept value of the input as the scan reads it (`S٠٠٠١`,
     `S0001` with a mark).
   - In Markdown, an underscore between two letters or digits in any script (`FAKEé_1x`) is

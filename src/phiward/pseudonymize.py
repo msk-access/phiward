@@ -169,7 +169,8 @@ The rules:
   letter also with every character but letters and digits removed (FAKE PT 0001,
   FAKE.PT.0001 for FAKE-PT-0001); one of 5 or more digits as a whole run of digits; a
   shorter one with a letter as a whole word; a shorter one of digits only as the whole
-  field; each also with every invisible mark read as a space, also one an escape gives. No
+  field; each also with every invisible mark (also one an escape gives) read as nothing or
+  as an edge, as it suits the ID (999<mark>0002<mark>7 holds 9990002). No
   field may hold an invisible format character, except a zero-width joiner or non-joiner
   (emoji, Persian and Indic text) in a body cell or a JSON value (not in a VCF). Drop such a column or clean it first. Run it from the folder of the
   project whose agent will read the copy (its sandbox settings name the places refused).
@@ -773,11 +774,12 @@ def _forms(text: str) -> "set[str]":
     `_plain`, then `\\u`, `\\x` and `%XX` escapes decoded; the rounds stop when the text no
     longer changes, or after ROUNDS. So an escape that NFKC makes (`％２Ｄ`), one escaped twice
     (`%252D`) or a dash escaped (`%E2%80%90`) is decoded too. When a round meets a control
-    character or an invisible mark (`_has_mark`), the rounds run again with each one read as a
-    space (`_spaced`): dropped, a mark joins its neighbours (`999%30002%E2%80%8D7`)."""
+    character or an invisible mark (`_has_mark`), the rounds run again with each one kept as
+    `MARK_AT` (`_mark_at`), where `_Matcher.hit` reads a boundary or nothing: dropped, a mark
+    joins its neighbours (`999%30002%E2%80%8D7`)."""
     forms = {text.casefold(), text.translate(DASHES).casefold()}
     marked = False
-    for prep in (_plain, lambda t: _plain(_spaced(t))):
+    for prep in (_plain, lambda t: _plain(_mark_at(t))):
         cur = text
         for _ in range(ROUNDS):
             marked = marked or _marked(cur)
@@ -814,18 +816,50 @@ class _Matcher:
         self.sx = re.compile("|".join(re.escape(v) for v in bare)) if bare else None
         self.wx = re.compile(r"(?<![0-9a-z])(?:" + "|".join(re.escape(v) for v in words) +
                              r")(?![0-9a-z])") if words else None
+        self.words = words
 
     def hit(self, field: str, whole: bool = True) -> bool:
         """`whole`: also the rule of a short digit ID as the whole text (a field; not a line,
-        where it would be every field's rule at once)."""
+        where it would be every field's rule at once). A form with marks (`MARK_AT`) is read
+        with them dropped, as spaces, and with each one a boundary or not, as it suits an ID
+        (`_edge_hit`): `999<m>0002<m>7` holds `9990002`."""
         for norm in _forms(field):
-            if (whole and norm.strip() in self.whole) or \
-                    (self.rx is not None and self.rx.search(norm)) or \
-                    (self.sx is not None and self.sx.search(_alnum(norm))) or \
-                    (self.wx is not None and self.wx.search(norm)) or \
-                    (self.numbers and any(d in self.numbers
-                                          for d in re.findall(r"[0-9]+", norm))):
+            if MARK_AT not in norm:
+                if self._hit(norm, whole):
+                    return True
+                continue
+            joined = norm.replace(MARK_AT, "")
+            if self._hit(joined, whole) or self._hit(norm.replace(MARK_AT, " "), whole) or \
+                    self._edge_hit(norm):
                 return True
+        return False
+
+    def _hit(self, norm: str, whole: bool) -> bool:
+        return bool((whole and norm.strip() in self.whole) or
+                    (self.rx is not None and self.rx.search(norm)) or
+                    (self.sx is not None and self.sx.search(_alnum(norm))) or
+                    (self.wx is not None and self.wx.search(norm)) or
+                    (self.numbers and any(d in self.numbers
+                                          for d in re.findall(r"[0-9]+", norm))))
+
+    def _edge_hit(self, norm: str) -> bool:
+        """A digit ID (as a whole run of digits) or a short ID with a letter (as a whole word)
+        in `norm` with its marks dropped, where the place of a mark may also be an edge."""
+        text, edges = "", set()
+        for ch in norm:
+            if ch == MARK_AT:
+                edges.add(len(text))
+            else:
+                text += ch
+        for ids, inner in ((self.numbers, "0123456789"), (self.words, _WORD_CHARS)):
+            for v in ids:
+                i = text.find(v)
+                while i >= 0:
+                    j = i + len(v)
+                    if (i == 0 or text[i - 1] not in inner or i in edges) and \
+                            (j == len(text) or text[j] not in inner or j in edges):
+                        return True
+                    i = text.find(v, i + 1)
         return False
 
 
@@ -863,11 +897,15 @@ def _marked(text: str) -> bool:
     return not (text.isascii() and text.isprintable()) and _has_mark(text)
 
 
-def _spaced(text: str) -> str:
-    """The text with each control character and invisible mark (`_has_mark`) as a space."""
+MARK_AT = "\ue000"  # a private-use character: where `_mark_at` found a mark (NFKC keeps it)
+_WORD_CHARS = "0123456789abcdefghijklmnopqrstuvwxyz"  # the edges of `_Matcher.wx`
+
+
+def _mark_at(text: str) -> str:
+    """The text with each control character and invisible mark (`_has_mark`) as `MARK_AT`."""
     if not _marked(text):
         return text
-    return "".join(" " if _has_mark(ch) else ch for ch in text)
+    return "".join(MARK_AT if _has_mark(ch) else ch for ch in text)
 
 
 def _has_mark(text: str) -> bool:
@@ -984,7 +1022,8 @@ def _draw(ids: List[str], key: Key, san: Sanitizer, m: _Matcher, values: "set[st
                               "in letter case, Unicode form, digits, escapes or separators (the "
                               "scan reads them as one): make them one first.")
     used = {c.casefold() for c in key.codes.values()} | {v.casefold() for v in key.codes}
-    used |= {f for v in values for f in _forms(v)}  # as the scan reads them (`S٠٠٠١`)
+    # as the scan reads them (`S٠٠٠١`, `S%39999`, `S9999<mark>`)
+    used |= {f.replace(MARK_AT, "") for v in values for f in _forms(v)}
     free = [n for n in range(1, 10 ** DIGITS)
             if f"{key.prefix}{n:0{DIGITS}d}".casefold() not in used]
     added: List[Tuple[str, str]] = []
@@ -1219,9 +1258,12 @@ def _code_vcf(opts: Dict[str, object], san: Sanitizer, text: str, key: Key
     _sample_check(samples, keep, san)
     ids = [s for n, s in enumerate(samples, 1) if n not in keep]
     m = _Matcher(set(ids) | set(key.codes))
-    # a code is never a value of the input: a whole field or a part the scan splits (`X=S0042`)
+    # a code is never a value of the input: a whole field or a part the scan splits (`X=S0042`),
+    # also escaped (`S%39999`): a longer value only when the scan may read it shorter
+    n = len(key.prefix) + DIGITS
     values = set(samples) | {v for r in recs for f in r for v in [f] + VCF_SPLIT.split(f)
-                             if len(v) <= len(key.prefix) + DIGITS}
+                             if len(v) <= n or "%" in v or "\\" in v or
+                             not (v.isascii() and v.isprintable())}
     codes, added = _draw(ids, key, san, m, values)
     perm = list(range(len(samples)))
     if not opts["keep_order"]:
