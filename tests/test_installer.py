@@ -399,6 +399,28 @@ def test_every_folder_of_yours_others_can_write_is_named_in_one_round(tmp_path):
         "Then run the line again."], out
 
 
+def test_a_folder_a_link_leads_back_to_is_named_once(tmp_path):
+    """Links on the way that lead through a second folder and back to one already named: each
+    folder is named once (the diff review: it was named again after another one)."""
+    kit = Kit(tmp_path)
+    one, two = tmp_path / "one", tmp_path / "two"
+    (one / "b").mkdir(parents=True)
+    two.mkdir()
+    (one / "l").symlink_to(two / "m")
+    (two / "m").symlink_to(one / "b")
+    one.chmod(0o775)
+    two.chmod(0o775)
+    kit.bin = one / "l" / "bin"
+    rc, out = kit.run()
+    assert rc != 0 and "[y/N]" not in out and "tool install" not in kit.logged(), out
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    assert lines[-5:] == [
+        "phiward installer: 2 folders on the way to uv's bin folder are not yours alone "
+        "(another owner, or writable by others): refused.",
+        f"{one} (yours)", f"{two} (yours)", f"Fix yours: chmod go-w {one} {two}.",
+        "Then run the line again."], out
+
+
 @pytest.mark.parametrize("word, want", [
     ("/a/plain-name_1.x", "/a/plain-name_1.x"), ("/a b", "'/a b'"),
     ("/it's", "'/it'\\''s'"), ("/tools\n", "'/tools\n'"), ("/x\n\n", "'/x\n\n'")])

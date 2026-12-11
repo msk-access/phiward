@@ -79,8 +79,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   - setup's last line opens a shell that reads your start file: `Next: exec bash -i` when it is
     `.bashrc` (with setup's note when bash's login file does not read it), `Next: exec $SHELL -l`
     for another file, and `Next: open a new terminal` when `SHELL` is not set. doctor's NOTE
-    uses the same step. When `HOME` is not your account's home folder, doctor says a new shell
-    reads its start files from `HOME` and does not get the PATH line.
+    uses the same step. When `HOME` is not your account's home folder, a new shell reads its
+    start files from `HOME` and does not get the PATH line: doctor says so, and both name a
+    shell whose `HOME` is your account's home folder.
   - After a no to the team template (`setup --from`), setup names the next step.
   - doctor shows listed programs that are not approved as a NOTE, not a WARNING, where the
     gateway cannot run on this machine (no backend, no Landlock). When its check cannot decide

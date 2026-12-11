@@ -100,7 +100,8 @@ bin_is_safe() {
     _pw_fix=
     _pw_other=
     _pw_unk=
-    _pw_last=
+    _pw_seen="
+"
     above_ok / || note_bad / || return 1
     while :; do
         while :; do
@@ -154,8 +155,13 @@ bin_is_safe() {
 note_bad() {
     # $1 is not yours alone: note whose it is, for refuse_bin. Returns 1 when that cannot be
     # checked (find failed): then nothing else on the way can be judged either.
-    [ "$1" != "$_pw_last" ] || return 0
-    _pw_last=$1
+    case $_pw_seen in
+        *"
+$1
+"*) return 0 ;;  # named already (a link led back to it)
+    esac
+    _pw_seen="$_pw_seen$1
+"
     _pw_nbad=$((_pw_nbad + 1))
     [ "$_pw_nbad" -gt 1 ] || _pw_first=$1
     if _pw_mine=$(find "$1" -prune -user "$_pw_uid" -print 2>/dev/null) &&

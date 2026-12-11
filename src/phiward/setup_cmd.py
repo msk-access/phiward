@@ -1734,10 +1734,14 @@ def _summary(ask: Ask, row: Any, kept: Optional[config.Config], blocked: bool, w
     ask.say("")
     ask.say("Then, in a project folder: `phiward doctor`, and a new Claude Code session; in each "
             "project with protected work: `phiward init` (docs/quickstart.md).")
-    # the shell that reads the start file a new shell starts from (HOME's, as bash reads it)
+    # a shell that reads the start file setup's PATH line goes into (the account's home folder's);
+    # a new shell reads HOME's, so with another HOME the step is a shell with the account's
     from phiward import claude_env
-    shell = os.environ.get("SHELL", "")
-    cmd, note = claude_env.new_shell(claude_env.start_file(pathid.home(), shell), shell)
+    shell, account = os.environ.get("SHELL", ""), claude_env.account_home()
+    if pathid.canon(pathid.home()) != pathid.canon(account):
+        ask.code(f"Next: open a shell whose HOME is {account}")
+        return
+    cmd, note = claude_env.new_shell(claude_env.start_file(account, shell), shell)
     if note:
         ask.say(note)
     ask.code(f"Next: {cmd or 'open a new terminal'}")

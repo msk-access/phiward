@@ -343,18 +343,15 @@ def gateway() -> Row:
     return Row(GATEWAY, "no", why, REMOTE)
 
 
-# self_test's words when the profile was built but did not run for this process (inside another
-# sandbox, or bwrap refused here): a broker started elsewhere may still run it
-RUN_FAILED = ("the gateway profile cannot start a process here",
-              "this process is inside another sandbox",
-              "the profile does not compile or cannot be applied here")
-
-
 def gateway_cannot_run(row: Row) -> bool:
-    """Whether the gateway's row is a definite "no" for this machine: phiward found no way to
-    confine a command here (no backend, no Landlock), not a profile that failed to run for this
-    process. Fail-closed: any other answer is False."""
-    return row.part == GATEWAY and row.answer == "no" and not row.text.startswith(RUN_FAILED)
+    """Whether the gateway's row is a definite "no" for this machine: no confinement backend, or
+    a kernel with no Landlock (the gateway's helper says so at its start). Only these two: any
+    other "no" may be about this process or a folder (inside another sandbox, a mode to fix).
+    It picks a message only; the broker refuses unapproved programs either way."""
+    from phiward import confine
+    landlock = confine.LANDLOCK_TOO_OLD.split("%s")[0]
+    return row.part == GATEWAY and row.answer == "no" and (
+        row.text == confine.NO_BACKEND or landlock in row.text)
 
 
 def launchers() -> Row:

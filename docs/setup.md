@@ -340,7 +340,8 @@ cluster, a test):
   your account's start file and `~/claude-env`.
 - The PATH line names `$HOME/claude-env/sandbox-bin`, and a new shell reads its start files from
   `HOME`. So with another `HOME`, a shell does not get your account's `sandbox-bin`. doctor says
-  so, and the step is a shell whose `HOME` is your account's home folder.
+  so, and setup's last line and doctor's step name a shell whose `HOME` is your account's home
+  folder.
 - The wiring denies writes to `.phiward`, `~/claude-env` and Claude Code's own install under
   both folders (user settings only).
 - `phiward launch` and phiward's self-check read your account's home folder.

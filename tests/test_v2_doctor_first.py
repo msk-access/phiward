@@ -222,7 +222,10 @@ def test_under_another_home_doctor_says_a_new_shell_does_not_get_the_line(
 
 
 @pytest.mark.parametrize("why, kind", [
-    ("FAKE-the kernel has no Landlock", "NOTE"),  # a definite no: nothing runs them here
+    ("NO_BACKEND", "NOTE"),                       # a definite no: nothing runs them here
+    ("NO_LANDLOCK", "NOTE"),                      # the helper's refusal on a 4.18 kernel
+    # a "no" about a folder of this account: a chmod makes the gateway run again
+    ("other accounts can write ~/.phiward; nothing runs (FAKE)", "WARNING"),
     ("BACKEND_FAILED", "WARNING"),                # the test did not finish: no answer
     ("RAISES", "WARNING"),                        # the test raised: no answer, and no crash
     # the profile did not run for this process (inside another sandbox, or bwrap refused
@@ -242,8 +245,12 @@ def test_unapproved_programs_are_a_note_only_where_the_gateway_cannot_run(
     protect(tree, [], best_effort=False)
     with open(os.environ["PHIWARD_CONFIG"], "a") as f:
         f.write('[broker]\ncommands = ["/usr/bin/true"]\n')
-    if why == "BACKEND_FAILED":
-        why = f"{confine.BACKEND_FAILED} (FAKE-OSError)"
+    why = {"BACKEND_FAILED": f"{confine.BACKEND_FAILED} (FAKE-OSError)",
+           "NO_BACKEND": confine.NO_BACKEND,
+           # self_test's words for it, measured on the code: the helper exits 126
+           "NO_LANDLOCK": "the gateway profile cannot start a process here (exit 126: phiward "
+                          "gateway: " + confine.LANDLOCK_TOO_OLD % "none" + "; nothing runs)",
+           }.get(why, why)
     def self_test():
         if why == "RAISES":
             raise ValueError("FAKE")

@@ -670,3 +670,16 @@ def test_the_claude_folder_chmod_is_in_the_stop_list(fresh, tree, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         _run(fresh, tree)
     assert line in setup_cmd.stopped(), setup_cmd.stopped()
+
+
+def test_under_another_home_the_last_step_is_a_shell_with_the_accounts_home(fresh, tree,
+                                                                            monkeypatch):
+    """setup's PATH line goes into the account's start file, and a new shell reads HOME's: with
+    another HOME, `exec bash -i` would read the wrong .bashrc (the diff review)."""
+    (fresh / ".bashrc").write_text("# FAKE\n")
+    alt = tree / "althome"
+    alt.mkdir()
+    (alt / ".bashrc").write_text("# FAKE\n")
+    monkeypatch.setenv("HOME", str(alt))
+    _code, out = _run(fresh, tree)
+    assert out.rstrip().splitlines()[-1] == f"Next: open a shell whose HOME is {fresh}", out
