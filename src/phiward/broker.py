@@ -54,7 +54,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, TextIO
 
-from phiward import config, safeio
+from phiward import config, decisionlog, safeio
 
 USAGE = ("usage: phiward broker [--max-jobs N]\n"
          "       phiward broker --service [--write]\n")
@@ -100,6 +100,7 @@ STALE = 10.0  # a heartbeat older than this means no broker
 MAX_REQUEST = 256 * 1024  # bytes
 MAX_ARGS = 4096
 QUEUE_PER_JOB = 8  # waiting requests per worker; past this, "busy"
+NOTES_MAX = 1000  # decision log entries that wait for a slow log; past this, dropped
 STATUS_SECONDS = 2.0  # how often the broker checks whether its status changed
 GC_SECONDS = 3600  # leftover files older than this are removed
 _ID = r"[0-9a-f]{16,64}"
@@ -567,9 +568,34 @@ class Broker:
         # that takes a lock (threading.Event.set) waits forever when the signal comes while the
         # main thread holds that lock
         self.stopping = False
+        # the decision log's entries: a thread of their own writes them, so a slow log holds
+        # back no answer, no done file and not the main loop (a full queue drops the entry)
+        self.notes: queue.Queue[Any] = queue.Queue(maxsize=NOTES_MAX)
+        threading.Thread(target=self.write_notes, daemon=True).start()
+
+    def note(self, decision: str, rule: str, exit: Optional[int] = None) -> None:
+        try:
+            self.notes.put_nowait((decision, rule, exit))
+        except queue.Full:
+            pass
+
+    def drain(self, seconds: float = 2.0) -> None:
+        """At the stop: write the entries that wait, for at most `seconds` (a stalled log does
+        not hold the stop back)."""
+        t = threading.Thread(target=self.notes.join, daemon=True)
+        t.start()
+        t.join(seconds)
+
+    def write_notes(self) -> None:
+        while True:
+            decision, rule, exit = self.notes.get()
+            try:
+                decisionlog.record("broker", decision, rule, exit=exit)
+            finally:
+                self.notes.task_done()
 
     def say(self, msg: str) -> None:
-        self.log.write(f"[broker {time.strftime('%H:%M:%S')}] {msg}\n")
+        self.log.write(f"[broker {time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
         self.log.flush()
 
     def serve(self) -> int:
@@ -636,6 +662,7 @@ class Broker:
         except OSError:
             self.say(f"request {rid[:8]} refused: its output file already exists")
             self.finish(rid, 3)
+            self.note("refuse", "output_exists")
             return
         if self.gateway:
             self.say(f"request {rid[:8]} refused: the gateway cannot run on this host")
@@ -646,6 +673,7 @@ class Broker:
                 self.say(f"request {rid[:8]}: the refusal could not be written")
             finally:
                 self.finish(rid, 3)
+                self.note("refuse", "gateway_unavailable")
             return
         if self.jobs.qsize() >= self.max_jobs * QUEUE_PER_JOB:
             self.say(f"request {rid[:8]} refused: busy")
@@ -653,6 +681,7 @@ class Broker:
                 out.write("refused: the broker is busy (too many requests wait); try again "
                           "later\n")
             self.finish(rid, 3)
+            self.note("refuse", "busy")
             return
         self.jobs.put((rid, outfd))
 
@@ -669,6 +698,7 @@ class Broker:
 
     def run_job(self, rid: str, outfd: int) -> None:
         code = 3
+        rule = "error"  # the decision log's rule, unless one below names another
         try:
             with os.fdopen(outfd, "w", encoding="utf-8", errors="replace") as out:
                 try:
@@ -679,16 +709,19 @@ class Broker:
                 except SpoolError as exc:
                     self.say(f"request {rid[:8]} refused: {exc}")
                     out.write(f"refused: the broker cannot use this request ({exc})\n")
+                    rule = "bad_request"
                     return
                 if self.spool.exists(f"cancel-{rid}"):  # cancelled while it waited
                     out.write(f"{body['cmd']} stopped: cancelled before it started\n")
-                    code = 130
+                    code, rule = 130, "cancelled"
                 else:
-                    code = self.execute(rid, body, out)
+                    code, rule = self.execute(rid, body, out), ""
         except Exception as exc:  # noqa: BLE001 - one bad job never stops the broker
             self.say(f"request {rid[:8]} failed ({type(exc).__name__})")
         finally:
             self.finish(rid, code)
+            if rule:  # `execute` records its own
+                self.note("failed" if rule == "error" else "refuse", rule)
 
     def execute(self, rid: str, body: Dict[str, Any], out: TextIO) -> int:
         cancelled = lambda: self.spool.exists(f"cancel-{rid}")  # noqa: E731
@@ -699,6 +732,7 @@ class Broker:
                       "from what the operator approved, or were never approved. The operator "
                       "runs `phiward doctor`, which names them, checks them, runs `phiward pin` "
                       f"in their own terminal, and restarts the broker: {restart_hint()}.\n")
+            self.note("refuse", "unapproved_programs")
             return 3
         if self.masking.failed:
             self.say(f"request {rid[:8]} refused: the masking check failed")
@@ -708,12 +742,14 @@ class Broker:
                       "self-test failed. The operator runs "
                       "`phiward doctor`, fixes the config "
                       f"and restarts the broker: {restart_hint()}.\n")
+            self.note("refuse", "masking_check")
             return 3
         if config_print() != self.config_print:
             self.say(f"request {rid[:8]} refused: the config changed since the broker started")
             out.write("refused: the phiward config changed since the broker started. The "
                       "operator reads the change and restarts the broker: "
                       f"{restart_hint()}.\n")
+            self.note("refuse", "config_changed")
             return 3
         env = command_env()
         self.say(f"request {rid[:8]}: {body['cmd']} ({len(body['args'])} words)")
@@ -728,7 +764,41 @@ class Broker:
         finally:
             run.log.fn = None
         self.say(f"request {rid[:8]}: reported exit {code}")
+        self.note("ran", body["cmd"], exit=code)
         return code
+
+
+def _rotate_log() -> str:
+    """The login service appends to its log file: over 50 MiB (and not a link) it moves to
+    broker.log.1, replacing the older one, so it never fills the disk. When this broker's stderr
+    is that file, stderr goes on in a new broker.log. The line to say when the log moved, or "".
+    """
+    from phiward import service
+    logf = os.path.join(service.log_folder(), "broker.log")
+    try:
+        st = os.lstat(logf)
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= 50 * 1024 * 1024:
+            return ""
+        try:
+            err = os.fstat(2)
+            mine = (err.st_dev, err.st_ino) == (st.st_dev, st.st_ino)
+        except OSError:
+            mine = False
+        os.replace(logf, logf + ".1")
+    except OSError:
+        return ""
+    said = "the log reached 50 MiB; its earlier lines are in broker.log.1"
+    if mine:
+        try:
+            sys.stderr.flush()
+            fd = os.open(logf, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+                         | getattr(os, "O_CLOEXEC", 0), 0o600)
+            os.dup2(fd, 2)
+            os.close(fd)
+        except OSError:
+            said = ("the log reached 50 MiB and moved to broker.log.1; a new broker.log cannot "
+                    "be opened, so this broker goes on writing to broker.log.1")
+    return said
 
 
 def _status(fingerprint: Optional[str] = None) -> Dict[str, Any]:
@@ -944,15 +1014,10 @@ def main(argv: List[str]) -> int:
         sys.stderr.write("phiward broker: " + ("another broker is running\n" if busy else
                          "the lock file cannot be used\n"))
         return 3
-    # the login service appends to its log file: keep it from filling the disk
-    from phiward import service
-    logf = os.path.join(service.log_folder(), "broker.log")
-    try:
-        if os.path.getsize(logf) > 50 * 1024 * 1024 and not os.path.islink(logf):
-            os.truncate(logf, 0)
-    except OSError:
-        pass
+    moved = _rotate_log()
     broker = Broker(spool, sys.stderr, max_jobs)
+    if moved:
+        broker.say(moved)
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: setattr(broker, "stopping", True))
     try:
@@ -962,5 +1027,6 @@ def main(argv: List[str]) -> int:
     finally:
         from phiward import run as run_mod
         run_mod.end_all()  # running requests end with the broker, their scratch removed
+        broker.drain()
         spool.unlink("broker.alive")
         remove_status()

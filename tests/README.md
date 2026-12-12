@@ -112,6 +112,7 @@ says what it holds. By feature:
 | `doctor`, `setup`, `init`, onboarding | test_v2_doctor_first, test_v2_onboard, test_copy_and_adapter, test_v2_note_service, test_v2_review_final |
 | Unattended agents (headless, the SDK) | test_v2_unattended |
 | Git hooks | test_githooks |
+| The decision log (a fixed set of fields, never a path or a value; no fallback when it cannot be written; doctor's warning; its size limit) and the broker log's dates and size limit | test_decision_log |
 | The docs' links and anchors, and the docs the code names | test_docs_links |
 | The command reference (docs/cli.md) against each command's help | test_docs_cli |
 | The refusals page (docs/refusals.md) against the messages it quotes | test_docs_refusals |

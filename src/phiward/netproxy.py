@@ -47,7 +47,7 @@ import threading
 import time
 from typing import Callable, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
-from phiward import config
+from phiward import config, decisionlog
 
 PRIVATE = tuple(ipaddress.ip_network(n) for n in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
@@ -138,6 +138,12 @@ PRIVATE_WHY = "a private address"  # the one refusal the operator can lift ([lau
 PRIVATE_STEP = "the operator lists its range in [launch] private_networks (user config)"
 NOT_LISTED_WHY = "not in [network] allowed_domains"  # the host list, under [network] limit
 NOT_LISTED_STEP = "the operator adds it to [network] allowed_domains (user config)"
+# the decision log's rule for each reason a target is refused (decisionlog.RULES)
+LOG_RULES = {NOT_LISTED_WHY: "not_listed", "does not resolve here": "no_resolve",
+             "this machine's own address": "own_address",
+             "this machine or its local link": "local", "not a public address": "not_public",
+             PRIVATE_WHY: "private", "a translated address": "translated",
+             "not an address": "not_an_address"}
 ONLY_CONNECT = ("only CONNECT (HTTPS) goes through phiward's proxy; use an https:// URL for the "
                 "index or mirror")
 
@@ -323,9 +329,10 @@ _pair = socket.socketpair  # the socket pairs of the relay (a seam for the tests
 
 
 class _Refuse(Exception):
-    def __init__(self, code: int, why: str, extra: str = "") -> None:
+    def __init__(self, code: int, why: str, extra: str = "", log: str = "") -> None:
         super().__init__(why)
-        self.code, self.why, self.extra = code, why, extra
+        # log: the decision log's rule (decisionlog.RULES), written after the answer is sent
+        self.code, self.why, self.extra, self.log = code, why, extra, log
 
 
 MAX_REFUSALS = 20  # distinct (host, why) refusals kept for the line at exit
@@ -587,6 +594,8 @@ class Proxy:
                 remote, rest, early = self._decide(c)
             except _Refuse as r:
                 self._refuse(c, r)
+                if r.log:  # the kind of refusal, never the host; after the answer is sent
+                    decisionlog.record("launch_proxy", "refuse", r.log)
                 return
             c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n" + early)
             if rest:
@@ -632,24 +641,26 @@ class Proxy:
             # before any lookup: a name that is not listed is not even looked up
             shown = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
             self._note_refusal(shown, NOT_LISTED_WHY)
-            raise _Refuse(403, f"{shown} is {NOT_LISTED_WHY}; {NOT_LISTED_STEP}")
+            raise _Refuse(403, f"{shown} is {NOT_LISTED_WHY}; {NOT_LISTED_STEP}",
+                          log=LOG_RULES[NOT_LISTED_WHY])
         try:
             addrs = list(dict.fromkeys(self.resolver(host, port)))
         except Exception:  # noqa: BLE001 - any lookup failure refuses
             addrs = []
         if not addrs:
             self._note_refusal(host, "does not resolve here")
-            raise _Refuse(403, f"{host} does not resolve here")
+            raise _Refuse(403, f"{host} does not resolve here", log="no_resolve")
         try:
             own = self.own_addresses()
         except Exception:  # noqa: BLE001 - cannot tell: refuse
-            raise _Refuse(403, "this machine's addresses cannot be read") from None
+            raise _Refuse(403, "this machine's addresses cannot be read",
+                          log="no_own_addresses") from None
         for a in addrs:
             why = address_problem(a, own, self.allow)
             if why:
                 self._note_refusal(host, why)
                 step = f"; {PRIVATE_STEP}" if why == PRIVATE_WHY else ""
-                raise _Refuse(403, f"{host} is {why}{step}")
+                raise _Refuse(403, f"{host} is {why}{step}", log=LOG_RULES.get(why, "other"))
         # every address was checked above; each is tried in turn, with a short timeout
         each = min(self.connect_timeout, PER_ADDRESS_TIMEOUT)
         for ip in addrs:

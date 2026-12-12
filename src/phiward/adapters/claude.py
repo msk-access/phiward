@@ -11,7 +11,7 @@ import re
 import os
 from typing import Any, Dict, Iterable, List, Optional, TextIO, Tuple
 
-from phiward import pathid
+from phiward import decisionlog, pathid
 from phiward.core import (ASK, DENY, DOCTOR_STEP, FILE_READ, FILE_SEARCH, FILE_WRITE, OTHER,
                            REWIRE_STEP, SHELL, Action)
 
@@ -406,6 +406,7 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
             # a tool hook wired to another event: refuse, never judge it as a tool call
             ferr.write("phiward: `hook claude` is a PreToolUse hook; this event is refused: "
                        f"{REWIRE_STEP}.\n")
+            decisionlog.record("hook", DENY, "error")
             return 2
         action, camel = to_action(payload)
         # Only Claude Code's own payload (it carries permission_mode) can be confined by Claude
@@ -419,9 +420,11 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
     except Exception as exc:  # noqa: BLE001 - fail closed
         ferr.write(f"phiward: the hook could not decide ({type(exc).__name__}), so the "
                    f"action is refused; {DOCTOR_STEP}.\n")
+        decisionlog.record("hook", DENY, "error")
         return 2
     if d.verdict == DENY:
         ferr.write(f"phiward [{d.guard}]: {d.reason}\n")
+        decisionlog.record("hook", DENY, d.guard)
         return 2
     if d.verdict == ASK:
         if camel:
@@ -431,4 +434,5 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
                                             "permissionDecision": "ask",
                                             "permissionDecisionReason": d.reason}}
         fout.write(json.dumps(reply) + "\n")
+        decisionlog.record("hook", ASK, d.guard)
     return 0
