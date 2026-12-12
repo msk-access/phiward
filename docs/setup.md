@@ -206,14 +206,16 @@ On Linux, setup's first screen says what works here before it asks anything:
 
 Each "no" or "unknown" names the next step.
 
-When the gateway is "no", setup skips its questions and says so: the results
+When the gateway cannot run on this machine (no confinement backend, or a kernel with no
+Landlock), setup skips its questions and says so: the results
 folder and write places, the programs, the gateway's network, the copy remotes, the HPC
 questions, and the approval of new programs. Your config keeps what it has. It still asks how
 you use phiward and your protected folders: the guards use them on this machine too. A config with no
 program list still gets the `@genomics` programs setup finds, with choice 1 or 3: no list means
 any program, and another node that shares this home folder may run the gateway. (Choice 2,
-made-up data, lists none on purpose.) A skip never adds a grant. "Unknown" never skips a
-question.
+made-up data, lists none on purpose.) A skip never adds a grant. Another "no" (one you may
+fix here, such as user namespaces blocked by AppArmor) and "unknown" never skip a question; doctor
+uses the same rule.
 
 Once protected paths are set up, `doctor` shows the Mode A row too. The session note shows it
 when Claude Code's settings hide a socket that exists here and Mode A is not "yes", at each session start

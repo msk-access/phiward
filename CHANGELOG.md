@@ -106,7 +106,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   - doctor shows listed programs that are not approved as a NOTE, not a WARNING, where the
     gateway cannot run on this machine (no backend, no Landlock). When its check cannot decide
     (it did not finish, or the profile did not run for this process), the WARNING stays. An
-    error in the check is a WARNING on the confinement line, not a stop.
+    error in the check is a WARNING on the confinement line, not a stop. setup uses the same
+    rule: it skips the gateway's questions only where the gateway cannot run on this machine;
+    another "no" (one you may fix here) asks them, as "unknown" does.
+  - `install.sh` follows a link on the way to uv's bin folder where `find` has no `-lname`
+    (busybox, as on Alpine): it reads the link with `readlink` where that shows the whole
+    target. Before, every such link was refused as a line break. It reads every name on the way
+    before it makes a folder, so a name it refuses after a missing folder leaves nothing made.
   - `install.sh` names every folder on the way to uv's bin folder that others can change, in
     one refusal, with one `chmod go-w` for yours. A name with a line break on the way (or in a
     link's target) is refused with its own message. When it
