@@ -119,12 +119,17 @@ def _proxy_line(timeout=5):
 
 
 def _proxy_refusal(tree, monkeypatch):
+    import threading
+    from phiward import decisionlog
+    written, real = threading.Event(), decisionlog.record
+
+    def record(*a, **k):
+        real(*a, **k)
+        written.set()
+    monkeypatch.setattr(decisionlog, "record", record)
     line = _proxy_line()
     assert b" 403 " in line, line
-    for _ in range(100):  # the line is written after the answer is sent
-        if _entries(tree):
-            break
-        time.sleep(0.05)
+    assert written.wait(10)  # the line is written after the answer is sent
 
 
 REFUSALS = {"hook": (_hook_deny, "deny", "protected-paths"),
@@ -265,12 +270,21 @@ def test_each_reason_the_proxy_refuses_an_address_has_its_rule(address, rule):
 def test_the_proxy_answers_a_refusal_before_it_writes_the_log(tree, monkeypatch):
     import threading
     from phiward import decisionlog
-    release = threading.Event()
-    monkeypatch.setattr(decisionlog, "record", lambda *a, **k: release.wait(10))
+    entered, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    def stalled(*a, **k):
+        entered.set()
+        release.wait(10)
+        done.set()
+    monkeypatch.setattr(decisionlog, "record", stalled)
     try:
         line = _proxy_line(timeout=3)  # a stalled log must not hold the answer back
+        # the proxy's worker reaches the log while this stand-in is still in place, and ends
+        # before the test does (Proxy.close does not join its workers)
+        assert entered.wait(10)
     finally:
         release.set()
+        assert done.wait(10)
     assert b" 403 " in line, line
 
 
