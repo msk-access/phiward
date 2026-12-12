@@ -1865,7 +1865,10 @@ file that mixes BGZF blocks and plain gzip members is refused.</li>
   emphasis marks removed (<code>**</code>, <code>_</code>, <code>~~</code>): <code>&amp;#70;AKE-PT-0001</code> and <code>999**0001**</code> are
   found. A cell to code with emphasis or an entity (also behind a full-width <code>＆</code> or
   an escape such as <code>%26</code>) is refused: write the ID plain. An underscore between two
-  letters or digits, in any script (<code>A_1</code>, <code>FAKEé_1x</code>), is not emphasis. A message
+  letters or digits, in any script (<code>A_1</code>, <code>FAKEé_1x</code>), is not emphasis; a lone
+  underscore beside a combining mark (an accent written as a second character, <code>e</code> and
+  U+0301, or a vowel sign) is not either; in a header, only when it is the one underscore
+  of the header row. A message
   names a table by its number. The run reports the row count of all tables.</li>
 <li>Not covered: Parquet; convert it to TSV with your own tools first.</li>
 <li>A file that cannot be read or written as its kind gives one fixed refusal.</li>
@@ -1889,8 +1892,9 @@ file that mixes BGZF blocks and plain gzip members is refused.</li>
   <code>see 9990002</code> refuses and <code>19990001</code> does not; a shorter one with a letter as a whole word;
   a shorter one of digits only as the whole field. No field may hold, also once its escapes
   are decoded (<code>%E2%80%8D</code>), a control character other than a tab or a line break, or an
-  invisible mark (a format character, a variation selector, a Hangul filler). The scan reads a
-  mark as nothing; a reader may take it for an edge (<code>999%30002&lt;mark&gt;7</code>). In a body cell or a
+  invisible mark (a format character such as a soft hyphen, a variation selector, a Hangul
+  filler). The scan reads a mark as nothing; a reader may take it for an edge
+  (<code>999%30002&lt;mark&gt;7</code>). In a body cell or a
   JSON value, marks right beside an emoji or a symbol pass: <code>❤️</code>, a family emoji, a keycap, a
   flag. Not after a letter, a digit, <code>™</code>, <code>ℹ</code>, <code>‼</code> or an arrow: remove such marks first, and
   ANSI colour codes too. Escapes still changing after 4 rounds are refused. A line break or a
