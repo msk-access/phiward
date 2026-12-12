@@ -70,6 +70,7 @@ nav:
       - Threat model and limits: threat-model.md
       - "For IT and security teams": endpoint-security.md
       - "For IRB and compliance reviewers": reviewers.md
+      - "The decision log": decision-log.md
   - Change phiward:
       - For contributors: developer.md
       - Releasing: releasing.md

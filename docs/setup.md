@@ -885,7 +885,8 @@ step failed). Where
 `systemctl --user` reaches no service manager (no `$XDG_RUNTIME_DIR` with a user bus, as on many
 HPC login nodes), it says so: run `phiward broker` in a terminal of its own there. It also
 prints the commands that remove it. Its log is in `~/Library/Logs/phiward` (macOS) or
-`~/.local/state/phiward` (Linux), which no session can read; `phiward doctor` shows whether it
+`~/.local/state/phiward` (Linux), which no session can read; the
+[decision log](decision-log.md) is there too. `phiward doctor` shows whether the broker
 is running. The gateway is then available whenever
 you are logged in; every request is still checked against your config.
 

@@ -24,7 +24,7 @@ import sys
 from collections import Counter
 from typing import List, NamedTuple, Tuple
 
-from phiward import config, pathid, sanitize
+from phiward import config, decisionlog, pathid, sanitize
 
 MAX_BYTES = 1 << 20
 PROTECTED = "<PROTECTED>"
@@ -146,6 +146,14 @@ def prompt_verdict(text: str, cfg: config.Config, cwd: str) -> Verdict:
         return _UNCHECKED
 
 
+def log_rule(kinds: Tuple[str, ...]) -> str:
+    """The decision log's rule for a block: the kinds by class, never a placeholder's name (a
+    user pattern's placeholder is the user's own text); `unchecked` when no kind was found."""
+    found = {"protected" if k == PROTECTED else "withheld" if k == WITHHELD_KIND
+             else "identifier" for k in kinds}
+    return "+".join(sorted(found)) or "unchecked"
+
+
 _UNCHECKED = Verdict(True, (), "phiward: this prompt was not sent: the check could not run; "
                      + DOCTOR)
 
@@ -193,4 +201,5 @@ def main(argv: List[str]) -> int:
     sys.stdout.write(json.dumps({"decision": "block", "reason": v.why, "hookSpecificOutput": {
         "hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True}}) + "\n")
     sys.stderr.write(v.why + "\n")
+    decisionlog.record("prompt_scan", "block", log_rule(v.kinds))
     return 2

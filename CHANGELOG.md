@@ -15,9 +15,19 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `phiward setup`. A download cut short runs nothing. tcsh: run the line through `bash -c`. The
   docs give the line from the first release that holds `install.sh`; until then they keep the
   three commands (docs/releasing.md).
+- A decision log, `decisions.jsonl` in the broker's log folder (`~/Library/Logs/phiward` on
+  macOS, `~/.local/state/phiward` on Linux), which no session can read. It has one JSON line for
+  each refusal of the hook, the prompt scan, the broker and the launch proxy, and each gateway
+  request the broker ran: the time, the layer, the decision and the rule (from a fixed list),
+  never a path or a value. At 10 MiB it moves to `decisions.jsonl.1`. When it cannot be written,
+  no decision changes and `phiward doctor` warns. docs/decision-log.md describes it, and Claude
+  Code's OpenTelemetry export as a second source.
 
 ### Changed
 
+- Each line of the broker's log starts with the date as well as the time. At the broker's start,
+  a log over 50 MiB moves to `broker.log.1` and the new log says so; before, it was emptied with
+  no notice.
 - `phiward setup` is easier to follow: 5 fixed steps under a header (Machine, Config, Wiring,
   Broker, Summary), text wrapped to 80 columns with no paragraph over 3 lines, and a summary that
   marks each step done, skipped or failed, with its next step, ending with

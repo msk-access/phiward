@@ -33,6 +33,8 @@ All of it is in the user's home folder, written by the user's own account:
 - **Claude Code's settings** `~/.claude/settings.json`: the hook entries and the sandbox settings.
 - **The login service** `~/Library/LaunchAgents/org.phiward.broker.plist`, if the user sets it up,
   and its log `~/Library/Logs/phiward/broker.log`.
+- **The decision log** `~/Library/Logs/phiward/decisions.jsonl`: one line for each refusal
+  ([the decision log](decision-log.md)).
 - **In a repository, on request:** `.claude/settings.json` (`install --project`) and the git
   hooks `.git/hooks/pre-commit` and `pre-push` (`phiward init`).
 - **The Claude Code plugin**, if the user installs it: Claude Code copies it into its own plugin

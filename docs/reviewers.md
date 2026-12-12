@@ -127,6 +127,7 @@ From [status.md](status.md#not-tested-yet), among others:
 | The checks run for a release, and their results | each release's notes, "Tested, on made-up data" ([v0.2.0b3](release-notes/v0.2.0b3.md#tested-on-made-up-data)) |
 | What each mode confines | [modes.md](modes.md) |
 | Every process phiward starts on a Mac | [for IT and security teams](endpoint-security.md) |
+| What phiward refused on a machine: each refusal with its time, layer and rule, never a path or a value | [the decision log](decision-log.md), and Claude Code's own export |
 | The tests themselves | the repository's `tests/` folder, run on macOS and Linux. They never run the real Claude Code |
 
 The threat model also says that each part had adversarial reviews before the release, and that
