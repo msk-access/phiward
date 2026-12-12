@@ -47,9 +47,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - When `~/claude-env` is an empty, read-only file that Claude Code's sandbox left there, setup
   says so and asks you to close Claude Code and remove that file, instead of moving it aside.
 - setup places `~/claude-env` with one rename and never undoes a step. Each env has its own
-  record in `~/.config/phiward`, named by its contents (`claude-env.<sha256>.sha256`); placing
-  a new env removes the others, so an older env put back is not setup's. A setup stopped or
-  killed at any point needs no `mv`: run it again. An empty folder at `~/claude-env` is
+  record in `~/.config/phiward`, named by its contents (`claude-env.<sha256>.sha256`); setup
+  keeps only the record of the env in place, so an older env put back is not setup's. A setup
+  stopped or killed at any point needs no `mv`: run it again. An empty folder at `~/claude-env` is
   replaced (it holds nothing). The 0.2.0b3 record (`claude-env.sha256`) is still read. Going
   back to 0.2.0b3 after this: its setup sees a new env as not its own and asks you to move it.
 - Claude Code's PATH is judged as a whole, on every platform. While an entry is a folder the

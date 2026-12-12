@@ -235,7 +235,7 @@ def test_the_record_is_found_from_the_account_not_the_environment(lin, monkeypat
     assert rec == str(lin / ".config" / "phiward" / f"claude-env.{sha}.sha256")
 
 
-@pytest.mark.parametrize("why", ["arch", "home", "fs"])
+@pytest.mark.parametrize("why", ["arch", "home", "fs", "records"])
 def test_each_refusal_before_the_create_names_its_step(lin, monkeypatch, why):
     if why == "arch":
         monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "aarch64"))
@@ -243,10 +243,20 @@ def test_each_refusal_before_the_create_names_its_step(lin, monkeypatch, why):
     elif why == "home":
         monkeypatch.setattr(claude_env, "_home_problem", lambda h: "FAKE-group-writable home")
         word = "FAKE-group-writable home"
-    else:
+    elif why == "fs":
         monkeypatch.setattr(claude_env, "_same_fs", lambda a, b: False)
         word = "run --remote"
-    r = claude_env.make(str(lin))
+    else:  # the records cannot be read: never "has no record, mv"
+        (lin / ".config" / "phiward").mkdir(parents=True, exist_ok=True)
+        (lin / ".config" / "phiward").chmod(0o300)
+        (lin / "claude-env").mkdir()
+        (lin / "claude-env" / "FAKE-x").write_text("x")
+        word = "chmod 700 ~/.config/phiward"
+    try:
+        r = claude_env.make(str(lin))
+    finally:
+        if why == "records":
+            (lin / ".config" / "phiward").chmod(0o700)
     assert not r.ok and word in r.text and not _calls(lin), r.text
 
 
@@ -605,17 +615,26 @@ def test_an_interrupt_before_the_move_leaves_no_env_and_setup_makes_it_again(
 
 
 @pytest.mark.parametrize("what", ["empty-before", "empty-during", "folder-with-a-file",
-                                  "placeholder", "rename-fails"])
+                                  "placeholder", "rename-fails", "empty-busy"])
 def test_what_appears_at_claude_env_with_content_is_never_written_over(lin, monkeypatch, what):
     """An empty folder at ~/claude-env, there before setup looks or made just before the move:
     it holds nothing, so setup moves the env over it (no step). A folder with a file in it, or
     the sandbox's empty file, made just before the move: setup refuses with the step that moves
     it aside and keeps it; no record vouches for it. A move that fails for another reason leaves
-    no folder, and names the error."""
+    no folder, names the error and says to run setup again. An empty folder setup cannot move
+    over (a mount point: EBUSY) gets the `rmdir` that removes it."""
     target = lin / "claude-env"
-    if what == "empty-before":
+    if what in ("empty-before", "empty-busy"):
         target.mkdir()
-    else:
+    if what == "empty-busy":
+        real = os.rename
+
+        def rename(src, dst, *a, **k):
+            if dst == str(target):
+                raise OSError(16, "Device or resource busy")
+            real(src, dst, *a, **k)
+        monkeypatch.setattr(claude_env.os, "rename", rename)
+    elif what != "empty-before":
         real = os.rename
 
         def rename(src, dst, *a, **k):
@@ -632,6 +651,10 @@ def test_what_appears_at_claude_env_with_content_is_never_written_over(lin, monk
             real(src, dst, *a, **k)
         monkeypatch.setattr(claude_env.os, "rename", rename)
     r = claude_env.make(str(lin))
+    if what == "empty-busy":
+        assert not r.ok and "rmdir ~/claude-env" in r.text, r.text
+        assert "appeared" not in r.text and target.is_dir(), r.text
+        return
     if what.startswith("empty"):
         assert r.ok and "mv " not in r.text, r.text
         assert claude_env.state(str(lin)) == "ours"
@@ -639,6 +662,7 @@ def test_what_appears_at_claude_env_with_content_is_never_written_over(lin, monk
     assert not r.ok
     if what == "rename-fails":
         assert "FAKE-refused" in r.text and "mv ~/claude-env" not in r.text, r.text
+        assert "`phiward setup` again" in r.text and "run --remote" not in r.text, r.text
         assert claude_env.state(str(lin)) == "none"
         return
     if what == "placeholder":
@@ -647,7 +671,7 @@ def test_what_appears_at_claude_env_with_content_is_never_written_over(lin, monk
         return
     assert "mv ~/claude-env ~/claude-env.old" in r.text, r.text
     assert os.listdir(target) == ["FAKE-x"]
-    assert claude_env.state(str(lin)) != "ours"
+    assert claude_env.state(str(lin)) == "changed"  # setup's record vouches for its build only
 
 
 def _records(home):
@@ -676,15 +700,53 @@ def test_a_setup_that_finished_first_keeps_its_env_and_record(lin, monkeypatch, 
         assert r.ok and "mv ~/claude-env" not in r.text, r.text
 
 
-def test_an_older_env_put_back_is_not_ours(lin):
-    """Each env has its own record, named by what it holds; a setup that places a new env
-    removes the others. An env setup made before (here, a socat-only one moved aside), put back
-    at ~/claude-env later, is not setup's: no record vouches for it any more."""
+@pytest.mark.parametrize("how", ["placed", "interrupt-after-move", "move-reported-failed",
+                                 "unlink-fails"])
+def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
+    """Each env has its own record, named by what it holds. Wherever setup ends with its env in
+    place (it placed it; a rerun after an interrupt right after the move finds it; the move
+    happened but reported an error, as an NFS retry can), it keeps only that env's record. An
+    env setup made before (here, a socat-only one moved aside), put back at ~/claude-env later,
+    is not setup's. A record it cannot remove: refused, with the `rm` that removes it. A file of
+    the operator's whose name only looks like a record is kept."""
     home = str(lin)
+    d = lin / ".config" / "phiward"
     assert claude_env.make(home, only_socat=True).ok
+    notes = d / "claude-env.FAKE-notes.sha256"
+    notes.write_text("FAKE-PT-0001 my own sums\n")
     os.rename(lin / "claude-env", lin / "claude-env.old")
-    assert claude_env.make(home).ok
-    assert len(_records(home)) == 1
+    target = str(lin / "claude-env")
+    real_rename, real_unlink = os.rename, os.unlink
+    if how == "interrupt-after-move":
+        def rename(src, dst, *a, **k):
+            real_rename(src, dst, *a, **k)
+            if dst == target:
+                raise KeyboardInterrupt
+        monkeypatch.setattr(claude_env.os, "rename", rename)
+        with pytest.raises(KeyboardInterrupt):
+            claude_env.make(home)
+        monkeypatch.setattr(claude_env.os, "rename", real_rename)
+    elif how == "move-reported-failed":
+        def rename(src, dst, *a, **k):
+            real_rename(src, dst, *a, **k)
+            if dst == target:
+                raise FileNotFoundError(2, "FAKE-retry")
+        monkeypatch.setattr(claude_env.os, "rename", rename)
+    elif how == "unlink-fails":
+        def unlink(path, *a, **k):
+            if os.path.basename(str(path)).startswith("claude-env."):
+                raise PermissionError(1, "FAKE-immutable")
+            real_unlink(path, *a, **k)
+        monkeypatch.setattr(claude_env.os, "unlink", unlink)
+    r = claude_env.make(home)
+    monkeypatch.setattr(claude_env.os, "rename", real_rename)
+    monkeypatch.setattr(claude_env.os, "unlink", real_unlink)
+    assert notes.exists()
+    if how == "unlink-fails":
+        assert not r.ok and "rm ~/.config/phiward/claude-env." in r.text, r.text
+        return
+    assert r.ok, r.text
+    assert len(_records(home)) == 2, _records(home)  # its own record and the operator's file
     os.rename(lin / "claude-env", lin / "FAKE-aside")
     os.rename(lin / "claude-env.old", lin / "claude-env")
     assert claude_env.state(home) == "changed"
