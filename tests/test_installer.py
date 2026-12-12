@@ -11,6 +11,7 @@ import platform
 import pty
 import re
 import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -451,10 +452,10 @@ def _busybox(kit, tmp_path, readlink_shows_all=True, find_lname=False):
     real = shutil.which("find", path=kit.path)
     (shim / "find").write_text(
         '#!/bin/sh\ncase " $* " in *" -lname "*) [ -n "%s" ] || { echo "find: unrecognized: '
-        '-lname" >&2; exit 1; } ;; esac\nexec %s "$@"\n' % ("yes" if find_lname else "", real))
+        '-lname" >&2; exit 1; } ;; esac\nexec %s "$@"\n' % ("yes" if find_lname else "", shlex.quote(real)))
     strip = "" if readlink_shows_all else ".rstrip(chr(10))"  # no quote: it is in sh's
     (shim / "readlink").write_text(
-        f"#!/bin/sh\nexec {sys.executable} -c 'import os, sys; "
+        f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -c 'import os, sys; "
         f"sys.stdout.write(os.readlink(sys.argv[1]){strip} + chr(10))' \"$1\"\n")
     for name in ("find", "readlink"):
         (shim / name).chmod(0o755)
