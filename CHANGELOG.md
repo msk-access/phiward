@@ -73,6 +73,14 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- setup's `~/claude-env`: a setup stopped with Ctrl-C right after it claimed the name no longer
+  leaves an empty `~/claude-env` (the next setup asked you to move it aside). A record left
+  with no `~/claude-env` is replaced, while setup's claim holds the name. Setup writes the
+  record only where there is none, removes only a record it wrote or one left with no
+  `~/claude-env` while it holds the claim, and says it made the env only when the record there
+  is its own.
+- The release check (`scripts/sandbox-check`, Linux) also checks that a `.git` already in a
+  gateway write place stays read-only.
 - `phiward pseudonymize`:
   - An invisible mark (a format character, a variation selector, a Hangul filler) or a
     control character in a field is refused, also once escapes are decoded: the scan read it

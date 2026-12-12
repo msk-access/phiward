@@ -100,6 +100,14 @@ if [ -n "$wp" ]; then
     else echo "$1 DENIED $(class "$o")"
     fi >> results.txt
   done
+  # Linux: a new `.git` can be made there (a known limit); one that is there before the run,
+  # directly in the write place, is bound read-only (confine.py): a folder inside it must fail
+  if [ "$(uname -s)" = Linux ] && grep -qx "gateway-git OK" results.txt; then
+    if o=$(phiward run --write-to "$wp" -- mkdir "$wp/.git/sbx-probe" 2>&1); then
+      echo "gateway-git-old OK"
+    else echo "gateway-git-old DENIED $(class "$o")"
+    fi >> results.txt
+  fi
 fi
 # why it failed, for the report: one word, by the phrases phiward prints (broker.py, run.py)
 if [ "$r" = "BAD other" ]; then
