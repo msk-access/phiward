@@ -2274,7 +2274,9 @@ aside first (<code>mv ~/claude-env ~/claude-env.old</code>).</p>
 writes over a <code>~/claude-env</code> it did not make, or one that changed since: it asks you to move
 it aside (<code>mv ~/claude-env ~/claude-env.old</code>). When <code>~/claude-env</code> is an empty, read-only
 file, Claude Code's sandbox left it there: close every Claude Code session, then remove it
-(<code>rm ~/claude-env</code>). setup does not remove it itself, since a running sandbox may still use it.</p>
+(<code>rm ~/claude-env</code>). setup does not remove it itself, since a running sandbox may still use it.
+A record with no <code>~/claude-env</code> (left by a setup that was stopped) vouches for nothing: setup
+replaces it when it places the env.</p>
 <p>The wiring protects <code>~/claude-env</code> like phiward's own files: Claude Code's sandbox and file
 tools cannot write it, also before setup makes it. It protects Claude Code's own install
 (<code>~/.local/share/claude</code> and the <code>~/.local/bin/claude</code> link) the same way. Claude Code
