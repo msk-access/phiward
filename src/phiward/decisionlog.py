@@ -54,8 +54,9 @@ def _rule(layer: str, rule: str) -> str:
 
 
 def _open_folder(make: bool) -> int:
-    """The log folder as a descriptor, never through a link: a folder of this account that
-    nobody else can write. Raises OSError."""
+    """The log folder as a descriptor: a folder of this account that nobody else can write, and
+    not itself a link (a linked folder above it, such as ~/.local/state, is followed). Raises
+    OSError."""
     path = folder()
     if make:
         os.makedirs(path, mode=0o700, exist_ok=True)
@@ -157,9 +158,13 @@ def doctor_lines() -> List[str]:
         try:
             if os.path.lexists(os.path.join(path, NAME)):
                 os.close(_open_file(dfd, _FLAGS & ~os.O_CREAT))
-            # also with the file there: its move at the size limit needs the folder
+            # also with the file there: its move at the size limit needs the folder, and a
+            # place for the older file
             if not os.access(path, os.W_OK):
                 raise PermissionError("the folder cannot be written")
+            if os.path.lexists(os.path.join(path, NAME + ".1")) and not stat.S_ISREG(
+                    os.stat(NAME + ".1", dir_fd=dfd, follow_symlinks=False).st_mode):
+                raise PermissionError(f"{NAME}.1 is not a plain file")
         finally:
             os.close(dfd)
     except OSError as exc:
@@ -167,6 +172,6 @@ def doctor_lines() -> List[str]:
         return [f"WARNING: the decision log ({where}/{NAME}) cannot be written ({why}): "
                 "refusals are not recorded. Make the folder a plain folder of yours (not a link) "
                 f"that only you can write (`chmod 700 {where}`), and {NAME} a plain file of yours "
-                f"(`chmod 600 {where}/{NAME}`). Inside an "
+                f"(`chmod 600 {where}/{NAME}`), and {NAME}.1, if there, a plain file. Inside an "
                 "agent's sandbox the folder cannot be read: run doctor in your own terminal"]
     return []

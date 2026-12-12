@@ -221,6 +221,12 @@ def _file_others_write(tree):
     os.chmod(_log(tree), 0o666)
 
 
+def _older_file_is_a_folder(tree):
+    """The move at the size limit cannot go where the older file is."""
+    _folder(tree).mkdir(mode=0o700)
+    (_folder(tree) / "decisions.jsonl.1").mkdir()
+
+
 def _folder_read_only(tree):
     """The file can take a line, but the folder cannot take the move at the size limit."""
     _folder(tree).mkdir(mode=0o700)
@@ -230,7 +236,8 @@ def _folder_read_only(tree):
 
 @pytest.mark.parametrize("spoil", [_folder_is_a_file, _folder_is_a_link, _folder_others_write,
                                    _file_is_a_link, _file_has_another_name, _file_is_a_fifo,
-                                   _file_others_write, _folder_read_only])
+                                   _file_others_write, _older_file_is_a_folder,
+                                   _folder_read_only])
 def test_a_log_that_cannot_be_written_changes_no_decision_and_doctor_says_so(tree, capsys,
                                                                           monkeypatch, spoil):
     _folder(tree).parent.mkdir(parents=True, exist_ok=True)
