@@ -129,11 +129,26 @@ bin_is_safe() {
             _pw_ok=$(find "$_pw_n" -prune -type l \( -user "$_pw_uid" -o -user 0 \) \
                 -exec printf '%s/' {} \;) || _pw_ok=
             [ "$_pw_ok" = "$_pw_n/" ] || note_bad "$_pw_n" || return 1
-            # find must say the target has no line break: readlink's would be cut short
-            _pw_ok=$(find "$_pw_n" -prune ! -lname '*
+            if [ "${_pw_rl-}" = yes ]; then
+                # this readlink prints the whole target and one line break (busybox, GNU): an
+                # x after it keeps a trailing one (busybox's find has no -lname)
+                _pw_t=$(readlink "$_pw_n" && printf x) || { _pw_why=link; return 1; }
+                case $_pw_t in
+                    *"
+x") _pw_t=${_pw_t%"
+x"} ;;
+                    *) _pw_why=link; return 1 ;;
+                esac
+                case $_pw_t in *"
+"*) _pw_why=newline; return 1 ;; esac
+            else
+                # find must say the target has no line break: readlink's would be cut short
+                _pw_ok=$(find "$_pw_n" -prune ! -lname '*
 *' -exec printf '%s/' {} \;) || _pw_ok=
-            [ "$_pw_ok" = "$_pw_n/" ] || { _pw_why=newline; return 1; }
-            _pw_t=$(readlink "$_pw_n") && [ -n "$_pw_t" ] || { _pw_why=link; return 1; }
+                [ "$_pw_ok" = "$_pw_n/" ] || { _pw_why=newline; return 1; }
+                _pw_t=$(readlink "$_pw_n") || { _pw_why=link; return 1; }
+            fi
+            [ -n "$_pw_t" ] || { _pw_why=link; return 1; }
             case $_pw_t in /*) _pw_cur=/ ;; esac
             _pw_todo=$_pw_t${_pw_todo:+/$_pw_todo}
         elif [ -d "$_pw_n" ]; then
@@ -143,15 +158,19 @@ bin_is_safe() {
             _pw_why=notdir
             return 1
         else
-            # Before mkdir the rest may be missing (mkdir makes it, yours); after, never.
+            # Before mkdir the rest may be missing (mkdir makes it, yours); after, never. The
+            # walk goes on, so every name after it is read before anything is made.
             _pw_why=missing
             [ "$2" != made ] || return 1
             _pw_why=owner
-            [ "$_pw_nbad" -eq 0 ]
-            return
+            _pw_cur=$_pw_n
         fi
     done
     _pw_bad=$_pw_cur
+    if ! [ -e "$_pw_cur" ] && ! [ -L "$_pw_cur" ]; then
+        [ "$_pw_nbad" -eq 0 ]
+        return
+    fi
     _pw_ok=$(find "$_pw_cur" -prune -type d -user "$_pw_uid" ! -perm -020 ! -perm -002 \
         -exec printf '%s/' {} \;) || _pw_ok=
     [ "$_pw_ok" = "$_pw_cur/" ] || note_bad "$_pw_cur" || return 1
@@ -189,6 +208,16 @@ $1 (whose it is could not be checked: find failed)"
         _pw_list="$_pw_list
 $1 (another account's)"
     fi
+}
+
+readlink_shows_all() {
+    # Whether readlink prints a link's whole target, a trailing line break too, as busybox's
+    # and GNU's do: then bin_is_safe reads it. macOS's hides that line break; there (and if this
+    # check fails) find's -lname says whether a target has one, as before.
+    ln -s "t
+" "$_pw_tmp/rl" 2>/dev/null && [ "$(readlink "$_pw_tmp/rl" && printf x)" = "t
+
+x" ]
 }
 
 above_ok() {
@@ -283,6 +312,8 @@ main() {
         /*) ;;
         *) die "uv's bin folder is not an absolute path: $_pw_bin" ;;
     esac
+    _pw_rl=no
+    if readlink_shows_all; then _pw_rl=yes; fi
     bin_is_safe "$_pw_bin" || refuse_bin
     case ":$PATH:" in
         *":$_pw_bin:"*) _pw_on_path=yes ;;
