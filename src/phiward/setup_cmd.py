@@ -681,14 +681,15 @@ def _make_env(ask: Ask, env: Dict[str, str], only_socat: bool = False) -> bool:
         ask.say(f"{ask.mark('ok')} Downloaded micromamba {claude_env.MICROMAMBA_VERSION} (its "
                 "sha256 checked).")
     _tell(ask, "ok" if r.ok else "fail", r.text)
+    made = r.text.startswith("Made")  # placed, also when a step after it failed
+    if made:
+        _WRITES.append("made ~/claude-env")
     if not r.ok:
         _FAILED.append(True)
         return False
     _READY.append(True)
-    made = r.text.startswith("Made")
     if made:
         _MADE.append(True)
-        _WRITES.append("made ~/claude-env")
     shell = env.get("SHELL", "")
     if ask.yes("Put ~/claude-env/sandbox-bin first on PATH in your start file?", True):
         done, text = _doing("add the PATH line",

@@ -443,7 +443,7 @@ setup refuses a bundle in a place a session can write (a project, a temp folder)
 another account can change: copy it to a folder only you can write, such as your home folder.
 It refuses a wrong code, and a bundle that holds anything but regular files and folders under
 `claude-env/` (a link, a `..`, a setuid bit), or more than `bwrap` and `socat` in
-`claude-env/sandbox-bin`. It never writes over an existing `~/claude-env`.
+`claude-env/sandbox-bin`. It never writes over a `~/claude-env` with something in it.
 
 ## Rules for the operator
 

@@ -56,6 +56,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   updater is not affected. Run `install` again, as above.
 - When `~/claude-env` is an empty, read-only file that Claude Code's sandbox left there, setup
   says so and asks you to close Claude Code and remove that file, instead of moving it aside.
+- setup places `~/claude-env` with one rename and never undoes a step. Each env has its own
+  record in `~/.config/phiward`, named by its contents (`claude-env.<sha256>.sha256`); setup
+  keeps only the record of the env in place, so an older env put back is not setup's. A setup
+  stopped or killed at any point needs no `mv`: run it again. An empty folder at `~/claude-env` is
+  replaced (it holds nothing). The 0.2.0b3 record (`claude-env.sha256`) is still read. Going
+  back to 0.2.0b3 after this: its setup sees a new env as not its own and asks you to move it.
 - Claude Code's PATH is judged as a whole, on every platform. While an entry is a folder the
   agent can write (an activated project `.venv`, direnv, an allowWrite or `write_to` folder) or
   an empty or relative entry, the hook refuses every Bash call, gateway calls and
@@ -83,12 +89,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
-- setup's `~/claude-env`: a setup stopped with Ctrl-C right after it claimed the name no longer
-  leaves an empty `~/claude-env` (the next setup asked you to move it aside). A record left
-  with no `~/claude-env` is replaced, while setup's claim holds the name. Setup writes the
-  record only where there is none, removes only a record it wrote or one left with no
-  `~/claude-env` while it holds the claim, and says it made the env only when the record there
-  is its own.
+- setup's `~/claude-env`: a setup stopped with Ctrl-C, or killed, at any point no longer leaves
+  an empty `~/claude-env` that the next setup asked you to move aside, and says it made the env
+  only when a record of its own vouches for it (see Changed: one rename, records by content).
 - The release check (`scripts/sandbox-check`, Linux) also checks that a `.git` already in a
   gateway write place stays read-only.
 - `phiward pseudonymize`:

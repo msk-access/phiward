@@ -31,9 +31,10 @@ def _make_env(home):
         with open(p, "w") as f:
             f.write("#!/bin/sh\n")
         os.chmod(p, 0o755)
-    os.makedirs(os.path.dirname(claude_env.record_path(home)), exist_ok=True)
-    with open(claude_env.record_path(home), "w") as f:
-        f.write("0" * 64 + "  sandbox-bin/bwrap\n")
+    text = "0" * 64 + "  sandbox-bin/bwrap\n"
+    os.makedirs(os.path.dirname(claude_env.record_for(home, text)), exist_ok=True)
+    with open(claude_env.record_for(home, text), "w") as f:
+        f.write(text)
     return env
 
 

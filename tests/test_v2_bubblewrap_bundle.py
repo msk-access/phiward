@@ -84,7 +84,7 @@ def _good_members():
 
 def _nothing_made(home):
     assert not os.path.lexists(claude_env.env_dir(str(home)))
-    assert not os.path.lexists(claude_env.record_path(str(home)))
+    assert not claude_env.records(str(home))
     parent = claude_env.new_parent(str(home))
     assert not os.path.isdir(parent) or os.listdir(parent) == []
 

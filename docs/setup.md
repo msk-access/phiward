@@ -272,13 +272,17 @@ A socat-only env does not become a full one: when Mode A later needs the newer b
 home folder shared with a node whose bubblewrap cannot hide a socket), setup asks you to move it
 aside first (`mv ~/claude-env ~/claude-env.old`).
 
-setup writes a record of every file it made (`~/.config/phiward/claude-env.sha256`). It never
-writes over a `~/claude-env` it did not make, or one that changed since: it asks you to move
-it aside (`mv ~/claude-env ~/claude-env.old`). When `~/claude-env` is an empty, read-only
+setup writes a record of every file it made, in `~/.config/phiward`. Each env has its own
+record, named by its contents (`claude-env.<sha256>.sha256`); whenever setup finds or places
+its env, it keeps only that env's record. It never writes over a `~/claude-env` with something
+in it that it did not make, or one that changed since: it asks you to move it aside
+(`mv ~/claude-env ~/claude-env.old`). An empty folder at `~/claude-env` holds nothing, so setup
+moves its env over it. If you stop setup (Ctrl-C), or it is killed, at any point, run
+`phiward setup` again: it needs no other step. A killed setup leaves its work folder in
+`~/.phiward/claude-env-new`; remove it when no setup runs
+(`rm -rf ~/.phiward/claude-env-new/tmp*`). When `~/claude-env` is an empty, read-only
 file, Claude Code's sandbox left it there: close every Claude Code session, then remove it
 (`rm ~/claude-env`). setup does not remove it itself, since a running sandbox may still use it.
-A record with no `~/claude-env` (left by a setup that was stopped) vouches for nothing: setup
-replaces it when it places the env.
 
 The wiring protects `~/claude-env` like phiward's own files: Claude Code's sandbox and file
 tools cannot write it, also before setup makes it. It protects Claude Code's own install

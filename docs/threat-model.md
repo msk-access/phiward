@@ -830,7 +830,7 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   group_writable_ok` lists that folder and group: then a member of the group could change it.
   Then you trust conda-forge's build of the packages phiward pins by sha256, and your own
   account: the agent can write neither `~/.phiward`, nor `~/claude-env` (also before setup
-  makes it), nor the record in `~/.config/phiward`, nor a shell start file (bash, zsh and tcsh),
+  makes it), nor the records in `~/.config/phiward`, nor a shell start file (bash, zsh and tcsh),
   nor Claude Code's own native install (`~/.local/share/claude`, `~/.local/bin/claude`). A
   `claude` installed another way (npm, Homebrew) is not in the wiring.
 - <a id="known-unconfined-shell"></a>**A shell that no kernel confines** (Claude Code's sandbox off or not there): the hook refuses its
