@@ -1105,6 +1105,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../decision-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The decision log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1574,6 +1602,8 @@ broker talk through files in a private folder. phiward's one listening port is t
 <li><strong>Claude Code's settings</strong> <code>~/.claude/settings.json</code>: the hook entries and the sandbox settings.</li>
 <li><strong>The login service</strong> <code>~/Library/LaunchAgents/org.phiward.broker.plist</code>, if the user sets it up,
   and its log <code>~/Library/Logs/phiward/broker.log</code>.</li>
+<li><strong>The decision log</strong> <code>~/Library/Logs/phiward/decisions.jsonl</code>: one line for each refusal
+  (<a href="../decision-log/">the decision log</a>).</li>
 <li><strong>In a repository, on request:</strong> <code>.claude/settings.json</code> (<code>install --project</code>) and the git
   hooks <code>.git/hooks/pre-commit</code> and <code>pre-push</code> (<code>phiward init</code>).</li>
 <li><strong>The Claude Code plugin</strong>, if the user installs it: Claude Code copies it into its own plugin

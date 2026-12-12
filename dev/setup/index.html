@@ -1348,6 +1348,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../decision-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The decision log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2833,7 +2861,8 @@ step failed). Where
 <code>systemctl --user</code> reaches no service manager (no <code>$XDG_RUNTIME_DIR</code> with a user bus, as on many
 HPC login nodes), it says so: run <code>phiward broker</code> in a terminal of its own there. It also
 prints the commands that remove it. Its log is in <code>~/Library/Logs/phiward</code> (macOS) or
-<code>~/.local/state/phiward</code> (Linux), which no session can read; <code>phiward doctor</code> shows whether it
+<code>~/.local/state/phiward</code> (Linux), which no session can read; the
+<a href="../decision-log/">decision log</a> is there too. <code>phiward doctor</code> shows whether the broker
 is running. The gateway is then available whenever
 you are logged in; every request is still checked against your config.</p>
 <p><strong>After an upgrade, restart the broker.</strong> A broker that still runs keeps the old code. Its
