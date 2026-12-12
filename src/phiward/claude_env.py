@@ -603,6 +603,9 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
     if again != first:
         return Result(False, "~/claude-env changed while setup moved it into place. Next: "
                              + MOVE_STEP)
+    if not _vouching(home):  # its record went meanwhile: never say it made the env
+        return Result(False, "~/claude-env is in place, but its record changed while setup "
+                             f"moved it. Next: {MOVE_STEP}")
     return _drop_others(home) or Result(
         True, f"Made ~/claude-env in {time.monotonic() - start:.0f} s: {made} in "
               "~/claude-env/sandbox-bin.")

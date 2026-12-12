@@ -283,8 +283,6 @@ moves its env over it. If you stop setup (Ctrl-C), or it is killed, at any point
 (`rm -rf ~/.phiward/claude-env-new/tmp*`). When `~/claude-env` is an empty, read-only
 file, Claude Code's sandbox left it there: close every Claude Code session, then remove it
 (`rm ~/claude-env`). setup does not remove it itself, since a running sandbox may still use it.
-A record with no `~/claude-env` (left by a setup that was stopped) vouches for nothing: setup
-replaces it when it places the env.
 
 The wiring protects `~/claude-env` like phiward's own files: Claude Code's sandbox and file
 tools cannot write it, also before setup makes it. It protects Claude Code's own install

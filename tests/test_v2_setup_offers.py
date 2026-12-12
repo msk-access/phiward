@@ -680,13 +680,28 @@ def _records(home):
             if n.startswith("claude-env.") and n.endswith(".sha256")}
 
 
-@pytest.mark.parametrize("first", ["full", "socat-only"])
+@pytest.mark.parametrize("first", ["full", "socat-only", "record-gone-at-the-move"])
 def test_a_setup_that_finished_first_keeps_its_env_and_record(lin, monkeypatch, first):
     """Two setups pass the first look while ~/claude-env is absent; one finishes first. The
     later one never touches the env or the record that is there. It asks for no `mv` when that
     env holds what it needs; an env made for socat only, when bubblewrap is needed too, gets the
-    step that moves it aside."""
+    step that moves it aside. When this setup's record is gone at the move, setup does not say it
+    made the env: it gives the step that moves it aside."""
     home = str(lin)
+    if first == "record-gone-at-the-move":  # another hand removed it: never "made it"
+        target = str(lin / "claude-env")
+        real_rename = os.rename
+
+        def rename(src, dst, *a, **k):
+            real_rename(src, dst, *a, **k)
+            if dst == target:
+                for n in _records(home):
+                    os.unlink(lin / ".config" / "phiward" / n)
+        monkeypatch.setattr(claude_env.os, "rename", rename)
+        r = claude_env.make(home)
+        assert not r.ok and "mv ~/claude-env ~/claude-env.old" in r.text, r.text
+        assert claude_env.state(home) == "foreign"
+        return
     assert claude_env.make(home, only_socat=first == "socat-only").ok
     kept = _records(home)
     assert len(kept) == 1, kept
