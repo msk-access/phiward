@@ -71,7 +71,7 @@ Rules for you while you do this:
    network of shell commands, and list the hosts they need (for example `github.com`: without
    it, `git push` and `pip install` fail), or none; for the identifier question, choose what
    fits their data (1 only if it names no subjects or samples beyond the file names; there is no
-   default); and say yes to writing the file. When the gateway is "no" on this machine, setup
+   default); and say yes to writing the file. When the gateway cannot run on this machine, setup
    skips the gateway's questions (the results folder, the programs and their approval, the HPC
    questions) and says so; the config still gets a closed program list. Otherwise setup
    lists their programs, each with its path, and asks "Approve these N program(s) as they are
@@ -102,7 +102,7 @@ Rules for you while you do this:
 4. **The rest, in the user's own Terminal** (3b only). Tell the user to run
    `cd ~ && phiward setup` and choose **1**: it adds a results folder and a program list, wires
    Claude Code and starts the broker at every login, each with a question. On Linux, the first
-   screen and its offers come first, as in 3a; when the gateway is "no", there is no results
+   screen and its offers come first, as in 3a; when the gateway cannot run there, there is no results
    folder and no approval, and when Mode A is still "no", setup does not wire. Wait until they
    say it is done, then go to step 6.
 

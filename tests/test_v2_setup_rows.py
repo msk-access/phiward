@@ -4,9 +4,10 @@ work here (PR 6c).
 The first screen says what works on this machine before any question. Mode B's row comes from
 the start checks `phiward launch` runs that depend on the machine (a bwrap, a network namespace,
 the Landlock ABI and the architecture, an installed phiward). The launchers row judges the files
-phiward is started from by the self-check's rule. setup then skips the questions of a part whose
-row is "no", says so in one line, and a skipped question never opens anything. "unknown" never
-skips. The rows only pick messages: no decision reads them.
+phiward is started from by the self-check's rule. setup then skips the gateway's questions where
+the gateway cannot run on this machine (`machine.gateway_cannot_run`, the rule doctor uses), says
+so in one line, and a skipped question never opens anything. Another "no" and "unknown" never
+skip. The rows only pick messages: no decision reads them.
 
 Made-up trees and stub rows only. The Linux tests patch `sys.platform`, so they run on a Mac too.
 """
@@ -42,11 +43,14 @@ YES = {"gateway": "yes", "launchers": "yes"}
 
 
 def _rows(monkeypatch, mode_a="yes", gateway="yes", mode_b="yes", launchers="yes",
-          launchers_step=""):
+          launchers_step="", gateway_text=None):
     monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: _row(
         machine.MODE_A, mode_a, "FAKE-mode-a", machine.NO_STEP if mode_a == "no" else ""))
+    # a "no" is one the gateway cannot run with (no backend), unless the test names another
+    if gateway_text is None:
+        gateway_text = confine.NO_BACKEND if gateway == "no" else "FAKE-gateway"
     monkeypatch.setattr(machine, "gateway", lambda: _row(
-        machine.GATEWAY, gateway, "FAKE-gateway", machine.REMOTE if gateway == "no" else ""))
+        machine.GATEWAY, gateway, gateway_text, machine.REMOTE if gateway == "no" else ""))
     monkeypatch.setattr(machine, "mode_b", lambda g, la: _row(machine.MODE_B, mode_b,
                                                               "FAKE-mode-b"))
     monkeypatch.setattr(machine, "launchers", lambda: _row(machine.LAUNCHERS, launchers,
@@ -229,9 +233,11 @@ def test_a_skip_keeps_what_the_config_has(lin, monkeypatch):
     assert "net = true" in data, data  # kept, as Enter keeps it
 
 
-@pytest.mark.parametrize("answer", ["unknown", "yes"])
-def test_a_gateway_that_is_not_no_skips_nothing(lin, monkeypatch, answer):
-    _rows(monkeypatch, gateway=answer)
+@pytest.mark.parametrize("answer, why", [
+    ("unknown", None), ("yes", None), ("no", "FAKE-inside another sandbox")])
+def test_a_gateway_that_can_run_here_or_is_unknown_skips_nothing(lin, monkeypatch, answer, why):
+    # a "no" that is not "cannot run on this machine" (doctor's rule) may be fixed here: asked
+    _rows(monkeypatch, gateway=answer, gateway_text=why)
     _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", ""])
     assert "Results folder" in text and "Skipped the gateway" not in text, text
 

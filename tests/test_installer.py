@@ -442,21 +442,81 @@ def test_a_folder_a_link_leads_back_to_is_named_once(tmp_path):
         "Then run the line again."], out
 
 
-@pytest.mark.parametrize("case", ["name", "names", "link"])
+def _busybox(kit, tmp_path, readlink_shows_all=True, find_lname=False):
+    """Put a `find` with no -lname (as busybox's: it says so and exits 1) first on the PATH,
+    unless find_lname, and a readlink that prints a link's target and one line break (as
+    busybox's and GNU's), or one that hides a trailing line break of the target (as macOS's)."""
+    shim = tmp_path / "busybox"
+    shim.mkdir()
+    real = shutil.which("find", path=kit.path)
+    (shim / "find").write_text(
+        '#!/bin/sh\ncase " $* " in *" -lname "*) [ -n "%s" ] || { echo "find: unrecognized: '
+        '-lname" >&2; exit 1; } ;; esac\nexec %s "$@"\n' % ("yes" if find_lname else "", real))
+    strip = "" if readlink_shows_all else ".rstrip('\\n')"
+    (shim / "readlink").write_text(
+        f"#!/bin/sh\nexec {sys.executable} -c 'import os, sys; "
+        f"sys.stdout.write(os.readlink(sys.argv[1]){strip} + chr(10))' \"$1\"\n")
+    for name in ("find", "readlink"):
+        (shim / name).chmod(0o755)
+    kit.path = f"{shim}:{kit.path}"
+
+
+def test_a_link_on_the_way_is_followed_where_find_has_no_lname(tmp_path):
+    """busybox's find has no -lname: a link of yours on the way to a private bin folder is
+    followed (its target read with readlink) and the install goes on."""
+    kit = Kit(tmp_path)
+    (kit.home / "t" / "bin").mkdir(parents=True)
+    (kit.home / "l").symlink_to("t")
+    kit.bin = kit.home / "l" / "bin"
+    _busybox(kit, tmp_path)
+    rc, out = kit.run()
+    assert rc == 0 and "line break" not in out, out
+    assert (kit.home / "t" / "bin" / "uv").read_text() == FAKE_UV
+
+
+def test_a_folder_others_can_write_after_a_missing_one_is_refused_before_anything_is_made(
+        tmp_path):
+    """The walk goes on past a missing folder: a `..` back to a folder others can write is
+    judged before the question, so mkdir makes nothing."""
+    kit = Kit(tmp_path)
+    shared = kit.home / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)
+    kit.bin = kit.home / "new" / ".." / "shared" / "bin"
+    rc, out = kit.run()
+    assert rc != 0 and "writable by others" in out and "[y/N]" not in out, out
+    assert _all_files(kit.home) == ["shared"] and "tool install" not in kit.logged()
+
+
+@pytest.mark.parametrize("case", [
+    "name", "names", "link", "link-lname", "link-busybox", "inner-busybox", "hidden-busybox",
+    "missing"])
 def test_a_line_break_in_a_name_on_the_way_is_refused(tmp_path, case):
     """A name with a line break, on the way to the bin folder or in a link's target, is refused
     whatever its mode: a command substitution drops a trailing one, so a check could judge
     another folder than the one the install writes to (CodeRabbit on #160: a link to `t` + a
     line break, read as `t`). This test said such a folder is judged by its mode; that let the
-    link through, and a list of names kept with line breaks could take one name for another."""
+    link through, and a list of names kept with line breaks could take one name for another.
+    Also where find has no -lname (busybox): readlink is read only where it shows a trailing
+    line break; where it does not (hidden-busybox), links are refused. link-lname: a readlink
+    that hides it (macOS's), so find's -lname says it. A line break after a
+    missing folder is refused before anything is made (it was found only after mkdir)."""
     kit = Kit(tmp_path)
-    if case == "link":
+    if case.startswith(("link", "inner", "hidden")):
+        target = {"inner-busybox": "t\nu", "hidden-busybox": "t"}.get(case, "t\n")
         (kit.home / "t" / "bin").mkdir(parents=True)  # private: the check would pass on it
-        (kit.home / "t\n" / "bin").mkdir(parents=True)
-        (kit.home / "t\n").chmod(0o777)
-        (kit.home / "l").symlink_to("t\n")
+        if target != "t":
+            (kit.home / target / "bin").mkdir(parents=True)
+            (kit.home / target).chmod(0o777)
+        (kit.home / "l").symlink_to(target)
         kit.bin = kit.home / "l" / "bin"
-        bad = kit.home / "t\n"
+        bad = kit.home / target
+        if case != "link":
+            _busybox(kit, tmp_path, readlink_shows_all=case.endswith("busybox")
+                     and case != "hidden-busybox", find_lname=case == "link-lname")
+    elif case == "missing":
+        bad = kit.home / "new" / "x\n"
+        kit.bin = bad / "bin"
     else:
         bad = kit.home / ("tools\n" if case == "name" else "x\n\n")
         bad.mkdir()
@@ -465,8 +525,10 @@ def test_a_line_break_in_a_name_on_the_way_is_refused(tmp_path, case):
     rc, out = kit.run()
     out = out.replace("\r\n", "\n")
     assert rc != 0 and "[y/N]" not in out and "tool install" not in kit.logged(), out
-    bad = kit.home / "l" if case == "link" else bad
+    bad = kit.home / "l" if case.startswith(("link", "inner", "hidden")) else bad
     assert f"{bad} has a line break in its name or its link's target" in out, out
+    if case == "missing":
+        assert _all_files(kit.home) == [], out  # nothing made
 
 
 def test_no_yes_writes_nothing(tmp_path):

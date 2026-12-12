@@ -1108,7 +1108,7 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     no_gateway = own_modes = False
     row = None
     if sys.platform.startswith("linux"):
-        from phiward import selfcheck
+        from phiward import machine, selfcheck
         row, gw, la, fixed = _machine(ask, home, env, data)
         ask.header("Config")
         own_modes = la.answer == "no" and la.step == selfcheck.INSTALL_FIXES
@@ -1124,8 +1124,9 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             ask.say("")
             ask.say("Your launchers: the wiring in step 3 fixes this when "
                     "it succeeds: it makes phiward's own files writable by you alone.")
-        # a part that cannot work here: its questions are skipped, never on "unknown"
-        no_gateway = gw.answer == "no"
+        # a gateway that cannot run on this machine (doctor's rule): its questions are
+        # skipped; another "no" may be fixed here, and "unknown" never skips
+        no_gateway = machine.gateway_cannot_run(gw)
         if no_gateway:
             ask.say("")
             ask.say("Skipped the gateway's questions (write places, programs and their approval, "
