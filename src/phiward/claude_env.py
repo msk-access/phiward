@@ -12,18 +12,19 @@ bubblewrap), it makes `~/claude-env` from conda-forge:
    only then does micromamba make the env from that cache, offline, with no link scripts;
 3. it copies bwrap and socat into `sandbox-bin/` (only these two go on PATH), removes group
    and other write, takes a manifest of every file, judges and probes the new bubblewrap,
-   claims the name `~/claude-env` with an empty folder of its own, writes the manifest as its
-   record, and moves the env into place over that folder.
+   writes the manifest as its record (a file named by the manifest's sha256, so each env has
+   its own), and moves the env into place with one rename. That rename is the one step that
+   decides: it takes the name only when nothing, or an empty folder, is there.
 
-It never writes over or deletes what it did not make: an env with no record, or one whose
-record does not match, is refused with the step that moves it aside.
+It never writes over or deletes anything with content that it did not make: an env with no
+record, or one whose record does not match, is refused with the step that moves it aside. An
+interrupt or a kill at any point leaves nothing the next setup cannot handle by itself.
 """
 
 import hashlib
 import os
 import pwd
 import shutil
-import signal
 import socket
 import stat
 import subprocess
@@ -119,9 +120,28 @@ def new_parent(home: str) -> str:
     return os.path.join(home, ".phiward", "claude-env-new")
 
 
-def record_path(home: str) -> str:
-    """Inside `~/.config/phiward`, which the guards keep the agent from writing."""
-    return os.path.join(home, ".config", "phiward", "claude-env.sha256")
+def _record_dir(home: str) -> str:
+    """`~/.config/phiward`, which the guards keep the agent from writing."""
+    return os.path.join(home, ".config", "phiward")
+
+
+def record_for(home: str, text: str) -> str:
+    """The record of the env whose manifest is `text`: named by its sha256, so a record vouches
+    only for an env with exactly those files."""
+    sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return os.path.join(_record_dir(home), f"claude-env.{sha}.sha256")
+
+
+def records(home: str) -> List[str]:
+    """Every record there: one per env setup placed or tried to place, and 0.2.0b3's single
+    `claude-env.sha256`."""
+    d = _record_dir(home)
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return []
+    return sorted(os.path.join(d, n) for n in names
+                  if n.startswith("claude-env.") and n.endswith(".sha256"))
 
 
 def _home_problem(home: str) -> str:
@@ -202,15 +222,27 @@ def state(home: str) -> str:
     if (stat.S_ISREG(st.st_mode) and st.st_size == 0 and st.st_nlink == 1
             and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o444):
         return "placeholder"
-    rec = record_path(home)
-    if os.path.islink(env):
-        return "changed" if os.path.lexists(rec) else "foreign"
-    if not os.path.lexists(rec):
+    if not records(home):
         return "foreign"
-    try:
-        return "ours" if safeio.read_text(rec) == manifest(env) else "changed"
-    except (OSError, ValueError, UnicodeDecodeError):
+    if os.path.islink(env):
         return "changed"
+    try:
+        now = manifest(env)
+        for rec in (record_for(home, now), os.path.join(_record_dir(home), "claude-env.sha256")):
+            if os.path.lexists(rec) and safeio.read_text(rec) == now:
+                return "ours"
+    except (OSError, ValueError, UnicodeDecodeError):
+        pass
+    return "changed"
+
+
+def _empty_folder(path: str) -> bool:
+    """A real folder of this account with nothing in it: no content to lose."""
+    try:
+        st = os.lstat(path)
+        return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not os.listdir(path)
+    except OSError:
+        return False
 
 
 def fetch_step(home: str) -> str:
@@ -284,7 +316,7 @@ def preflight(home: str) -> Optional[Result]:
         return Result(True, "~/claude-env is there already (setup made it).")
     if now == "placeholder":
         return Result(False, f"~/claude-env is an empty file. Next: {PLACEHOLDER_STEP}")
-    if now != "none":
+    if now != "none" and not _empty_folder(env_dir(home)):  # an empty one: the move takes it
         what = "has no record" if now == "foreign" else "changed since setup made it"
         return Result(False, f"~/claude-env is there and {what}. Next: {MOVE_STEP}")
     return None
@@ -474,8 +506,8 @@ def build(home: str, work: str, only_socat: bool = False, extra: Tuple[str, ...]
 def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
           made: str) -> Result:
     """Take the manifest of the env in `new`, judge `names` in its sandbox-bin, probe its bwrap
-    (when it has one), claim ~/claude-env with an empty folder, write the manifest as its record
-    and move the env over it. `made` says what it holds, for the operator."""
+    (when it has one), write the manifest as its record and move the env to ~/claude-env with
+    one rename (module docstring). `made` says what it holds, for the operator."""
     sb = os.path.join(new, "sandbox-bin")
     try:
         first = manifest(new)
@@ -503,92 +535,57 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
         if sock_dir and sock_dir != work:
             safeio.remove_tree(sock_dir)
     target = env_dir(home)
-    rec = record_path(home)
+    rec = record_for(home, first)
     os.makedirs(os.path.dirname(rec), mode=0o700, exist_ok=True)
-    # claim the name with an empty folder of our own before the record is touched: what is
-    # there already (another setup's env and its record) is never written over. Then the
-    # record, new or not at all (O_EXCL), then the env moved over the claim: a rename of a
-    # folder over an empty folder replaces it without a word, and over one with a file in it
-    # fails. Not moved: the claim (only while empty) and the record this call wrote go, what
-    # landed stays. `claimed` says whether this call made the folder: Ctrl-C waits while the
-    # mkdir runs and the flag is set (KeyboardInterrupt comes between two bytecodes), so it
-    # never removes another setup's claim nor leaves its own. `wrote` is set right after the
-    # record is opened. A kill between the mkdir and the move leaves the claim: the next setup
-    # gives the step that moves it aside
-    claimed = wrote = stale = False
+    # the record first: it vouches only for an env with exactly these files, so one left by an
+    # interrupt or a kill is harmless. Then one rename: a folder moved over nothing or an empty
+    # folder takes the name; over a folder with something in it, a file or a link it fails, and
+    # what is there stays. Nothing is ever undone
+    if not (os.path.lexists(rec) and _reads(rec) == first):
+        safeio.write_new(rec, first)
     try:
-        try:
-            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
-            os.mkdir(target, 0o700)
-            claimed = True
-        finally:
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
-        new_record = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-        try:
-            fd = os.open(rec, new_record, 0o600)
-        except FileExistsError:
-            # while this claim holds the name no other setup places an env, and none is there:
-            # the record was left by a setup that stopped. It vouches for nothing and goes
-            try:
-                os.unlink(rec)
-            except FileNotFoundError:
-                pass
-            except OSError:
-                stale = True
-                raise
-            fd = os.open(rec, new_record, 0o600)
-        wrote = True
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(first)
         os.rename(new, target)
-    except BaseException as exc:
-        released = False
-        if claimed and os.path.lexists(new):
-            # the record goes while the claim still holds the name: another setup that claims
-            # it after us keeps its own record. Each step is tried, whatever the other did
-            if wrote:
-                try:
-                    os.unlink(rec)
-                except OSError:
-                    pass
-            try:
-                os.rmdir(target)
-                released = True
-            except OSError:
-                pass
-        if released and stale:
-            return Result(False, "setup cannot remove the record of a ~/claude-env that is not "
-                                 f"there ({type(exc).__name__}); it left nothing. Next: run "
-                                 "`chmod u+w ~/.config/phiward && rm "
-                                 "~/.config/phiward/claude-env.sha256` in your own terminal, "
-                                 "then `phiward setup` again")
-        # something setup did not make holds ~/claude-env: the step that moves it aside, or
-        # nothing to do when another setup made one with all it needs; else (an interrupt, or
-        # the move failed for another reason) on to the caller
-        if isinstance(exc, OSError) and not released and os.path.lexists(target):
-            now = state(home)
-            if now == "ours" and all(os.path.lexists(os.path.join(sandbox_bin(home), name))
-                                     for name in names):
-                return Result(True, "Another setup made ~/claude-env meanwhile; it is kept.")
-            step = PLACEHOLDER_STEP if now == "placeholder" else MOVE_STEP
-            return Result(False, f"~/claude-env appeared while setup made it. Next: {step}")
-        raise
+    except OSError as exc:
+        return _after_error(home, names, exc)
     try:
         again = manifest(target)
     except ValueError:
         again = ""
     if again != first:
-        try:
-            os.unlink(rec)
-        except FileNotFoundError:
-            pass
-        return Result(False, "~/claude-env changed while setup moved it into place; setup "
-                             f"kept no record. Next: {MOVE_STEP}")
-    if state(home) != "ours":  # its record went meanwhile (another setup's first look)
-        return Result(False, "~/claude-env is in place, but its record changed while setup "
-                             f"moved it. Next: {MOVE_STEP}")
+        return Result(False, "~/claude-env changed while setup moved it into place. Next: "
+                             + MOVE_STEP)
+    for old in records(home):  # an env setup made before, put back later, is not ours
+        if old != rec:
+            try:
+                os.unlink(old)
+            except OSError:
+                pass
     return Result(True, f"Made ~/claude-env in {time.monotonic() - start:.0f} s: {made} in "
                          "~/claude-env/sandbox-bin.")
+
+
+def _reads(path: str) -> str:
+    try:
+        return safeio.read_text(path)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return ""
+
+
+def _after_error(home: str, names: Tuple[str, ...], exc: OSError) -> Result:
+    """The move failed: what is at ~/claude-env decides. Nothing there: the error goes on to
+    the caller, which names it. Another setup's env with all `names`: kept, ok. Else the step."""
+    now = state(home)
+    if now == "none":
+        raise exc
+    if now == "ours" and all(os.path.lexists(os.path.join(sandbox_bin(home), name))
+                             for name in names):
+        return Result(True, "Another setup made ~/claude-env meanwhile; it is kept.")
+    if now == "ours":
+        return Result(False, "~/claude-env was made for socat only, and now bubblewrap is "
+                             f"needed too. Next: {MOVE_STEP}")
+    step = PLACEHOLDER_STEP if now == "placeholder" else MOVE_STEP
+    return Result(False, f"~/claude-env appeared while setup made it ({exc.strerror}). "
+                         f"Next: {step}")
 
 
 def make(home: str, only_socat: bool = False) -> Result:

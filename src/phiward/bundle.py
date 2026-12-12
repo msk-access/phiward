@@ -19,8 +19,8 @@ absolute name, no control character, no name twice, nothing under a file, no set
 bit, and in `sandbox-bin/` (which goes first on PATH) only `bwrap` and `socat`; one bad member
 refuses the whole bundle. It unpacks into a fresh 0700 folder
 beside `~/claude-env`, writing each entry by descriptor without following links, then
-`claude_env.place` judges, probes and moves it into place and writes its record. It never
-writes over an existing `~/claude-env`.
+`claude_env.place` judges, probes, writes its record and moves it into place. It never
+writes over a `~/claude-env` with something in it.
 """
 
 import hashlib
