@@ -501,3 +501,23 @@ def test_extra_copy_starts_only_system_programs(tree, monkeypatch):
     for name in ("rsync", "ssh", "cp"):
         p = copying.system_program(name)
         assert p is None or os.path.dirname(p) in copying.SYSTEM_DIRS
+
+
+def test_inv3_pin_records_the_programs_it_showed(tree, monkeypatch):
+    # `phiward pin` approves the scan it printed: a program that changes after the print is
+    # not recorded as approved
+    from phiward import pin
+    _cfg(tree, '["FAKE-tool"]')
+    calls = []
+
+    def record(cfg, path=None):
+        calls.append(1)
+        return [("a" if len(calls) == 1 else "b") * 64 + "  /FAKE/bin/FAKE-tool"]
+    monkeypatch.setattr(pin, "program_record", record)
+
+    class TtyIO(io.StringIO):
+        def isatty(self):
+            return True
+    out = TtyIO()
+    assert pin.main([], TtyIO("\ny\n"), out) == 0, out.getvalue()
+    assert pin.read_approved() == ["a" * 64 + "  /FAKE/bin/FAKE-tool"], out.getvalue()

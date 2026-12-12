@@ -47,8 +47,8 @@ def mac(tree, home, monkeypatch):
     """setup as on macOS (no machine rows), with the pin step and the wiring stubbed."""
     monkeypatch.setattr(sys, "platform", "darwin")
     stub_wiring(monkeypatch)  # never the real install
-    monkeypatch.setattr(pin, "describe", lambda cfg, env: [])
-    monkeypatch.setattr(pin, "write_pins", lambda cfg, env=None, approve=True: None)
+    monkeypatch.setattr(pin, "describe", lambda cfg, env, records=None: [])
+    monkeypatch.setattr(pin, "write_pins", lambda cfg, env=None, approve=True, programs=None: None)
     return home
 
 

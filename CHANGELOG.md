@@ -25,6 +25,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Changed
 
+- `phiward setup` and `phiward pin` approve the program content they showed (one read).
+- `phiward setup` checks phiward's ssh config for the HPC short name with `ssh -G`. When it sends
+  the name to another host or user than your answers, setup says so, offers to put your answers
+  first in its own file (the old file in `.bak`), and prints the lines for a file you chose.
+- `phiward setup` makes the results folder itself after your yes, then checks it again; a folder
+  made by something else, or a link on its path, is refused before the config is written.
 - Each line of the broker's log starts with the date as well as the time. At the broker's start,
   a log over 50 MiB moves to `broker.log.1` and the new log says so; before, it was emptied with
   no notice.

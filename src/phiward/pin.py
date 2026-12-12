@@ -98,13 +98,15 @@ def unapproved(cfg: config.Config, env: Optional[dict] = None,
             if r not in have or r.startswith(("too-many  ", "unreadable  ", "linked  "))]
 
 
-def describe(cfg: config.Config, env: Optional[dict] = None) -> List[str]:
+def describe(cfg: config.Config, env: Optional[dict] = None,
+             records: Optional[Sequence[str]] = None) -> List[str]:
     """The listed programs as `pin` and `doctor` show them: each marked (new), (changed),
-    (not installed) or (folder too large to check)."""
+    (not installed) or (folder too large to check). `records`: a scan already made
+    (`program_record`), so what is shown is what is then approved."""
     have = read_approved(env)
     by_path = {r.split("  ", 1)[1]: r for r in have}
     out = []
-    for r in program_record(cfg):
+    for r in (program_record(cfg) if records is None else records):
         kind, path = r.split("  ", 1)
         if kind == "too-many":
             mark = "  (folder too large to check: list fewer files)"
@@ -141,8 +143,10 @@ def pins_readable(env: Optional[dict] = None) -> bool:
 
 
 def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str] = (),
-               drop: Sequence[str] = (), approve: bool = True) -> int:
-    """Pin what is found now, keep what was pinned, plus `add`, minus `drop`."""
+               drop: Sequence[str] = (), approve: bool = True,
+               programs: Optional[Sequence[str]] = None) -> int:
+    """Pin what is found now, keep what was pinned, plus `add`, minus `drop`. `programs`: the
+    scan the operator was shown, approved as it is (no new scan); without it, a scan now."""
     from phiward.setup_cmd import _value
     path = pins_path(env)
     items = sorted((set(pinnable(cfg)) | set(read_pins(env)) | set(add)) - set(drop))
@@ -150,7 +154,8 @@ def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str
             "# this file). Every load protects these, as well as what it finds itself.\n\n"
             f"[pinned]\nderived = {_value(items)}\n")
     # the listed programs as they are now, or (approve=False) the approvals made before
-    progs = program_record(cfg) if approve else read_approved(env)
+    progs = ((program_record(cfg) if programs is None else list(programs)) if approve
+             else read_approved(env))
     if progs:
         text += ("\n# The programs [broker] commands allows, as approved: the broker runs no "
                  "listed\n# program whose content differs.\n"
@@ -194,9 +199,9 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     for w in fin.readline().split():
         if w.isdigit() and 1 <= int(w) <= len(items):
             drop.append(items[int(w) - 1])
-    progs = program_record(cfg)
+    progs = program_record(cfg)  # one scan: what is shown is what is approved
     if progs:
-        lines = describe(cfg)
+        lines = describe(cfg, records=progs)
         missing = sum(1 for x in lines if x.endswith("(not installed)"))
         fout.write("Programs of [broker] commands to approve as they are now "
                    f"({len(lines) - missing} found, {missing} not installed here):\n")
@@ -209,7 +214,7 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     if fin.readline().strip().lower() not in ("y", "yes"):
         fout.write("Nothing was written.\n")
         return 1
-    write_pins(cfg, drop=drop)
+    write_pins(cfg, drop=drop, programs=progs)
     from phiward import broker
     fout.write(f"Pinned. Restart the broker so it uses them: {broker.restart_hint()}.\n")
     return 0

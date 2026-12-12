@@ -37,8 +37,10 @@ sequenceDiagram
 
 The easy way: `phiward setup`, answer yes to the HPC question, and give the cluster's short
 name, login host, your user name and your work folder. It writes phiward's ssh config and the
-`[copy]` and `[remote]` settings, and prints the lines for your `~/.ssh/config`. Then do step 4
-below. The steps by hand, which do the same:
+`[copy]` and `[remote]` settings, and prints the lines for your `~/.ssh/config`. When phiward's
+ssh config sends that name to another host or user than your answers, setup says so and
+offers to fix its own file ([setup.md](setup.md#the-hpc-questions)). Then do step 4 below.
+The steps by hand, which do the same:
 
 Use one host name everywhere below (here `hpc`).
 

@@ -93,6 +93,8 @@ DEFAULTS = sorted([
     ("yes", "Keep your config as it", "True"),
     ("yes", "Limit the network of shell", "bool(nw.get('limit', profile == 1))"),
     ("yes", "Put ~/claude-env/sandbox-bin first on PATH", "True"),
+    # phiward's own ssh config, changed to the HPC answers (Enter: yes, as they were typed)
+    ("yes", "Put your answers first in", "True"),
     ("yes", "Remove [shell] old_bubblewrap?", "False"),
     ("yes", "Remove all of these and", "False"),
     ("yes", "Set [shell] old_bubblewrap = true?", "False"),
@@ -142,7 +144,7 @@ def fresh(tree, home, monkeypatch):
               "~/claude-env/sandbox-bin."))
     monkeypatch.setattr(claude_env, "add_path_line", lambda h, sh, env=None: (
         True, f"Added the PATH line to {h}/.bashrc. Open a new shell."))
-    monkeypatch.setattr(pin, "describe", lambda cfg, env: ["/usr/bin/FAKE-tool  (new)"])
+    monkeypatch.setattr(pin, "describe", lambda cfg, env, records=None: ["/usr/bin/FAKE-tool  (new)"])
     monkeypatch.setattr(pin, "write_pins", lambda *a, **k: None)
     from helpers import stub_wiring
     stub_wiring(monkeypatch)  # a made-up screen; the write says it worked

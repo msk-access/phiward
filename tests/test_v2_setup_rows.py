@@ -262,9 +262,9 @@ def test_own_modes_are_fixed_by_the_wiring_and_setup_says_so(lin, monkeypatch):
 def test_a_skipped_gateway_approves_no_program(lin, monkeypatch):
     from phiward import pin
     _rows(monkeypatch, gateway="no")
-    monkeypatch.setattr(pin, "describe", lambda cfg, env: ["FAKE-tool (new)"])
+    monkeypatch.setattr(pin, "describe", lambda cfg, env, records=None: ["FAKE-tool (new)"])
     seen = []
-    monkeypatch.setattr(pin, "write_pins", lambda cfg, env=None, approve=True: seen.append(approve))
+    monkeypatch.setattr(pin, "write_pins", lambda cfg, env=None, approve=True, programs=None: seen.append(approve))
     _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "n", "1", "y", "n"])
     assert "Approve these" not in text and seen == [False], text
 
@@ -434,3 +434,157 @@ def test_a_declined_fix_only_write_does_not_say_nothing_was_written(lin, monkeyp
     got = setup_cmd._write_pending(ask, str(path), dict(os.environ),
                                    {"broker": {"commands": ["@genomics"]}})
     assert got is None and "Nothing was written." not in out.getvalue(), out.getvalue()
+
+
+def _changing_records(monkeypatch):
+    """program_record as a program that changes after its first scan: the first call gives
+    the content shown, every later one a new content."""
+    from phiward import pin
+    calls = []
+
+    def record(cfg, path=None):
+        calls.append(1)
+        return [("a" if len(calls) == 1 else "b") * 64 + "  /FAKE/bin/FAKE-tool"]
+    monkeypatch.setattr(pin, "program_record", record)
+    return "a" * 64 + "  /FAKE/bin/FAKE-tool"
+
+
+@pytest.mark.parametrize("before", [False, True])
+def test_setup_records_the_programs_it_showed(lin, monkeypatch, before):
+    # the approval is the scan the operator saw, also when nothing is new (no question): a
+    # program that changes after it stays unapproved (the broker refuses it)
+    from phiward import pin
+    _rows(monkeypatch)
+    shown = _changing_records(monkeypatch)
+    path = lin / ".config" / "phiward" / "config.toml"
+    env = dict(os.environ, PHIWARD_CONFIG=str(path))
+    if before:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(pin.pins_path(env), "w") as fh:
+            fh.write(f'[programs]\napproved = ["{shown}"]\n')
+    answers = ["1", str(lin.parent / "phi"), "", "", "", "n", "1", "n", "y", "y", "n", "n", "n"]
+    _code, text, _p = _dialogue(lin, answers)
+    assert "Written:" in text, text
+    assert pin.read_approved(env) == [shown], text
+
+
+def _plant_before_the_write(monkeypatch, plant):
+    """Runs `plant` when setup asks whether to write the config: after every answer was
+    checked, before anything is made."""
+    real = setup_cmd.Ask.yes
+
+    def yes(self, question, default=False):
+        if question.startswith("Write it to"):
+            plant()
+        return real(self, question, default)
+    monkeypatch.setattr(setup_cmd.Ask, "yes", yes)
+
+
+def _swap_parent_for_a_link(phi, other):
+    os.rename(phi, str(phi) + "-moved")
+    os.symlink(other, phi)
+
+
+@pytest.mark.parametrize("plant", ["none", "folder", "link-in-the-path"])
+def test_the_results_folder_is_the_folder_setup_checked(lin, monkeypatch, plant):
+    # the results folder is made after the yes: setup's own (0700); one that appeared since
+    # the answer, or a folder above it swapped for a link, is refused before the config is
+    # written
+    _rows(monkeypatch)
+    phi = lin.parent / "phi"
+    other = lin.parent / "pub"
+    want = phi / "phiward-results"
+    if plant == "folder":
+        _plant_before_the_write(monkeypatch, want.mkdir)
+    elif plant != "none":
+        _plant_before_the_write(monkeypatch, lambda: _swap_parent_for_a_link(phi, other))
+    code, text, path = _dialogue(lin, ["1", str(phi), "", "", "", "n", "1", "n", "y", "y",
+                                       "n", "n", "n"])
+    if plant == "none":
+        st = os.lstat(want)
+        assert path.exists() and st.st_uid == os.getuid() and st.st_mode & 0o777 == 0o700, text
+        return
+    assert code == 3 and not path.exists(), text
+    flat = " ".join(text.split())
+    assert f"Refused: the results folder {want}" in flat and "phiward setup" in flat, text
+    if plant != "folder":
+        made = os.path.join(os.path.realpath(other), "phiward-results")
+        assert f"made at {made}" in flat and "give the real folder" not in flat, text
+        assert "Nothing was written" not in text and f"made a folder at {made}" in flat, text
+
+
+OLD_SSH = "Host FAKE-hpc\n  HostName old.example.invalid\n  User FAKE-old\n  ControlPath ~/.ssh/cm-%C\n"
+
+
+@pytest.mark.parametrize("where, login", [
+    ("default", "new.example.invalid"),   # phiward's own file, at the default path
+    ("named", "new.example.invalid"),     # a file the operator named: never edited
+    ("default", "OLD.example.invalid"),   # the same host (ssh folds case): nothing to say
+])
+def test_phiwards_ssh_config_sends_the_alias_where_the_answers_say(lin, monkeypatch, where,
+                                                                   login):
+    # an existing `Host` entry for the alias is compared with the answers, by what ssh itself
+    # reads (`ssh -G`); setup fixes its own file after a yes, and names the fix for another one
+    from phiward import pin
+    assert remote_ssh(), "these tests need the system ssh"
+    _rows(monkeypatch)
+    monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
+    folder = lin / ".config" / "phiward"
+    folder.mkdir(parents=True)
+    own = folder / "ssh_config"
+    ssh = own if where == "default" else lin.parent / "pub" / "FAKE-ssh_config"
+    ssh.write_text(OLD_SSH)
+    cfg = ""
+    if where == "named":
+        cfg = f'[copy]\nssh_config = "{ssh}"\n'
+    user = "FAKE-old"
+    answers = [
+        "1", str(lin.parent / "phi"), "", "", "", "n", "1",
+        "y", "FAKE-hpc", login, user, "/FAKE/work", "",  # HPC
+        "y", "y", "n", "n", "n", "n"]
+    _code, text, path = _dialogue(lin, answers, cfg_text=cfg)
+    flat = " ".join(text.split())
+    assert path.exists(), text
+    if login.startswith("OLD"):
+        assert "sends FAKE-hpc to" not in flat and ssh.read_text() == OLD_SSH, text
+        return
+    assert f"{ssh} sends FAKE-hpc to FAKE-old@old.example.invalid" in flat, text
+    if where == "default":
+        assert "HostName new.example.invalid" in ssh.read_text(), text
+        got = _ssh_g(ssh, "FAKE-hpc")
+        assert got["hostname"] == "new.example.invalid" and got["user"] == "FAKE-old", got
+        assert (folder / "ssh_config.bak").read_text() == OLD_SSH
+    else:
+        assert ssh.read_text() == OLD_SSH, text  # never edited
+        assert "HostName new.example.invalid" in flat and str(ssh) in flat, text
+
+
+def remote_ssh():
+    from phiward import remote
+    return remote._ssh()
+
+
+def _ssh_g(path, host):
+    import subprocess
+    r = subprocess.run([remote_ssh(), "-G", "-F", str(path), "--", host], capture_output=True,
+                       text=True, stdin=subprocess.DEVNULL)
+    return dict(line.split(" ", 1) for line in r.stdout.splitlines() if " " in line)
+
+
+@pytest.mark.parametrize("bad", ["FAKE new", "FAKE%u", "-oFAKE"])
+def test_the_user_name_for_the_cluster_is_one_word(lin, monkeypatch, bad):
+    # the user name goes into phiward's ssh config as it is typed: a name ssh cannot read is
+    # refused at the question, and phiward's own file stays as it was
+    from phiward import pin
+    _rows(monkeypatch)
+    monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
+    folder = lin / ".config" / "phiward"
+    folder.mkdir(parents=True)
+    own = folder / "ssh_config"
+    own.write_text(OLD_SSH)
+    answers = ["1", str(lin.parent / "phi"), "", "", "", "n", "1",
+               "y", "FAKE-hpc", "new.example.invalid", bad, "FAKE-new", "/FAKE/work", "",
+               "y", "y", "n", "n", "n", "n"]
+    _code, text, _path = _dialogue(lin, answers)
+    assert "Refused: give the user name" in text, text
+    assert "User FAKE-new" in own.read_text(), text
