@@ -2298,13 +2298,17 @@ machine with internet and carry it over (<a href="../hpc/#no-internet-on-the-nod
 <p>A socat-only env does not become a full one: when Mode A later needs the newer bubblewrap (a
 home folder shared with a node whose bubblewrap cannot hide a socket), setup asks you to move it
 aside first (<code>mv ~/claude-env ~/claude-env.old</code>).</p>
-<p>setup writes a record of every file it made (<code>~/.config/phiward/claude-env.sha256</code>). It never
-writes over a <code>~/claude-env</code> it did not make, or one that changed since: it asks you to move
-it aside (<code>mv ~/claude-env ~/claude-env.old</code>). When <code>~/claude-env</code> is an empty, read-only
+<p>setup writes a record of every file it made, in <code>~/.config/phiward</code>. Each env has its own
+record, named by its contents (<code>claude-env.&lt;sha256&gt;.sha256</code>); whenever setup finds or places
+its env, it keeps only that env's record. It never writes over a <code>~/claude-env</code> with something
+in it that it did not make, or one that changed since: it asks you to move it aside
+(<code>mv ~/claude-env ~/claude-env.old</code>). An empty folder at <code>~/claude-env</code> holds nothing, so setup
+moves its env over it. If you stop setup (Ctrl-C), or it is killed, at any point, run
+<code>phiward setup</code> again: it needs no other step. A killed setup leaves its work folder in
+<code>~/.phiward/claude-env-new</code>; remove it when no setup runs
+(<code>rm -rf ~/.phiward/claude-env-new/tmp*</code>). When <code>~/claude-env</code> is an empty, read-only
 file, Claude Code's sandbox left it there: close every Claude Code session, then remove it
-(<code>rm ~/claude-env</code>). setup does not remove it itself, since a running sandbox may still use it.
-A record with no <code>~/claude-env</code> (left by a setup that was stopped) vouches for nothing: setup
-replaces it when it places the env.</p>
+(<code>rm ~/claude-env</code>). setup does not remove it itself, since a running sandbox may still use it.</p>
 <p>The wiring protects <code>~/claude-env</code> like phiward's own files: Claude Code's sandbox and file
 tools cannot write it, also before setup makes it. It protects Claude Code's own install
 (<code>~/.local/share/claude</code> and the <code>~/.local/bin/claude</code> link) the same way. Claude Code
