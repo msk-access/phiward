@@ -130,7 +130,7 @@ The kinds (the extensions decide; the content must fit them):
   alignment row (two tables need a blank line between them) is refused, and so is a header
   with emphasis or an entity (**id**, _mrn_, &#95;; an _ between two letters or digits,
   also a lone _ beside a combining mark such as an accent written as a second character, is
-  not emphasis). Each table
+  not emphasis; in a header, lone means the only _ of its row). Each table
   follows the table rules
   with the names of --columns, --drop and --keep that its header holds; each name is in
   some table, and one ID gets one code in all of them. The body rows of a table with a
@@ -1643,13 +1643,15 @@ def _md_readings(text: str) -> List[str]:
     raise ValueError("entities nested too deep")
 
 
-def _md_header_markup(header: str) -> bool:
+def _md_header_markup(header: str, row: Optional[List[str]] = None) -> bool:
     """Whether a Markdown header holds emphasis markup (`MD_MARKUP`) or an HTML entity. A
     lone `_` beside a combining mark is inside a word (CommonMark: a mark is neither space nor
     punctuation), as in `é_1` for `e<U+0301>_1`: `MD_MARKUP` reads a text with one `_` without
     its marks. Two `_` can make emphasis for a reader that takes a mark for an edge
-    (`9<U+0301>_999_<U+0301>2`): read as written."""
-    bare = header if header.count("_") != 1 else \
+    (`9<U+0301>_999_<U+0301>2`), also in two cells of one header `row` for a reader that does
+    not parse tables: read as written."""
+    lone = sum(h.count("_") for h in (row if row is not None else [header])) == 1
+    bare = header if not lone else \
         "".join(ch for ch in header if not unicodedata.category(ch).startswith("M"))
     return bool(MD_MARKUP.search(bare)) or html.unescape(header) != header
 
@@ -1693,7 +1695,7 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
     ids = set()
     for t, rows in enumerate(tables, 1):
         for c, h in enumerate(rows[0], 1):
-            if _md_header_markup(h):
+            if _md_header_markup(h, rows[0]):
                 raise Refused(f"table {t}: the header of column {c} holds Markdown or HTML "
                               "markup or an entity: write it plain.")
         keys = [col_key(h) for h in rows[0]]
@@ -1733,7 +1735,7 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
         except Refused as exc:
             raise Refused(f"table {t}: {exc}") from None
         for h in table[0]:
-            if "|" in h or "\\" in h or "`" in h or _md_header_markup(h):
+            if "|" in h or "\\" in h or "`" in h or _md_header_markup(h, table[0]):
                 raise Refused(f"table {t}: a new header holds a pipe, a backslash, a backtick, "
                               "markup or an entity.")
         work.codes.update(new)

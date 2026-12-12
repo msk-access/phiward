@@ -295,7 +295,8 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
       an escape such as `%26`) is refused: write the ID plain. An underscore between two
       letters or digits, in any script (`A_1`, `FAKEé_1x`), is not emphasis; a lone
       underscore beside a combining mark (an accent written as a second character, `e` and
-      U+0301, or a vowel sign) is not either. A message
+      U+0301, or a vowel sign) is not either; in a header, only when it is the one underscore
+      of the header row. A message
       names a table by its number. The run reports the row count of all tables.
   - Not covered: Parquet; convert it to TSV with your own tools first.
   - A file that cannot be read or written as its kind gives one fixed refusal.

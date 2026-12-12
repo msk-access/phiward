@@ -1962,10 +1962,17 @@ def test_a_kept_sample_name_nested_too_deep_is_kept(tree, ps):
     assert code == 0, text
 
 
-def test_a_markdown_header_with_an_underscore_after_a_combining_accent_is_kept(tree, ps):
-    """A vowel sign then `_` is inside a word (CommonMark), as in `é_1`: not emphasis."""
-    code, out = mrun(tree, mput(tree, LABS_MD.replace("| site |", "| \u0915\u093f_x |", 1)))
-    assert code == 0, out
+@pytest.mark.parametrize("row,ok", [("| \u0915\u093f_x | value |", True),
+                                    ("| \u0915\u093f_x | x_\u093f\u0915 |", False)])
+def test_a_markdown_header_with_an_underscore_after_a_combining_accent_is_kept(tree, ps, row, ok):
+    """A vowel sign then `_` is inside a word (CommonMark), as in `é_1`: not emphasis. Two `_`
+    in one header row are read as written: a reader that does not parse tables may pair them."""
+    code, out = mrun(tree, mput(tree, LABS_MD.replace("| site | value |", row, 1)))
+    if ok:
+        assert code == 0, out
+    else:
+        assert code == 2 and "table 1: the header of column 2 holds Markdown" in out, out
+        none_written(tree, "out.md", "md")
 
 
 @pytest.mark.parametrize("header", ["**site**", "si&#116;e", "si&amp;te"])
