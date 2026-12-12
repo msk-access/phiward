@@ -332,7 +332,8 @@ def test_the_last_step_gives_a_shell_that_reads_the_start_file(
     _code, out = _run(fresh, tree)
     lines = out.rstrip().splitlines()
     assert lines[-1] == last, out
-    assert ("does not read ~/.bashrc" in out.split("Step 5 of 5", 1)[1]) is note, out
+    summary = " ".join(out.split("Step 5 of 5", 1)[1].split())  # the note wraps with the path
+    assert ("does not read ~/.bashrc" in summary) is note, out
 
 
 def test_the_summary_marks_a_failed_wiring_and_a_skipped_broker(fresh, tree, monkeypatch):
