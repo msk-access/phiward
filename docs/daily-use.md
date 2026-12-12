@@ -293,7 +293,9 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
       emphasis marks removed (`**`, `_`, `~~`): `&#70;AKE-PT-0001` and `999**0001**` are
       found. A cell to code with emphasis or an entity (also behind a full-width `＆` or
       an escape such as `%26`) is refused: write the ID plain. An underscore between two
-      letters or digits, in any script (`A_1`, `FAKEé_1x`), is not emphasis. A message
+      letters or digits, in any script (`A_1`, `FAKEé_1x`), is not emphasis; a lone
+      underscore beside a combining mark (an accent written as a second character, `e` and
+      U+0301, or a vowel sign) is not either. A message
       names a table by its number. The run reports the row count of all tables.
   - Not covered: Parquet; convert it to TSV with your own tools first.
   - A file that cannot be read or written as its kind gives one fixed refusal.
@@ -317,8 +319,9 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
   `see 9990002` refuses and `19990001` does not; a shorter one with a letter as a whole word;
   a shorter one of digits only as the whole field. No field may hold, also once its escapes
   are decoded (`%E2%80%8D`), a control character other than a tab or a line break, or an
-  invisible mark (a format character, a variation selector, a Hangul filler). The scan reads a
-  mark as nothing; a reader may take it for an edge (`999%30002<mark>7`). In a body cell or a
+  invisible mark (a format character such as a soft hyphen, a variation selector, a Hangul
+  filler). The scan reads a mark as nothing; a reader may take it for an edge
+  (`999%30002<mark>7`). In a body cell or a
   JSON value, marks right beside an emoji or a symbol pass: `❤️`, a family emoji, a keycap, a
   flag. Not after a letter, a digit, `™`, `ℹ`, `‼` or an arrow: remove such marks first, and
   ANSI colour codes too. Escapes still changing after 4 rounds are refused. A line break or a

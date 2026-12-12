@@ -143,12 +143,13 @@ def test_a_vcf_field_or_meta_line_with_an_escaped_mark_is_refused(tree, ps, mark
 # each spelling of a mark: as written, as an escape gives it (once or twice escaped), as an
 # entity gives it (Markdown), a control character an escape gives
 SPELLINGS = ["\ufe0f", "\u034f", "\u3164", "\U000e0100", ZWJ, "%EF%B8%8F", "%25EF%25B8%258F",
-             "\\ufe0f", "%E2%80%8D", "&#xfe0f;", "%0D", "%1B", "%C2%85"]
+             "\\ufe0f", "%E2%80%8D", "&#xfe0f;", "%0D", "%1B", "%C2%85", "\u00ad"]
 # where a mark can hide an ID from one reading: beside a digit, a letter, an accent or an
 # escape; full-width digits that NFKC makes plain
 SHAPES = ["ref 9990002{0}7", "ref 999{0}0002{0}7", "ref 999%30002{0}7", "%{0}39990002{0}7",
           "%3{0}9990002{0}7", "ref ９９９０００２{0}７",
-          "ab12{0}x", "a{0}b12{0}x", "e{0}́1{0}x", "FAKE{0}-PT-0001", "ok{0}"]
+          "ab12{0}x", "a{0}b12{0}x", "e{0}́1{0}x", "FAKE{0}-PT-0001", "ok{0}",
+          "x{0}e{0}\u03011", "x{0}a{0}b12"]
 
 
 @pytest.mark.parametrize("mark", SPELLINGS)
@@ -207,6 +208,7 @@ def test_an_emoji_an_id_holds_is_no_anchor_for_a_mark(tree, ps):
 
 @pytest.mark.parametrize("value,ok", [
     ("rate 50%\nAdded 3", True), ("999\n0002", True), ("line one\r\nline two", True),
+    ("C:\\data\\\n123 rows", True), ("C:\\data\\\r\n123 rows", True),
     ("a\tb", True), ("up 50% next", True),
     ("lone\rbreak", False), ("bell\x01", False), ("colour \x1b[31mred\x1b[0m", False),
     ("rate%0Dnext", False)])
@@ -383,7 +385,13 @@ def test_a_markdown_cell_to_code_with_an_entity_behind_nfkc_or_an_escape_is_refu
 @pytest.mark.parametrize("ident,plain", [("999**0005**", "9990005"), ("**9990005**", "9990005"),
                                          ("~~9990005~~", "9990005"), ("_9990005_", "9990005"),
                                          ("*ab12*", "ab12"), ("**ab12**", "ab12"),
-                                         ("*1234*", "1234"), ("999\uff0a\uff0a0005", "9990005")])
+                                         ("*1234*", "1234"), ("999\uff0a\uff0a0005", "9990005"),
+                                         ("e\u0301_1_", "\u00e91"), (".\u0301_a", "ok"),
+                                         ("a_\u0301.", "ok"), ("x_\u0301", "ok"),
+                                         ("a\u20e3_", "ok"),
+                                         ("9\u0301_999_\u03012", "9\u0301999\u03012"),
+                                         ("1\u20e3_999_\u20e32", "1\u20e3999\u20e32"),
+                                         ("x\u093f_ab_\u093fy", "ok")])
 def test_a_markdown_cell_to_code_with_emphasis_is_refused(tree, ps, ident, plain):
     """The scan reads a cell with its emphasis removed (`999**0005**` as `9990005`): the key
     would keep the marks, and the plain ID in a kept cell, or in a later table, would not be
@@ -398,10 +406,12 @@ def test_a_markdown_cell_to_code_with_emphasis_is_refused(tree, ps, ident, plain
 
 
 @pytest.mark.parametrize("ident,kept", [("A_1", "A1"), ("S_01", "S01"), ("999_0001", "9990001"),
-                                       ("FAKE\u00e9_1x", "ok")])
+                                       ("FAKE\u00e9_1x", "ok"), ("FAKEe\u0301_1x", "ok"),
+                                       ("\u0915\u093f_1", "ok")])
 def test_a_markdown_id_with_an_underscore_inside_a_word_codes(tree, ps, ident, kept):
-    """An underscore inside a word is not emphasis: the ID codes as written, and a kept cell
-    that reads like it without the underscore is not taken for it."""
+    """An underscore inside a word is not emphasis, also after an accent written as a second
+    character (`e` and U+0301) or a vowel sign: the ID codes as written, and a kept cell that
+    reads like it without the underscore is not taken for it."""
     md = ("| mrn | well |\n"
           "| --- | --- |\n"
           f"| {ident} | {kept} |\n"
@@ -437,9 +447,12 @@ def test_a_plain_id_in_the_key_and_its_spelling_with_emphasis_get_no_second_code
 def test_an_id_with_emphasis_alone_still_codes_and_an_underscore_in_a_word_twins_nothing(tree,
                                                                                        ps):
     write_table(tree / "data" / "labs.tsv", ["mrn", "site"],
-                [["999**0005**", "a"], ["A_1", "b"], ["A1", "c"]])
+                [["999**0005**", "a"], ["A_1", "b"], ["A1", "c"], ["e\u0301_1", "d"],
+                 ["\u00e91", "e"], ["\u0915\u093f_1", "f"], ["\u0915\u093f1", "g"]])
     assert run(tree, base(tree))[0] == 0
-    assert set(key_map(tree / "home", "labs")) == {"999**0005**", "A_1", "A1"}
+    assert set(key_map(tree / "home", "labs")) == {"999**0005**", "A_1", "A1", "e\u0301_1",
+                                                   "\u00e91", "\u0915\u093f_1",
+                                                   "\u0915\u093f1"}
 
 
 def test_a_key_id_nested_past_the_rounds_names_its_key_line(tree, ps):

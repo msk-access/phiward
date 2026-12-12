@@ -1926,6 +1926,48 @@ def test_pin_the_bad_id_text_rule_in_markdown_keeps_the_table_number(tree, ps):
     none_written(tree, "out.md", "md")
 
 
+DEEP = "FAKE&" + "amp;" * 8 + "#45;PT"  # entities still changing after the last round
+
+
+@pytest.mark.parametrize("kind", ["tsv", "json", "md", "vcf"])
+def test_an_id_to_code_nested_too_deep_names_its_place(tree, ps, kind):
+    """An ID to code whose escapes or entities cannot be read to the end is refused where it
+    is, with its cause; not as an input that "cannot be read"."""
+    nested = "escapes or entities nested too deep to read"
+    if kind == "tsv":
+        write_table(tree / "data" / "labs.tsv", ["mrn", "site"], [[DEEP, "lab"]])
+        code, text = run(tree, base(tree), extra=[DEEP])
+        place, out = "a cell of column 1", ("out.tsv",)
+    elif kind == "json":
+        code, text = jrun(tree, jput(tree, jdoc(samples=[{"id": DEEP, "mrn": None}])),
+                          extra=[DEEP])
+        place, out = "a value at path 1 of --columns", ("out.json", "js")
+    elif kind == "md":
+        code, text = mrun(tree, mput(tree, LABS_MD + f"| {DEEP} | lab | 4 |\n"), extra=[DEEP])
+        place, out = "table 1: a cell of column 1 holds a tab", ("out.md", "md")
+    else:
+        sample = "P-999" + "&" + "amp;" * 8 + "#48;002-T01"
+        p = put(tree, "calls.vcf", vcf_text(samples=[SAMPLES[0], sample]).encode())
+        code, text = vcf_run(tree, p, extra=(sample,))
+        place, out = "sample 2", ("out.vcf", "vcf")
+    assert code == 2 and place in text and nested in text, text
+    none_written(tree, *out)
+
+
+def test_a_kept_sample_name_nested_too_deep_is_kept(tree, ps):
+    """A kept sample name is not coded: it is not read for escapes or entities."""
+    sample = "P-999" + "&" + "amp;" * 8 + "#48;002-T01"
+    p = put(tree, "calls.vcf", vcf_text(samples=[SAMPLES[0], sample]).encode())
+    code, text = vcf_run(tree, p, more=("--keep-order", "--keep-samples", "2"))
+    assert code == 0, text
+
+
+def test_a_markdown_header_with_an_underscore_after_a_combining_accent_is_kept(tree, ps):
+    """A vowel sign then `_` is inside a word (CommonMark), as in `é_1`: not emphasis."""
+    code, out = mrun(tree, mput(tree, LABS_MD.replace("| site |", "| \u0915\u093f_x |", 1)))
+    assert code == 0, out
+
+
 @pytest.mark.parametrize("header", ["**site**", "si&#116;e", "si&amp;te"])
 def test_pin_the_markdown_header_markup_rule_on_a_header(tree, ps, header):
     code, out = mrun(tree, mput(tree, LABS_MD.replace("| site |", f"| {header} |", 1)),
