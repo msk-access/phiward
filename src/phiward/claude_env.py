@@ -139,23 +139,30 @@ _RECORD_NAME = re.compile(r"claude-env\.(?:[0-9a-f]{64}\.)?sha256")
 
 def records(home: str) -> List[str]:
     """Every record there: one per env setup placed or tried to place
-    (`claude-env.<sha256>.sha256`), and 0.2.0b3's single `claude-env.sha256`. Nothing else."""
+    (`claude-env.<sha256>.sha256`), and 0.2.0b3's single `claude-env.sha256`. Nothing else.
+    [] when there is no record folder; OSError when it cannot be listed."""
     d = _record_dir(home)
     try:
         names = os.listdir(d)
-    except OSError:
+    except FileNotFoundError:
         return []
     return sorted(os.path.join(d, n) for n in names if _RECORD_NAME.fullmatch(n))
 
 
+RECORDS_STEP = ("run `chmod 700 ~/.config/phiward` in your own terminal, then `phiward setup` "
+                "again")
+
+
 def _records_problem(home: str) -> str:
-    """Why setup cannot list its records ("" when it can, or when there are none yet)."""
+    """Why setup cannot list, read and write its records ("" when it can, or when there is no
+    record folder yet)."""
     try:
-        os.listdir(_record_dir(home))
-    except FileNotFoundError:
-        return ""
+        records(home)
     except OSError as exc:
         return exc.strerror or str(exc)
+    d = _record_dir(home)
+    if os.path.isdir(d) and not os.access(d, os.R_OK | os.W_OK | os.X_OK):
+        return "its mode does not let you read and change it"
     return ""
 
 
@@ -237,8 +244,11 @@ def state(home: str) -> str:
     if (stat.S_ISREG(st.st_mode) and st.st_size == 0 and st.st_nlink == 1
             and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o444):
         return "placeholder"
-    if not records(home):
-        return "foreign"
+    try:
+        if not records(home):
+            return "foreign"
+    except OSError:
+        return "changed"  # the records cannot be listed: never "ours"
     if os.path.islink(env):
         return "changed"
     return "ours" if _vouching(home) else "changed"
@@ -249,11 +259,14 @@ def _vouching(home: str) -> str:
     does or a check cannot decide."""
     try:
         now = manifest(env_dir(home))
-        for rec in (record_for(home, now), os.path.join(_record_dir(home), "claude-env.sha256")):
+    except (OSError, ValueError):
+        return ""
+    for rec in (record_for(home, now), os.path.join(_record_dir(home), "claude-env.sha256")):
+        try:  # one that cannot be read vouches for nothing; the next is still looked at
             if os.path.lexists(rec) and safeio.read_text(rec) == now:
                 return rec
-    except (OSError, ValueError, UnicodeDecodeError):
-        pass
+        except (OSError, ValueError, UnicodeDecodeError):
+            pass
     return ""
 
 
@@ -264,9 +277,12 @@ def _drop_others(home: str) -> Optional[Result]:
     keep = _vouching(home)
     if not keep:
         return None
-    for old in records(home):
-        if old == keep:
-            continue
+    try:
+        old_ones = [r for r in records(home) if r != keep]
+    except OSError as exc:
+        return Result(False, f"setup cannot list its records in ~/.config/phiward "
+                             f"({exc.strerror}). Next: {RECORDS_STEP}")
+    for old in old_ones:
         try:
             os.unlink(old)
         except FileNotFoundError:
@@ -274,8 +290,9 @@ def _drop_others(home: str) -> Optional[Result]:
         except OSError as exc:
             name = "~/.config/phiward/" + os.path.basename(old)
             return Result(False, f"setup could not remove {name}, the record of an env it made "
-                                 f"before ({exc.strerror}). Next: run `rm {name}` in your own "
-                                 "terminal, then `phiward setup` again")
+                                 f"before ({exc.strerror}). Next: run `chmod 700 "
+                                 f"~/.config/phiward && rm {name}` in your own terminal, then "
+                                 "`phiward setup` again")
     return None
 
 
@@ -357,8 +374,7 @@ def preflight(home: str) -> Optional[Result]:
     why = _records_problem(home)
     if why:
         return Result(False, f"setup cannot read its records in ~/.config/phiward ({why}). "
-                             "Next: run `chmod 700 ~/.config/phiward` in your own terminal, "
-                             "then `phiward setup` again")
+                             f"Next: {RECORDS_STEP}")
     now = state(home)
     if now == "ours":
         return _drop_others(home) or Result(True, "~/claude-env is there already (setup made "
@@ -606,9 +622,11 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
     if not _vouching(home):  # its record went meanwhile: never say it made the env
         return Result(False, "~/claude-env is in place, but its record changed while setup "
                              f"moved it. Next: {MOVE_STEP}")
-    return _drop_others(home) or Result(
-        True, f"Made ~/claude-env in {time.monotonic() - start:.0f} s: {made} in "
-              "~/claude-env/sandbox-bin.")
+    done = (f"Made ~/claude-env in {time.monotonic() - start:.0f} s: {made} in "
+            "~/claude-env/sandbox-bin.")
+    stop = _drop_others(home)
+    # "Made" first even when not ok: setup counts the env it placed among its writes
+    return Result(False, f"{done} But {stop.text}") if stop else Result(True, done)
 
 
 def _reads(path: str) -> str:

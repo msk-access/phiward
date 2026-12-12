@@ -235,7 +235,8 @@ def test_the_record_is_found_from_the_account_not_the_environment(lin, monkeypat
     assert rec == str(lin / ".config" / "phiward" / f"claude-env.{sha}.sha256")
 
 
-@pytest.mark.parametrize("why", ["arch", "home", "fs", "records"])
+@pytest.mark.parametrize("why", ["arch", "home", "fs", "records-unlistable",
+                                 "records-no-access"])
 def test_each_refusal_before_the_create_names_its_step(lin, monkeypatch, why):
     if why == "arch":
         monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "aarch64"))
@@ -246,17 +247,27 @@ def test_each_refusal_before_the_create_names_its_step(lin, monkeypatch, why):
     elif why == "fs":
         monkeypatch.setattr(claude_env, "_same_fs", lambda a, b: False)
         word = "run --remote"
-    else:  # the records cannot be read: never "has no record, mv"
-        (lin / ".config" / "phiward").mkdir(parents=True, exist_ok=True)
-        (lin / ".config" / "phiward").chmod(0o300)
+    else:  # setup cannot list, read or write its records: never "has no record, mv". The
+        # error is injected: a runner as root would pass any mode
+        d = str(lin / ".config" / "phiward")
+        os.makedirs(d, exist_ok=True)
         (lin / "claude-env").mkdir()
         (lin / "claude-env" / "FAKE-x").write_text("x")
+        if why == "records-unlistable":
+            real_listdir = os.listdir
+
+            def listdir(path="."):
+                if str(path) == d:
+                    raise PermissionError(13, "FAKE-denied")
+                return real_listdir(path)
+            monkeypatch.setattr(claude_env.os, "listdir", listdir)
+        else:  # it lists, but cannot open or remove a record (mode 0400 or 0500)
+            real_access = os.access
+            monkeypatch.setattr(claude_env.os, "access",
+                                lambda path, mode, **k: False if str(path) == d
+                                else real_access(path, mode, **k))
         word = "chmod 700 ~/.config/phiward"
-    try:
-        r = claude_env.make(str(lin))
-    finally:
-        if why == "records":
-            (lin / ".config" / "phiward").chmod(0o700)
+    r = claude_env.make(str(lin))
     assert not r.ok and word in r.text and not _calls(lin), r.text
 
 
@@ -716,14 +727,15 @@ def test_a_setup_that_finished_first_keeps_its_env_and_record(lin, monkeypatch, 
 
 
 @pytest.mark.parametrize("how", ["placed", "interrupt-after-move", "move-reported-failed",
-                                 "unlink-fails"])
+                                 "unlink-fails", "list-fails"])
 def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
     """Each env has its own record, named by what it holds. Wherever setup ends with its env in
     place (it placed it; a rerun after an interrupt right after the move finds it; the move
     happened but reported an error, as an NFS retry can), it keeps only that env's record. An
     env setup made before (here, a socat-only one moved aside), put back at ~/claude-env later,
-    is not setup's. A record it cannot remove: refused, with the `rm` that removes it. A file of
-    the operator's whose name only looks like a record is kept."""
+    is not setup's. A record it cannot remove, or a record folder it can no longer list: refused,
+    with the `chmod` and `rm` that fix it, and the env it placed counts as one of setup's
+    writes. A file of the operator's whose name only looks like a record is kept."""
     home = str(lin)
     d = lin / ".config" / "phiward"
     assert claude_env.make(home, only_socat=True).ok
@@ -753,13 +765,30 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
                 raise PermissionError(1, "FAKE-immutable")
             real_unlink(path, *a, **k)
         monkeypatch.setattr(claude_env.os, "unlink", unlink)
+    elif how == "list-fails":  # the record folder's mode changes after the move
+        real_listdir = os.listdir
+
+        def listdir(path="."):
+            if str(path) == str(d) and os.path.lexists(target):
+                raise PermissionError(13, "FAKE-denied")
+            return real_listdir(path)
+        monkeypatch.setattr(claude_env.os, "listdir", listdir)
+    if how in ("unlink-fails", "list-fails"):  # through setup: the placement is counted
+        del setup_cmd._WRITES[:]
+        out = io.StringIO()
+        assert not setup_cmd._make_env(setup_cmd.Ask(io.StringIO("n\n"), out),
+                                       {"SHELL": "/bin/bash"})
+        assert "made ~/claude-env" in setup_cmd._WRITES, setup_cmd._WRITES
+        text = " ".join(out.getvalue().split())
+        assert "chmod 700 ~/.config/phiward" in text, text
+        if how == "unlink-fails":
+            assert "rm ~/.config/phiward/claude-env." in text, text
+        assert notes.exists()
+        return
     r = claude_env.make(home)
     monkeypatch.setattr(claude_env.os, "rename", real_rename)
     monkeypatch.setattr(claude_env.os, "unlink", real_unlink)
     assert notes.exists()
-    if how == "unlink-fails":
-        assert not r.ok and "rm ~/.config/phiward/claude-env." in r.text, r.text
-        return
     assert r.ok, r.text
     assert len(_records(home)) == 2, _records(home)  # its own record and the operator's file
     os.rename(lin / "claude-env", lin / "FAKE-aside")
@@ -767,7 +796,7 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
     assert claude_env.state(home) == "changed"
 
 
-def test_an_env_with_the_record_of_0_2_0b3_stays_ours(lin):
+def test_an_env_with_the_record_of_0_2_0b3_stays_ours(lin, monkeypatch):
     """0.2.0b3 kept one record, `~/.config/phiward/claude-env.sha256`: its env is still setup's,
     and doctor still finds the PATH line by it."""
     home = str(lin)
@@ -777,6 +806,14 @@ def test_an_env_with_the_record_of_0_2_0b3_stays_ours(lin):
     os.rename(d / rec, d / "claude-env.sha256")
     assert claude_env.state(home) == "ours"
     assert claude_env.make(home).ok
+    # a record of the new name that cannot be read vouches for nothing, and the old one still
+    # does
+    (d / rec).write_text("FAKE-unreadable\n")
+    real_read = claude_env.safeio.read_text
+    monkeypatch.setattr(claude_env.safeio, "read_text",
+                        lambda p, *a, **k: (_ for _ in ()).throw(PermissionError(13, "FAKE"))
+                        if os.path.basename(p) == rec else real_read(p, *a, **k))
+    assert claude_env.state(home) == "ours"
 
 
 def test_the_path_line_names_a_login_file_that_does_not_read_bashrc(lin):
