@@ -76,7 +76,7 @@ happened, not a record that cannot be lost.
 The decision does not change: a refusal is still a refusal. Nothing is written anywhere else,
 and the agent sees no message. `phiward doctor`, run in your own terminal, prints a `WARNING`
 with the step when the folder is a link, is not yours, cannot be written by you, or others can
-write it, or when the file is not a plain file. Inside an agent's sandbox the folder cannot be read, so run doctor in your
+write it, or when the file is not a plain file of yours that only you can write. Inside an agent's sandbox the folder cannot be read, so run doctor in your
 own terminal.
 
 The hook and the prompt scan write the line after their decision is given. On a home folder
@@ -84,7 +84,8 @@ that hangs (a stuck network file system), that write can hang too, until Claude 
 timeout. The hook reads its config from the home folder before it decides, so this adds no new
 kind of wait. The broker and the launch proxy send their answer first, and the broker writes its
 lines from a thread of its own: a slow log holds back no answer. When 1,000 of the broker's
-lines wait, it drops the next ones.
+lines wait, it drops the next ones. When it stops, it writes the lines that wait, for at most
+two seconds.
 
 A full disk can cut a line short. The next line starts on a line of its own, so only the cut
 line is lost; `jq -R 'fromjson? | ...'` reads past it.

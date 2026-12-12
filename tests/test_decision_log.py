@@ -215,6 +215,12 @@ def _file_is_a_fifo(tree):
     os.mkfifo(_log(tree))
 
 
+def _file_others_write(tree):
+    _folder(tree).mkdir(mode=0o700)
+    _log(tree).write_text("")
+    os.chmod(_log(tree), 0o666)
+
+
 def _folder_read_only(tree):
     """The file can take a line, but the folder cannot take the move at the size limit."""
     _folder(tree).mkdir(mode=0o700)
@@ -224,7 +230,7 @@ def _folder_read_only(tree):
 
 @pytest.mark.parametrize("spoil", [_folder_is_a_file, _folder_is_a_link, _folder_others_write,
                                    _file_is_a_link, _file_has_another_name, _file_is_a_fifo,
-                                   _folder_read_only])
+                                   _file_others_write, _folder_read_only])
 def test_a_log_that_cannot_be_written_changes_no_decision_and_doctor_says_so(tree, capsys,
                                                                           monkeypatch, spoil):
     _folder(tree).parent.mkdir(parents=True, exist_ok=True)
@@ -383,6 +389,21 @@ def test_a_stalled_log_holds_back_no_answer_of_the_broker(tree, monkeypatch, ste
         th.join(10)
         b.notes.join()
         os.close(b.spool.fd)
+
+
+def test_a_broker_that_stops_writes_the_entries_that_wait(tree, monkeypatch):
+    import threading
+    from phiward import broker, decisionlog
+    real, slow = decisionlog.record, threading.Event()
+
+    def record(*a, **k):
+        slow.wait(0.3)  # a slow log, not a stalled one
+        real(*a, **k)
+    monkeypatch.setattr(decisionlog, "record", record)
+    b = broker.Broker(_Spool(), io.StringIO())
+    b.note("refuse", "busy")
+    b.drain()  # what the broker does when it stops
+    assert [(e["decision"], e["rule"]) for e in _entries(tree)] == [("refuse", "busy")]
 
 
 def test_a_line_left_without_its_end_does_not_swallow_the_next_entry(tree):

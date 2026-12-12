@@ -579,6 +579,13 @@ class Broker:
         except queue.Full:
             pass
 
+    def drain(self, seconds: float = 2.0) -> None:
+        """At the stop: write the entries that wait, for at most `seconds` (a stalled log does
+        not hold the stop back)."""
+        t = threading.Thread(target=self.notes.join, daemon=True)
+        t.start()
+        t.join(seconds)
+
     def write_notes(self) -> None:
         while True:
             decision, rule, exit = self.notes.get()
@@ -1020,5 +1027,6 @@ def main(argv: List[str]) -> int:
     finally:
         from phiward import run as run_mod
         run_mod.end_all()  # running requests end with the broker, their scratch removed
+        broker.drain()
         spool.unlink("broker.alive")
         remove_status()

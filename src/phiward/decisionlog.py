@@ -76,6 +76,9 @@ def _open_file(dfd: int, flags: int = _FLAGS) -> int:
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
         os.close(fd)
         raise PermissionError("it is not a plain file with one name")
+    if st.st_uid != os.getuid() or st.st_mode & 0o022:
+        os.close(fd)
+        raise PermissionError("it is not yours alone to write")
     return fd
 
 
@@ -163,6 +166,7 @@ def doctor_lines() -> List[str]:
         why = exc.strerror or str(exc) or type(exc).__name__
         return [f"WARNING: the decision log ({where}/{NAME}) cannot be written ({why}): "
                 "refusals are not recorded. Make the folder a plain folder of yours (not a link) "
-                f"that only you can write (`chmod 700 {where}`), and {NAME} a plain file. Inside an "
+                f"that only you can write (`chmod 700 {where}`), and {NAME} a plain file of yours "
+                f"(`chmod 600 {where}/{NAME}`). Inside an "
                 "agent's sandbox the folder cannot be read: run doctor in your own terminal"]
     return []
