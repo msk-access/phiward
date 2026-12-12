@@ -75,9 +75,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 - setup's `~/claude-env`: a setup stopped with Ctrl-C right after it claimed the name no longer
   leaves an empty `~/claude-env` (the next setup asked you to move it aside). A record left
-  with no `~/claude-env` is removed before the build. Setup writes the record only where there
-  is none, and removes only a record it wrote or one with no `~/claude-env`; it says it made the
-  env only when the record there is its own.
+  with no `~/claude-env` is replaced, while setup's claim holds the name. Setup writes the
+  record only where there is none, removes only a record it wrote or one left with no
+  `~/claude-env` while it holds the claim, and says it made the env only when the record there
+  is its own.
 - The release check (`scripts/sandbox-check`, Linux) also checks that a `.git` already in a
   gateway write place stays read-only.
 - `phiward pseudonymize`:

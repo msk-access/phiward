@@ -264,7 +264,7 @@ def _last_line(text: str) -> str:
 def preflight(home: str) -> Optional[Result]:
     """Why setup may not make ~/claude-env here, with the step; None when it may (on x86_64,
     HOME is the account's, a safe home folder, and no ~/claude-env yet: one setup made is ok,
-    with its text). With no ~/claude-env, it removes a record left without one."""
+    with its text)."""
     from phiward import hidden
     if hidden.arch() != "x86_64":
         return Result(False, f"setup makes ~/claude-env only on x86_64 Linux (this is "
@@ -286,19 +286,6 @@ def preflight(home: str) -> Optional[Result]:
     if now != "none":
         what = "has no record" if now == "foreign" else "changed since setup made it"
         return Result(False, f"~/claude-env is there and {what}. Next: {MOVE_STEP}")
-    # a record with no ~/claude-env (left by a setup that was stopped) vouches for nothing, and
-    # place() writes a new record only where there is none: it goes now. (A setup that claims
-    # the name and writes its record in the moment between the look and this removal ends with
-    # an env that has no record: refused, with the step that moves it aside)
-    try:
-        os.unlink(record_path(home))
-    except FileNotFoundError:
-        pass
-    except OSError as exc:
-        return Result(False, f"setup cannot remove the record of a ~/claude-env that is not "
-                             f"there ({type(exc).__name__}). Next: run `chmod u+w "
-                             "~/.config/phiward && rm ~/.config/phiward/claude-env.sha256` in "
-                             "your own terminal, then `phiward setup` again")
     return None
 
 
@@ -528,7 +515,7 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
     # around the mkdir the empty folder removed may not be ours (rmdir removes only an empty
     # one; a setup whose claim went still moves its env onto the free name). A kill between the
     # mkdir and the move leaves the claim: the next setup gives the step that moves it aside
-    claimed = wrote = False
+    claimed = wrote = stale = False
     try:
         claimed = True
         try:
@@ -536,7 +523,20 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
         except OSError:
             claimed = False
             raise
-        fd = os.open(rec, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        new_record = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        try:
+            fd = os.open(rec, new_record, 0o600)
+        except FileExistsError:
+            # while this claim holds the name no other setup places an env, and none is there:
+            # the record was left by a setup that stopped. It vouches for nothing and goes
+            try:
+                os.unlink(rec)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                stale = True
+                raise
+            fd = os.open(rec, new_record, 0o600)
         wrote = True
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(first)
@@ -556,10 +556,12 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
                 released = True
             except OSError:
                 pass
-        if released and not wrote and isinstance(exc, FileExistsError):
-            return Result(False, "another setup is making ~/claude-env at the same time; this "
-                                 "one left nothing. Next: wait until it ends, then `phiward "
-                                 "setup` again")
+        if released and stale:
+            return Result(False, "setup cannot remove the record of a ~/claude-env that is not "
+                                 f"there ({type(exc).__name__}); it left nothing. Next: run "
+                                 "`chmod u+w ~/.config/phiward && rm "
+                                 "~/.config/phiward/claude-env.sha256` in your own terminal, "
+                                 "then `phiward setup` again")
         # something setup did not make holds ~/claude-env: the step that moves it aside, or
         # nothing to do when another setup made one with all it needs; else (an interrupt, or
         # the move failed for another reason) on to the caller

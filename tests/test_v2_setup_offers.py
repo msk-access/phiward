@@ -639,8 +639,8 @@ def test_a_setup_that_finished_first_keeps_its_env_and_record(lin, monkeypatch, 
     later one never touches the record of the env that is there. It asks for no `mv` when that
     env holds what it needs; an env made for socat only, when bubblewrap is needed too, gets the
     step that moves it aside. An env that lands while a failed setup undoes its claim keeps its
-    record. A record another setup wrote after this one claimed the name (its own claim was
-    moved aside) is neither written over nor removed, and no claim is left. When this call's
+    record. A record found while this setup holds the claim is one left by a setup that
+    stopped (no other setup places an env then): it is replaced. When this call's
     record is gone at the move (another setup's first look took it for one with no env), setup
     does not say it made the env: it gives the step that moves it aside."""
     home = str(lin)
@@ -668,9 +668,7 @@ def test_a_setup_that_finished_first_keeps_its_env_and_record(lin, monkeypatch, 
                 rec.write_text("FAKE-their-record\n")
         monkeypatch.setattr(claude_env.os, "mkdir", mkdir)
         r = claude_env.make(home)
-        assert not r.ok and "another setup is making ~/claude-env" in r.text, r.text
-        assert rec.read_text() == "FAKE-their-record\n"
-        assert not os.path.lexists(target)
+        assert r.ok and claude_env.state(home) == "ours", r.text
         return
     if first == "lands-while-setup-undoes":
         target = lin / "claude-env"
@@ -706,10 +704,10 @@ def test_a_setup_that_finished_first_keeps_its_env_and_record(lin, monkeypatch, 
 
 
 @pytest.mark.parametrize("removable", [True, False])
-def test_a_record_with_no_env_is_cleared_before_setup_builds(lin, monkeypatch, removable):
+def test_a_record_with_no_env_is_replaced_when_setup_places_the_env(lin, monkeypatch, removable):
     """A record left with no ~/claude-env (an interrupted setup whose folder was moved aside)
-    vouches for nothing: setup removes it and makes the env. In a record folder setup cannot
-    write, it names the step before it builds or claims anything."""
+    vouches for nothing: setup removes it while its claim holds the name, and makes the env. In
+    a record folder setup cannot write, it names the step and leaves no claim."""
     home = str(lin)
     rec = Path(claude_env.record_path(home))
     rec.parent.mkdir(parents=True, exist_ok=True)
@@ -724,6 +722,8 @@ def test_a_record_with_no_env_is_cleared_before_setup_builds(lin, monkeypatch, r
 
         def open_(p, flags, *a, **k):
             if os.path.dirname(str(p)) == str(rec.parent) and flags & os.O_CREAT:
+                if flags & os.O_EXCL and os.path.lexists(p):  # as the kernel: EEXIST first
+                    raise FileExistsError(17, "FAKE-exists")
                 raise PermissionError(13, "FAKE-read-only")
             return real_open(p, flags, *a, **k)
         monkeypatch.setattr(claude_env.os, "unlink", unlink)
@@ -733,7 +733,7 @@ def test_a_record_with_no_env_is_cleared_before_setup_builds(lin, monkeypatch, r
         assert r.ok and claude_env.state(home) == "ours", r.text
         return
     assert not r.ok and "rm ~/.config/phiward/claude-env.sha256" in r.text, r.text
-    assert not _calls(lin) and not os.path.lexists(lin / "claude-env")
+    assert not os.path.lexists(lin / "claude-env")
     assert rec.read_text() == "FAKE-stale\n"
 
 
