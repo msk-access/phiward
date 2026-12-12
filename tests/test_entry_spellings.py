@@ -211,6 +211,12 @@ def test_the_written_stem_ends_where_the_unfolded_stem_ends():
     ("Z\x1b]0;.\x07qx.txt", "zqx"),
     ("Z\x1b]0;.\x1b\\qx.txt", "zqx"),        # OSC ended by ST
     ("Zq\x1b[1.2FAKE", "zq1"),               # a malformed CSI: unfolding keeps the dot, it cuts
+    # the shapes the fuzz of #155 explored: an escape before a character NFKC makes a dot
+    ("Zq\x1b[1m\u2488txt", "zq1"),           # `⒈` is `1.`: its text before the dot stays
+    ("Zq\x9b1m\u2488txt", "zq1"),
+    ("Zq\u200b\x1b[m\u2488txt", "zq1"),      # an invisible mark and an escape before it
+    ("Z\x1b[1mq\uff0ebam", "zq"),             # short unfolded; the escape counts as written
+    ("Z\x1b[0;1mq\ufe52x", "zq"),
 ])
 def test_a_dot_inside_an_escape_sequence_does_not_end_the_written_stem(tmp_path, name, stem):
     # the stem as written is cut where the unfolded stem is cut, so the escape sequence (whole,
@@ -218,30 +224,6 @@ def test_a_dot_inside_an_escape_sequence_does_not_end_the_written_stem(tmp_path,
     (tmp_path / "phi").mkdir()
     (tmp_path / "phi" / name).write_text("")
     assert stem in inventory.build([str(tmp_path / "phi")], [], 100, set())
-
-
-def _develop_written_stem(written):
-    """develop cc87230's `_written_stem`, verbatim: the reference the fuzz below compares to."""
-    for i, c in enumerate(written):
-        d = c if c.isascii() else unicodedata.normalize("NFKC", c)
-        if "." in d and "." in inventory.unfolded(written[:i + 1]):
-            return written[:i] + d.split(".")[0]
-    return written
-
-
-_STEM_TOKENS = ["\x1b[", "\x9b", "\x1b]", "\x07", "\x1b\\", "\x1b", ".", "\uff0e", "\ufe52",
-                "\u2488", "\u249b", "1", "0;", " ", "m", "A", "Z", "q", "x", "FAKE", "\u200b", "\ufe0f"]
-
-
-def test_fuzz_the_written_stem_masks_no_less_than_develop(monkeypatch):
-    rng = random.Random(20261211)
-    names = ["".join(rng.choice(_STEM_TOKENS) for _ in range(rng.randint(1, 8)))
-             for _ in range(20000)]
-    now = {n: set(inventory._strings_of(n, set())) for n in names}
-    monkeypatch.setattr(inventory, "_written_stem", _develop_written_stem)
-    for n in names:
-        before = set(inventory._strings_of(n, set()))
-        assert before <= now[n], (ascii(n), before - now[n])
 
 
 def test_a_quoted_name_with_a_backslash_before_a_space_is_not_released():

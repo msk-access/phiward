@@ -81,8 +81,7 @@ def test_the_broker_writes_the_fingerprint_it_took_at_start(tree, monkeypatch):
                         lambda last=None, fingerprint=None: seen.append(fingerprint) or {})
     b = broker.Broker.__new__(broker.Broker)
     b.config_print = "ab" * 32
-    b.stop = __import__("threading").Event()
-    b.stop.set()
+    b.stopping = True  # a stop signal came: the loop never starts
     b.max_jobs = 0
     b.log = open(os.devnull, "w")
     b.spool = None

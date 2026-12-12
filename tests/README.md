@@ -17,7 +17,8 @@ uv run --with pytest --with pytest-timeout python -m pytest --timeout=300 \
   under your home folder either: a `.claude` there makes every tree a project. pytest empties
   the folder on each run. (On Linux a session replaces `/tmp`; CI uses `$RUNNER_TEMP`.) The
   suite refuses to start when the folder, `PYTEST_DEBUG_TEMPROOT` or `TMPDIR` is inside a git
-  work tree (a test's commit would land in that repository) or a `.claude` folder, and when
+  work tree (a test's commit would land in that repository), a `.claude` folder or a folder
+  that holds one (a Claude Code project, your home folder), and when
   `PYTEST_DEBUG_TEMPROOT` (where the run's made-up `HOME` goes) is inside the basetemp, which
   pytest empties. On Linux, the SBX_TOOLS tests of `test_sandbox_check_judge` need a
   basetemp outside `/tmp` (CI's and linux-check's are); with one in `/tmp` they skip.
@@ -64,6 +65,7 @@ says what it holds. By feature:
 | Tools other than Bash (MCP tools, Copilot) | test_v2_tool_rule, test_v2_shell_names, test_v2_refusal_words, test_v2_mcp_source |
 | MCP: wrap, list, launch records, launcher | test_v2_mcp_wrap, test_v2_mcp_wrap_cmd, test_v2_wrap_shared, test_v2_backups, test_v2_entry_id, test_v2_one_answer, test_v2_one_wrapped, test_v2_twin_count, test_v2_launch_records, test_v2_launcher_identity, test_v2_launcher_owner, test_v2_launcher_path, test_v2_path_risk, test_v2_attacks, test_v2_review_round3, test_v2_review_round4 |
 | The broker's version in its status file, at doctor and `--headless` | test_broker_version |
+| The broker stops on SIGTERM and SIGHUP at any point of its loop (the handler takes no lock) | test_broker_stop |
 | The broker's config fingerprint in its status file, at doctor, `--headless` and `--json` | test_broker_config_print |
 | The gateway and the broker | test_confinement, test_round2, test_round3, test_round4, test_round5, test_v2_broker_path_writable, test_v2_speed, test_v2_probe_bugs, test_v2_release_review, test_v2_placeholder_counts, test_v2_gateway_places, test_v2_gateway_instruction_files, test_macos_gateway_profile_file, test_macos_inline_code |
 | HPC: remote runs and pushes; copy run from files | test_v2_remote, test_v2_push, test_macos_copy_from_files |
@@ -117,7 +119,7 @@ says what it holds. By feature:
 | The threat model's limit anchors against tests/limit_ids.txt | test_docs_limits |
 | The page for security teams (docs/endpoint-security.md): its command lines and regexes, and on macOS every process phiward starts, recorded and checked against the rule and the page | test_docs_endpoint_security, test_macos_processes |
 | The agent harness (AGENTS.md, .agents, .claude) | test_harness |
-| The test suite itself: made-up home folders for every child, no `claude` on PATH, no temp folder in a repository or `.claude` | test_suite_isolation |
+| The test suite itself: made-up home folders for every child, no `claude` on PATH (a run with one on PATH leaves its folder out), no temp folder in a repository, a `.claude` folder or a folder that holds one | test_suite_isolation |
 | The judge of the real Claude Code check (scripts/sandbox-check: per platform and mode, the facts, the token redaction) | test_sandbox_check_judge |
 | Fixes from the first CI runs on GitHub (bubblewrap mounts, two launches at once, deep scratch folders) | test_v2_github_ci |
 | Sockets of the hidden list where the bubblewrap cannot hide one: in every list unless `[shell] old_bubblewrap` (an HPC node with the KCM socket) | test_v2_old_bwrap_sockets |
