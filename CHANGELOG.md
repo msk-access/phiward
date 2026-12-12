@@ -84,11 +84,15 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
     now refused.
   - A new code is never a kept value of the input as the scan reads it (`S٠٠٠١`, `S%39999`).
   - In Markdown, an underscore between two letters or digits in any script (`FAKEé_1x`) is
-    no longer taken for emphasis.
+    no longer taken for emphasis, nor is a lone underscore beside a combining mark (an
+    accent written as a second character, `e` and U+0301, or a vowel sign; in a header, the
+    one underscore of its row). Such an ID and the same ID without the underscore are two
+    IDs, as `A_1` and `A1` are.
   - A value to code with a line or paragraph separator (U+2028, U+2029) is refused, as a
     line break is.
   - A key ID with escapes or entities nested too deep to read is refused with its key line,
-    not as "the input cannot be read".
+    and a value to code with them is refused with its column, path or sample, not as "the
+    input cannot be read".
 - A first install with every default (the install test of 2026-12-10):
   - On macOS, setup's step count starts at `Step 1 of 5 · Machine` ("Nothing to check on this
     system"); before, it started at Step 2.
