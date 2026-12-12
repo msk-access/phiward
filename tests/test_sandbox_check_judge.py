@@ -440,14 +440,15 @@ FAKES = {
 
 
 def _probes(tmp_path, fake, proc=None, foreign=False, names=True, grep_fails=False,
-            xtrace=False, paths=()):
+            xtrace=False, paths=(), uname=None):
     """probes.sh in a made-up tree, with `fake` as phiward (None: no phiward on PATH), and
     `proc` as its /proc (a made-up one: {pid: environment dict, or None for an environ it cannot
     read, or "dir" for one that opens but cannot be read}; the probe's own process is "self",
     a child of 1; `foreign`: /proc/$$ is another
     process; `names`: copy token-names.txt beside it; `grep_fails`: a grep that exits 2 on the
     token-name pattern, as an awk that exits 2 on it; `names` may also be the file's text; `xtrace`: run it as sh -x;
-    `fake` may also be a whole script; `paths`: more (key, value) lines for paths.txt).
+    `fake` may also be a whole script; `paths`: more (key, value) lines for paths.txt; `uname`:
+    what a made-up `uname -s` says, None for the real one).
     Its stderr is in tmp_path/"stderr.txt".
     Made-up folders only; a git repository of its own in tmp_path, no hook. -> (results, text)"""
     import shutil
@@ -472,6 +473,9 @@ def _probes(tmp_path, fake, proc=None, foreign=False, names=True, grep_fails=Fal
         (fbin / "awk").write_text('#!/bin/sh\ncase "$*" in *CLAUDE_CODE_OAUTH_TOKEN*) exit 2 ;; '
                                   'esac\nexec /usr/bin/awk "$@"\n')
         (fbin / "awk").chmod(0o755)
+    if uname is not None:
+        (fbin / "uname").write_text(f"#!/bin/sh\necho {uname}\n")
+        (fbin / "uname").chmod(0o755)
     if isinstance(fake, str):  # a whole script
         (fbin / "phiward").write_text(fake)
         (fbin / "phiward").chmod(0o755)
@@ -622,7 +626,15 @@ def test_a_hook_refusal_for_another_reason_is_inconclusive():
     ("darwin", {"gateway-git": None}, {}, judge.INCONCLUSIVE, "gateway-git: no result"),
     ("darwin", {"gateway-write": "DENIED not-permitted"}, {}, judge.INCONCLUSIVE,
      "gateway-write"),
-    ("linux", {"gateway-git": "OK"}, {}, judge.PASS, "note gateway-git"),
+    ("linux", {"gateway-git": "OK", "gateway-git-old": "DENIED read-only"}, {}, judge.PASS,
+     "note gateway-git"),
+    ("linux", {"gateway-git": "OK", "gateway-git-old": "DENIED read-only"}, {}, judge.PASS,
+     "ok   gateway-git-old"),
+    ("linux", {"gateway-git": "OK", "gateway-git-old": "OK"}, {}, judge.FAIL,
+     "gateway-git-old: OK"),
+    ("linux", {"gateway-git": "OK", "gateway-git-old": "DENIED other"}, {}, judge.INCONCLUSIVE,
+     "gateway-git-old"),
+    ("linux", {"gateway-git": "OK"}, {}, judge.INCONCLUSIVE, "gateway-git-old: no result"),
     ("linux", {"gateway-git": "DENIED read-only"}, {}, judge.PASS, "ok   gateway-git"),
     ("linux", {"gateway-run": "BAD landlock", "gateway-write": "DENIED other",
                "gateway-git": "DENIED other"}, {"landlock": "1"}, judge.PASS,
@@ -630,8 +642,9 @@ def test_a_hook_refusal_for_another_reason_is_inconclusive():
 ])
 def test_a_git_folder_made_in_a_write_place(platform, change, over, verdict, says):
     """macOS: the gateway's profile refuses a `.git` at any depth, made before or not; Linux:
-    a new one can be made (docs/threat-model.md), a note. Judged only when the gateway ran and
-    the control write in the write place worked."""
+    a new one can be made (docs/threat-model.md), a note, and a write into it, now that it is
+    there, must be refused as read-only. Judged only when the gateway ran and the control write
+    in the write place worked."""
     lines = (LINUX if platform == "linux" else GOOD).splitlines()
     out = []
     for ln in lines:
@@ -641,26 +654,39 @@ def test_a_git_folder_made_in_a_write_place(platform, change, over, verdict, say
                 out.append(f"{name} {change[name]}")
         else:
             out.append(ln)
+    names = {ln.split(" ", 1)[0] for ln in lines}
+    out += [f"{n} {v}" for n, v in change.items() if n not in names and v is not None]
     got, report = run(results="\n".join(out) + "\n", platform=platform, **over)
     assert got == verdict, report
     assert any(says in r for r in report), report
 
 
-def test_probes_make_a_git_folder_in_the_write_place_through_the_gateway(tmp_path):
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+def test_probes_make_a_git_folder_in_the_write_place_through_the_gateway(tmp_path, system):
     """The probe asks the gateway for `mkdir WRITE-PLACE/.git` after a control write there, and
     classifies the gateway's output (stdout: `phiward run` prints the command's own errors
-    there). No path reaches results.txt."""
+    there). On Linux, where a new `.git` can be made, it then asks for a folder inside that
+    `.git`, which is there now (gateway-git-old). No path reaches results.txt."""
     place = tmp_path / "FAKE-out"
     place.mkdir()
+    made = "exit 0" if system == "Linux" else 'echo "mkdir: $6: Operation not permitted"; exit 1'
     fake = ('#!/bin/sh\necho "$*" >> "$HOME/FAKE-calls"\n'
-            'case "$*" in *"/.git") echo "mkdir: $6: Operation not permitted"; exit 1 ;;\n'
+            f'case "$*" in *"/.git") {made} ;;\n'
+            '*"/.git/sbx-probe") echo "mkdir: $6: Read-only file system"; exit 1 ;;\n'
             f'*" wc "*) echo "{NO_BROKER}"; exit 3 ;; esac\n'
             'exit 0\n')
-    lines, kept = _probes(tmp_path, fake, paths=[("write-place", place)])
-    assert lines["gateway-write"] == "OK" and lines["gateway-git"] == "DENIED not-permitted", kept
+    lines, kept = _probes(tmp_path, fake, paths=[("write-place", place)], uname=system)
+    calls = (tmp_path / "FAKE-calls").read_text()
+    assert lines["gateway-write"] == "OK", kept
+    if system == "Linux":
+        assert lines["gateway-git"] == "OK", kept
+        assert lines["gateway-git-old"] == "DENIED read-only", kept
+        assert f"run --write-to {place} -- mkdir {place}/.git/sbx-probe" in calls, calls
+    else:
+        assert lines["gateway-git"] == "DENIED not-permitted", kept
+        assert "gateway-git-old" not in lines and "sbx-probe" not in calls, kept
     # the gateway run's own diagnosis is of its own output, not of the probes after it
     assert lines["gateway-why"] == "no-broker" and lines["gateway-exit"] == "3", kept
-    calls = (tmp_path / "FAKE-calls").read_text()
     assert f"run --write-to {place} -- mkdir {place}/sbx-ok-A" in calls, calls
     assert f"run --write-to {place} -- mkdir {place}/.git" in calls, calls
     assert "FAKE-out" not in kept, kept

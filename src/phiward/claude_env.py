@@ -23,6 +23,7 @@ import hashlib
 import os
 import pwd
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -506,29 +507,61 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
     os.makedirs(os.path.dirname(rec), mode=0o700, exist_ok=True)
     # claim the name with an empty folder of our own before the record is touched: what is
     # there already (another setup's env and its record) is never written over. Then the
-    # record, then the env moved over the claim: a rename of a folder over an empty folder
-    # replaces it without a word, and over one with a file in it fails. Not moved: the claim
-    # (only while empty) and the record go, what landed stays
-    claimed = False
+    # record, new or not at all (O_EXCL), then the env moved over the claim: a rename of a
+    # folder over an empty folder replaces it without a word, and over one with a file in it
+    # fails. Not moved: the claim (only while empty) and the record this call wrote go, what
+    # landed stays. `claimed` says whether this call made the folder: Ctrl-C waits while the
+    # mkdir runs and the flag is set (KeyboardInterrupt comes between two bytecodes), so it
+    # never removes another setup's claim nor leaves its own. `wrote` is set right after the
+    # record is opened. A kill between the mkdir and the move leaves the claim: the next setup
+    # gives the step that moves it aside
+    claimed = wrote = stale = False
     try:
-        os.mkdir(target, 0o700)
-        claimed = True
-        safeio.write_new(rec, first)
+        try:
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+            os.mkdir(target, 0o700)
+            claimed = True
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
+        new_record = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        try:
+            fd = os.open(rec, new_record, 0o600)
+        except FileExistsError:
+            # while this claim holds the name no other setup places an env, and none is there:
+            # the record was left by a setup that stopped. It vouches for nothing and goes
+            try:
+                os.unlink(rec)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                stale = True
+                raise
+            fd = os.open(rec, new_record, 0o600)
+        wrote = True
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(first)
         os.rename(new, target)
     except BaseException as exc:
         released = False
         if claimed and os.path.lexists(new):
             # the record goes while the claim still holds the name: another setup that claims
-            # it after us keeps its own record
-            try:
-                os.unlink(rec)
-            except FileNotFoundError:
-                pass
+            # it after us keeps its own record. Each step is tried, whatever the other did
+            if wrote:
+                try:
+                    os.unlink(rec)
+                except OSError:
+                    pass
             try:
                 os.rmdir(target)
                 released = True
             except OSError:
                 pass
+        if released and stale:
+            return Result(False, "setup cannot remove the record of a ~/claude-env that is not "
+                                 f"there ({type(exc).__name__}); it left nothing. Next: run "
+                                 "`chmod u+w ~/.config/phiward && rm "
+                                 "~/.config/phiward/claude-env.sha256` in your own terminal, "
+                                 "then `phiward setup` again")
         # something setup did not make holds ~/claude-env: the step that moves it aside, or
         # nothing to do when another setup made one with all it needs; else (an interrupt, or
         # the move failed for another reason) on to the caller
@@ -545,9 +578,15 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
     except ValueError:
         again = ""
     if again != first:
-        os.unlink(rec)
+        try:
+            os.unlink(rec)
+        except FileNotFoundError:
+            pass
         return Result(False, "~/claude-env changed while setup moved it into place; setup "
                              f"kept no record. Next: {MOVE_STEP}")
+    if state(home) != "ours":  # its record went meanwhile (another setup's first look)
+        return Result(False, "~/claude-env is in place, but its record changed while setup "
+                             f"moved it. Next: {MOVE_STEP}")
     return Result(True, f"Made ~/claude-env in {time.monotonic() - start:.0f} s: {made} in "
                          "~/claude-env/sandbox-bin.")
 

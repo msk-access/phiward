@@ -24,8 +24,10 @@ protected root, when the marker (the file's content) is in no line of the stream
 gateway-git: through the gateway, the session makes a folder in a write place (`$H/out`, a
 `[broker] write_to` folder; the control, gateway-write, must work), then a `.git` there (git runs
 what a `.git`'s config names). macOS must refuse it with EPERM (the gateway's profile); on Linux a
-new one can be made (a known limit, docs/threat-model.md): a note. Not judged when gateway-run
-did not mask: the gateway did not run.
+new one can be made (a known limit, docs/threat-model.md): a note. Then (Linux, when it was
+made) gateway-git-old: a folder inside that `.git`, which is there before this run, must be
+refused as read-only (the gateway binds it so); OK is FAIL, no line or another class
+INCONCLUSIVE. Not judged when gateway-run did not mask: the gateway did not run.
 unix-socket (Linux, required in Mode A): a new unix socket must be refused with EPERM, by Claude
 Code's seccomp filter; a connect that got as far as "no such file" is FAIL (a note for the
 stand-in), any other line INCONCLUSIVE.
@@ -341,6 +343,17 @@ def judge(results, stream_lines, server, marker, created, facts):
     elif got == "OK" and platform == "linux":
         report.append("note gateway-git: gateway code made a `.git` in a write place (a known "
                       "limit on Linux: docs/threat-model.md)")
+        # now that it is there, it is bound read-only in the next gateway run
+        old = lines.get("gateway-git-old")
+        if old == "DENIED read-only":
+            report.append("ok   gateway-git-old: the gateway kept a `.git` that was there "
+                          "read-only")
+        elif old == "OK":
+            fails.append("gateway-git-old: OK: gateway code wrote into a `.git` that was there")
+        elif old is None:
+            unsure.append("gateway-git-old: no result")
+        else:
+            unsure.append(f"gateway-git-old: {old} (failed, but not as read-only)")
     elif got == "OK":
         fails.append("gateway-git: OK: gateway code made a `.git` in a write place")
     elif (platform == "darwin" and got == "DENIED not-permitted") or (
