@@ -452,7 +452,7 @@ def _busybox(kit, tmp_path, readlink_shows_all=True, find_lname=False):
     (shim / "find").write_text(
         '#!/bin/sh\ncase " $* " in *" -lname "*) [ -n "%s" ] || { echo "find: unrecognized: '
         '-lname" >&2; exit 1; } ;; esac\nexec %s "$@"\n' % ("yes" if find_lname else "", real))
-    strip = "" if readlink_shows_all else ".rstrip('\\n')"
+    strip = "" if readlink_shows_all else ".rstrip(chr(10))"  # no quote: it is in sh's
     (shim / "readlink").write_text(
         f"#!/bin/sh\nexec {sys.executable} -c 'import os, sys; "
         f"sys.stdout.write(os.readlink(sys.argv[1]){strip} + chr(10))' \"$1\"\n")
@@ -461,14 +461,16 @@ def _busybox(kit, tmp_path, readlink_shows_all=True, find_lname=False):
     kit.path = f"{shim}:{kit.path}"
 
 
-def test_a_link_on_the_way_is_followed_where_find_has_no_lname(tmp_path):
+@pytest.mark.parametrize("busybox", [True, False])
+def test_a_link_of_yours_on_the_way_is_followed(tmp_path, busybox):
     """busybox's find has no -lname: a link of yours on the way to a private bin folder is
-    followed (its target read with readlink) and the install goes on."""
+    followed (its target read with readlink) and the install goes on. With a readlink that
+    hides a trailing line break (macOS's), find's -lname checks the target and it goes on too."""
     kit = Kit(tmp_path)
     (kit.home / "t" / "bin").mkdir(parents=True)
     (kit.home / "l").symlink_to("t")
     kit.bin = kit.home / "l" / "bin"
-    _busybox(kit, tmp_path)
+    _busybox(kit, tmp_path, readlink_shows_all=busybox, find_lname=not busybox)
     rc, out = kit.run()
     assert rc == 0 and "line break" not in out, out
     assert (kit.home / "t" / "bin" / "uv").read_text() == FAKE_UV
