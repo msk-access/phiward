@@ -6,6 +6,14 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 ## Decided
 
+- **The decision log holds a closed set of fields and rules** (B1, 2026-12-11). One line per
+  refusal of the hook, the prompt scan, the broker and the launch proxy, and per request the
+  broker hands to `run` or `copy` (`ran`, with the exit status they report), in the broker's log
+  folder (already hidden). Each layer has a fixed list of rules; anything else is written as
+  `other`, so no caller can put a path or a value in it. Allows are not logged (Claude Code's
+  OTel export has them). When it cannot be written, nothing goes elsewhere and no decision
+  changes; doctor warns. Inside a `launch` session nothing is written (`PHIWARD_HOOK_ROOTS`
+  set): an agent that sets it in Mode A can only drop a line, never change a decision.
 - **The IPC sockets stay in every sandbox list; the machine decides only messages and install's
   check** (PR 7, 2026-11-30). The bubblewrap version no longer takes the Docker and Kerberos
   KCM sockets out of Claude Code's sandbox lists: that left them to a seccomp filter that can
@@ -285,6 +293,11 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 ## Turned down
 
+- **A new hidden folder for the decision log (`~/.phiward/log`):** a hidden path that exists but
+  is not in an older install's denyRead makes the hook refuse every sandboxed Bash call until a
+  reinstall. The broker's log folder is hidden already.
+- **Masking fields of a decision log entry (as OPA does):** an entry is built from fixed fields
+  instead, so there is nothing to mask.
 - **A second reading of the pseudonymize scan with every invisible mark as an edge** (and a
   window around each mark, later): every mark was read one way or the other, never each one its
   own way, and each decoder (escapes, surrogate pairs, the latin-1 fallback, entities with

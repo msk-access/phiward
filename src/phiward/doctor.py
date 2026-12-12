@@ -11,7 +11,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from phiward import __version__, claude_settings, config, confine, install, pathid
+from phiward import __version__, claude_settings, config, confine, decisionlog, install, pathid
 
 
 def _hook_words(h: Dict[str, Any]) -> List[str]:
@@ -1002,7 +1002,7 @@ def main(argv: List[str]) -> int:
     state = broker.config_state(st, where) if where else ""
     if state in broker.CONFIG_PROBLEM:
         print(("WARNING: " if state == "changed" else "NOTE: ") + broker.CONFIG_PROBLEM[state])
-    for line in broker_path_lines(cfg, st):
+    for line in broker_path_lines(cfg, st) + decisionlog.doctor_lines():
         print(line)
     from phiward import fsinfo, pin
     if cfg.has_protected_paths:

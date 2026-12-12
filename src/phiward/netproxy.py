@@ -47,7 +47,7 @@ import threading
 import time
 from typing import Callable, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
-from phiward import config
+from phiward import config, decisionlog
 
 PRIVATE = tuple(ipaddress.ip_network(n) for n in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
@@ -138,6 +138,12 @@ PRIVATE_WHY = "a private address"  # the one refusal the operator can lift ([lau
 PRIVATE_STEP = "the operator lists its range in [launch] private_networks (user config)"
 NOT_LISTED_WHY = "not in [network] allowed_domains"  # the host list, under [network] limit
 NOT_LISTED_STEP = "the operator adds it to [network] allowed_domains (user config)"
+# the decision log's rule for each reason a target is refused (decisionlog.RULES)
+LOG_RULES = {NOT_LISTED_WHY: "not_listed", "does not resolve here": "no_resolve",
+             "this machine's own address": "own_address",
+             "this machine or its local link": "local", "not a public address": "not_public",
+             PRIVATE_WHY: "private", "a translated address": "translated",
+             "not an address": "not_an_address"}
 ONLY_CONNECT = ("only CONNECT (HTTPS) goes through phiward's proxy; use an https:// URL for the "
                 "index or mirror")
 
@@ -466,6 +472,8 @@ class Proxy:
             self._refused_count += 1
             if len(self._refused) < MAX_REFUSALS and (host, why) not in self._refused:
                 self._refused.append((host, why))
+        # the decision log gets the kind of refusal, never the host (outside the lock: a file)
+        decisionlog.record("launch_proxy", "refuse", LOG_RULES.get(why, "other"))
 
     def refusals(self) -> List[Tuple[str, str]]:
         """The first MAX_REFUSALS distinct (host, why) of the targets this proxy refused."""
@@ -643,6 +651,7 @@ class Proxy:
         try:
             own = self.own_addresses()
         except Exception:  # noqa: BLE001 - cannot tell: refuse
+            decisionlog.record("launch_proxy", "refuse", "no_own_addresses")
             raise _Refuse(403, "this machine's addresses cannot be read") from None
         for a in addrs:
             why = address_problem(a, own, self.allow)
