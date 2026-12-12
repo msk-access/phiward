@@ -311,6 +311,116 @@ def test_bug7_the_queue_has_a_bound(tree, broker, monkeypatch):
     assert all(_done(broker.spool, r)[0] == 0 for r in rids if r not in done)
 
 
+# --- B1: a done file written late, and a client that leaves cancels ------------------------------
+
+def _client(tree, args):
+    return subprocess.Popen([PY, "-c", LAUNCH, "run", "--"] + args, cwd=str(tree / "repo"),
+                            env=dict(os.environ, PYTHONPATH=SRC), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+def _wait(cond, seconds=60):
+    end = time.time() + seconds
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _running(spool, word="STARTED"):
+    """The ids whose output holds `word`."""
+    found = []
+    for n in os.listdir(spool):
+        if n.startswith("out-"):
+            try:
+                if word in Path(spool, n).read_text():
+                    found.append(n[4:-4])
+            except OSError:
+                pass
+    return found
+
+
+@needs_confine
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores a folder's mode 0500")
+def test_b1_a_done_file_that_cannot_be_written_yet_reaches_the_waiting_client(tree, broker):
+    """When the command ends, the done file cannot be made (a full disk; here a spool folder the
+    broker cannot create files in). The broker tries again while the client waits: the client
+    gets the command's status, not a hang."""
+    spool = broker.spool
+    gate = tree / "gate"  # the command ends only once the spool is read-only
+    c = _client(tree, ["sh", "-c", f"echo STARTED; while [ ! -e {gate} ]; do sleep 0.1; done; "
+                       "echo ENDED; exit 7"])
+    try:
+        assert _wait(lambda: _running(spool))
+        os.chmod(spool, 0o500)
+        try:
+            gate.touch()
+            assert _wait(lambda: _running(spool, "ENDED"))
+            time.sleep(2)  # the first try, and one more, fail
+            assert c.poll() is None  # the client still waits
+        finally:
+            os.chmod(spool, 0o700)
+        out, _ = c.communicate(timeout=60)
+    finally:
+        c.kill()
+    assert c.returncode == 1 and "ENDED" in out and "exit=1" in out, (c.returncode, out)
+
+
+@needs_confine
+def test_b1_a_heartbeat_held_up_once_does_not_stop_a_running_command(tree, broker):
+    """A laptop that slept, or a slow disk: the client finds the heartbeat old once. It gives the
+    broker time to beat again, so the command is not cancelled and the client gets its result."""
+    spool = broker.spool
+    gate = tree / "gate"
+    c = _client(tree, ["sh", "-c", f"echo STARTED; while [ ! -e {gate} ]; do sleep 0.1; done"])
+    try:
+        assert _wait(lambda: _running(spool))
+        old = time.time() - 60
+        os.utime(os.path.join(spool, "broker.alive"), (old, old))
+        time.sleep(0.5)  # the client sees it old
+        gate.touch()
+        out, _ = c.communicate(timeout=60)
+    finally:
+        c.kill()
+    assert c.returncode == 0 and "stopped" not in out, (c.returncode, out)
+
+
+@needs_confine
+def test_b1_a_client_that_gives_up_on_a_queued_request_cancels_it(tree, broker, monkeypatch):
+    """The client sees no fresh heartbeat while its request waits for a slot, says the broker
+    stopped and exits. The request must not start later, when the broker goes on."""
+    import signal
+    monkeypatch.chdir(tree / "repo")
+    spool = broker.spool
+    bp = broker(["--max-jobs", "1"])
+    first = _request(spool, ["--", "sh", "-c", "echo STARTED; sleep 600"])
+    assert _wait(lambda: first in _running(spool))
+    c = _client(tree, ["true"])
+    try:
+        # queued: claimed (its job- file waits for the one slot)
+        queued = lambda: [n[4:-5] for n in os.listdir(spool)  # noqa: E731
+                          if n.startswith("job-") and n != f"job-{first}.json"]
+        assert _wait(queued)
+        second = queued()[0]
+        os.kill(bp.pid, signal.SIGSTOP)
+        try:
+            old = time.time() - 60
+            os.utime(os.path.join(spool, "broker.alive"), (old, old))
+            out, _ = c.communicate(timeout=60)
+        finally:
+            os.kill(bp.pid, signal.SIGCONT)
+    finally:
+        c.kill()
+    assert c.returncode == 3 and out == ("run stopped: the broker stopped before the command "
+                                         "finished\n"), (c.returncode, out)
+    Path(spool, f"cancel-{first}").touch()
+    done = Path(spool, f"done-{second}.json")
+    assert _wait(done.exists)
+    time.sleep(0.05)  # written through a rename: whole once there
+    assert json.loads(done.read_text())["exit"] == 130  # cancelled before it started
+
+
 # --- bug 8: a missing root is never created ------------------------------------------------------
 
 # --- setup: the operator's first-time prompts ----------------------------------------------------

@@ -26,10 +26,14 @@ reader uses it only while the heartbeat is fresh.
 
 Files: the client writes `req-<id>.json` (through a temporary name and a rename); the broker
 claims it by renaming it to `job-<id>.json`, writes the sanitized output to `out-<id>.log`, then
-`done-<id>.json` ({"exit": N}). The client writes `cancel-<id>` to stop a command. The broker
-touches `broker.alive` every second; a client that sees no fresh heartbeat says so and exits 3.
-At most `QUEUE_PER_JOB` requests per worker wait; past that a request is refused ("busy"). A
-request cancelled while it waits never starts.
+`done-<id>.json` ({"exit": N}). A client that leaves without a done file (Ctrl-C, or no sign of
+life from the broker) writes `cancel-<id>`: a request cancelled while it waits never starts, and
+a running one is stopped. A client killed by another signal writes none. A done file that cannot
+be written yet (a full disk) is tried again every second until it is, until its client cancels,
+or for GC_SECONDS; at most LATE_MAX wait. The broker touches `broker.alive` every second; a client
+that finds it gone, or older than STALE for STALE more seconds of its own clock (a laptop that
+slept is not a broker that stopped), says so and exits 3. At most `QUEUE_PER_JOB` requests per
+worker wait; past that a request is refused ("busy").
 
 Nothing asks the operator at run time: any prompt on the operator's
 screen or terminal is in reach of the agent's code. Grants come from the user config
@@ -103,6 +107,10 @@ QUEUE_PER_JOB = 8  # waiting requests per worker; past this, "busy"
 NOTES_MAX = 1000  # decision log entries that wait for a slow log; past this, dropped
 STATUS_SECONDS = 2.0  # how often the broker checks whether its status changed
 GC_SECONDS = 3600  # leftover files older than this are removed
+LATE_MAX = 1000  # done files that wait for space; past this, not tried again
+# errors that can clear while a client waits (a full disk, a quota, a folder made read-only for a
+# while): a done file is tried again; any other error is said once
+RETRY_ERRORS = {errno.ENOSPC, errno.EDQUOT, errno.EACCES, errno.EROFS}
 _ID = r"[0-9a-f]{16,64}"
 _REQ = re.compile(rf"req-({_ID})\.json")
 _LEFTOVER = re.compile(rf"(?:job|out|done|cancel|\.tmp)-{_ID}(?:\.json|\.log)?")
@@ -127,6 +135,11 @@ def _alive(spool: str) -> bool:
     except OSError:
         return False
     return stat.S_ISREG(st.st_mode) and time.time() - st.st_mtime < STALE
+
+
+def _gone(spool: str) -> bool:
+    """Whether the broker's heartbeat file is gone (a broker that stopped removes it)."""
+    return not os.path.lexists(os.path.join(spool, "broker.alive"))
 
 
 # ---- the client (inside the agent's sandbox) ---------------------------------------------------
@@ -173,13 +186,19 @@ def client(name: str, args: List[str], out: TextIO = sys.stdout,
         return 3
     req, outp = os.path.join(spool, f"req-{rid}.json"), os.path.join(spool, f"out-{rid}.log")
     done = os.path.join(spool, f"done-{rid}.json")
+    answered: List[bool] = []  # holds True once a done file was read
     try:
-        return _follow(name, spool, req, outp, done, out, _wait_seconds(env))
+        return _follow(name, spool, req, outp, done, out, _wait_seconds(env), answered)
     except KeyboardInterrupt:
-        _touch(os.path.join(spool, f"cancel-{rid}"))
         out.write(f"{name} stopped: cancelled\n")
         return 130
     finally:
+        if not answered:  # left without a result: the request must not start, or run on
+            cancel = os.path.join(spool, f"cancel-{rid}")
+            if not _touch(cancel):
+                out.write(f"{name}: the command may still run: its cancel marker ({cancel}) "
+                          "could not be written. Free space on that disk, and ask the operator "
+                          "to read the broker's log\n")
         for p in (req, outp, done):
             try:
                 os.unlink(p)
@@ -187,11 +206,12 @@ def client(name: str, args: List[str], out: TextIO = sys.stdout,
                 pass
 
 
-def _touch(path: str) -> None:
+def _touch(path: str) -> bool:
     try:
-        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600))
     except OSError:
-        pass
+        return False
+    return True
 
 
 class _NotPlain(Exception):
@@ -218,9 +238,9 @@ def _open_plain(path: str):
 
 
 def _follow(name: str, spool: str, req: str, outp: str, done: str, out: TextIO,
-            wait: float) -> int:
+            wait: float, answered: List[bool]) -> int:
     try:
-        return _follow_plain(name, spool, req, outp, done, out, wait)
+        return _follow_plain(name, spool, req, outp, done, out, wait, answered)
     except (_NotPlain, OSError):
         out.write(f"{name} refused: the broker's reply in the spool is not a plain file of "
                   "yours (something put a link or another file there); nothing is shown\n")
@@ -228,11 +248,12 @@ def _follow(name: str, spool: str, req: str, outp: str, done: str, out: TextIO,
 
 
 def _follow_plain(name: str, spool: str, req: str, outp: str, done: str,
-                  out: TextIO, wait: float) -> int:
+                  out: TextIO, wait: float, answered: List[bool]) -> int:
     t0 = time.time()
     pos = 0
     pending = b""
     fh = None
+    stale_since: Optional[float] = None  # on this process's clock, which a sleep does not move
     while True:
         finished = os.path.lexists(done)
         if fh is None and os.path.lexists(outp):
@@ -252,7 +273,10 @@ def _follow_plain(name: str, spool: str, req: str, outp: str, done: str,
             try:
                 with _open_plain(done) as d:
                     code = json.loads(d.read(4096).decode("utf-8")).get("exit")
-                return code if isinstance(code, int) else 3
+                if isinstance(code, int):
+                    answered.append(True)
+                    return code
+                return 3
             except (ValueError, AttributeError, UnicodeDecodeError):
                 return 3
         if os.path.exists(req) and time.time() - t0 > wait:
@@ -263,7 +287,11 @@ def _follow_plain(name: str, spool: str, req: str, outp: str, done: str,
             else:
                 out.write(_no_broker(name, spool))
                 return 3
-        if not _alive(spool):
+        if _alive(spool):
+            stale_since = None
+        elif stale_since is None and not _gone(spool):
+            stale_since = time.monotonic()  # give a broker that was held up time to beat again
+        elif stale_since is None or _gone(spool) or time.monotonic() - stale_since > STALE:
             out.write(f"{name} stopped: the broker stopped before the command finished\n")
             return 3
         time.sleep(0.05)
@@ -315,10 +343,14 @@ class Spool:
         tmp = f".tmp-{secrets.token_hex(16)}"
         fd = self.create(tmp)
         try:
-            os.write(fd, data)
-        finally:
-            os.close(fd)
-        os.rename(tmp, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+            try:
+                os.write(fd, data)
+            finally:
+                os.close(fd)
+            os.rename(tmp, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+        except OSError:
+            self.unlink(tmp)  # a full disk: each try would leave one more
+            raise
 
     def unlink(self, name: str) -> None:
         try:
@@ -572,6 +604,10 @@ class Broker:
         # back no answer, no done file and not the main loop (a full queue drops the entry)
         self.notes: queue.Queue[Any] = queue.Queue(maxsize=NOTES_MAX)
         threading.Thread(target=self.write_notes, daemon=True).start()
+        # done files not written yet (a full disk): id -> (exit, since); the main loop tries them
+        # again, so no worker waits on the disk
+        self.late: Dict[str, Any] = {}
+        self.late_lock = threading.Lock()
 
     def note(self, decision: str, rule: str, exit: Optional[int] = None) -> None:
         try:
@@ -616,6 +652,7 @@ class Broker:
                 return 3
             if time.time() - last_beat >= HEARTBEAT:
                 self.spool.heartbeat()
+                self.retry_late()
                 last_beat = time.time()
             if time.time() - last_status >= STATUS_SECONDS:
                 status = write_status(status, self.config_print)
@@ -677,11 +714,15 @@ class Broker:
             return
         if self.jobs.qsize() >= self.max_jobs * QUEUE_PER_JOB:
             self.say(f"request {rid[:8]} refused: busy")
-            with os.fdopen(outfd, "w", encoding="utf-8") as out:
-                out.write("refused: the broker is busy (too many requests wait); try again "
-                          "later\n")
-            self.finish(rid, 3)
-            self.note("refuse", "busy")
+            try:
+                with os.fdopen(outfd, "w", encoding="utf-8") as out:
+                    out.write("refused: the broker is busy (too many requests wait); try again "
+                              "later\n")
+            except OSError:  # a full disk: the done file still says it
+                self.say(f"request {rid[:8]}: the refusal could not be written")
+            finally:
+                self.finish(rid, 3)
+                self.note("refuse", "busy")
             return
         self.jobs.put((rid, outfd))
 
@@ -689,12 +730,65 @@ class Broker:
         while True:
             self.run_job(*self.jobs.get())
 
-    def finish(self, rid: str, code: int) -> None:
+    def write_done(self, rid: str, code: int) -> Optional[OSError]:
         try:
             self.spool.write_new(f"done-{rid}.json", json.dumps({"exit": code}).encode())
-        except OSError:
-            self.say(f"request {rid[:8]}: the done file could not be written")
+        except OSError as exc:
+            return exc
+        return None
+
+    def finish(self, rid: str, code: int) -> None:
+        """The done file. One that cannot be written yet (a full disk) goes to `late`: the main
+        loop tries it again while the client waits, so the client gets the exit status."""
+        exc = self.write_done(rid, code)
+        if exc is not None:
+            where = os.path.join(self.spool.path, f"done-{rid}.json")
+            why = exc.strerror or type(exc).__name__
+            if exc.errno not in RETRY_ERRORS:
+                self.say(f"request {rid[:8]}: its exit status ({code}) cannot be written to "
+                         f"{where} ({why}). Remove what is at that path")
+            else:
+                with self.late_lock:
+                    full = rid not in self.late and len(self.late) >= LATE_MAX
+                    if not full:
+                        self.late[rid] = (code, time.time())
+                if full:
+                    self.say(f"request {rid[:8]}: its exit status ({code}) cannot be written to "
+                             f"{where} ({why}), and {LATE_MAX} others wait: not tried again; "
+                             "its client waits until it is stopped (Ctrl-C). Free space on that "
+                             "disk")
+                else:
+                    self.say(f"request {rid[:8]}: its exit status ({code}) cannot be written to "
+                             f"{where} ({why}; is the disk full?). Its client waits; the broker "
+                             "tries again every second. Free space on that disk")
         self.spool.unlink(f"job-{rid}.json")
+
+    def retry_late(self) -> None:
+        """Each done file not written yet, tried once more; dropped when written, when its client
+        has left (its cancel marker), on an error that does not clear, or after GC_SECONDS."""
+        with self.late_lock:
+            items = list(self.late.items())
+        for rid, (code, since) in items:
+            if self.spool.exists(f"cancel-{rid}"):
+                pass  # its client left
+            elif time.time() - since > GC_SECONDS:
+                self.say(f"request {rid[:8]}: its exit status could not be written to "
+                         f"{os.path.join(self.spool.path, f'done-{rid}.json')} for "
+                         f"{GC_SECONDS // 60} minutes: not tried again; its client waits until "
+                         "it is stopped (Ctrl-C). Free space on that disk")
+            else:
+                exc = self.write_done(rid, code)
+                if exc is None:
+                    self.say(f"request {rid[:8]}: its exit status is written now")
+                elif exc.errno in RETRY_ERRORS:
+                    continue
+                else:
+                    self.say(f"request {rid[:8]}: its exit status cannot be written to "
+                             f"{os.path.join(self.spool.path, f'done-{rid}.json')} "
+                             f"({exc.strerror or type(exc).__name__}). Remove what is at that "
+                             "path")
+            with self.late_lock:
+                self.late.pop(rid, None)
 
     def run_job(self, rid: str, outfd: int) -> None:
         code = 3

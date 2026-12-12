@@ -76,9 +76,14 @@ happened, not a record that cannot be lost.
 The decision does not change: a refusal is still a refusal. Nothing is written anywhere else,
 and the agent sees no message. `phiward doctor`, run in your own terminal, prints a `WARNING`
 with the step when the folder is a link, is not yours, cannot be written by you, or others can
-write it, or when the file is not a plain file of yours that only you can write, or when the
-older file (`decisions.jsonl.1`) is there and is not a plain file. Inside an agent's sandbox the folder cannot be read, so run doctor in your
-own terminal.
+write it, or when the file is not a plain file of yours that only you can write. Inside an
+agent's sandbox the folder cannot be read, so run doctor in your own terminal.
+
+When the older file (`decisions.jsonl.1`) is there and is not a plain file (a folder, a link),
+the log cannot move to it at 10 MiB, and from then on nothing is recorded. doctor names the
+older file's full path on your system and the step: look at it, then move it away, for example
+on macOS `mv ~/Library/Logs/phiward/decisions.jsonl.1 ~/Library/Logs/phiward/decisions.jsonl.1.old-20261212`
+(on Linux the folder is `~/.local/state/phiward`).
 
 The hook and the prompt scan write the line after their decision is given. On a home folder
 that hangs (a stuck network file system), that write can hang too, until Claude Code's hook

@@ -414,17 +414,34 @@ def broker(tree, monkeypatch):
         for p in procs:
             stop(p)
         procs.clear()
+        # a broker that was killed leaves its heartbeat: without this, the wait below took it
+        # for the new broker's and returned before the new one had started (its sweep, F4)
+        alive = os.path.join(spool, "broker.alive")
+        try:
+            os.unlink(alive)
+        except FileNotFoundError:
+            pass
         env = dict(os.environ, PYTHONPATH=str(SRC))
         p = subprocess.Popen([sys.executable, "-m", "phiward", "broker"] + list(args),
                              cwd=str(tree / "home"), stdin=stdin, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, env=env)
         procs.append(p)
-        alive = os.path.join(spool, "broker.alive")
-        for _ in range(100):
-            if os.path.exists(alive) or p.poll() is not None:
-                break
+        end = time.time() + 60  # a slow runner; the broker beats in ~0.2 s here
+        while not os.path.exists(alive) and p.poll() is None and time.time() < end:
             time.sleep(0.05)
-        assert p.poll() is None, p.stdout.read().decode() if p.stdout else ""
+        if not os.path.exists(alive):
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+            out = b""
+            if p.stdout:
+                os.set_blocking(p.stdout.fileno(), False)  # a child may hold the pipe open
+                try:
+                    out = p.stdout.read() or b""
+                except OSError:
+                    pass
+            raise AssertionError("the broker gave no heartbeat; its output:\n"
+                                 + out.decode(errors="replace"))
         return p
 
     start.spool = spool  # type: ignore[attr-defined]

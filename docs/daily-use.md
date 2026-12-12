@@ -454,8 +454,9 @@ anything: the broker's log has the reason.
 | `run refused: [remote] roots of the user config is empty ...` | No remote path would be masked in the output of a remote run. | Ask the operator to add the protected folders on the host to `[remote] roots`. |
 | `copy refused: the destination is not under [remote] roots of the user config ...` | A push goes only under a remote root, where remote output is masked. | Ask the operator to add the folder to `[remote] roots` (`phiward setup` does it). |
 | `copy refused: the destination is not inside a protected path of the user config` | A copy may not leave the protected folders. | Copy into a protected folder, or to a configured remote. |
-| `run stopped: cancelled` | The client was interrupted (Ctrl-C); the broker stopped the command. | None. |
-| `run stopped: the broker stopped before the command finished` | The broker went away. | The operator restarts it. |
+| `run stopped: cancelled` | The client was interrupted (Ctrl-C). The command is stopped, or never starts if it still waited for a slot. | None. |
+| `run stopped: the broker stopped before the command finished` | The broker went away, or its heartbeat stayed old (over 10 s) for 10 s more. The client cancels the request: if the broker goes on, it stops the command, or never starts one that still waited. | The operator restarts the broker, or reads its log. |
+| `run: the command may still run: its cancel marker (...) could not be written` | The client left without a result, and the spool folder took no new file (a full disk). | The operator frees space on that disk and reads the broker's log. |
 
 ## Troubleshooting
 

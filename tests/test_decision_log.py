@@ -254,6 +254,9 @@ def test_a_log_that_cannot_be_written_changes_no_decision_and_doctor_says_so(tre
         doctor.main([])
         printed = capsys.readouterr().out
         assert "WARNING: the decision log" in printed, printed
+        if spoil is _older_file_is_a_folder:  # the warning names the move and the full path
+            older = "~/" + str((_folder(tree) / "decisions.jsonl.1").relative_to(tree / "home"))
+            assert f"cannot move to {older} when it reaches 10 MiB" in printed, printed
     finally:
         if _folder(tree).is_dir() and not _folder(tree).is_symlink():
             os.chmod(_folder(tree), 0o700)  # so the tree can be removed

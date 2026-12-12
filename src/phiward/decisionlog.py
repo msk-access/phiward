@@ -151,6 +151,7 @@ def doctor_lines() -> List[str]:
     path = folder()
     home = os.path.expanduser("~")
     where = "~" + path[len(home):] if path.startswith(home + "/") else path
+    older = False
     try:
         if not os.path.lexists(path):
             return []
@@ -162,9 +163,8 @@ def doctor_lines() -> List[str]:
             # place for the older file
             if not os.access(path, os.W_OK):
                 raise PermissionError("the folder cannot be written")
-            if os.path.lexists(os.path.join(path, NAME + ".1")) and not stat.S_ISREG(
-                    os.stat(NAME + ".1", dir_fd=dfd, follow_symlinks=False).st_mode):
-                raise PermissionError(f"{NAME}.1 is not a plain file")
+            older = os.path.lexists(os.path.join(path, NAME + ".1")) and not stat.S_ISREG(
+                os.stat(NAME + ".1", dir_fd=dfd, follow_symlinks=False).st_mode)
         finally:
             os.close(dfd)
     except OSError as exc:
@@ -172,6 +172,12 @@ def doctor_lines() -> List[str]:
         return [f"WARNING: the decision log ({where}/{NAME}) cannot be written ({why}): "
                 "refusals are not recorded. Make the folder a plain folder of yours (not a link) "
                 f"that only you can write (`chmod 700 {where}`), and {NAME} a plain file of yours "
-                f"(`chmod 600 {where}/{NAME}`), and {NAME}.1, if there, a plain file. Inside an "
-                "agent's sandbox the folder cannot be read: run doctor in your own terminal"]
+                f"(`chmod 600 {where}/{NAME}`). Inside an agent's sandbox the folder cannot be "
+                "read: run doctor in your own terminal"]
+    if older:
+        day = datetime.date.today().strftime("%Y%m%d")
+        return [f"WARNING: the decision log ({where}/{NAME}) cannot move to {where}/{NAME}.1 "
+                f"when it reaches {LIMIT // (1024 * 1024)} MiB: that is not a plain file, so from "
+                "then on refusals are not recorded. Look at it, then move it away: "
+                f"`mv {where}/{NAME}.1 {where}/{NAME}.1.old-{day}`"]
     return []
