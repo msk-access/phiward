@@ -1127,6 +1127,21 @@ def hidden_view(literal: Sequence[str], patterns: Sequence[str], replaced: Seque
 
     keep_names = {os.path.normpath(x) for x in
                   (named if named is not None else [h for h in literal if h not in may_skip])}
+    seen: Dict[str, Any] = {}
+
+    def listed(d: str) -> List[str]:
+        # each folder is read once: the walk, the cost the shrink counts and the view all come
+        # from that one listing, so an entry another process makes meanwhile is not in the view,
+        # and one it removes only lowers the cost (the final check still refuses a view over
+        # its limit, as when a removed entry comes back before the view is made)
+        if d not in seen:
+            try:
+                seen[d] = os.listdir(d)
+            except OSError as exc:
+                seen[d] = exc
+        if isinstance(seen[d], OSError):
+            raise seen[d]
+        return list(seen[d])
     named_dirs: Set[str] = set()  # folded folders that hold a hidden path whose name must not show
     for h in literal:
         h = os.path.normpath(h)
@@ -1152,7 +1167,7 @@ def hidden_view(literal: Sequence[str], patterns: Sequence[str], replaced: Seque
                     continue
                 chain(base)
                 try:
-                    names = [n for n in os.listdir(base) if pathmatch.match_part(part, n) or
+                    names = [n for n in listed(base) if pathmatch.match_part(part, n) or
                              fold(n) == fold(part)]
                 except OSError:
                     if pathmatch.WILD.search(part) and pat not in soft:
@@ -1172,11 +1187,12 @@ def hidden_view(literal: Sequence[str], patterns: Sequence[str], replaced: Seque
                             wild.add(fold(base))  # a hidden name a wildcard chose
             level = nxt
     whole: Set[str] = set()  # folded split folders shown whole: too many entries to rebuild
-    ops = _view_ops(split, hidden, whole, under_replaced, fold)
+    ops = _view_ops(split, hidden, whole, under_replaced, fold, listed)
     total = sum(_OP_ARGS[o[0]] for o in ops)
     if total > limit:
-        whole = _shrink(split, hidden, under_replaced, fold, wild | named_dirs, total, limit)
-        ops = _view_ops(split, hidden, whole, under_replaced, fold)
+        whole = _shrink(split, hidden, under_replaced, fold, wild | named_dirs, total, limit,
+                        listed)
+        ops = _view_ops(split, hidden, whole, under_replaced, fold, listed)
         if sum(_OP_ARGS[o[0]] for o in ops) > limit:
             crowded = any(f in named_dirs or f in wild for f in split)
             raise LaunchError(f"the protected paths need more than {limit} mount arguments in the "
@@ -1190,7 +1206,8 @@ def hidden_view(literal: Sequence[str], patterns: Sequence[str], replaced: Seque
 
 
 def _shrink(split: Dict[str, str], hidden: Dict[str, str], under_replaced: Callable[[str], bool],
-            fold: Callable[[str], str], never: Set[str], total: int, limit: int) -> Set[str]:
+            fold: Callable[[str], str], never: Set[str], total: int, limit: int,
+            listed: Callable[[str], List[str]]) -> Set[str]:
     """The split folders to show whole so the view fits in `limit` arguments: those that save
     the most first. A folder's own mounts depend only on whether it and its parent are shown
     whole (`_view_ops`), so each choice changes the savings of its parent and children only."""
@@ -1218,7 +1235,7 @@ def _shrink(split: Dict[str, str], hidden: Dict[str, str], under_replaced: Calla
             kids[p].append(f)
         own[f] = masks[f] = 0
         try:
-            names = os.listdir(x)
+            names = listed(x)
             listable[f] = True
         except OSError:
             listable[f] = False
@@ -1228,7 +1245,8 @@ def _shrink(split: Dict[str, str], hidden: Dict[str, str], under_replaced: Calla
             fc = fold(c)
             if fc in hidden:
                 masks[f] += 1
-            elif not (fc in split or under_replaced(c) or (x == "/" and n in ("proc", "dev"))):
+            elif not (fc in split or under_replaced(c) or (x == "/" and n in ("proc", "dev"))) \
+                    and os.path.lexists(c):  # as `_view_ops` counts: one gone is not rebuilt
                 own[f] += 1
     whole: Set[str] = set()
 
@@ -1265,8 +1283,10 @@ def _shrink(split: Dict[str, str], hidden: Dict[str, str], under_replaced: Calla
 
 def _view_ops(split: Dict[str, str], hidden: Dict[str, str], whole: Set[str],
               under_replaced: Callable[[str], bool],
-              fold: Callable[[str], str]) -> List[Tuple[str, ...]]:
-    """The mount operations of `hidden_view`, with the folders in `whole` shown whole."""
+              fold: Callable[[str], str],
+              listed: Callable[[str], List[str]]) -> List[Tuple[str, ...]]:
+    """The mount operations of `hidden_view`, with the folders in `whole` shown whole.
+    `listed`: the folder's names as `hidden_view` read them."""
     ops: List[Tuple[str, ...]] = []
     kids: Dict[str, List[Tuple[str, str]]] = {}  # folded folder -> its split entries, sorted
     for f, x in sorted(split.items()):
@@ -1274,7 +1294,7 @@ def _view_ops(split: Dict[str, str], hidden: Dict[str, str], whole: Set[str],
 
     def emit(d: str, inside_whole: bool = False) -> None:
         try:
-            names = sorted(os.listdir(d))
+            names = sorted(listed(d))
             listable = fold(d) not in whole
         except OSError:
             names, listable = [], False
@@ -1291,7 +1311,7 @@ def _view_ops(split: Dict[str, str], hidden: Dict[str, str], whole: Set[str],
             # every entry whose folded name is hidden, by the name it has on disk (a case or
             # Unicode form other than the one written): as hidden as in a rebuilt folder
             try:
-                on_disk = [os.path.join(d, n) for n in sorted(os.listdir(d))
+                on_disk = [os.path.join(d, n) for n in sorted(listed(d))
                            if fold(os.path.join(d, n)) in hidden]
             except OSError:  # cannot be listed: the names as written
                 on_disk = [os.path.join(d, os.path.basename(x)) for f, x in sorted(hidden.items())

@@ -60,8 +60,10 @@ _PLACES = ("PHIWARD_CONFIG", "PHIWARD_SPOOL", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_H
 
 def pytest_configure(config):
     """The made-up trees and temp files never lie in a git work tree (a test's `git commit`
-    would land in that repository) or in a `.claude` folder (every tree would be a project of
-    it). The run has a made-up HOME."""
+    would land in that repository), in a `.claude` folder or below a folder that holds one (a
+    Claude Code project, a home folder with Claude Code's settings: phiward takes every tree
+    there for a project, as setup_cmd's project lookup walks up to /). The run has a made-up
+    HOME."""
     if os.environ.get("GIT_DIR") or os.environ.get("GIT_WORK_TREE"):
         raise pytest.UsageError("GIT_DIR or GIT_WORK_TREE is set: a test's git commands would "
                                 f"use that repository. Unset them and {STEP}.")
@@ -75,7 +77,8 @@ def pytest_configure(config):
         p = Path(os.path.realpath(base))
         for d in [p, *p.parents]:
             where = ("a .claude folder" if d.name == ".claude" else
-                     "a git work tree" if os.path.lexists(d / ".git") else "")
+                     "a folder that holds a .claude folder" if os.path.lexists(d / ".claude")
+                     else "a git work tree" if os.path.lexists(d / ".git") else "")
             if where:
                 raise pytest.UsageError(f"the temp folder {base} is inside {where} ({d}): "
                                         f"{STEP}, and a TMPDIR outside it.")
