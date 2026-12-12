@@ -151,7 +151,8 @@ def doctor_lines() -> List[str]:
         try:
             if os.path.lexists(os.path.join(path, NAME)):
                 os.close(_open_file(dfd, _FLAGS & ~os.O_CREAT))
-            elif not os.access(path, os.W_OK):
+            # also with the file there: its move at the size limit needs the folder
+            if not os.access(path, os.W_OK):
                 raise PermissionError("the folder cannot be written")
         finally:
             os.close(dfd)

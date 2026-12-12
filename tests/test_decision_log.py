@@ -96,21 +96,35 @@ def _broker_refusal(tree, monkeypatch):
     assert code == 3, out.getvalue()
 
 
-def _proxy_refusal(tree, monkeypatch):
+def _proxy_line(timeout=5):
+    """The status line a proxy with an empty host list answers a CONNECT with ("" when none
+    came in `timeout` seconds)."""
     from phiward import netproxy
     p = netproxy.Proxy("f" * 32, hosts=[], own_addresses=lambda: set())
     p.listen_loopback()
     p.serve()
     try:
-        c = socket.create_connection(("127.0.0.1", p.port), timeout=5)
+        c = socket.create_connection(("127.0.0.1", p.port), timeout=timeout)
         auth = base64.b64encode(b"phiward:" + b"f" * 32).decode()
         c.sendall(f"CONNECT fake-pt-0001.example.invalid:443 HTTP/1.1\r\n"
                   f"Proxy-Authorization: Basic {auth}\r\n\r\n".encode())
-        line = c.recv(4096).split(b"\r\n")[0]
+        try:
+            line = c.recv(4096).split(b"\r\n")[0]
+        except socket.timeout:
+            line = b""
         c.close()
     finally:
         p.close()
+    return line
+
+
+def _proxy_refusal(tree, monkeypatch):
+    line = _proxy_line()
     assert b" 403 " in line, line
+    for _ in range(100):  # the line is written after the answer is sent
+        if _entries(tree):
+            break
+        time.sleep(0.05)
 
 
 REFUSALS = {"hook": (_hook_deny, "deny", "protected-paths"),
@@ -195,22 +209,35 @@ def _file_is_a_fifo(tree):
     os.mkfifo(_log(tree))
 
 
+def _folder_read_only(tree):
+    """The file can take a line, but the folder cannot take the move at the size limit."""
+    _folder(tree).mkdir(mode=0o700)
+    _log(tree).write_text("")
+    os.chmod(_folder(tree), 0o500)
+
+
 @pytest.mark.parametrize("spoil", [_folder_is_a_file, _folder_is_a_link, _folder_others_write,
-                                   _file_is_a_link, _file_has_another_name, _file_is_a_fifo])
+                                   _file_is_a_link, _file_has_another_name, _file_is_a_fifo,
+                                   _folder_read_only])
 def test_a_log_that_cannot_be_written_changes_no_decision_and_doctor_says_so(tree, capsys,
                                                                           monkeypatch, spoil):
     _folder(tree).parent.mkdir(parents=True, exist_ok=True)
     spoil(tree)
-    code, out, err = _hook(tree, tree / "phi" / "FAKE-PT-0001.bam")
-    assert code == 2 and "protected" in err, (out, err)
-    with monkeypatch.context() as m:
-        code, out, err = _hook_ask(tree, m)
-    assert code == 0 and json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "ask"
-    assert [(p.name, p.read_text()) for p in (tree / "pub").iterdir()] in ([], [("planted", "")])
-    from phiward import doctor
-    doctor.main([])
-    printed = capsys.readouterr().out
-    assert "WARNING: the decision log" in printed, printed
+    try:
+        code, out, err = _hook(tree, tree / "phi" / "FAKE-PT-0001.bam")
+        assert code == 2 and "protected" in err, (out, err)
+        with monkeypatch.context() as m:
+            code, out, err = _hook_ask(tree, m)
+        assert code == 0 and json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "ask"
+        assert [(p.name, p.read_text()) for p in (tree / "pub").iterdir()] in (
+            [], [("planted", "")])
+        from phiward import doctor
+        doctor.main([])
+        printed = capsys.readouterr().out
+        assert "WARNING: the decision log" in printed, printed
+    finally:
+        if _folder(tree).is_dir() and not _folder(tree).is_symlink():
+            os.chmod(_folder(tree), 0o700)  # so the tree can be removed
 
 
 def test_a_full_log_moves_to_the_older_file_and_the_new_one_says_so(tree):
@@ -233,6 +260,18 @@ def test_each_reason_the_proxy_refuses_an_address_has_its_rule(address, rule):
     import ipaddress
     why = netproxy.address_problem(address, {ipaddress.ip_address("192.0.2.7")})
     assert netproxy.LOG_RULES[why] == rule
+
+
+def test_the_proxy_answers_a_refusal_before_it_writes_the_log(tree, monkeypatch):
+    import threading
+    from phiward import decisionlog
+    release = threading.Event()
+    monkeypatch.setattr(decisionlog, "record", lambda *a, **k: release.wait(10))
+    try:
+        line = _proxy_line(timeout=3)  # a stalled log must not hold the answer back
+    finally:
+        release.set()
+    assert b" 403 " in line, line
 
 
 class _JobSpool:

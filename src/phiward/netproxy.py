@@ -329,9 +329,10 @@ _pair = socket.socketpair  # the socket pairs of the relay (a seam for the tests
 
 
 class _Refuse(Exception):
-    def __init__(self, code: int, why: str, extra: str = "") -> None:
+    def __init__(self, code: int, why: str, extra: str = "", log: str = "") -> None:
         super().__init__(why)
-        self.code, self.why, self.extra = code, why, extra
+        # log: the decision log's rule (decisionlog.RULES), written after the answer is sent
+        self.code, self.why, self.extra, self.log = code, why, extra, log
 
 
 MAX_REFUSALS = 20  # distinct (host, why) refusals kept for the line at exit
@@ -472,8 +473,6 @@ class Proxy:
             self._refused_count += 1
             if len(self._refused) < MAX_REFUSALS and (host, why) not in self._refused:
                 self._refused.append((host, why))
-        # the decision log gets the kind of refusal, never the host (outside the lock: a file)
-        decisionlog.record("launch_proxy", "refuse", LOG_RULES.get(why, "other"))
 
     def refusals(self) -> List[Tuple[str, str]]:
         """The first MAX_REFUSALS distinct (host, why) of the targets this proxy refused."""
@@ -595,6 +594,8 @@ class Proxy:
                 remote, rest, early = self._decide(c)
             except _Refuse as r:
                 self._refuse(c, r)
+                if r.log:  # the kind of refusal, never the host; after the answer is sent
+                    decisionlog.record("launch_proxy", "refuse", r.log)
                 return
             c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n" + early)
             if rest:
@@ -640,25 +641,26 @@ class Proxy:
             # before any lookup: a name that is not listed is not even looked up
             shown = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
             self._note_refusal(shown, NOT_LISTED_WHY)
-            raise _Refuse(403, f"{shown} is {NOT_LISTED_WHY}; {NOT_LISTED_STEP}")
+            raise _Refuse(403, f"{shown} is {NOT_LISTED_WHY}; {NOT_LISTED_STEP}",
+                          log=LOG_RULES[NOT_LISTED_WHY])
         try:
             addrs = list(dict.fromkeys(self.resolver(host, port)))
         except Exception:  # noqa: BLE001 - any lookup failure refuses
             addrs = []
         if not addrs:
             self._note_refusal(host, "does not resolve here")
-            raise _Refuse(403, f"{host} does not resolve here")
+            raise _Refuse(403, f"{host} does not resolve here", log="no_resolve")
         try:
             own = self.own_addresses()
         except Exception:  # noqa: BLE001 - cannot tell: refuse
-            decisionlog.record("launch_proxy", "refuse", "no_own_addresses")
-            raise _Refuse(403, "this machine's addresses cannot be read") from None
+            raise _Refuse(403, "this machine's addresses cannot be read",
+                          log="no_own_addresses") from None
         for a in addrs:
             why = address_problem(a, own, self.allow)
             if why:
                 self._note_refusal(host, why)
                 step = f"; {PRIVATE_STEP}" if why == PRIVATE_WHY else ""
-                raise _Refuse(403, f"{host} is {why}{step}")
+                raise _Refuse(403, f"{host} is {why}{step}", log=LOG_RULES.get(why, "other"))
         # every address was checked above; each is tried in turn, with a short timeout
         each = min(self.connect_timeout, PER_ADDRESS_TIMEOUT)
         for ip in addrs:
