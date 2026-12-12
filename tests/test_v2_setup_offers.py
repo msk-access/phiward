@@ -16,6 +16,7 @@ import ast
 import hashlib
 import io
 import os
+import signal
 import stat
 import sys
 from pathlib import Path
@@ -583,7 +584,9 @@ def test_an_interrupt_before_the_move_leaves_no_env_and_setup_makes_it_again(lin
         if a[1 if name == "rename" else 0] != target:
             return real(*a, **k)
         if name == "mkdir":
-            real(*a, **k)  # the claim is made; the interrupt comes before the next line
+            real(*a, **k)  # the claim is made, and Ctrl-C arrives as the mkdir returns
+            os.kill(os.getpid(), signal.SIGINT)
+            return None
         raise KeyboardInterrupt
     monkeypatch.setattr(claude_env.os, name, stop)
     with pytest.raises(KeyboardInterrupt):
@@ -591,6 +594,23 @@ def test_an_interrupt_before_the_move_leaves_no_env_and_setup_makes_it_again(lin
     monkeypatch.setattr(claude_env.os, name, real)
     assert claude_env.state(str(lin)) == "none"
     assert claude_env.make(str(lin)).ok and claude_env.state(str(lin)) == "ours"
+
+
+def test_an_interrupt_before_the_claim_keeps_another_setups_claim(lin, monkeypatch):
+    """Ctrl-C just before setup's own mkdir, while another setup's empty claim holds the name:
+    setup removes nothing it did not make."""
+    real = os.mkdir
+    target = lin / "claude-env"
+
+    def mkdir(path, *a, **k):
+        if path == str(target):
+            real(path)  # the other setup's claim
+            raise KeyboardInterrupt  # before this setup's own mkdir runs
+        return real(path, *a, **k)
+    monkeypatch.setattr(claude_env.os, "mkdir", mkdir)
+    with pytest.raises(KeyboardInterrupt):
+        claude_env.make(str(lin))
+    assert target.is_dir() and not os.listdir(target)
 
 
 @pytest.mark.parametrize("what", ["empty-folder", "file-in-claimed-folder", "rename-fails"])

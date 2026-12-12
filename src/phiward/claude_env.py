@@ -23,6 +23,7 @@ import hashlib
 import os
 import pwd
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -509,20 +510,19 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
     # record, new or not at all (O_EXCL), then the env moved over the claim: a rename of a
     # folder over an empty folder replaces it without a word, and over one with a file in it
     # fails. Not moved: the claim (only while empty) and the record this call wrote go, what
-    # landed stays. Each flag is set before the step it names can be undone by an interrupt
-    # (KeyboardInterrupt comes between two bytecodes): `claimed` before the mkdir, and back to
-    # False when the mkdir fails; `wrote` right after the record is opened. In the bytecodes
-    # around the mkdir the empty folder removed may not be ours (rmdir removes only an empty
-    # one; a setup whose claim went still moves its env onto the free name). A kill between the
-    # mkdir and the move leaves the claim: the next setup gives the step that moves it aside
+    # landed stays. `claimed` says whether this call made the folder: Ctrl-C waits while the
+    # mkdir runs and the flag is set (KeyboardInterrupt comes between two bytecodes), so it
+    # never removes another setup's claim nor leaves its own. `wrote` is set right after the
+    # record is opened. A kill between the mkdir and the move leaves the claim: the next setup
+    # gives the step that moves it aside
     claimed = wrote = stale = False
     try:
-        claimed = True
         try:
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
             os.mkdir(target, 0o700)
-        except OSError:
-            claimed = False
-            raise
+            claimed = True
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
         new_record = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         try:
             fd = os.open(rec, new_record, 0o600)
