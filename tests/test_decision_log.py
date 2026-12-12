@@ -94,6 +94,7 @@ def _broker_refusal(tree, monkeypatch):
                             "args": ["--", "cat", str(tree / "phi" / "FAKE-PT-0001.bam")],
                             "cwd": str(tree / "repo")}, out)
     assert code == 3, out.getvalue()
+    b.notes.join()  # the broker's entries are written by a thread of their own
 
 
 def _proxy_line(timeout=5):
@@ -326,8 +327,70 @@ def test_each_gateway_request_gets_one_entry(tree, monkeypatch, case, want):
         monkeypatch.setattr(run, "execute", lambda *a, **k: 0)
     fd = os.open(str(tree / "out.log"), os.O_WRONLY | os.O_CREAT, 0o600)
     b.run_job("r1", fd)
+    b.notes.join()
     got = [(e["decision"], e["rule"], e.get("exit")) for e in _entries(tree)]
     assert got == want
+
+
+class _ClaimSpool(_JobSpool):
+    """A spool folder whose output file for a request already exists (a refusal at claim)."""
+
+    def __init__(self, path, body):
+        super().__init__(body)
+        self.fd, self.written = os.open(path, os.O_RDONLY | os.O_DIRECTORY), []
+
+    def exists(self, name):
+        return False
+
+    def create(self, name):
+        raise OSError("exists")
+
+    def write_new(self, name, data):
+        self.written.append(name)
+
+
+@pytest.mark.parametrize("step", ["claim", "run_job"])
+def test_a_stalled_log_holds_back_no_answer_of_the_broker(tree, monkeypatch, step):
+    import threading
+    from phiward import broker, decisionlog, run
+    entered, release = threading.Event(), threading.Event()
+
+    def stalled(*a, **k):
+        entered.set()
+        release.wait(10)
+    monkeypatch.setattr(decisionlog, "record", stalled)
+    monkeypatch.setattr(run, "execute", lambda *a, **k: 0)
+    spool = tree / "spool"
+    spool.mkdir()
+    (spool / "req-r1.json").write_text("")
+    body = {"cmd": "run", "args": ["--", "true"], "cwd": str(tree / "repo")}
+    b = broker.Broker(_ClaimSpool(str(spool), body), io.StringIO())
+    if step == "claim":
+        go = lambda: b.claim("r1", "req-r1.json")  # noqa: E731
+    else:
+        fd = os.open(str(tree / "out.log"), os.O_WRONLY | os.O_CREAT, 0o600)
+        go = lambda: b.run_job("r1", fd)  # noqa: E731
+    import threading as t
+    th = t.Thread(target=go, daemon=True)
+    th.start()
+    try:
+        th.join(3)
+        assert not th.is_alive(), "the broker waited on the log"
+        assert b.spool.written == ["done-r1.json"]
+        assert entered.wait(10)  # the entry still reaches the log
+    finally:
+        release.set()
+        th.join(10)
+        b.notes.join()
+        os.close(b.spool.fd)
+
+
+def test_a_line_left_without_its_end_does_not_swallow_the_next_entry(tree):
+    _folder(tree).mkdir(parents=True, mode=0o700)
+    _log(tree).write_text('{"time": "2026-')  # a write the disk cut short
+    _hook(tree, tree / "phi" / "FAKE-PT-0001.bam")
+    last = json.loads(_log(tree).read_text().splitlines()[-1])
+    assert (last["layer"], last["decision"]) == ("hook", "deny")
 
 
 # ---- the broker's own log -----------------------------------------------------------------------

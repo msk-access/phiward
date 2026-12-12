@@ -100,6 +100,7 @@ STALE = 10.0  # a heartbeat older than this means no broker
 MAX_REQUEST = 256 * 1024  # bytes
 MAX_ARGS = 4096
 QUEUE_PER_JOB = 8  # waiting requests per worker; past this, "busy"
+NOTES_MAX = 1000  # decision log entries that wait for a slow log; past this, dropped
 STATUS_SECONDS = 2.0  # how often the broker checks whether its status changed
 GC_SECONDS = 3600  # leftover files older than this are removed
 _ID = r"[0-9a-f]{16,64}"
@@ -564,6 +565,24 @@ class Broker:
         self.jobs: queue.Queue[Any] = queue.Queue()
         self.max_jobs = max_jobs
         self.stop = threading.Event()
+        # the decision log's entries: a thread of their own writes them, so a slow log holds
+        # back no answer, no done file and not the main loop (a full queue drops the entry)
+        self.notes: queue.Queue[Any] = queue.Queue(maxsize=NOTES_MAX)
+        threading.Thread(target=self.write_notes, daemon=True).start()
+
+    def note(self, decision: str, rule: str, exit: Optional[int] = None) -> None:
+        try:
+            self.notes.put_nowait((decision, rule, exit))
+        except queue.Full:
+            pass
+
+    def write_notes(self) -> None:
+        while True:
+            decision, rule, exit = self.notes.get()
+            try:
+                decisionlog.record("broker", decision, rule, exit=exit)
+            finally:
+                self.notes.task_done()
 
     def say(self, msg: str) -> None:
         self.log.write(f"[broker {time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
@@ -633,7 +652,7 @@ class Broker:
         except OSError:
             self.say(f"request {rid[:8]} refused: its output file already exists")
             self.finish(rid, 3)
-            decisionlog.record("broker", "refuse", "output_exists")
+            self.note("refuse", "output_exists")
             return
         if self.gateway:
             self.say(f"request {rid[:8]} refused: the gateway cannot run on this host")
@@ -644,7 +663,7 @@ class Broker:
                 self.say(f"request {rid[:8]}: the refusal could not be written")
             finally:
                 self.finish(rid, 3)
-                decisionlog.record("broker", "refuse", "gateway_unavailable")
+                self.note("refuse", "gateway_unavailable")
             return
         if self.jobs.qsize() >= self.max_jobs * QUEUE_PER_JOB:
             self.say(f"request {rid[:8]} refused: busy")
@@ -652,7 +671,7 @@ class Broker:
                 out.write("refused: the broker is busy (too many requests wait); try again "
                           "later\n")
             self.finish(rid, 3)
-            decisionlog.record("broker", "refuse", "busy")
+            self.note("refuse", "busy")
             return
         self.jobs.put((rid, outfd))
 
@@ -692,7 +711,7 @@ class Broker:
         finally:
             self.finish(rid, code)
             if rule:  # `execute` records its own
-                decisionlog.record("broker", "failed" if rule == "error" else "refuse", rule)
+                self.note("failed" if rule == "error" else "refuse", rule)
 
     def execute(self, rid: str, body: Dict[str, Any], out: TextIO) -> int:
         cancelled = lambda: self.spool.exists(f"cancel-{rid}")  # noqa: E731
@@ -703,7 +722,7 @@ class Broker:
                       "from what the operator approved, or were never approved. The operator "
                       "runs `phiward doctor`, which names them, checks them, runs `phiward pin` "
                       f"in their own terminal, and restarts the broker: {restart_hint()}.\n")
-            decisionlog.record("broker", "refuse", "unapproved_programs")
+            self.note("refuse", "unapproved_programs")
             return 3
         if self.masking.failed:
             self.say(f"request {rid[:8]} refused: the masking check failed")
@@ -713,14 +732,14 @@ class Broker:
                       "self-test failed. The operator runs "
                       "`phiward doctor`, fixes the config "
                       f"and restarts the broker: {restart_hint()}.\n")
-            decisionlog.record("broker", "refuse", "masking_check")
+            self.note("refuse", "masking_check")
             return 3
         if config_print() != self.config_print:
             self.say(f"request {rid[:8]} refused: the config changed since the broker started")
             out.write("refused: the phiward config changed since the broker started. The "
                       "operator reads the change and restarts the broker: "
                       f"{restart_hint()}.\n")
-            decisionlog.record("broker", "refuse", "config_changed")
+            self.note("refuse", "config_changed")
             return 3
         env = command_env()
         self.say(f"request {rid[:8]}: {body['cmd']} ({len(body['args'])} words)")
@@ -735,7 +754,7 @@ class Broker:
         finally:
             run.log.fn = None
         self.say(f"request {rid[:8]}: reported exit {code}")
-        decisionlog.record("broker", "ran", body["cmd"], exit=code)
+        self.note("ran", body["cmd"], exit=code)
         return code
 
 

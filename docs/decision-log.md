@@ -82,7 +82,12 @@ own terminal.
 The hook and the prompt scan write the line after their decision is given. On a home folder
 that hangs (a stuck network file system), that write can hang too, until Claude Code's hook
 timeout. The hook reads its config from the home folder before it decides, so this adds no new
-kind of wait.
+kind of wait. The broker and the launch proxy send their answer first, and the broker writes its
+lines from a thread of its own: a slow log holds back no answer. When 1,000 of the broker's
+lines wait, it drops the next ones.
+
+A full disk can cut a line short. The next line starts on a line of its own, so only the cut
+line is lost; `jq -R 'fromjson? | ...'` reads past it.
 
 ## How to read it
 

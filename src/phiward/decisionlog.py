@@ -38,7 +38,7 @@ RULES = {
     "launch_proxy": {"not_listed", "no_resolve", "own_address", "local", "not_public",
                      "private", "translated", "not_an_address", "no_own_addresses"},
 }
-_FLAGS = (os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+_FLAGS = (os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
           | getattr(os, "O_CLOEXEC", 0))
 
 
@@ -129,6 +129,9 @@ def record(layer: str, decision: str, rule: str, exit: Optional[int] = None) -> 
                     if new is not None:
                         os.close(fd)
                         fd = new
+                end = os.fstat(fd).st_size
+                if end and os.pread(fd, 1, end - 1) != b"\n":
+                    line = b"\n" + line  # a line cut short before: it stays apart from this one
                 os.write(fd, line)
             finally:
                 os.close(fd)
