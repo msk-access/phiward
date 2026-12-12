@@ -401,6 +401,7 @@ def test_a_progress_line_comes_before_the_env_is_made(fresh, tree):
 def test_the_styled_progress_line_counts_and_stops(fresh, tree, monkeypatch):
     import threading
     import time
+    import types
     real = claude_env.make
 
     def slow(h, only_socat=False):
@@ -410,14 +411,26 @@ def test_the_styled_progress_line_counts_and_stops(fresh, tree, monkeypatch):
     monkeypatch.setattr(claude_env, "make", slow)
     started = []
 
+    joined = []
+
     class Seen(threading.Thread):  # the threads setup starts: other tests' threads may come
         def start(self):            # and go meanwhile, so the count of all of them is no test
             started.append(self)
             super().start()
-    monkeypatch.setattr(setup_cmd.threading, "Thread", Seen)
+
+        def join(self, timeout=None):
+            super().join(timeout)
+            if not self.is_alive():
+                joined.append(self)
+    # setup's own name only: the threading module is every module's, and a thread another
+    # test left may start meanwhile
+    monkeypatch.setattr(setup_cmd, "threading",
+                        types.SimpleNamespace(Thread=Seen, Event=threading.Event))
     _code, out = _run(fresh, tree, ask_class=lambda i, o: setup_cmd.Ask(i, o, style="styled"))
     assert "\r" in out and "0:01" in out, out
-    assert started and not [t for t in started if t.is_alive()], started
+    # setup waited for each thread to end: one that ended on its own before this check, but that
+    # setup never waited for, could still be writing when setup prints its next line
+    assert started and all(t in joined for t in started), (started, joined)
 
 
 # --- the stop message -----------------------------------------------------------------------------

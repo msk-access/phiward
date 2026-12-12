@@ -7,6 +7,7 @@ Written by the review in a Linux container; part of the suite since round 18f.
 import io
 import json
 import os
+import queue
 import shutil
 import subprocess
 import time
@@ -262,6 +263,7 @@ def _stub_broker():
     b.config_print = broker.config_print()
     b.unapproved = pin.unapproved(config.load("/"))
     b.masking = phicheck.check(config.load("/"), "/")
+    b.notes = queue.Queue()  # the decision log's entries (no thread writes them here)
     return b
 
 

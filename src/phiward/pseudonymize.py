@@ -128,8 +128,10 @@ The kinds (the extensions decide; the content must fit them):
   matter, an HTML comment) is free text, refused. A line with a backslash or a backtick (an
   escaped pipe, a code span), with <, [ or ] (inline HTML, a link, an image), or a second
   alignment row (two tables need a blank line between them) is refused, and so is a header
-  with emphasis or an entity (**id**, _mrn_, &#95;; an _ between two letters or digits
-  is not emphasis). Each table follows the table rules
+  with emphasis or an entity (**id**, _mrn_, &#95;; an _ between two letters or digits,
+  also a lone _ beside a combining mark such as an accent written as a second character, is
+  not emphasis; in a header, lone means the only _ of its row). Each table
+  follows the table rules
   with the names of --columns, --drop and --keep that its header holds; each name is in
   some table, and one ID gets one code in all of them. The body rows of a table with a
   coded column are shuffled; the header and the alignment row are kept. For the scan, each
@@ -154,9 +156,10 @@ The rules:
 - Every column whose header looks like an identifier (the built-in list and [sanitize]
   id_columns) is named in --columns, --drop or --keep. A header the sanitizer would mask is
   refused. A cell's ID is the cell without outer spaces; an empty cell stays empty; a cell
-  with a control character, a line or paragraph separator (U+2028, U+2029) or an invisible
-  mark (a format character, a variation selector, a Hangul filler) is refused: remove it
-  first (for an ID the key already holds with the mark, start a new key). In Markdown, a
+  with a control character, a line or paragraph separator (U+2028, U+2029), an invisible
+  mark (a format character, a variation selector, a Hangul filler) or escapes or entities
+  nested more than 4 deep is refused: remove it first (for an ID the key already holds with
+  the mark, start a new key). In Markdown, a
   cell to code with emphasis or an HTML entity is refused.
   Two IDs that are the same once normalized as the scan below reads them (P-1, p-1, a
   full-width P, an en dash; FAKE%2DPT-0001, FAKE PT 0001 for FAKE-PT-0001; 999**0005** for
@@ -909,17 +912,30 @@ def _has_mark(text: str) -> bool:
         any(unicodedata.category(ch) == "Cc" for ch in text)
 
 
-BAD_ID = "holds a tab, a line break, a control character or an invisible mark"
+BAD_ID = ("holds a tab, a line break, a control character or an invisible mark, or escapes or "
+          "entities nested too deep to read")
 # kept free text (`_Matcher.marked`)
 MARK = ("an invisible mark or a control character not right beside an emoji or a symbol, or "
         "escapes nested too deep to read")
 
 
-def _bad_id_text(text: str) -> bool:
-    """Whether a value to code holds a tab, a line break (also U+2028, U+2029), a control
-    character or an invisible mark (`_has_mark`): the key would keep a spelling the scan reads
-    without it."""
+def _bad_name_text(text: str) -> bool:
+    """Whether a text holds a tab, a line break (also U+2028, U+2029), a control character or
+    an invisible mark (`_has_mark`)."""
     return _has_mark(text) or any(unicodedata.category(ch) in ("Zl", "Zp") for ch in text)
+
+
+def _bad_id_text(text: str) -> bool:
+    """Whether a value to code holds what `_bad_name_text` refuses (the key would keep a
+    spelling the scan reads without it), or escapes or entities still changing after the last
+    round (`_md_readings`: the scan cannot read it to the end)."""
+    if _bad_name_text(text):
+        return True
+    try:
+        _md_readings(text)
+    except ValueError:
+        return True
+    return False
 
 
 def _is_id_header(name: str, globs: List[str]) -> bool:
@@ -1101,9 +1117,9 @@ def build(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, rows: Lis
     ids: List[str] = []
     seen = set()
     for i, v in _coded_cells(rows[1:], list(coded)):
-        if _bad_id_text(v):
-            raise Refused(f"a cell of column {i + 1} {BAD_ID}.")
         if v not in seen:
+            if _bad_id_text(v):
+                raise Refused(f"a cell of column {i + 1} {BAD_ID}.")
             seen.add(v)
             ids.append(v)
     # an ID of the key or of a coded column left anywhere in the output would link its code to
@@ -1204,11 +1220,14 @@ def _sample_check(samples: List[str], keep: "set[int]", san: Sanitizer) -> None:
     if any(n > len(samples) for n in keep):
         raise Refused("--keep-samples names a sample number the VCF does not have.")
     for n, s in enumerate(samples, 1):
-        if not s.strip() or s != s.strip() or _bad_id_text(s) or \
+        if not s.strip() or s != s.strip() or _bad_name_text(s) or \
                 any(unicodedata.category(ch).startswith("C") for ch in s):
             raise Refused(f"the name of sample {n} (column {n + 9}) is empty, has outer spaces "
                           "or holds an invisible or control character or a line or paragraph "
                           "separator.")
+        if n not in keep and _bad_id_text(s):
+            raise Refused(f"the name of sample {n} (column {n + 9}) holds escapes or entities "
+                          "nested too deep to read.")
         if n in keep:
             if not _clean_both(san, s):
                 raise Refused(f"the kept name of sample {n} (column {n + 9}) holds what the "
@@ -1624,9 +1643,17 @@ def _md_readings(text: str) -> List[str]:
     raise ValueError("entities nested too deep")
 
 
-def _md_header_markup(header: str) -> bool:
-    """Whether a Markdown header holds emphasis markup (`MD_MARKUP`) or an HTML entity."""
-    return bool(MD_MARKUP.search(header)) or html.unescape(header) != header
+def _md_header_markup(header: str, row: Optional[List[str]] = None) -> bool:
+    """Whether a Markdown header holds emphasis markup (`MD_MARKUP`) or an HTML entity. A
+    lone `_` beside a combining mark is inside a word (CommonMark: a mark is neither space nor
+    punctuation), as in `é_1` for `e<U+0301>_1`: `MD_MARKUP` reads a text with one `_` without
+    its marks. Two `_` can make emphasis for a reader that takes a mark for an edge
+    (`9<U+0301>_999_<U+0301>2`), also in two cells of one header `row` for a reader that does
+    not parse tables: read as written."""
+    lone = sum(h.count("_") for h in (row if row is not None else [header])) == 1
+    bare = header if not lone else \
+        "".join(ch for ch in header if not unicodedata.category(ch).startswith("M"))
+    return bool(MD_MARKUP.search(bare)) or html.unescape(header) != header
 
 
 def _md_marked(text: str) -> bool:
@@ -1668,7 +1695,7 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
     ids = set()
     for t, rows in enumerate(tables, 1):
         for c, h in enumerate(rows[0], 1):
-            if _md_header_markup(h):
+            if _md_header_markup(h, rows[0]):
                 raise Refused(f"table {t}: the header of column {c} holds Markdown or HTML "
                               "markup or an entity: write it plain.")
         keys = [col_key(h) for h in rows[0]]
@@ -1684,6 +1711,8 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
             # (`999**0005**` as `9990005`, `&#45;` as `-`, `&#7;` as nothing, also behind
             # NFKC or an escape: `＆#45;`, `%26%2345%3B`): an ID is written plain, as a
             # header is
+            if _bad_id_text(v):  # before `_md_marked`, which cannot read a cell nested too deep
+                raise Refused(f"table {t}: a cell of column {i + 1} {BAD_ID}.")
             if _md_marked(v):
                 raise Refused(f"table {t}: a cell of column {i + 1} holds emphasis or an "
                               "HTML entity: write the ID plain.")
@@ -1706,7 +1735,7 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
         except Refused as exc:
             raise Refused(f"table {t}: {exc}") from None
         for h in table[0]:
-            if "|" in h or "\\" in h or "`" in h or _md_header_markup(h):
+            if "|" in h or "\\" in h or "`" in h or _md_header_markup(h, table[0]):
                 raise Refused(f"table {t}: a new header holds a pipe, a backslash, a backtick, "
                               "markup or an entity.")
         work.codes.update(new)

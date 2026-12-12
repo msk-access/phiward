@@ -113,10 +113,13 @@ class Kit:
                                text=True, timeout=60, start_new_session=True, preexec_fn=pre)
             return p.returncode, p.stdout + p.stderr
         master, slave = pty.openpty()
+        # typed ahead before the child starts, while this process holds the slave open: once a
+        # child that exits at once (a cut download) and this process have both closed it, a
+        # write to the master fails (EIO on macOS)
+        os.write(master, answer.encode())
         p = subprocess.Popen(argv, env=env, stdin=slave, stdout=slave, stderr=slave, cwd=cwd,
                              start_new_session=True, preexec_fn=pre)
         os.close(slave)
-        os.write(master, answer.encode())
         out, deadline = b"", time.time() + 60
         while time.time() < deadline:
             r, _, _ = select.select([master], [], [], 0.2)

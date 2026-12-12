@@ -25,18 +25,33 @@ def test_a_child_sees_the_made_up_home(tree):
     assert got == [home, home, home], r.stdout + r.stderr
 
 
-def test_no_path_folder_holds_a_claude(tmp_path):
+def test_no_path_folder_holds_a_claude():
     """A child inherits PATH: with no `claude` on it, no child runs the real one (`claude
     --version`) or changes its folder (install's fix). A test's own made-up `claude` is put
     on PATH by the test."""
-    import conftest
-    a, b, c = tmp_path / "a", tmp_path / "b", tmp_path / "c"
-    for d in (a, b, c):
-        d.mkdir()
-    (a / "claude").write_text("#!/bin/sh\n")
-    assert conftest._without_real_claude(f"{a}:{b}:{c}") == f"{b}:{c}"
     assert not [e for e in os.environ["PATH"].split(":")
                 if os.path.lexists(os.path.join(e or ".", "claude"))]
+    r = subprocess.run(["/bin/sh", "-c", "command -v claude"], capture_output=True, text=True,
+                       timeout=60)
+    assert r.returncode != 0 and not r.stdout, r.stdout
+
+
+def test_a_run_drops_a_path_folder_that_holds_a_claude(tmp_path):
+    """The test above, in a run whose PATH starts with a made-up folder that holds a `claude`
+    (as an operator's Homebrew folder may): the run leaves that folder out and says so."""
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    (fake / "claude").write_text("#!/bin/sh\necho FAKE-claude-ran\n")
+    (fake / "claude").chmod(0o755)
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("PHIWARD_CHECK_SKIPS", "PHIWARD_WRITE_SKIPS")}  # the outer run's lists
+    env["PATH"] = f"{fake}:{os.environ['PATH']}"
+    r = subprocess.run([PY, "-m", "pytest", "-q", "-s", "-p", "no:cacheprovider",
+                        f"--basetemp={tmp_path / 'pt'}",
+                        "tests/test_suite_isolation.py::test_no_path_folder_holds_a_claude"],
+                       cwd=str(ROOT), capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert str(fake) in r.stderr and "NOTE" in r.stderr, r.stderr
 
 
 def test_a_child_with_the_real_home_fails_the_test():
@@ -46,16 +61,17 @@ def test_a_child_with_the_real_home_fails_the_test():
         subprocess.run(["true"], env=env, timeout=60)
 
 
-@pytest.mark.parametrize("place", ["git", "claude", "temproot", "same"])
+@pytest.mark.parametrize("place", ["git", "claude", "project", "temproot", "same"])
 def test_the_suite_refuses_a_basetemp_in_a_repository_or_a_claude_folder(tmp_path, place):
-    """temproot: the basetemp is safe, but PYTEST_DEBUG_TEMPROOT (where the run's made-up HOME
-    goes) is in a repository. same: PYTEST_DEBUG_TEMPROOT is the basetemp, which pytest empties
-    after the run's HOME is made there."""
+    """project: the basetemp is below a folder that holds a `.claude` (a Claude Code project,
+    a home folder). temproot: the basetemp is safe, but PYTEST_DEBUG_TEMPROOT (where the run's
+    made-up HOME goes) is in a repository. same: PYTEST_DEBUG_TEMPROOT is the basetemp, which
+    pytest empties after the run's HOME is made there."""
     home = tmp_path / "home"
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(HOME=str(home), GIT_CONFIG_NOSYSTEM="1")
-    if place != "claude":
+    if place not in ("claude", "project"):
         repo = tmp_path / "repo"
         repo.mkdir()
         subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env, timeout=60)
@@ -66,6 +82,9 @@ def test_the_suite_refuses_a_basetemp_in_a_repository_or_a_claude_folder(tmp_pat
         base = tmp_path / "safe"
     elif place == "claude":
         base = tmp_path / "proj" / ".claude" / "tmp"
+    elif place == "project":
+        (tmp_path / "proj" / ".claude").mkdir(parents=True)
+        base = tmp_path / "proj" / "tmp"
     elif place == "same":
         base = tmp_path / "pt"
         base.mkdir()

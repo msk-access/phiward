@@ -564,7 +564,10 @@ class Broker:
         # the heartbeat goes on while every worker is busy
         self.jobs: queue.Queue[Any] = queue.Queue()
         self.max_jobs = max_jobs
-        self.stop = threading.Event()
+        # set by the stop signals' handler, read by the main loop: a plain flag, as a handler
+        # that takes a lock (threading.Event.set) waits forever when the signal comes while the
+        # main thread holds that lock
+        self.stopping = False
         # the decision log's entries: a thread of their own writes them, so a slow log holds
         # back no answer, no done file and not the main loop (a full queue drops the entry)
         self.notes: queue.Queue[Any] = queue.Queue(maxsize=NOTES_MAX)
@@ -600,7 +603,7 @@ class Broker:
         for _ in range(self.max_jobs):
             threading.Thread(target=self.worker, daemon=True).start()
         self.say(self.ready_line())
-        while not self.stop.is_set():
+        while not self.stopping:
             if not self.spool.still_here():
                 self.say("the spool folder was moved or replaced; stopping")
                 return 3
@@ -617,7 +620,7 @@ class Broker:
                 m = _REQ.fullmatch(name)
                 if m:
                     self.claim(m.group(1), name)
-            self.stop.wait(0.05)
+            time.sleep(0.05)
         return 0
 
     def ready_line(self) -> str:
@@ -1009,7 +1012,7 @@ def main(argv: List[str]) -> int:
     if moved:
         broker.say(moved)
     for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda *_: broker.stop.set())
+        signal.signal(sig, lambda *_: setattr(broker, "stopping", True))
     try:
         return broker.serve()
     except KeyboardInterrupt:
