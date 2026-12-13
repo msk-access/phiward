@@ -108,7 +108,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   passes `StdinNull=no` to an ssh that knows it (OpenSSH 8.7 and later), so a `StdinNull yes`
   in the ssh config, also one under `Match command`, does not end a run or a push at once.
   When `ssh -G` does not answer within 10 seconds or cannot start, the request is refused, with
-  no second wait, also with `use_shared_connection = false`.
+  no second wait, also with `use_shared_connection = false`; the refusal names the ssh config
+  to check, or says that ssh could not start. An ssh that reads its config and does not end in
+  time, or is interrupted with Ctrl-C (`ssh -G`, `ssh -O check`, also in `phiward setup`), is
+  stopped with the `Match exec` helpers it started.
 - The broker: a done file and a request are written whole or not at all. A reply that cannot be
   written yet (a full disk) is kept and written once it can be, while its client waits. A broker
   killed while a reply waits leaves the request to the next broker, which answers it as lost, so

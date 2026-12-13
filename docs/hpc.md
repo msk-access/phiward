@@ -144,7 +144,9 @@ Keep phiward's ssh config outside `~/.ssh`. Its `ControlPath` must be under `~/.
 can read your key or ticket and has the network. The agent still cannot choose ssh's options or
 the paths, but a bug in ssh or rsync that the other end exploits could then reach a credential.
 Both ways read your ssh config with `ssh -G` first; when it does not answer within 10 seconds
-(a slow `Match exec`, say), the request is refused.
+(a slow `Match exec`, say), the request is refused, and the message names the file to check.
+A helper that the slow `Match exec` started is stopped with it. When ssh cannot start, the
+message says so.
 
 ## `phiward copy`
 

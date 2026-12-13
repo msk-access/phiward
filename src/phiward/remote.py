@@ -18,6 +18,7 @@ remote side cannot ask for anything (the stream goes one way).
 
 import os
 import shlex
+import signal
 import stat
 import subprocess
 import tarfile
@@ -33,6 +34,9 @@ SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ProxyCommand=none", "-o", "ProxyJum
 
 START_IT = "start your shared connection first: kinit, then ssh -fN {host} (docs/hpc.md)"
 
+# how long an ssh that only reads its config (`-G`, `-O check`) may take
+ASK_SECONDS = 10.0
+
 
 def _ssh() -> Optional[str]:
     from phiward.copying import system_program
@@ -43,26 +47,80 @@ def _ssh_file(cfg: config.Config) -> str:
     return cfg.ssh_config or "/dev/null"
 
 
-def ssh_settings(cfg: config.Config, host: str,
-                 timeout: float = 10) -> Optional[Dict[str, str]]:
-    """What the operator's ssh config sets for `host` (`ssh -G`: no network; keys in lower
-    case), or None when there is no ssh, or `ssh -G` cannot start or does not end within
-    `timeout` (a config ssh cannot parse gives no settings: the real ssh then fails on it too).
-    It runs in the broker, outside every profile."""
-    ssh = _ssh()
-    if ssh is None:
-        return None
+def _ask(argv: List[str], timeout: Optional[float] = None
+         ) -> Tuple[Optional["subprocess.CompletedProcess[str]"], str]:
+    """(`argv` run to its end, "") for an ssh that reads its config, or (None, why): "timeout"
+    when it does not end within `timeout` (ASK_SECONDS), else why it could not start. It runs
+    in a process group of its own: on the timeout, and on any interruption (Ctrl-C), the group
+    is killed, so a `Match exec` helper that hangs ends with it, and ssh is reaped."""
     env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~")}
     try:
-        r = subprocess.run([ssh, "-G", "-F", _ssh_file(cfg), "--", host], capture_output=True,
-                           text=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
-        return None
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=env, start_new_session=True)
+    except OSError as exc:
+        return None, (f"the system ssh ({argv[0]}) could not start: {exc.strerror or exc}. "
+                      f"Check that `{argv[0]} -V` runs, then try again")
+    try:
+        out, err = p.communicate(timeout=ASK_SECONDS if timeout is None else timeout)
+    except BaseException as exc:
+        _stop(p)
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return None, "timeout"
+        raise
+    return subprocess.CompletedProcess(argv, p.returncode, out, err), ""
+
+
+def _stop(p: "subprocess.Popen[str]") -> None:
+    """Kill the process group of `p` and reap `p`, waiting a second at most for each step: a
+    helper that left the group may hold the pipes, and a process in a hung file system read
+    ignores SIGKILL until it returns (it is then not waited for)."""
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    try:
+        p.communicate(timeout=1)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    for f in (p.stdout, p.stderr):
+        if f is not None:
+            f.close()
+    try:
+        p.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def ssh_settings(cfg: config.Config, host: str,
+                 timeout: Optional[float] = None) -> Tuple[Optional[Dict[str, str]], str]:
+    """(what the operator's ssh config sets for `host`, "") (`ssh -G`: no network; keys in
+    lower case), or (None, the refusal): there is no ssh, or `ssh -G` cannot start or does not
+    end within `timeout` (a config ssh cannot parse gives no settings: the real ssh then fails
+    on it too). It runs in the broker, outside every profile."""
+    ssh = _ssh()
+    if ssh is None:
+        return None, "there is no system ssh"
+    r, why = _ask([ssh, "-G", "-F", _ssh_file(cfg), "--", host], timeout)
+    if r is None:
+        return None, unreadable(cfg, host, ssh, why)
     lines = (line.partition(" ") for line in r.stdout.splitlines())
-    return {k.lower(): v.strip() for k, _, v in lines}
+    return {k.lower(): v.strip() for k, _, v in lines}, ""
 
 
-def shared_socket(cfg: config.Config, host: str, timeout: float = 10,
+def unreadable(cfg: config.Config, host: str, ssh: str, why: str) -> str:
+    """The refusal when `ssh -G` gave no settings (`why` from _ask: the refusal itself when ssh
+    could not start), with the next step."""
+    if why != "timeout":
+        return why
+    # without [copy] ssh_config, ssh reads no config (-F /dev/null): ssh itself is the suspect
+    step = (f"the `Match exec` lines and the `Include`s of {cfg.ssh_config}" if cfg.ssh_config
+            else f"that `{ssh} -V` runs")
+    return (f"`ssh -G {host}` did not answer within {ASK_SECONDS:g} seconds. Check {step}, "
+            "then try again")
+
+
+def shared_socket(cfg: config.Config, host: str, timeout: Optional[float] = None,
                   settings: Optional[Dict[str, str]] = None) -> Tuple[str, str]:
     """(the control socket of the operator's shared connection to `host`, "") or ("", why not).
     The socket is the one the operator's ssh config names (`settings`, else `ssh_settings`), and
@@ -71,11 +129,10 @@ def shared_socket(cfg: config.Config, host: str, timeout: float = 10,
     ssh = _ssh()
     if ssh is None:
         return "", "there is no system ssh"
-    env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~")}
     if settings is None:
-        settings = ssh_settings(cfg, host, timeout)
-    if settings is None:
-        return "", "ssh could not read its config"
+        settings, why = ssh_settings(cfg, host, timeout)
+        if settings is None:
+            return "", why
     sock = settings.get("controlpath", "")
     if not cfg.ssh_config:
         return "", ("no [copy] ssh_config is set in the user config. The operator does the "
@@ -89,28 +146,21 @@ def shared_socket(cfg: config.Config, host: str, timeout: float = 10,
     if why:
         return "", why
     sock = os.path.realpath(sock)
-    try:
-        r = subprocess.run([ssh, "-F", _ssh_file(cfg), "-S", sock, "-O", "check", "--", host],
-                           capture_output=True, timeout=timeout, env=env,
-                           stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
-        return "", START_IT.format(host=host)
-    if r.returncode != 0:
+    r, _ = _ask([ssh, "-F", _ssh_file(cfg), "-S", sock, "-O", "check", "--", host], timeout)
+    if r is None or r.returncode != 0:
         return "", START_IT.format(host=host)
     return sock, ""
 
 
-def ssh_identity(ssh_config: str, host: str, timeout: float = 10) -> Optional[Tuple[str, str]]:
+def ssh_identity(ssh_config: str, host: str,
+                 timeout: Optional[float] = None) -> Optional[Tuple[str, str]]:
     """(HostName, User) that ssh uses for `host` with the file `ssh_config` alone (`ssh -G`:
     Host, Match and Include as ssh reads them, no network), or None when ssh cannot say."""
     ssh = _ssh()
     if ssh is None:
         return None
-    env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~")}
-    try:
-        r = subprocess.run([ssh, "-G", "-F", ssh_config, "--", host], capture_output=True,
-                           text=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
+    r, _ = _ask([ssh, "-G", "-F", ssh_config, "--", host], timeout)
+    if r is None:
         return None
     got = {}
     for line in r.stdout.splitlines() if r.returncode == 0 else []:
@@ -186,10 +236,9 @@ class Route:
 
 def route(cfg: config.Config, host: str) -> Tuple[Optional[Route], str]:
     """(the route to `host`, "") or (None, why not)."""
-    settings = ssh_settings(cfg, host)
+    settings, why = ssh_settings(cfg, host)
     if settings is None:  # said once: not asked again (a config that hangs waits once)
-        return None, ("there is no system ssh" if _ssh() is None else
-                      "ssh could not read its config")
+        return None, why
     # `ssh -G` names every setting this ssh knows; it has no command, so a `Match command`
     # would not show what the real run gets: StdinNull=no whenever the ssh knows it
     stdin_null = "stdinnull" in settings

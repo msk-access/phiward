@@ -115,6 +115,8 @@ def _lives(pid):
         with open(f"/proc/{pid}/stat") as fh:
             return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
     except OSError:
+        if os.path.isdir("/proc/self"):
+            return False  # reaped since the kill above
         r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
         state = r.stdout.strip()
         return bool(state) and not state.startswith("Z")
@@ -260,21 +262,30 @@ def test_a_remote_command_ends_when_its_ssh_goes(tree, monkeypatch, login, chann
               + (f"sleep {token}" if ssh_goes else "sleep 0.5; echo 'remote command finished'; "
                  "exit 7"))
     out = _Said("remote command started")
-    done = []
+    done, cancel, seen = [], threading.Event(), []
     t = threading.Thread(target=lambda: done.append(run.execute(
         ["--remote", "hpc-test", "--", "sh", "-c", script], str(tree / "repo"),
-        dict(os.environ), out, cancelled=lambda: ssh_goes and out.seen.is_set())))
+        dict(os.environ), out, cancelled=cancel.is_set)))
     t.start()
     try:
+        if ssh_goes:
+            # the command's child and its own last `sleep` run before the cancel: seen here
+            end = time.time() + 10
+            while len(seen) < 2 and time.time() < end:
+                seen = _running(token)
+                time.sleep(0.05)
+            assert len(seen) == 2, (seen, out.getvalue())
+            cancel.set()  # the broker ends ssh: its stdin closes on the host
         t.join(30)
         assert done, out.getvalue()
         text = out.getvalue()
-        if ssh_goes:  # the broker ended ssh: its stdin closed
+        if ssh_goes:
             assert done == [130], text
             end = time.time() + 10
-            while _running(token) and time.time() < end:
+            while any(map(_lives, seen)) and time.time() < end:
                 time.sleep(0.05)
-            assert not _running(token), "the command or its child still runs"
+            assert not any(map(_lives, seen)) and not _running(token), \
+                "the command or its child still runs"
         else:
             # what it left running ends with the session, on SIGTERM; the deaf one still ran
             # when the session ended (the watchdog held no channel past the command's end)
@@ -324,18 +335,66 @@ def test_ssh_always_reads_its_stdin(tree, monkeypatch, says, shared):
 
 
 @pytest.mark.parametrize("shared", [True, False], ids=["shared-connection", "own-login"])
-def test_an_ssh_config_that_cannot_be_read_is_said_once(tree, monkeypatch, shared):
-    """`ssh -G` fails (a `Match exec` that hangs past the timeout): the route is refused at
-    once, with no second try that would wait as long again, and not run without knowing whether
-    ssh would read its stdin."""
-    from phiward import config, remote
-    monkeypatch.setattr(copying, "system_program", lambda name: "/usr/bin/ssh")
-    asked = []
-    monkeypatch.setattr(remote, "ssh_settings", lambda cfg, host, timeout=10: asked.append(1))
-    cfg = config.load(str(tree / "repo"))
-    cfg.use_shared_connection = shared
-    rt, why = remote.route(cfg, "hpc-test")
-    assert (rt, why, len(asked)) == (None, "ssh could not read its config", 1)
+@pytest.mark.parametrize("how", ["hangs", "interrupted", "cannot-start"])
+def test_an_ssh_config_that_cannot_be_read_is_said_once(tree, monkeypatch, shared, how):
+    """`ssh -G` does not answer in time (a `Match exec` whose helper hangs), is interrupted
+    (Ctrl-C), or cannot start: the request is refused at once, with no second try that would
+    wait as long again, and not run without knowing whether ssh would read its stdin. The
+    helper the query started ends with it, and the refusal names the cause and where to look."""
+    import random
+    import signal
+    from phiward import remote
+    # long enough for a loaded machine to start the fake ssh and its helper
+    monkeypatch.setattr(remote, "ASK_SECONDS", 5 if how == "hangs" else 60)
+    pub = tree / "pub"
+    pub.mkdir(exist_ok=True)
+    token = f"30.{random.randrange(10**6):06d}"
+    fake = pub / "fake-ssh"
+    # a Match exec helper that hangs: started by ssh, in ssh's process group; when
+    # interrupted, Ctrl-C comes once it runs (to the process that asks ssh, as a terminal's
+    # would): only an `ssh -G` that is asked can send it
+    fake.write_text("#!/bin/sh\n"
+                    'case " $* " in\n'
+                    f'  *" -G "*) echo x >> {pub}/asked; sleep {token} & echo $! > {pub}/helper\n'
+                    + ("     kill -INT $PPID\n" if how == "interrupted" else "")
+                    + f"     exec sleep {token};;\n"
+                    "esac\n"
+                    f"echo x >> {pub}/ran\n")
+    if how != "cannot-start":
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setattr(copying, "system_program", lambda name: str(fake))
+    remote_cfg(shared)
+    ssh_config = pub / "ssh_config"
+    ssh_config.write_text("Host hpc-test\n  HostName hpc.invalid\n")
+    user_cfg(f'[copy]\nssh_config = "{ssh_config}"\n')
+    out = io.StringIO()
+    argv = ["--remote", "hpc-test", "--", "wc", "-l", "x"]
+    try:
+        if how == "interrupted":
+            # Python's own Ctrl-C handler, also where this run was started with SIGINT ignored
+            old = signal.signal(signal.SIGINT, signal.default_int_handler)
+            try:
+                with pytest.raises(KeyboardInterrupt):
+                    run.execute(argv, str(tree / "repo"), dict(os.environ), out)
+            finally:
+                signal.signal(signal.SIGINT, old)
+        else:
+            assert run.execute(argv, str(tree / "repo"), dict(os.environ), out) == 2
+        said = out.getvalue()
+        assert not (pub / "ran").exists(), said
+        if how == "cannot-start":
+            assert "could not start" in said and "Match exec" not in said, said
+            assert f"Check that `{fake} -V` runs" in said, said
+            return
+        assert (pub / "asked").read_text() == "x\n", said
+        helper = int((pub / "helper").read_text())
+        if how == "hangs":
+            assert "`ssh -G hpc-test` did not answer within 5 seconds" in said, said
+            assert f"the `Match exec` lines and the `Include`s of {ssh_config}" in said, said
+        assert not _lives(helper) and not _running(token), "the query's helper still runs"
+    finally:
+        for pid in _running(token):
+            os.kill(pid, 9)
 
 
 @needs_confine
