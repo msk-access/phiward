@@ -736,7 +736,7 @@ _ROOT = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the mode")
 
 @pytest.mark.parametrize("how", ["placed", "interrupt-after-move", "move-reported-failed",
                                  "unlink-fails", "list-fails", "swapped-after-the-move", "new-record-gone",
-                                 "later-run-in-flight",
+                                 "later-run-in-flight", "aside-empty-folder", "aside-placeholder",
                                  pytest.param("folder-read-only", marks=_ROOT),
                                  pytest.param("folder-unreadable", marks=_ROOT)])
 def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
@@ -802,8 +802,9 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
                 real_rename(str(lin / "claude-env.old"), target)
             return out
         monkeypatch.setattr(claude_env, "manifest", manifest)
-    elif how == "later-run-in-flight":  # moved aside after the look; a later run's record is
-        later = lin / "FAKE-later"     # written before its own move
+    elif how in ("later-run-in-flight", "aside-empty-folder", "aside-placeholder"):
+        later = lin / "FAKE-later"  # moved aside after the look; a later run's record is
+        # written before its own move, or an empty folder or the sandbox's file appears
         later.mkdir()
         (later / "FAKE-tool").write_text("FAKE-PT-0001\n")
         real_manifest = claude_env.manifest
@@ -814,6 +815,11 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
                 real_rename(target, str(lin / "FAKE-placed"))
                 text = real_manifest(str(later))
                 (d / os.path.basename(claude_env.record_for(home, text))).write_text(text)
+                if how == "aside-empty-folder":
+                    os.mkdir(target)
+                elif how == "aside-placeholder":
+                    Path(target).write_text("")
+                    os.chmod(target, 0o444)
             return out
         monkeypatch.setattr(claude_env, "manifest", manifest)
     elif how == "new-record-gone":  # another hand removes only the record setup just wrote
@@ -864,6 +870,13 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
             assert claude_env.state(home) == "ours"
             assert claude_env.preflight(home).ok
             assert len(_records(home)) == 2, _records(home)  # the later env's, the operator's
+        elif how.startswith("aside-"):  # the step fits what is there; nothing removed
+            monkeypatch.setattr(claude_env, "manifest", real_manifest)
+            assert "mv ~/claude-env" not in text and len(_records(home)) == 4, text
+            if how == "aside-placeholder":
+                assert "rm ~/claude-env" in text, text
+            else:
+                assert "`phiward setup` again" in text and claude_env.preflight(home) is None
         elif how == "swapped-after-the-move":
             monkeypatch.setattr(claude_env, "manifest", real_manifest)
             assert "it is kept" in text and "mv ~/claude-env" not in text, text

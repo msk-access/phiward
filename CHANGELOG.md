@@ -37,8 +37,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   record of the env it moved vouches for `~/claude-env`; otherwise it removes none (a later
   setup run writes its record before it moves its env in). It says it made the env, and gives
   the step for what is there: `chmod 700 ~/.config/phiward` for the folder's mode; `phiward
-  setup` again when `~/claude-env` is gone, or holds another env setup made (it is kept);
-  else the `mv`. When an older record cannot be removed, the `chmod` is given
+  setup` again when `~/claude-env` is gone, or holds another env setup made (it is kept),
+  or holds an empty folder; the `rm` for the empty file Claude Code's sandbox leaves; else the
+  `mv`. When an older record cannot be removed, the `chmod` is given
   only when the folder's mode is the cause; otherwise the error and the file are named.
 - Each line of the broker's log starts with the date as well as the time. At the broker's start,
   a log over 50 MiB moves to `broker.log.1` and the new log says so; before, it was emptied with

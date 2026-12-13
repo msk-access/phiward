@@ -320,7 +320,7 @@ def _step_for(home: str) -> str:
     if _records_problem(home):
         return RECORDS_STEP
     now = state(home)
-    if now == "none":
+    if now == "none" or _empty_folder(env_dir(home)):  # the move takes an empty folder
         return "run `phiward setup` again"
     return PLACEHOLDER_STEP if now == "placeholder" else MOVE_STEP
 
