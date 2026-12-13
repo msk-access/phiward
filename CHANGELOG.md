@@ -36,8 +36,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   changed during the run). Before, it was ok. One look at `~/claude-env` decides. Setup
   removes the other records only when the record of the env it moved vouches for it, and keeps
   the records of envs a later setup run is still moving in from its work folder (a run writes
-  its record before it moves its env in). Whenever its move happened (also when the move
-  reported an error, or the env was moved away at once), it says it made the env. A record
+  its record before it moves its env in). When another run's cleanup removed the record of
+  the env this run just moved in, setup writes it again: the env holds exactly what it names.
+  Whenever its move happened (also when the move reported an error and its env is at
+  `~/claude-env`), it says it made the env. A record
   whose mode keeps setup from reading it is named, with its `chmod 600`, instead of the `mv`
   of a healthy env; a record of the name a run is about to write that it cannot use is
   written anew (a folder of that name gets its `mv`). An env with a name or a link target that
@@ -45,7 +47,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   step for what is there:
   `chmod 700 ~/.config/phiward` for the folder's mode; `phiward setup` again when
   `~/claude-env` is gone, or holds another env setup made (it is kept), or holds an empty
-  folder; the `rm` for the empty file Claude Code's sandbox leaves; else the `mv`. When an
+  folder; the `mv` for another env setup made for socat only when bubblewrap is needed (also
+  for `phiward setup --bubblewrap-from`, which before was ok on it and placed no bubblewrap);
+  the `rm` for the empty file Claude Code's sandbox leaves; else the `mv`. When an
   older record cannot be removed, the `chmod` is given only when the folder's mode is the
   cause; otherwise the error and the file are named.
 - Each line of the broker's log starts with the date as well as the time. At the broker's start,

@@ -269,8 +269,9 @@ laptop and use `phiward run --remote`, or, on a node with no internet, the bundl
 machine with internet and carry it over ([hpc.md](hpc.md#no-internet-on-the-node-the-bundle)).
 
 A socat-only env does not become a full one: when Mode A later needs the newer bubblewrap (a
-home folder shared with a node whose bubblewrap cannot hide a socket), setup asks you to move it
-aside first (`mv ~/claude-env ~/claude-env.old`).
+home folder shared with a node whose bubblewrap cannot hide a socket), setup, or
+`phiward setup --bubblewrap-from`, asks you to move it aside first
+(`mv ~/claude-env ~/claude-env.old`).
 
 setup writes a record of every file it made, in `~/.config/phiward`. Each env has its own
 record, named by its contents (`claude-env.<sha256>.sha256`); whenever setup finds or places
@@ -278,7 +279,9 @@ its env, it keeps only that env's record, and the records of envs another setup 
 moving in (from its work folder in `~/.phiward/claude-env-new`, while that folder is less than
 two hours old). When two setups overlap and `~/claude-env` then holds the other one's env,
 setup keeps it and its record and says to run `phiward setup` again; that run takes it as
-setup's. When the mode of the record of `~/claude-env` keeps setup from reading it, setup
+setup's (when that env was made for socat only and this run needs bubblewrap, setup asks you to
+move it aside). When the overlap removed the record of the env setup just moved in, setup
+writes it again. When the mode of the record of `~/claude-env` keeps setup from reading it, setup
 names the file and gives its `chmod 600`, not the `mv` of the env. It never writes over a
 `~/claude-env` with something in it that it did not make, or one that changed since: it asks
 you to move it aside

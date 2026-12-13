@@ -229,8 +229,18 @@ def test_a_bundle_in_the_current_project_folder_is_refused(lin, tree):  # noqa: 
     assert not r.ok and "Next: copy it" in r.text
 
 
-def test_an_existing_claude_env_is_never_written_over(lin):  # noqa: F811
+@pytest.mark.parametrize("there", ["foreign", "setup-made-socat-only"])
+def test_an_existing_claude_env_is_never_written_over(lin, there):  # noqa: F811
+    """What is at ~/claude-env stays. An env setup made for socat only holds no bubblewrap:
+    the bundle is not "installed" on it, and the step moves it aside."""
     out, _r = _make(lin)
+    if there == "setup-made-socat-only":
+        assert claude_env.make(str(lin), only_socat=True).ok
+        r = _install(lin, out)
+        assert not r.ok and "made for socat only" in r.text, r.text
+        assert "mv ~/claude-env ~/claude-env.old" in r.text, r.text
+        assert not (lin / "claude-env" / "sandbox-bin" / "bwrap").exists()
+        return
     os.mkdir(claude_env.env_dir(str(lin)))
     (lin / "claude-env" / "FAKE-mine").write_text("keep")
     r = _install(lin, out)

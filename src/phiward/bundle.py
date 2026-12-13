@@ -383,7 +383,7 @@ def install_bundle(home: str, path: str, cwd: str, ask_code: Callable[[], str]) 
     """Install the bundle `path` as ~/claude-env (module docstring). `ask_code` asks the operator
     for the code the other machine printed."""
     start = time.monotonic()
-    stop = claude_env.preflight(home)
+    stop = claude_env.preflight(home, ("bwrap", "socat"))
     if stop is not None:
         return stop if not stop.ok else Result(True, stop.text + " Nothing was unpacked.")
     data, stop = read_bundle(path, cwd, home)
