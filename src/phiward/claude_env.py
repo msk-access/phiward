@@ -17,8 +17,8 @@ bubblewrap), it makes `~/claude-env` from conda-forge:
    decides: it takes the name only when nothing, or an empty folder, is there.
 
 It never writes over or deletes anything with content that it did not make: an env with no
-record, or one whose record does not match, is refused with the step that moves it aside (a
-record it cannot read: the step for that file). An
+record, or one whose record does not match, is refused with the step that moves it aside
+(when the record's mode keeps setup from reading it: its `chmod`). An
 interrupt or a kill at any point leaves nothing the next setup cannot handle by itself.
 """
 
@@ -211,6 +211,10 @@ def manifest(root: str) -> str:
         for name in sorted(os.listdir(os.path.join(root, rel))):
             if any(ord(c) < 32 or c == "\x7f" for c in name):
                 raise ValueError(f"{os.path.join(rel, name)!r} has a control character")
+            try:  # the record is UTF-8 text: a name that is not cannot be in it
+                name.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError(f"{os.path.join(rel, name)!r} is not a UTF-8 name") from None
             r = os.path.join(rel, name)
             p = os.path.join(root, r)
             st = os.lstat(p)
@@ -295,10 +299,9 @@ def _mode_is_the_cause(rec: str) -> bool:
 
 
 def _unreadable_step(rec: str) -> str:
-    """The step for a record setup cannot use: `chmod 600` when its mode is the cause; else (a
-    link, a folder, another account's file, or text that is not what its name says) move it
-    aside, which is safe: a record vouches only for an env with exactly those files. Only
-    place() gives the `mv`, for the record it is about to write: the rerun writes it anew."""
+    """The step for a record setup cannot use: `chmod 600` when its mode is the cause; else
+    move it aside (a folder of that name, where place() cannot write its record), which is
+    safe: a record vouches only for an env with exactly those files."""
     name = "~/.config/phiward/" + os.path.basename(rec)
     fix = f"chmod 600 {name}" if _mode_is_the_cause(rec) else f"mv {name} {name}.old"
     return f"run `{fix}` in your own terminal, then `phiward setup` again"
@@ -719,12 +722,14 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
     # what is there stays. Nothing is ever undone. The work folder is touched first: while it
     # is fresh, another run keeps the record of the env in it (`_in_flight`)
     os.utime(work)
-    if not os.path.lexists(rec):
-        safeio.write_new(rec, first)
-    elif _reads(rec) != first:  # its name says these files: it cannot be read, or changed
-        return Result(False, f"setup cannot use its record ~/.config/phiward/"
-                             f"{os.path.basename(rec)}; nothing was placed. Next: "
-                             + _unreadable_step(rec))
+    if _reads(rec) != first:  # missing, or one of that name it cannot use: its name says these
+        try:                  # files, so it is written anew (a link is replaced, not followed)
+            safeio.write_new(rec, first)
+        except OSError as exc:  # a folder of that name, or the records folder's mode
+            step = RECORDS_STEP if _records_problem(home) else _unreadable_step(rec)
+            return Result(False, f"setup cannot write its record ~/.config/phiward/"
+                                 f"{os.path.basename(rec)} ({exc.strerror}); nothing was "
+                                 f"placed. Next: {step}")
     try:
         os.rename(new, target)
     except OSError as exc:

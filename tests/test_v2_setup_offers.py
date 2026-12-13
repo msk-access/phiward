@@ -1032,30 +1032,42 @@ def test_a_record_another_run_may_still_place_is_kept(lin, monkeypatch, when):
 
 
 @pytest.mark.parametrize("what", [pytest.param("mode", marks=_ROOT), "link", "other-text",
-                                  pytest.param("stale-mode", marks=_ROOT),
+                                  "not-utf8", pytest.param("stale-mode", marks=_ROOT),
                                   pytest.param("own-name-before-the-move", marks=_ROOT),
+                                  "own-name-other-text", "own-name-folder",
                                   pytest.param("mode-after-the-move", marks=_ROOT)])
 def test_a_record_that_cannot_be_read_gets_its_own_step(lin, monkeypatch, what):
     """A record whose mode keeps setup from reading it does not decide "no record": for the env
     at ~/claude-env, setup refuses before it builds with the chmod of that file, and no `mv` of
-    the env; the same after the move ("Made" first) and for the record this run is about to
-    write (nothing is placed). A record no chmod fixes (a link, also to a file it cannot read;
-    text that is not what its name says) vouches for nothing, as no record does: the env gets
-    the `mv` at once. The record of another env that cannot be read blocks nothing."""
+    the env; the same after the move ("Made" first). A record no chmod fixes (a link, also to
+    a file it cannot read; text that is not what its name says, or not UTF-8) vouches for
+    nothing, as no record does: the env gets the `mv` at once. A record of the name this run
+    is about to write that it cannot use (the same env built again) is written anew, as its
+    name says only these files; a folder of that name is refused with the step that moves it
+    aside, and nothing is placed. The record of another env that cannot be read blocks
+    nothing."""
     home = str(lin)
     d = lin / ".config" / "phiward"
-    if what == "own-name-before-the-move":
+    if what.startswith("own-name-"):
         assert claude_env.make(home).ok
         (rec,) = _records(home)
+        text = (d / rec).read_text()
         os.rename(lin / "claude-env", lin / "FAKE-aside")  # the same env is built again
-        (d / rec).chmod(0)
-        try:
-            r = claude_env.make(home)
-        finally:
-            (d / rec).chmod(0o600)
-        assert not r.ok and "nothing was placed" in r.text, r.text
-        assert f"run `chmod 600 ~/.config/phiward/{rec}`" in r.text, r.text
-        assert not os.path.lexists(lin / "claude-env")
+        if what == "own-name-before-the-move":
+            (d / rec).chmod(0)
+        elif what == "own-name-other-text":
+            (d / rec).write_text("FAKE-PT-0001 changed\n")
+        else:
+            (d / rec).unlink()
+            (d / rec).mkdir()
+        r = claude_env.make(home)
+        if what == "own-name-folder":
+            assert not r.ok and "nothing was placed" in r.text, r.text
+            assert f"run `mv ~/.config/phiward/{rec} ~/.config/phiward/{rec}.old`" in r.text
+            assert not os.path.lexists(lin / "claude-env")
+            return
+        assert r.ok and r.text.startswith("Made"), r.text
+        assert (d / rec).read_text() == text
         return
     if what == "mode-after-the-move":
         real_rename = os.rename
@@ -1089,6 +1101,8 @@ def test_a_record_that_cannot_be_read_gets_its_own_step(lin, monkeypatch, what):
     else:  # no chmod fixes these: the env's own step, at once
         if what == "other-text":
             path.write_text("FAKE-PT-0001 changed\n")
+        elif what == "not-utf8":
+            path.write_bytes(b"\xff\xfe FAKE-PT-0001\n")
         else:
             os.rename(path, d / "FAKE-copy")
             os.symlink("FAKE-copy", path)
@@ -1379,3 +1393,27 @@ def test_a_look_that_fails_once_gives_the_step_for_what_is_there(lin, monkeypatc
     r = claude_env.make(home)
     assert failed and not r.ok and r.text.startswith("Made ~/claude-env"), r.text
     assert "Next: run `phiward setup` again" in r.text and "mv ~/claude-env" not in r.text, r.text
+
+
+def test_a_name_that_is_not_utf8_is_refused_not_a_crash(lin, monkeypatch):
+    """A file name in ~/claude-env that is not UTF-8 cannot be in its record: setup refuses with
+    the step that moves the folder aside; it does not stop with a traceback. (The name is
+    injected: macOS's file system refuses to make it; Linux's takes it.)"""
+    home = str(lin)
+    env = lin / "claude-env"
+    env.mkdir()
+    (env / "FAKE-x").write_text("x")
+    bad = os.fsdecode(b"FAKE-\xff")
+    real_listdir, real_lstat = os.listdir, os.lstat
+    monkeypatch.setattr(claude_env.os, "listdir",
+                        lambda path=".": real_listdir(path) + [bad]
+                        if os.path.normpath(str(path)) == str(env) else real_listdir(path))
+    monkeypatch.setattr(claude_env.os, "lstat",  # it looks like the file beside it
+                        lambda path, *a, **k: real_lstat(str(path).replace(bad, "FAKE-x"),
+                                                         *a, **k))
+    real_sha = claude_env._sha256
+    monkeypatch.setattr(claude_env, "_sha256",
+                        lambda path: real_sha(str(path).replace(bad, "FAKE-x")))
+    r = claude_env.make(home)
+    assert not r.ok and "mv ~/claude-env ~/claude-env.old" in r.text, r.text
+    assert claude_env.state(home) in ("foreign", "changed")
