@@ -322,7 +322,7 @@ def _work_parent_problem(parent: str) -> str:
     for d in (os.path.dirname(parent), parent):
         if os.path.islink(d):
             return f"{d} is a link"
-    return selfcheck.safe_path(parent) or ("it is a link" if os.path.islink(parent) else "")
+    return selfcheck.safe_path(parent)
 
 
 def _work_parent_refusal(parent: str, why: str) -> Result:
@@ -423,12 +423,8 @@ def _look_placed(home: str, placed: str) -> Tuple[str, str]:
     except ValueError:
         return keep, unreadable
     except OSError as exc:  # it names the cause; the env stays without a record, so the next
-        if _records_problem(home):  # setup needs the `mv` too
-            fix = "run `chmod 700 ~/.config/phiward`"
-        elif os.path.lexists(placed) and not os.path.isfile(placed):
-            fix = _unreadable_step(placed).split(", then ")[0]
-        else:
-            fix = "fix what the error names"
+        fix = ("run `chmod 700 ~/.config/phiward`" if _records_problem(home)  # setup needs
+               else "fix what the error names")                               # the `mv` too
         return "", f"{fix} ({exc.strerror}; ~/claude-env has no record now), then {MOVE_STEP}"
     return _look(home)
 

@@ -39,8 +39,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   its record before it moves its env in). When another run's cleanup removed the record of
   the env this run just moved in, setup writes it again: the env holds exactly what it names
   (when that write fails, the step names the cause, then the `mv`: the env has no record).
-  Setup never reads `~/.phiward/claude-env-new` when another account can change it; it asks
-  for its `chmod go-w`.
+  Setup never reads `~/.phiward/claude-env-new` when another account can change it or a link
+  leads to it; it asks for its `chmod go-w`, or to move the link aside.
   Whenever its move happened (also when the move reported an error and its env is at
   `~/claude-env`), it says it made the env. A record
   whose mode keeps setup from reading it is named, with its `chmod 600`, instead of the `mv`

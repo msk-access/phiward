@@ -856,7 +856,7 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
         return
     elif how.startswith("new-record-gone-"):  # its record goes after the move; then the env is
         before = set(_records(home))       # another (no record is written for it) or the disk
-        mine = lin / "FAKE-mine"           # is full (the error is named: no `mv` of the env)
+        mine = lin / "FAKE-mine"           # is full (the cause, then the `mv`: no record)
 
         def rename(src, dst, *a, **k):
             real_rename(src, dst, *a, **k)
@@ -983,7 +983,7 @@ def _recorded_env(home, root, socat_only=False):
                                   "in-a-stale-work-folder", "being-built",
                                   "moved-in-before-the-look", "moved-in-after-the-look",
                                   "socat-only-moved-in-after-the-look", "aged-work-folder",
-                                  "work-parent-others-can-write"])
+                                  "work-parent-others-can-write", "phiward-folder-is-a-link"])
 def test_a_record_another_run_may_still_place_is_kept(lin, monkeypatch, when):
     """A setup run writes its record while its env waits in its work folder, then moves the env
     in with one rename. Another run that removes older records keeps that record whether the
@@ -995,21 +995,27 @@ def test_a_record_another_run_may_still_place_is_kept(lin, monkeypatch, when):
     work folder untouched for longer than STALE_WORK keeps its record through another run's
     cleanup while it moves (it touches the folder first). A work folder untouched for longer than any
     run takes is a killed run's: its env keeps nothing. A work folder another account can
-    change is never read (it could make every setup scan without end): setup refuses with its
+    change, or one reached through a link, is never read (it could make every setup scan without end): setup refuses with its
     chmod. An env setup cannot read there (a
     build in progress) is passed over."""
     home = str(lin)
     target = str(lin / "claude-env")
-    if when == "work-parent-others-can-write":  # never read: another account may fill it
+    if when in ("work-parent-others-can-write", "phiward-folder-is-a-link"):  # never read
         assert claude_env.make(home).ok
         kept = _records(home)
-        os.chmod(lin / ".phiward" / "claude-env-new", 0o777)
+        if when == "phiward-folder-is-a-link":
+            os.rename(lin / ".phiward", lin / "FAKE-phiward")
+            os.symlink("FAKE-phiward", lin / ".phiward")
+        else:
+            os.chmod(lin / ".phiward" / "claude-env-new", 0o777)
         read = []
         real_manifest = claude_env.manifest
         monkeypatch.setattr(claude_env, "manifest",
                             lambda root: read.append(root) or real_manifest(root))
         r = claude_env.preflight(home)
         assert not r.ok and "chmod go-w ~/.phiward ~/.phiward/claude-env-new" in r.text, r.text
+        if when == "phiward-folder-is-a-link":
+            assert "/.phiward is a link" in r.text, r.text
         assert not [p for p in read if "claude-env-new" in str(p)], read
         assert _records(home) == kept
         return
