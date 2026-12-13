@@ -739,6 +739,7 @@ _ROOT = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the mode")
                                  "later-run-in-flight", "aside-empty-folder", "aside-placeholder",
                                  "moved-before-the-look", "staging-gone",
                                  "new-record-gone-and-swapped", "new-record-gone-disk-full",
+                                 "new-record-gone-and-moved-aside",
                                  pytest.param("folder-read-only", marks=_ROOT),
                                  pytest.param("folder-unreadable", marks=_ROOT)])
 def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
@@ -863,6 +864,8 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
             if dst == target:
                 for n in set(_records(home)) - before:
                     real_unlink(d / n)
+                if how.endswith("moved-aside"):  # the operator moves it away at once
+                    real_rename(target, str(lin / "FAKE-placed"))
                 if how.endswith("swapped"):
                     real_rename(target, str(lin / "FAKE-placed"))
                     mine.mkdir()
@@ -881,6 +884,9 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
         assert set(_records(home)) == before, _records(home)  # none written, none removed
         if how.endswith("swapped"):
             assert "Next: " + claude_env.MOVE_STEP in r.text, r.text
+        elif how.endswith("moved-aside"):  # nothing at ~/claude-env: no `mv`, setup again
+            assert r.text.endswith("Next: run `phiward setup` again"), r.text
+            assert "mv ~/claude-env" not in r.text, r.text
         else:  # the cause first; the env has no record now, so the next setup needs the `mv`
             assert "fix what the error names (No space left" in r.text, r.text
             assert r.text.endswith("then " + claude_env.MOVE_STEP), r.text

@@ -415,13 +415,14 @@ def _look_placed(home: str, placed: str) -> Tuple[str, str]:
     keep, unreadable = _look(home)
     if keep or not placed or os.path.lexists(placed):
         return keep, unreadable
-    try:
+    try:  # the env went or cannot be read: no record is written; the step fits what is there
         now = manifest(env_dir(home))
-        if record_for(home, now) != placed:
-            return keep, unreadable
-        safeio.write_new(placed, now)
-    except ValueError:
+    except (OSError, ValueError):
         return keep, unreadable
+    if record_for(home, now) != placed:
+        return keep, unreadable
+    try:
+        safeio.write_new(placed, now)
     except OSError as exc:  # it names the cause; the env stays without a record, so the next
         fix = ("run `chmod 700 ~/.config/phiward`" if _records_problem(home)  # setup needs
                else "fix what the error names")                               # the `mv` too
