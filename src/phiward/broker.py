@@ -34,7 +34,8 @@ or for GC_SECONDS; at most LATE_MAX wait. The broker touches `broker.alive` ever
 that finds it gone, or older than STALE for STALE more seconds of its own clock (a laptop that
 slept is not a broker that stopped), says so and exits 3. A broker that starts answers each
 request an earlier one left unfinished (it was killed) with {"exit": 3, "lost": true}, so a client
-does not wait for it forever. At most `QUEUE_PER_JOB` requests per
+does not wait for it forever (the hourly cleanup of old spool files keeps the output file of a
+request that waits or runs, however long its command is quiet). At most `QUEUE_PER_JOB` requests per
 worker wait; past that a request is refused ("busy").
 
 Nothing asks the operator at run time: any prompt on the operator's
@@ -58,7 +59,7 @@ import stat
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional, TextIO
+from typing import Any, Dict, List, Optional, Set, TextIO
 
 from phiward import config, decisionlog, safeio
 
@@ -411,10 +412,11 @@ class Spool:
         finally:
             os.close(fd)
 
-    def collect_garbage(self) -> None:
+    def collect_garbage(self, keep: Set[str] = frozenset()) -> None:
+        """Remove leftovers older than GC_SECONDS, except the names in `keep`."""
         now = time.time()
         for name in self.names():
-            if not _LEFTOVER.fullmatch(name) and not _REQ.fullmatch(name):
+            if name in keep or (not _LEFTOVER.fullmatch(name) and not _REQ.fullmatch(name)):
                 continue
             try:
                 st = os.stat(name, dir_fd=self.fd, follow_symlinks=False)
@@ -616,6 +618,9 @@ class Broker:
         # again, so no worker waits on the disk
         self.late: Dict[str, Any] = {}
         self.late_lock = threading.Lock()
+        # ids queued or running: their output files stay, however long a command is quiet, so a
+        # broker that starts after this one was killed still finds them (`answer_lost`)
+        self.active: Set[str] = set()
 
     def note(self, decision: str, rule: str, exit: Optional[int] = None) -> None:
         try:
@@ -671,7 +676,7 @@ class Broker:
                 status = write_status(status, self.config_print)
                 last_status = time.time()
             if time.time() - last_gc > 60:
-                self.spool.collect_garbage()
+                self.spool.collect_garbage({f"out-{rid}.log" for rid in list(self.active)})
                 last_gc = time.time()
             for name in self.spool.names():
                 m = _REQ.fullmatch(name)
@@ -756,6 +761,7 @@ class Broker:
                 self.finish(rid, 3)
                 self.note("refuse", "busy")
             return
+        self.active.add(rid)
         self.jobs.put((rid, outfd))
 
     def worker(self) -> None:
@@ -846,6 +852,7 @@ class Broker:
             self.say(f"request {rid[:8]} failed ({type(exc).__name__})")
         finally:
             self.finish(rid, code)
+            self.active.discard(rid)
             if rule:  # `execute` records its own
                 self.note("failed" if rule == "error" else "refuse", rule)
 

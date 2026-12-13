@@ -407,10 +407,13 @@ def test_b1_a_heartbeat_held_up_once_does_not_stop_a_running_command(tree, broke
 
 
 @needs_confine
-def test_b1_a_broker_killed_mid_command_and_started_again_answers_the_waiting_client(tree, broker):
+@pytest.mark.parametrize("quiet_for_hours", [False, pytest.param(True, marks=pytest.mark.slow)])
+def test_b1_a_broker_killed_mid_command_and_started_again_answers_the_waiting_client(
+        tree, broker, quiet_for_hours):
     """The broker is killed while a command runs, and the login service starts a new one at
     once: the heartbeat stays fresh, so the client would wait for ever. The new broker answers
-    the request the old one left, and the client says the command may still run."""
+    the request the old one left, and the client says the command may still run. Also when the
+    command printed nothing for hours: the spool's cleanup leaves a running command's files."""
     import signal
     spool = broker.spool
     bp = broker()
@@ -419,6 +422,14 @@ def test_b1_a_broker_killed_mid_command_and_started_again_answers_the_waiting_cl
     new = None
     try:
         assert _wait(lambda: _running(spool))
+        if quiet_for_hours:
+            old = time.time() - 2 * 3600
+            (rid,) = _running(spool)
+            os.utime(os.path.join(spool, f"out-{rid}.log"), (old, old))
+            left = Path(spool, f"done-{'0' * 16}.json")  # a leftover: gone once cleanup ran
+            left.write_text("{}")
+            os.utime(left, (old, old))
+            assert _wait(lambda: not left.exists(), 90)  # the broker cleans up once a minute
         os.kill(bp.pid, signal.SIGKILL)  # leaves its heartbeat and the job file
         bp.wait()
         new = subprocess.Popen([PY, "-m", "phiward", "broker"], cwd=str(tree / "home"),
