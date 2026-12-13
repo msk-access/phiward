@@ -27,6 +27,52 @@ def test_write_new_leaves_no_temp_file_when_the_write_fails(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("case", ["ok", "new", "changed", "made-since", "check-fails"])
+def test_replace_checked_writes_only_a_checked_text_over_what_was_read(tmp_path, monkeypatch,
+                                                                     case):
+    # one write for a file read earlier: the new text is checked before it is in place, and it
+    # replaces the file only while the file is still what was read (a missing file stays
+    # missing); the .bak holds what was read; on a refusal nothing changes and no temp is left
+    target = tmp_path / "FAKE-config"
+    if case != "new" and case != "made-since":
+        target.write_text("FAKE-PT-0001 old\n")
+    seen = safeio.snapshot(str(target))
+    assert seen == (None if case in ("new", "made-since") else b"FAKE-PT-0001 old\n")
+    if case == "changed":
+        target.write_text("FAKE-PT-0001 other\n")
+    if case == "made-since":
+        target.write_text("FAKE-PT-0001 other\n")
+    checked = []
+
+    def check(tmp):
+        checked.append(open(tmp).read())
+        return "FAKE refusal" if case == "check-fails" else ""
+    before = sorted(p.name for p in tmp_path.iterdir())
+    states = []  # what a reader sees at each move: the file it read or the whole new one
+    for name in ("replace", "link"):
+        real = getattr(os, name)
+
+        def move(a, b, _real=real):
+            if b == str(target):
+                states.append(target.read_text() if target.exists() else None)
+            return _real(a, b)
+        monkeypatch.setattr(os, name, move)
+    if case in ("ok", "new"):
+        safeio.replace_checked(str(target), seen, "FAKE new\n", check=check, backup=True)
+        assert target.read_text() == "FAKE new\n" and checked == ["FAKE new\n"]
+        # never an empty file in its place: an empty config loads, with nothing protected
+        assert states == [None if case == "new" else "FAKE-PT-0001 old\n"], states
+        assert os.stat(target).st_mode & 0o777 == 0o600
+        bak = tmp_path / "FAKE-config.bak"
+        assert (bak.read_text() == "FAKE-PT-0001 old\n") if case == "ok" else not bak.exists()
+        return
+    err = safeio.CheckFailed if case == "check-fails" else safeio.Changed
+    with pytest.raises(err):
+        safeio.replace_checked(str(target), seen, "FAKE new\n", check=check, backup=True)
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
+    assert "FAKE new" not in target.read_text()
+
+
 def test_the_launcher_cache_sees_a_changed_temp_folder(tree, monkeypatch):
     # the cache key is what the PATH filter reads (service.path_inputs), the temp folders too
     from phiward import claude_settings, mcp_config

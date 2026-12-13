@@ -22,7 +22,7 @@ import stat
 import subprocess
 import tarfile
 from dataclasses import dataclass
-from typing import BinaryIO, Callable, List, Optional, Sequence, Tuple
+from typing import BinaryIO, Callable, Dict, List, Optional, Sequence, Tuple
 
 from phiward import config, confine, pathid
 
@@ -104,6 +104,34 @@ def ssh_identity(ssh_config: str, host: str, timeout: float = 10) -> Optional[Tu
     return (got["hostname"], got["user"]) if len(got) == 2 else None
 
 
+# (HostName, User) of each alias as ssh read them when the broker started (`take_identities`):
+# a request to an alias that ssh now sends to another account is refused until a restart
+_AT_START: Dict[str, Optional[Tuple[str, str]]] = {}
+
+
+def aliases(cfg: config.Config) -> List[str]:
+    """The ssh aliases the config reaches: [remote] hosts and the hosts of [copy] remotes."""
+    return sorted(set(cfg.remote_hosts) | {r.split(":", 1)[0] for r in cfg.remotes if ":" in r})
+
+
+def take_identities(cfg: Optional[config.Config]) -> None:
+    """At the broker's start: the account ssh reaches for each alias (None: forget them)."""
+    _AT_START.clear()
+    for host in aliases(cfg) if cfg is not None else []:
+        _AT_START[host] = ssh_identity(_ssh_file(cfg), host)
+
+
+def identity_problem(cfg: config.Config, host: str) -> str:
+    """Why a request to `host` is refused because ssh now sends it to another account than at
+    the broker's start (the ssh config, or a file it includes, changed), or ""."""
+    if host not in _AT_START:  # not the broker, or a host the config gained (config_print)
+        return ""
+    if ssh_identity(_ssh_file(cfg), host) == _AT_START[host]:
+        return ""
+    return (f"the ssh config now sends {host} to another account than when the broker started; "
+            "the operator checks the change and restarts the broker")
+
+
 def socket_problem(sock: str) -> str:
     """Why the control socket at `sock` may not be trusted, "missing", or "" (a socket
     the agent made first, where the operator's ssh would find it, would receive a
@@ -164,6 +192,9 @@ class Route:
 
 def route(cfg: config.Config, host: str) -> Tuple[Optional[Route], str]:
     """(the route to `host`, "") or (None, why not)."""
+    why = identity_problem(cfg, host)
+    if why:
+        return None, why
     if not cfg.use_shared_connection:
         ssh = ssh_command(cfg)
         if ssh is None:

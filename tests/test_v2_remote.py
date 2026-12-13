@@ -43,8 +43,10 @@ def test_refusals(tree, argv, why):
     assert why in out.getvalue(), out.getvalue()
 
 
-def test_a_remote_run_without_remote_roots_is_refused(tree, monkeypatch):
-    user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["squeue"]\n')
+@pytest.mark.parametrize("roots", ["", 'roots = ["other:/data/protected"]\n'])
+def test_a_remote_run_without_remote_roots_is_refused(tree, monkeypatch, roots):
+    # a root tied to another alias masks there, not here: the run is refused as with none
+    user_cfg('[remote]\nhosts = ["hpc-test", "other"]\ncommands = ["squeue"]\n' + roots)
     started = []
     monkeypatch.setattr(run, "run_confined", lambda *a, **k: started.append(a) or 0)
     out = io.StringIO()
@@ -265,10 +267,15 @@ def test_a_copy_of_a_credential_is_refused(tree):
     ('roots = ["/work/me/masked"]\n', "hpc-test:/work/me/masked/x", True),
     ('roots = ["/work/me"]\n', "hpc-test:/work/me", True),
     ('roots = ["/work/me/a"]\n', "hpc-test:/work/me/ab", False),  # a prefix by text is not a root
+    # a root tied to an alias lets pushes land only on that alias
+    ('roots = ["hpc-test:/work/me"]\n', "hpc-test:/work/me/x", True),
+    ('roots = ["other:/work/me"]\n', "hpc-test:/work/me/x", False),
+    ('roots = ["other:/work/me"]\n', "other:/work/me/x", True),
 ])
 def test_a_push_goes_only_under_remote_roots(tree, roots, dst, ok):
     from phiward import config
-    user_cfg('[copy]\nremotes = ["hpc-test:/work/me"]\n' + ("[remote]\n" + roots if roots else ""))
+    user_cfg('[copy]\nremotes = ["hpc-test:/work/me", "other:/work/me"]\n'
+             + ("[remote]\n" + roots if roots else ""))
     (tree / "repo" / "f.txt").write_text("x\n")
     cfg = config.load(str(tree / "repo"))
     why = copying.plan(["f.txt", dst], str(tree / "repo"), cfg)
@@ -314,6 +321,7 @@ def test_setup_makes_each_copy_remote_a_remote_root(tree, tmp_path):
     assert code == 0, out[-800:]
     cfg = config.load(str(tree / "repo"), env=dict(os.environ, PHIWARD_CONFIG=str(cfg_path)))
     assert cfg.remotes == ["hpc-test:/work/me"] and cfg.remote_roots == ["/work/me"]
+    assert cfg.remote_root_hosts == [("hpc-test", "/work/me")]  # tied to its alias
 
 
 def test_a_rerun_keeps_a_narrower_remote_root(tree, tmp_path):
@@ -332,3 +340,49 @@ def test_a_rerun_keeps_a_narrower_remote_root(tree, tmp_path):
     assert code == 0, out[-800:]
     cfg = config.load(str(tree / "repo"), env=dict(os.environ, PHIWARD_CONFIG=str(cfg_path)))
     assert cfg.remote_roots == ["/work/me/phi"], cfg.remote_roots
+
+
+@pytest.mark.parametrize("hosts, roots, warned", [
+    ('["hpc-test"]', '["/data/protected"]', False),             # one alias: a bare root is its
+    ('["hpc-test", "other"]', '["/data/protected"]', True),     # two: whose is it?
+    ('["hpc-test", "other"]', '["hpc-test:/data/p", "other:/data/q"]', False),
+])
+def test_doctor_names_a_bare_remote_root_shared_by_several_aliases(tree, capsys, monkeypatch,
+                                                                    hosts, roots, warned):
+    from phiward import doctor
+    user_cfg(f'[remote]\nhosts = {hosts}\ncommands = ["squeue"]\nroots = {roots}\n')
+    monkeypatch.chdir(tree / "repo")
+    doctor.main([])
+    out = capsys.readouterr().out
+    assert ("applies to every alias" in out) is warned, out
+    if warned:
+        assert "hpc-test:/data/protected" in out, out  # the exact edit
+
+
+def test_a_remote_root_tied_to_an_alias_still_masks_everywhere(tree):
+    from phiward import config
+    user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["squeue"]\nroots = ["other:/data/q"]\n')
+    cfg = config.load(str(tree / "repo"))
+    # remote output is masked by every root, whatever alias it is tied to (add_remote_roots)
+    assert not cfg.problem and cfg.remote_roots == ["/data/q"], cfg.problem
+
+
+@pytest.mark.parametrize("later", [("new.example.invalid", "FAKE-old"), None])
+def test_queued_work_refuses_an_alias_retargeted_since_the_broker_started(tree, monkeypatch,
+                                                                          later):
+    # the broker takes each alias's account at start; a request to an alias that ssh now
+    # sends elsewhere (the ssh config, an Include) is refused until the broker restarts
+    from phiward import config, remote
+    user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["squeue"]\nroots = ["/data/p"]\n'
+             'use_shared_connection = false\n')
+    cfg = config.load(str(tree / "repo"))
+    now = [("old.example.invalid", "FAKE-old")]
+    monkeypatch.setattr(remote, "ssh_identity", lambda f, h, timeout=10: now[0])
+    remote.take_identities(cfg)
+    try:
+        assert remote.route(cfg, "hpc-test")[0] is not None
+        now[0] = later
+        r, why = remote.route(cfg, "hpc-test")
+        assert r is None and "restart" in why and "hpc-test" in why, why
+    finally:
+        remote.take_identities(None)

@@ -75,7 +75,7 @@ Use one host name everywhere below (here `hpc`).
    [remote]
    hosts = ["hpc"]
    commands = ["squeue", "sacct", "sinfo"]
-   roots = ["/data/protected"]
+   roots = ["hpc:/data/protected"]
    ```
 
    Then run `phiward doctor`: a mistake in the file shows as a `PROBLEM`. If the broker runs
@@ -241,7 +241,7 @@ Your broker runs CMD on the host through your shared connection, and masks what 
 [remote]
 hosts = ["cluster"]                     # hosts the agent may name
 commands = ["squeue", "sacct", "sinfo", "wc", "du"]   # programs it may run there; empty = none
-roots = ["/data/protected"]                # protected paths on the host, masked in the output
+roots = ["cluster:/data/protected"]        # protected paths on the host, masked in the output
 ```
 
 ```bash
@@ -249,7 +249,7 @@ phiward run --remote cluster -- squeue -u yourname
 ```
 
 - Only hosts in `[remote] hosts` and programs in `[remote] commands` are allowed, and only
-  when `[remote] roots` names at least one folder. These keys
+  when `[remote] roots` names at least one folder for that host. These keys
   come from your user config only; a repo config cannot set them. The program is one bare name.
   Every word reaches the remote shell quoted, so `;`, `$()` and the like are plain text there.
   A word with `!`, a newline or another control character is refused: a csh or tcsh login
@@ -273,6 +273,25 @@ phiward run --remote cluster -- squeue -u yourname
 - **Tested against a real cluster** from macOS: remote runs, a push, a pull into a protected
   folder, a refused push of `~/.ssh`, the session's own `ssh` failing, and a refusal with the
   shared connection stopped.
+
+### Remote roots and hosts
+
+A `[remote] roots` entry is `HOST:/path` (it applies to that host only) or `/path` (it applies
+to every host). `phiward setup` writes the `HOST:/path` form. A run on a host, and a push to it,
+need a root for that host. Remote output is masked by every root, whatever host it names.
+Two short names for one cluster (a login and a transfer node) are two hosts: give a root for
+each. When the config reaches two or more hosts, `phiward doctor` warns about a `/path` entry
+and names the `HOST:/path` edit. An older phiward refuses the `HOST:/path` form: update phiward
+on every machine that reads your home.
+
+### When the ssh config changes
+
+The broker refuses every request after `[copy] ssh_config` changes, and a request to a host
+that ssh now sends to another account (for example through an `Include`), until you restart it.
+A shared connection that is still open keeps the account it logged in with: after you change
+the host or the user, close it (`ssh -O exit HOST`) and log in again. `setup` and the broker ask
+ssh with `ssh -G`, which also runs the `Match exec` commands of your ssh config, as every `ssh`
+does.
 
 ## Claude Code on the login node
 

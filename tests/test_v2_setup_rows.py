@@ -264,7 +264,7 @@ def test_a_skipped_gateway_approves_no_program(lin, monkeypatch):
     _rows(monkeypatch, gateway="no")
     monkeypatch.setattr(pin, "describe", lambda cfg, env, records=None: ["FAKE-tool (new)"])
     seen = []
-    monkeypatch.setattr(pin, "write_pins", lambda cfg, env=None, approve=True, programs=None: seen.append(approve))
+    monkeypatch.setattr(pin, "write_pins", lambda cfg, env=None, approve=True, programs=None, **k: seen.append(approve))
     _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "n", "1", "y", "n"])
     assert "Approve these" not in text and seen == [False], text
 
@@ -485,17 +485,25 @@ def _swap_parent_for_a_link(phi, other):
     os.symlink(other, phi)
 
 
-@pytest.mark.parametrize("plant", ["none", "folder", "link-in-the-path"])
+@pytest.mark.parametrize("plant", ["none", "folder", "link-in-the-path", "folder-during-check"])
 def test_the_results_folder_is_the_folder_setup_checked(lin, monkeypatch, plant):
     # the results folder is made after the yes: setup's own (0700); one that appeared since
-    # the answer, or a folder above it swapped for a link, is refused before the config is
-    # written
+    # the answer (also while the answer was checked), or a folder above it swapped for a link,
+    # is refused before the config is written
     _rows(monkeypatch)
     phi = lin.parent / "phi"
     other = lin.parent / "pub"
     want = phi / "phiward-results"
     if plant == "folder":
         _plant_before_the_write(monkeypatch, want.mkdir)
+    elif plant == "folder-during-check":
+        real = config.grant_problem
+
+        def grant_problem(p, *a, **k):
+            if p == str(want) and not want.exists():
+                want.mkdir()  # another program, between the check and the decision
+            return real(p, *a, **k)
+        monkeypatch.setattr(config, "grant_problem", grant_problem)
     elif plant != "none":
         _plant_before_the_write(monkeypatch, lambda: _swap_parent_for_a_link(phi, other))
     code, text, path = _dialogue(lin, ["1", str(phi), "", "", "", "n", "1", "n", "y", "y",
@@ -507,7 +515,7 @@ def test_the_results_folder_is_the_folder_setup_checked(lin, monkeypatch, plant)
     assert code == 3 and not path.exists(), text
     flat = " ".join(text.split())
     assert f"Refused: the results folder {want}" in flat and "phiward setup" in flat, text
-    if plant != "folder":
+    if plant not in ("folder", "folder-during-check"):
         made = os.path.join(os.path.realpath(other), "phiward-results")
         assert f"made at {made}" in flat and "give the real folder" not in flat, text
         assert "Nothing was written" not in text and f"made a folder at {made}" in flat, text
@@ -527,7 +535,9 @@ STAR_SSH = "Host *\n  HostName old.example.invalid\n  User FAKE-old\n"
     ("default", "OLD.example.invalid", OLD_SSH),     # the same host (ssh folds case): no word
     ("default", "new.example.invalid", GLOBAL_SSH),  # the other hosts keep the global options
     ("named", "new.example.invalid", STAR_SSH),      # checked also with no `Host FAKE-hpc`
-], ids=["own", "named", "same-host", "global-options", "host-star"])
+    ("home-var", "new.example.invalid", OLD_SSH),    # named as $HOME/..., as the loader reads it
+    ("named-link", "new.example.invalid", OLD_SSH),  # a link (a dotfile manager): still checked
+], ids=["own", "named", "same-host", "global-options", "host-star", "home-var", "named-link"])
 def test_phiwards_ssh_config_sends_the_alias_where_the_answers_say(lin, monkeypatch, where,
                                                                    login, old):
     # the alias is compared with the answers, by what ssh itself reads (`ssh -G`); setup
@@ -539,11 +549,16 @@ def test_phiwards_ssh_config_sends_the_alias_where_the_answers_say(lin, monkeypa
     folder = lin / ".config" / "phiward"
     folder.mkdir(parents=True)
     own = folder / "ssh_config"
-    ssh = own if where == "default" else lin.parent / "pub" / "FAKE-ssh_config"
+    ssh = own if where == "default" else lin / "FAKE-ssh_config" if where == "home-var" \
+        else lin.parent / "pub" / "FAKE-ssh_config"
+    if where == "named-link":
+        ssh.symlink_to(lin.parent / "pub" / "FAKE-ssh_config-real")
     ssh.write_text(old)
     cfg = ""
-    if where == "named":
+    if where in ("named", "named-link"):
         cfg = f'[copy]\nssh_config = "{ssh}"\n'
+    if where == "home-var":
+        cfg = '[copy]\nssh_config = "$HOME/FAKE-ssh_config"\n'
     user = "FAKE-old"
     answers = [
         "1", str(lin.parent / "phi"), "", "", "", "n", "1",
@@ -556,6 +571,8 @@ def test_phiwards_ssh_config_sends_the_alias_where_the_answers_say(lin, monkeypa
         assert "sends FAKE-hpc to" not in flat and ssh.read_text() == old, text
         return
     assert f"{ssh} sends FAKE-hpc to FAKE-old@old.example.invalid" in flat, text
+    # a shared connection still open keeps the account it logged in with
+    assert "ssh -O exit FAKE-hpc" in flat, text
     if where == "default":
         assert "HostName new.example.invalid" in ssh.read_text(), text
         got = _ssh_g(ssh, "FAKE-hpc")
@@ -566,6 +583,107 @@ def test_phiwards_ssh_config_sends_the_alias_where_the_answers_say(lin, monkeypa
         assert ssh.read_text() == old, text  # never edited
         assert "HostName new.example.invalid" in flat and str(ssh) in flat, text
         assert "put these lines first" in flat, text
+        # as printed, the lines keep the options above them for every other host
+        block = text[text.index("put these lines first"):]
+        assert block.index("Host *") > block.index("User FAKE-old"), block
+
+
+@pytest.mark.parametrize("case", ["check-fails", "changed"])
+def test_the_ssh_repair_is_checked_before_it_is_written(lin, monkeypatch, case):
+    # the repair goes in place only once ssh reads the answers from it, and only over the file
+    # setup read: else phiward's file stays as it is, with no .bak, and setup names the lines
+    from phiward import pin, remote
+    _rows(monkeypatch)
+    monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
+    folder = lin / ".config" / "phiward"
+    folder.mkdir(parents=True)
+    own = folder / "ssh_config"
+    own.write_text(OLD_SSH)
+    other = OLD_SSH + "# FAKE-PT-0001 edit\n"
+    if case == "check-fails":  # ssh keeps reading the old account, whatever the file says
+        monkeypatch.setattr(remote, "ssh_identity",
+                            lambda f, h, timeout=10: ("old.example.invalid", "FAKE-old"))
+    else:
+        real = setup_cmd.Ask.yes
+
+        def yes(self, question, default=False):
+            if question.startswith("Put your answers first"):
+                own.write_text(other)  # another editor, between the read and the write
+            return real(self, question, default)
+        monkeypatch.setattr(setup_cmd.Ask, "yes", yes)
+    answers = ["1", str(lin.parent / "phi"), "", "", "", "n", "1",
+               "y", "FAKE-hpc", "new.example.invalid", "FAKE-old", "/FAKE/work", "",
+               "y", "y", "n", "n", "n", "n"]
+    _code, text, path = _dialogue(lin, answers)
+    flat = " ".join(text.split())
+    assert path.exists(), text
+    assert own.read_text() == (OLD_SSH if case == "check-fails" else other), text
+    assert not (folder / "ssh_config.bak").exists(), text
+    assert "Not changed" in flat and "put these lines first" in flat, text
+    assert "changed since" in flat if case == "changed" else "does not read" in flat, text
+
+
+@pytest.mark.parametrize("tie", ["y", "n"])
+def test_a_second_cluster_offers_to_tie_the_bare_roots(lin, monkeypatch, tie):
+    # a bare [remote] root applies to every alias: when a config that reached one cluster gets
+    # a second, setup offers to tie the bare roots to the first; the new cluster's root is
+    # written tied to it, with a note that an older phiward refuses that form
+    from phiward import pin
+    _rows(monkeypatch)
+    monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
+    cfg = ('[copy]\nremotes = ["FAKE-a:/FAKE/w"]\n'
+           '[remote]\nhosts = ["FAKE-a"]\nroots = ["/FAKE/w"]\n')
+    answers = ["1", str(lin.parent / "phi"), "", "", "", "n", "1",
+               "y", "FAKE-b", "new.example.invalid", "FAKE-new", "/FAKE/x", "", tie,
+               "y", "y", "n", "n", "n", "n"]
+    _code, text, path = _dialogue(lin, answers, cfg_text=cfg)
+    flat = " ".join(text.split())
+    assert "would apply to FAKE-b too: /FAKE/w" in flat, text
+    assert "An older phiward refuses that form" in flat, text
+    got = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
+    first = ("FAKE-a" if tie == "y" else "", "/FAKE/w")
+    assert got.remote_root_hosts == [first, ("FAKE-b", "/FAKE/x")], text
+
+
+def test_the_cluster_defaults_come_from_what_ssh_reads(lin, monkeypatch):
+    # an alias set by `Host *` (no `Host FAKE-hpc` line) still gives its login host and user as
+    # the defaults: Enter keeps them
+    from phiward import pin
+    _rows(monkeypatch)
+    monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
+    ssh = lin.parent / "pub" / "FAKE-ssh_config"
+    ssh.write_text(STAR_SSH)
+    cfg = (f'[copy]\nssh_config = "{ssh}"\nremotes = ["FAKE-hpc:/FAKE/work"]\n'
+           '[remote]\nhosts = ["FAKE-hpc"]\nroots = ["FAKE-hpc:/FAKE/work"]\n')
+    answers = ["1", str(lin.parent / "phi"), "", "", "", "n", "1",
+               "y", "", "", "", "", "",
+               "y", "y", "n", "n", "n", "n"]
+    _code, text, path = _dialogue(lin, answers, cfg_text=cfg)
+    assert "[old.example.invalid]" in text and "[FAKE-old]" in text, text
+    assert path.exists() and "sends FAKE-hpc to" not in text, text
+
+
+@pytest.mark.parametrize("keep", ["n", "y"])
+def test_a_retargeted_alias_asks_about_its_old_copy_remotes(lin, monkeypatch, keep):
+    # the answers send the alias to another account: its old copy remotes are asked about
+    # (default no); its roots stay, since a root dropped would stop masking that path
+    from phiward import pin
+    _rows(monkeypatch)
+    monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
+    ssh = lin.parent / "pub" / "FAKE-ssh_config"
+    ssh.write_text(OLD_SSH)
+    cfg = (f'[copy]\nssh_config = "{ssh}"\nremotes = ["FAKE-hpc:/FAKE/oldwork"]\n'
+           '[remote]\nhosts = ["FAKE-hpc"]\nroots = ["FAKE-hpc:/FAKE/oldwork"]\n')
+    answers = ["1", str(lin.parent / "phi"), "", "", "", "n", "1",
+               "y", "", "new.example.invalid", "FAKE-new", "/FAKE/work", keep, "",
+               "y", "y", "n", "n", "n", "n"]
+    _code, text, path = _dialogue(lin, answers, cfg_text=cfg)
+    flat = " ".join(text.split())
+    assert "FAKE-hpc:/FAKE/oldwork" in flat and "FAKE-old@old.example.invalid" in flat, text
+    got = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
+    assert ("FAKE-hpc:/FAKE/oldwork" in got.remotes) is (keep == "y"), text
+    assert "FAKE-hpc:/FAKE/work" in got.remotes, text
+    assert "/FAKE/oldwork" in got.remote_roots, text
 
 
 def remote_ssh():

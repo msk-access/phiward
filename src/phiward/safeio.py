@@ -8,6 +8,7 @@ part. The caller checks where it may be.
 
 import os
 import stat
+from typing import Callable, Optional, Union
 
 LIMIT = 16 * 1024 * 1024
 
@@ -16,7 +17,19 @@ class UnsafeFile(OSError):
     pass
 
 
+class Changed(OSError):
+    """The file is no longer what was read before a rewrite of it (`replace_checked`)."""
+
+
+class CheckFailed(OSError):
+    """The new text did not pass its check (`replace_checked`); the file was not changed."""
+
+
 def read_text(path: str, limit: int = LIMIT, follow: bool = False) -> str:
+    return _read_bytes(path, limit, follow).decode("utf-8")
+
+
+def _read_bytes(path: str, limit: int = LIMIT, follow: bool = False) -> bytes:
     flags = os.O_RDONLY | os.O_NONBLOCK | (0 if follow else os.O_NOFOLLOW)
     try:
         fd = os.open(path, flags)
@@ -42,33 +55,96 @@ def read_text(path: str, limit: int = LIMIT, follow: bool = False) -> str:
             chunks.append(b)
     finally:
         os.close(fd)
-    return b"".join(chunks).decode("utf-8")
+    return b"".join(chunks)
 
 
-def write_new(path: str, text: str, mode: int = 0o600) -> None:
-    """Write `text` to `path` in place of what is there: through a fresh name that is never
-    followed as a link, and only when the file moved into place is the one written. On any
-    failure the fresh name is removed (a caller does not know it). For the operator's own
-    folders: a folder the agent can write needs dir_fd-based writes (broker.Spool)."""
+def snapshot(path: str) -> Optional[bytes]:
+    """What `path` holds, as `replace_checked` compares it: its bytes (never through a link in
+    its last part, a regular file only), or None when there is no file."""
+    try:
+        return _read_bytes(path)
+    except FileNotFoundError:
+        return None
+
+
+def _temp_beside(path: str, data: bytes, mode: int) -> str:
+    """A new file beside `path` that holds `data`, flushed to the disk; its name. Never
+    followed as a link; removed again on any failure (a caller does not know it)."""
     import secrets
     # a hidden name beside the file: a walk that skips dot names never takes it for a file
     folder, name = os.path.split(path)
     tmp = os.path.join(folder, f".{name}.{secrets.token_hex(8)}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
+        with os.fdopen(fd, "wb") as fh:
+            view = memoryview(data)
+            while view:  # a short write (a size limit) never leaves a partial file in place
+                view = view[fh.write(view):]
             fh.flush()
+            os.fsync(fh.fileno())
             mine = os.fstat(fh.fileno())
-            now = os.lstat(tmp)
-            if (now.st_dev, now.st_ino) != (mine.st_dev, mine.st_ino):
-                raise OSError("the new file was replaced before it was moved into place")
+        now = os.lstat(tmp)
+        if (now.st_dev, now.st_ino) != (mine.st_dev, mine.st_ino):
+            raise OSError("the new file was replaced before it was moved into place")
+    except BaseException:
+        _unlink_quietly(tmp)
+        raise
+    return tmp
+
+
+def _unlink_quietly(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def write_new(path: str, text: str, mode: int = 0o600) -> None:
+    """Write `text` to `path` in place of what is there: through a fresh name that is never
+    followed as a link, flushed to the disk, and only when the file moved into place is the
+    one written. On any failure the fresh name is removed. For the operator's own folders: a
+    folder the agent can write needs dir_fd-based writes (broker.Spool)."""
+    tmp = _temp_beside(path, text.encode("utf-8"), mode)
+    try:
         os.replace(tmp, path)
     except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        _unlink_quietly(tmp)
+        raise
+
+
+def replace_checked(path: str, seen: Optional[bytes], text: Union[str, bytes],
+                    check: Optional[Callable[[str], str]] = None, backup: bool = False,
+                    mode: int = 0o600) -> None:
+    """Rewrite `path`, a file read before as `seen` (`snapshot`; None: there was none), with
+    `text`, the one way every rewrite of a file read earlier is done:
+    1. `text` goes to a new file beside `path`, flushed to the disk;
+    2. `check(new file)` says why it may not be used, or "" (CheckFailed);
+    3. with `backup`, `seen` goes to a new file too (what was read, never read again);
+    4. the file must still be `seen` (Changed): another program, or another phiward run that
+       waited at a question, wrote it since; a missing file must still be missing;
+    5. the backup becomes `path.bak` (the file before this write), and the new file takes the
+       place of `path` (os.replace: a reader sees the old file or the whole new one, and no
+       file system feature beyond a rename is needed).
+    On any failure the new files are removed and `path` is as it was (its `.bak` may already
+    hold `seen`, which is what `path` holds). Between steps 4 and 5 another writer can still
+    slip in (no lock): the window is a few system calls long."""
+    tmp = _temp_beside(path, text if isinstance(text, bytes) else text.encode("utf-8"), mode)
+    bak = ""
+    try:
+        why = check(tmp) if check is not None else ""
+        if why:
+            raise CheckFailed(why)
+        if backup and seen is not None:
+            bak = _temp_beside(path + ".bak", seen, mode)
+        if snapshot(path) != seen:
+            raise Changed(f"{path} changed since it was read")
+        if bak:
+            os.replace(bak, path + ".bak")
+        os.replace(tmp, path)  # whole or not at all: a reader never sees a part
+    except BaseException:
+        _unlink_quietly(tmp)
+        if bak:
+            _unlink_quietly(bak)
         raise
 
 

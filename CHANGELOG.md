@@ -7,6 +7,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Added
 
+- `[remote] roots` entries may name their host: `HOST:/path` applies to that host only, `/path`
+  to every host (as before). A `run --remote` and a push need a root for that host; remote
+  output is masked by every root. `setup` writes the `HOST:/path` form and offers to tie bare
+  roots to the first cluster when you add a second; `doctor` warns about a bare root when the
+  config reaches two or more hosts. An older phiward refuses the `HOST:/path` form.
+
 - A one-line installer, `install.sh`, served from each release tag:
   `sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX/install.sh)"`.
   It shows what it will do and asks once. It downloads uv's release archive and refuses it unless
@@ -101,6 +107,18 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   upgrade, or local copies are blocked.
 
 ### Fixed
+
+- The broker refuses requests after `[copy] ssh_config` changes, and a request to a host that
+  ssh now sends to another account than at its start (an `Include`), until it is restarted.
+- `setup`, `phiward pin` and setup's ssh repair write a file only over the content they read and
+  showed (another writer meanwhile: nothing is written), and the ssh repair goes in place only
+  once ssh reads the answers from it. Each write is flushed to the disk before it replaces the
+  file.
+- `setup` reads the cluster defaults with `ssh -G` (no own ssh_config parser), expands `$HOME` in
+  paths as the loader does, prints `Host *` after the lines to put in a file you chose, says to
+  close an open shared connection after the account changes, and asks whether to keep the copy
+  remotes of an alias that now goes to another account.
+- A results folder made by another program while `setup` checked the answer is refused.
 
 - setup's `~/claude-env`: a setup stopped with Ctrl-C, or killed, at any point no longer leaves
   an empty `~/claude-env` that the next setup asked you to move aside, and says it made the env

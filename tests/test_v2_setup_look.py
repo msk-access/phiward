@@ -90,6 +90,8 @@ DEFAULTS = sorted([
     ("yes", "Approve these found program s", "default"),
     ("yes", "Do you work with an", "False"),
     ("yes", "Fix it now?", "True"),
+    # an alias the answers send to another account: its old copy remotes go unless kept
+    ("yes", "Keep them for user login", "False"),
     ("yes", "Keep your config as it", "True"),
     ("yes", "Limit the network of shell", "bool(nw.get('limit', profile == 1))"),
     ("yes", "Put ~/claude-env/sandbox-bin first on PATH", "True"),
@@ -99,6 +101,8 @@ DEFAULTS = sorted([
     ("yes", "Remove all of these and", "False"),
     ("yes", "Set [shell] old_bubblewrap = true?", "False"),
     ("yes", "Start the broker at every", "True"),
+    # bare [remote] roots of a one-cluster config, when a second cluster is added
+    ("yes", "Tie them to reached[0] the", "True"),
     ("yes", "Use these team settings?", "False"),
     ("yes", "Write it to path ?", "False"),
     ("yes", "Write it to path ?", "True"),

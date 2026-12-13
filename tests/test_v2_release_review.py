@@ -1402,6 +1402,6 @@ def test_an_hpc_rerun_offers_the_current_settings(tree, tmp_path):
              "y", "n", "n"]           # write, wire, service
     code, out = _drive_setup(tree, again, cfg_path)
     assert code == 0, out[-600:]
-    assert "[login.example.org]" in out and "already has `Host hpc`" in out
+    assert "[login.example.org]" in out and "setup checks below where it sends hpc" in out
     cfg = config.load(str(tree / "repo"), env=dict(os.environ, PHIWARD_CONFIG=str(cfg_path)))
     assert cfg.remotes == ["hpc:/work/alice/proj"]

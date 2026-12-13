@@ -1052,14 +1052,21 @@ def main(argv: List[str]) -> int:
           + (f" (skipped: {cfg.write_to_claude} that hold a .claude folder)"
              if cfg.write_to_claude else "")
           + f", network: {'yes' if cfg.net else 'no'}, copy remotes: {len(cfg.remotes)}")
-    folders = [os.path.normpath(r.split(":", 1)[-1]) for r in cfg.remotes]
-    bare = [f for f in folders if not any(
-        f == x or f.startswith(x.rstrip("/") + "/") for x in cfg.remote_roots)]
+    bare = [r for r in cfg.remotes if ":" in r and not config.remote_root_for(
+        cfg, r.split(":", 1)[0], os.path.normpath(r.split(":", 1)[1]))]
     if bare:
         print(f"WARNING: {len(bare)} copy remote(s) are not entirely under [remote] roots: a push "
               "goes only under a remote root (what lands there is masked in remote output), so a "
               "push to the rest of such a remote is refused. Add the folder to [remote] roots of "
               "your user config (`(cd ~ && phiward setup)` does it for a new remote).")
+    aliases = sorted(set(cfg.remote_hosts) | {r.split(":", 1)[0] for r in cfg.remotes
+                                              if ":" in r})
+    shared = [r for h, r in cfg.remote_root_hosts if not h]
+    if len(aliases) > 1 and shared:
+        print(f"WARNING: {len(shared)} [remote] roots entry(ies) name no alias, so each applies "
+              f"to every alias ({', '.join(aliases)}): a run or a push to one cluster passes on "
+              "a folder meant for another. In [remote] roots of your user config, write each "
+              f"as ALIAS:/path, for example \"{aliases[0]}:{shared[0]}\".")
     if cfg.remote_hosts and cfg.remote_commands and not cfg.remote_roots:
         print("WARNING: [remote] hosts is set but [remote] roots is empty: every remote run "
               "(`phiward run --remote`) is refused, since no remote path would be masked. Add "

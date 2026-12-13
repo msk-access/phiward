@@ -521,3 +521,31 @@ def test_inv3_pin_records_the_programs_it_showed(tree, monkeypatch):
     out = TtyIO()
     assert pin.main([], TtyIO("\ny\n"), out) == 0, out.getvalue()
     assert pin.read_approved() == ["a" * 64 + "  /FAKE/bin/FAKE-tool"], out.getvalue()
+
+
+def test_inv3_pin_refuses_when_the_approvals_changed_since_it_showed_them(tree, monkeypatch):
+    # a `phiward pin` that waits at its question does not replace approvals another session
+    # wrote meanwhile: it refuses, and the newer file stays
+    from phiward import pin
+    _cfg(tree, '["FAKE-tool"]')
+    monkeypatch.setattr(pin, "program_record",
+                        lambda cfg, path=None: ["a" * 64 + "  /FAKE/bin/FAKE-tool"])
+    newer = '[programs]\napproved = ["' + "c" * 64 + '  /FAKE/bin/FAKE-tool"]\n'
+
+    class TtyIO(io.StringIO):
+        def isatty(self):
+            return True
+
+    class Late(TtyIO):
+        def readline(self, *a):
+            line = super().readline(*a)
+            if line.strip() == "y":
+                os.makedirs(os.path.dirname(pin.pins_path()), exist_ok=True)
+                with open(pin.pins_path(), "w") as fh:
+                    fh.write(newer)  # another session's approval, while this one waited
+            return line
+    out = TtyIO()
+    assert pin.main([], Late("\ny\n"), out) != 0, out.getvalue()
+    assert "changed since" in out.getvalue() and "phiward pin" in out.getvalue(), out.getvalue()
+    with open(pin.pins_path()) as fh:
+        assert fh.read() == newer
