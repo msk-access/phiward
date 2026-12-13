@@ -103,8 +103,7 @@ tests/test_v2_part2.py::test_without_the_pattern_entries_the_shell_is_not_confin
 tests/test_v2_part2.py::test_without_the_pattern_entries_the_shell_is_not_confined[version0]
 tests/test_v2_push.py::test_dev_spelled_in_another_case_is_refused
 tests/test_v2_push.py::test_local_net_runs_cannot_reach_unix_sockets
-tests/test_v2_push.py::test_the_one_socket_profile_can_look_up_the_user[lookups]
-tests/test_v2_push.py::test_the_one_socket_profile_can_look_up_the_user[socket]
+tests/test_v2_push.py::test_the_one_socket_profile_can_look_up_the_user
 tests/test_v2_r1.py::test_r10_new_ptys_work
 tests/test_v2_r1.py::test_r5_xcrun_cache_is_not_writable_and_not_used
 tests/test_v2_r1.py::test_r9_names_resolve

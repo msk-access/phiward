@@ -4,6 +4,7 @@ A fake ssh prints lines: no test connects anywhere."""
 
 import io
 import os
+import subprocess
 import sys
 import stat
 from pathlib import Path
@@ -392,25 +393,55 @@ def test_a_remote_root_tied_to_an_alias_still_masks_everywhere(tree):
     assert not cfg.problem and cfg.remote_roots == ["/data/q"], cfg.problem
 
 
-@pytest.mark.parametrize("later", [("new.example.invalid", "FAKE-old"), None])
-def test_queued_work_refuses_an_alias_retargeted_since_the_broker_started(tree, monkeypatch,
-                                                                          later):
-    # the broker takes each alias's account at start; a request to an alias that ssh now
-    # sends elsewhere (the ssh config, an Include) is refused until the broker restarts
-    from phiward import config, remote
-    user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["squeue"]\nroots = ["/data/p"]\n'
-             'use_shared_connection = false\n')
-    cfg = config.load(str(tree / "repo"))
-    now = [("old.example.invalid", "FAKE-old")]
-    monkeypatch.setattr(remote, "ssh_identity", lambda f, h, timeout=10: now[0])
-    remote.take_identities(cfg)
-    try:
-        assert remote.route(cfg, "hpc-test")[0] is not None
-        now[0] = later
-        r, why = remote.route(cfg, "hpc-test")
-        assert r is None and "restart" in why and "hpc-test" in why, why
-    finally:
-        remote.take_identities(None)
+def _broker_run(tmp_path, args, cwd):
+    """What the broker answers to one request (its run_job, as for a request in its spool)."""
+    from phiward import broker
+    from test_decision_log import _JobSpool
+    b = broker.Broker(_JobSpool({"cmd": "run", "args": args, "cwd": cwd}), io.StringIO())
+    return lambda: _broker_answer(b, tmp_path)
+
+
+def _broker_answer(b, tmp_path):
+    out = tmp_path / "FAKE-answer.log"
+    b.run_job("r1", os.open(str(out), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+    b.notes.join()
+    return out.read_text(errors="replace")
+
+
+@needs_confine
+@pytest.mark.parametrize("later", ["unchanged", "no-group-name", "another-account",
+                                   "ssh-cannot-say"])
+def test_queued_work_refuses_an_alias_retargeted_since_the_broker_started(tree, tmp_path,
+                                                                          monkeypatch, later):
+    # the broker takes each alias's account at start (ssh -G, in the gateway); a request to an
+    # alias that ssh now sends elsewhere (the ssh config, an Include) is refused until the
+    # broker restarts
+    from phiward import remote
+    if remote._ssh() is None:
+        pytest.skip("no system ssh")
+    # phiward's own ssh config is in the config's fingerprint; a file it includes is not
+    inc = tmp_path / "FAKE-inc"
+    inc.write_text("Host hpc-test\n  HostName old.example.invalid\n  User FAKE-old\n")
+    ssh = tmp_path / "FAKE-ssh_config"
+    ssh.write_text(f"Include {inc}\n")
+    user_cfg(f'[copy]\nssh_config = "{ssh}"\n[remote]\nhosts = ["hpc-test"]\n'
+             'commands = ["squeue"]\nroots = ["/data/p"]\n')
+    if later == "no-group-name":  # a group with no name (LDAP): ssh still reads (Linux)
+        import grp
+
+        def no_name(gid):
+            raise KeyError(gid)
+        monkeypatch.setattr(grp, "getgrgid", no_name)
+    answer = _broker_run(tmp_path, ["--remote", "hpc-test", "--", "squeue"],
+                         str(tree / "repo"))
+    if later in ("unchanged", "no-group-name"):  # on to the next step: no shared connection
+        got = answer()
+        assert "start your shared connection" in got and "another account" not in got, got
+        return
+    inc.write_text("Host hpc-test\n  HostName new.example.invalid\n  User FAKE-old\n"
+                   if later == "another-account" else "FAKE-not-an-option yes\n")
+    got = answer()
+    assert "refused" in got and "restarts the broker" in got and "hpc-test" in got, got
 
 
 @needs_confine
@@ -470,8 +501,11 @@ def test_doctor_names_an_ssh_include_others_can_change(tree, capsys, monkeypatch
     doctor.main([])  # as an agent's tool runs it: no path from what ssh prints
     out = capsys.readouterr().out
     asked = "WARNING: could not ask ssh which files it reads for hpc-test" in out
-    if where == "variable" and not asked:
-        assert "ssh config includes" not in out, out
+    if where == "variable" and "Unable to expand" not in subprocess.run(
+            [remote._ssh(), "-G", "-v", "-F", str(ssh), "--", "hpc-test"], capture_output=True,
+            text=True, stdin=subprocess.DEVNULL, timeout=30).stderr:
+        # this ssh reads `${FAKE_VAR}` as written: a name under ~/.ssh, checked and fine
+        assert not asked and "ssh config includes" not in out, out
         return
     if warned is None:
         assert asked, out
@@ -489,101 +523,112 @@ def test_doctor_names_an_ssh_include_others_can_change(tree, capsys, monkeypatch
 
 
 @needs_confine
-@pytest.mark.parametrize("ask", ["identity", "socket", "socket-open", "transfer",
-                                 "files-spoof", "files-erase",
-                                 "files-partial", "files-bytes"])
-def test_ssh_is_asked_inside_the_gateway(tree, tmp_path, monkeypatch, ask):
-    # what the broker and doctor ask ssh (`ssh -G`) runs a `Match exec` of an included file:
-    # it runs confined (no write outside a scratch folder, no network), and the answer still
-    # comes from the files ssh reads
-    from phiward import config, remote
+@pytest.mark.parametrize("ask", ["socket", "socket-open", "transfer"])
+def test_a_match_exec_never_runs_outside_the_gateway_for_a_request(tree, tmp_path,
+                                                                  monkeypatch, ask):
+    # a `Match exec` in a file the ssh config includes runs when ssh reads the config: the
+    # broker reads it only in the gateway (`ssh -G`: no write outside a scratch folder, no
+    # network), and gives ssh no config at all to check or use the shared connection
+    from phiward import remote
     if remote._ssh() is None:
         pytest.skip("no system ssh")
     home = Path(os.path.expanduser("~"))
     (home / ".ssh").mkdir(mode=0o700, exist_ok=True)
     os.chmod(home / ".ssh", 0o700)
-    ran = tmp_path / "FAKE-ran"
+    ran = tmp_path / "FAKE-ran"  # outside the gateway's write places
+    # socket-open: a socket is at the ControlPath (not ssh's: it takes a call and closes it);
+    # transfer: the request goes through it as through a live connection
+    cp = home / ".ssh" / "c" if ask != "socket" else f"{tmp_path}/cm-%C"
     inc = home / ".ssh" / "FAKE-inc"
-    # it also tries to change ssh's answer, one way per case; `\144` is "d", so the command
-    # ssh echoes in its messages does not hold the words it prints
+    inc.write_text(f'Match exec "touch {ran}; echo FAKE-EXEC-RAN >&2; false"\n'
+                   "  User FAKE-other\n"
+                   f"Host hpc-test\n  HostName fake.example.invalid\n  ControlPath {cp}\n")
+    os.chmod(inc, 0o600)
+    ssh = tmp_path / "FAKE-ssh_config"
+    # transfer: what ssh says when it reads this file is seen in the answer
+    ssh.write_text(f"Include {inc}\nHost hpc-test\n  User FAKE-PT-0001\n"
+                   + ("  LogLevel DEBUG1\n" if ask == "transfer" else ""))
+    user_cfg(f'[copy]\nssh_config = "{ssh}"\n[remote]\nhosts = ["hpc-test"]\n'
+             'commands = ["squeue"]\nroots = ["/data/p"]\n')
+    import socket
+    import threading
+    listen = socket.socket(socket.AF_UNIX)
+    try:
+        if ask != "socket":
+            monkeypatch.chdir(cp.parent)  # a short name: a socket's path has a length limit
+            listen.bind(cp.name)
+            listen.listen(8)
+
+            def take():
+                while True:
+                    try:
+                        listen.accept()[0].close()
+                    except OSError:
+                        return
+            threading.Thread(target=take, daemon=True).start()
+        if ask == "transfer":  # as if `ssh -O check` had found the connection up
+            monkeypatch.setattr(remote, "shared_socket", lambda cfg, host, timeout=10:
+                                (os.path.realpath(cp), ""))
+        answer = _broker_run(tmp_path, ["--remote", "hpc-test", "--", "squeue"],
+                             str(tree / "repo"))
+        got = answer()
+    finally:
+        if ask != "socket":
+            try:
+                listen.shutdown(socket.SHUT_RDWR)  # wakes the thread in accept() (Linux)
+            except OSError:
+                pass
+            if os.path.exists(cp):
+                os.unlink(cp)
+        listen.close()
+    if ask != "transfer":
+        assert "start your shared connection" in got, got  # the ControlPath was read
+    else:  # ssh ran, through the socket, and read no config
+        assert "run refused" not in got and "remote run done" in got, got
+        assert "debug1:" not in got, got
+    assert not ran.exists() and "FAKE-EXEC-RAN" not in got, got
+
+
+@needs_confine
+@pytest.mark.parametrize("ask", ["spoof", "erase", "partial", "bytes"])
+def test_doctor_is_not_misled_by_a_match_exec_that_writes_into_what_ssh_says(
+        tree, capsys, monkeypatch, ask):
+    # doctor reads which files ssh reads from ssh's messages (`ssh -G -v`), which a `Match
+    # exec` writes into too, one way per case. `\144` is "d", so the command ssh echoes in its
+    # messages does not hold the words it prints. A whole line only adds a file doctor checks;
+    # a line cut or bytes that are not text: doctor says it could not check
+    from phiward import doctor, remote
+    if remote._ssh() is None:
+        pytest.skip("no system ssh")
+    home = Path(os.path.expanduser("~"))
+    (home / ".ssh").mkdir(mode=0o700, exist_ok=True)
+    os.chmod(home / ".ssh", 0o700)
     spoof = {
-        # its own lines in ssh's output: a whole line only adds a path doctor checks
-        "files-spoof": "; ".join(f"printf '%s\\n' >/proc/$PPID/fd/{fd}" % k for fd in (1, 2)
-                                 for k in ("user FAKE-spoof", "hostname spoof.invalid",
-                                           r"\144ebug1: Reading configuration data /FAKE-spoof")),
-        "files-erase": "perl -e 'truncate(STDERR, 0)'",  # what ssh said before (a pipe: kept)
-        "files-partial": "printf FAKE >&2",  # the start of ssh's next line: no answer
-        "files-bytes": r"printf '\377' >&2",  # bytes that are not text: no answer
-    }.get(ask, "printf 'user FAKE-spoof\\n'")
-    late = home / ".ssh" / "FAKE-late"  # read after the exec
-    # socket-open: a socket is there, so phiward asks ssh whether the connection answers
-    # transfer: the ssh of a request through that socket
-    cp = home / ".ssh" / "c" if ask in ("socket-open", "transfer") else f"{tmp_path}/cm-%C"
+        "spoof": "; ".join(f"printf '%s\\n' >/proc/$PPID/fd/{fd}" % k for fd in (1, 2)
+                           for k in ("user FAKE-spoof", "hostname spoof.invalid",
+                                     r"\144ebug1: Reading configuration data /FAKE-spoof")),
+        "erase": "perl -e 'truncate(STDERR, 0)'",  # what ssh said before (a pipe: kept)
+        "partial": "printf FAKE >&2",  # the start of ssh's next line
+        "bytes": r"printf '\377' >&2",
+    }[ask]
+    # read after the exec, and in a folder a session may write: doctor must still name it
+    late = tree / "repo" / "FAKE-late"
     late.write_text("")
     os.chmod(late, 0o600)
-    inc.write_text(f'Match exec "touch {ran}; {spoof}; false"\n  User FAKE-other\nInclude {late}\n'
-                   "Host hpc-test\n"
-                   f"  HostName fake.example.invalid\n  ControlPath {cp}\n")
+    inc = home / ".ssh" / "FAKE-inc"
+    inc.write_text(f'Match exec "{spoof}; false"\n  User FAKE-other\nInclude {late}\n'
+                   "Host hpc-test\n  HostName fake.example.invalid\n")
     os.chmod(inc, 0o600)
-    ssh = tmp_path / "ssh_config"
+    ssh = home / ".config" / "phiward" / "ssh_config"
+    ssh.parent.mkdir(parents=True, exist_ok=True)
     ssh.write_text(f"Include {inc}\nHost hpc-test\n  User FAKE-PT-0001\n")
-    if ask == "identity":
-        assert remote.ssh_identity(str(ssh), "hpc-test") == ("fake.example.invalid",
-                                                              "FAKE-PT-0001")
-    elif ask in ("files-partial", "files-bytes"):
-        # what ssh said was changed: no answer (doctor warns that it could not check)
-        assert remote.files_read(str(ssh), "hpc-test") is None
-    elif ask.startswith("files"):
-        got = remote.files_read(str(ssh), "hpc-test")
-        assert got is not None and str(inc) in got and str(late) in got, got
+    user_cfg(f'[copy]\nssh_config = "{ssh}"\n[remote]\nhosts = ["hpc-test"]\n'
+             'commands = ["squeue"]\nroots = ["hpc-test:/data/p"]\n')
+    monkeypatch.chdir(tree / "repo")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)  # the operator's terminal
+    doctor.main(["--show-paths"])
+    out = " ".join(capsys.readouterr().out.split())
+    if ask in ("partial", "bytes"):
+        assert "WARNING: could not ask ssh which files it reads for hpc-test" in out, out
     else:
-        import socket
-        import threading
-        listen = socket.socket(socket.AF_UNIX)
-        if ask in ("socket-open", "transfer"):
-            monkeypatch.chdir(cp.parent)  # a short name: a socket's path has a length limit
-            listen.bind(cp.name)  # not ssh's: it takes ssh's call and closes it, no answer
-            listen.listen(1)
-            threading.Thread(target=lambda: listen.accept()[0].close(), daemon=True).start()
-        try:
-            cfg = config.Config(ssh_config=str(ssh))
-            if ask == "transfer":
-                import subprocess
-                argv = remote.ssh_command(cfg, str(cp)) + ["hpc-test", "--", "true"]
-                subprocess.run(argv, capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
-            else:
-                _sock, why = remote.shared_socket(cfg, "hpc-test")
-                assert "start your shared connection" in why, why  # the ControlPath was read
-        finally:
-            listen.close()
-            if ask in ("socket-open", "transfer"):
-                os.unlink(cp)
-    assert not ran.exists()
-
-
-@pytest.mark.parametrize("etc", ["plain", "linked", "no-group-name"])
-def test_the_name_files_ssh_reads_in_the_gateway(tmp_path, monkeypatch, etc):
-    # Linux: ssh in the gateway reads the user's name from files phiward writes, bound where
-    # the system's are (a link such as authselect's nsswitch.conf: at what it points to); a
-    # group with no name leaves the group file out
-    import grp
-    from phiward import remote
-    root = tmp_path / "etc"
-    (root / "authselect").mkdir(parents=True)
-    for n in ("passwd", "group"):
-        (root / n).write_text("")
-    if etc == "linked":
-        (root / "authselect" / "nsswitch.conf").write_text("")
-        (root / "nsswitch.conf").symlink_to(root / "authselect" / "nsswitch.conf")
-    else:
-        (root / "nsswitch.conf").write_text("")
-    if etc == "no-group-name":
-        monkeypatch.setattr(grp, "getgrgid", lambda g: (_ for _ in ()).throw(KeyError(g)))
-    out = tmp_path / "names"
-    out.mkdir()
-    binds = {d: s for s, d in remote._name_files(str(out), str(root))}
-    want = {os.path.realpath(root / "passwd"), os.path.realpath(root / "nsswitch.conf")}
-    if etc != "no-group-name":
-        want.add(os.path.realpath(root / "group"))
-    assert set(binds) == want, binds
-    assert "passwd: files" in Path(binds[os.path.realpath(root / "nsswitch.conf")]).read_text()
+        assert f"includes {late}, and " in out, out

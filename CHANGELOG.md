@@ -125,6 +125,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   paths as the loader does, prints `Host *` after the lines to put in a file you chose, says to
   close an open shared connection after the account changes, and asks whether to keep the copy
   remotes of an alias that now goes to another account.
+- Without a system ssh client, `setup` says so at the HPC step: it cannot check the cluster's
+  short name, and phiward cannot reach the cluster. It names the step to install one.
 - A results folder made by another program while `setup` checked the answer is refused.
 
 - setup's `~/claude-env`: a setup stopped with Ctrl-C, or killed, at any point no longer leaves

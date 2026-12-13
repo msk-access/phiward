@@ -1465,10 +1465,15 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             ask.yes("Do you work with an HPC cluster (copies, jobs)?", False):
         ask.say("  phiward reaches it only through your own shared SSH connection (you log in; "
                 "no request can read your key or ticket).")
+        from phiward import remote
+        if remote._ssh() is None:
+            # the defaults below and the checks after the answers come from ssh itself
+            ask.say("  No system ssh here (/usr/bin, /bin, /usr/sbin, /sbin): setup cannot "
+                    "check the short name, and phiward cannot reach the cluster. Install "
+                    "the OpenSSH client, then run setup again.")
         rm0 = data.get("remote", {}) or {}
         old_alias = (rm0.get("hosts") or ["hpc"])[0]
         old_ssh = _expand(cp["ssh_config"], home) if cp.get("ssh_config") else ""
-        from phiward import remote
         known: Dict[str, str] = {}
         # the defaults are what ssh itself reads for the alias (Host *, Include, Match too);
         # a HostName that is the alias itself is ssh's fallback, not a setting

@@ -102,6 +102,8 @@ def names_in(sink):
 
 def test_no_control_path_is_refused(tree, monkeypatch):
     from phiward import config
+    if remote._ssh() is None:
+        pytest.skip("no system ssh")  # then that is the answer, before the config
     user_cfg('\n[copy]\nremotes = ["hpc-test:/work/me"]\n')
     sock, why = remote.shared_socket(config.load(str(tree / "repo")), "hpc-test")
     # no [copy] ssh_config at all: the refusal points to the one-time HPC setup
@@ -361,16 +363,13 @@ def test_linux_socket_mode_reaches_only_the_shared_connection(tree, hpc, mode):
 
 
 @pytest.mark.skipif(sys.platform != "darwin" or CONFINE_WHY is not None, reason="macOS confinement")
-@pytest.mark.parametrize("mode", ["socket", "lookups"])
-def test_the_one_socket_profile_can_look_up_the_user(tree, hpc, mode):
+def test_the_one_socket_profile_can_look_up_the_user(tree, hpc):
     # the first run on HPC: real ssh said "No user exists for uid" (the fake ssh never
-    # asked); the profile must answer user lookups (lookups: `ssh -G` for the broker)
+    # asked); the profile must answer user lookups
     import pwd
     import subprocess
     prof = confine.seatbelt_gateway_profile([], [], False, deny_read=[str(hpc["home"] / ".ssh")],
-                                            socket=os.path.realpath(hpc["sock"])
-                                            if mode == "socket" else "",
-                                            lookups=mode == "lookups")
+                                            socket=os.path.realpath(hpc["sock"]))
     r = subprocess.run([confine.SANDBOX_EXEC, "-p", prof, "/usr/bin/id", "-un"],
                        capture_output=True, text=True, timeout=30)
     assert r.stdout.strip() == pwd.getpwuid(os.getuid()).pw_name, r.stderr

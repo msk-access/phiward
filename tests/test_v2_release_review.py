@@ -1393,15 +1393,26 @@ def test_an_hpc_rerun_offers_the_current_settings(tree, tmp_path):
              "y", "y", "n", "n"]
     code, out = _drive_setup(tree, first, cfg_path)
     assert code == 0, out
-    # a re-run: Enter keeps each HPC answer; the programs are approved already
+    # a re-run: Enter keeps each HPC answer; the programs are approved already. The host and
+    # user it offers are what ssh reads (`ssh -G`): without an ssh client there are none, and
+    # setup says so
+    from phiward import remote
+    no_ssh = remote._ssh() is None
+    hpc = ["", "login.example.org", "alice", "", ""] if no_ssh else ["", "", "", "", ""]
     again = ["1", "n", "",            # profile; keep the roots
              "",                      # no scripts folder (the results folder exists)
              "n",                     # no limit on the shell's network
              "1",                     # subject identifiers: "none" is typed each time
-             "y", "", "", "", "", "",  # HPC: Enter keeps each answer
+             "y", *hpc,               # HPC: Enter keeps each answer
              "y", "n", "n"]           # write, wire, service
     code, out = _drive_setup(tree, again, cfg_path)
     assert code == 0, out[-600:]
-    assert "[login.example.org]" in out and "setup checks below where it sends hpc" in out
+    # the lines wrap where the paths before them end (a longer --basetemp wraps them elsewhere)
+    flat = " ".join(out.split())
+    assert "setup checks below where it sends hpc" in flat, out[-1500:]
+    if no_ssh:
+        assert "No system ssh here" in flat, out[-1500:]
+    else:
+        assert "[login.example.org]" in flat, out[-1500:]
     cfg = config.load(str(tree / "repo"), env=dict(os.environ, PHIWARD_CONFIG=str(cfg_path)))
     assert cfg.remotes == ["hpc:/work/alice/proj"]

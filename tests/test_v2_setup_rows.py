@@ -493,6 +493,47 @@ def _plant_before_the_write(monkeypatch, plant):
     monkeypatch.setattr(setup_cmd.Ask, "yes", yes)
 
 
+@pytest.mark.parametrize("case", ["first", "rerun", "made-since"])
+def test_setup_writes_the_config_only_over_the_file_it_read(lin, monkeypatch, case):
+    # an empty or half-written config loads, with nothing protected: a reader sees the file
+    # setup read or the whole new one. A config another program made after setup read the
+    # folder is kept as it is. Mode 0600, the old file in .bak, no temp file left
+    from helpers import pack_bin
+    _rows(monkeypatch, gateway="no")
+    monkeypatch.setenv("PATH", pack_bin(lin))
+    path = lin / ".config" / "phiward" / "config.toml"
+    old = f'[protected_paths]\nroots = ["{lin.parent / "phi"}"]\n'
+    other = "# FAKE-PT-0001 made by another program\n"
+    states = []  # what a reader sees at each move into place
+    real = os.replace
+
+    def move(a, b):
+        if b == str(path):
+            states.append(path.read_text() if path.exists() else None)
+        return real(a, b)
+    monkeypatch.setattr(os, "replace", move)
+    if case == "made-since":
+        def plant():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(other)
+        _plant_before_the_write(monkeypatch, plant)
+    answers = (["n", "3", "n", "", "n", "", "1", "y"] if case == "rerun"
+               else ["1", str(lin.parent / "phi"), "", "n", "1", "y"])
+    _code, text, _p = _dialogue(lin, answers, cfg_text=old if case == "rerun" else "")
+    flat = " ".join(text.split())
+    names = [n.name for n in path.parent.iterdir()]
+    assert not [n for n in names if n.endswith(".tmp")], names
+    bak = path.parent / "config.toml.bak"
+    if case == "made-since":
+        assert path.read_text() == other and "changed since setup read it" in flat, text
+        assert states == [] and not bak.exists(), states
+        return
+    assert "Written:" in text, text
+    assert states == [None if case == "first" else old], states
+    assert os.stat(path).st_mode & 0o777 == 0o600
+    assert bak.read_text() == old if case == "rerun" else not bak.exists()
+
+
 def _swap_parent_for_a_link(phi, other):
     os.rename(phi, str(phi) + "-moved")
     os.symlink(other, phi)
@@ -556,7 +597,8 @@ def test_phiwards_ssh_config_sends_the_alias_where_the_answers_say(lin, monkeypa
     # the alias is compared with the answers, by what ssh itself reads (`ssh -G`); setup
     # fixes its own file after a yes, and names the fix for another one
     from phiward import pin
-    assert remote_ssh(), "these tests need the system ssh"
+    if not remote_ssh():
+        pytest.skip("no system ssh")  # CI and linux-check have one, and fail an unlisted skip
     _rows(monkeypatch)
     monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
     folder = lin / ".config" / "phiward"
@@ -606,6 +648,8 @@ def test_the_ssh_repair_is_checked_before_it_is_written(lin, monkeypatch, case):
     # the repair goes in place only once ssh reads the answers from it, and only over the file
     # setup read: else phiward's file stays as it is, with no .bak, and setup names the lines
     from phiward import pin, remote
+    if case == "changed" and remote._ssh() is None:
+        pytest.skip("no system ssh")
     _rows(monkeypatch)
     monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
     folder = lin / ".config" / "phiward"
@@ -636,6 +680,24 @@ def test_the_ssh_repair_is_checked_before_it_is_written(lin, monkeypatch, case):
     assert "changed since" in flat if case == "changed" else "does not read" in flat, text
 
 
+def test_without_an_ssh_client_setup_says_so(lin, monkeypatch):
+    # phiward reaches a cluster only through the system ssh, and setup checks the answers with
+    # it: without one, setup says so and what to install, and still keeps the answers
+    from phiward import pin, remote
+    _rows(monkeypatch)
+    monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
+    monkeypatch.setattr(remote, "_ssh", lambda: None)
+    cfg = '[copy]\nremotes = ["FAKE-a:/FAKE/w"]\n[remote]\nhosts = ["FAKE-a"]\n'
+    answers = ["1", str(lin.parent / "phi"), "", "", "", "n", "1",
+               "y", "FAKE-a", "new.example.invalid", "FAKE-new", "/FAKE/x", "",
+               "y", "y", "n", "n", "n", "n"]
+    _code, text, path = _dialogue(lin, answers, cfg_text=cfg)
+    flat = " ".join(text.split())
+    assert "No system ssh here" in flat and "run setup again" in flat, text
+    got = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
+    assert "FAKE-a:/FAKE/x" in got.remotes, text
+
+
 @pytest.mark.parametrize("tie", ["y", "n"])
 def test_a_second_cluster_offers_to_tie_the_bare_roots(lin, monkeypatch, tie):
     # a bare [remote] root applies to every alias: when a config that reached one cluster gets
@@ -662,6 +724,8 @@ def test_the_cluster_defaults_come_from_what_ssh_reads(lin, monkeypatch):
     # an alias set by `Host *` (no `Host FAKE-hpc` line) still gives its login host and user as
     # the defaults: Enter keeps them
     from phiward import pin
+    if not remote_ssh():
+        pytest.skip("no system ssh")
     _rows(monkeypatch)
     monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
     ssh = lin.parent / "pub" / "FAKE-ssh_config"
@@ -680,7 +744,9 @@ def test_the_cluster_defaults_come_from_what_ssh_reads(lin, monkeypatch):
 def test_a_retargeted_alias_asks_about_its_old_copy_remotes(lin, monkeypatch, keep):
     # the answers send the alias to another account: its old copy remotes are asked about
     # (default no); its roots stay, since a root dropped would stop masking that path
-    from phiward import pin
+    from phiward import pin, remote
+    if remote._ssh() is None:
+        pytest.skip("no system ssh")  # setup asks ssh where the alias goes
     _rows(monkeypatch)
     monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
     ssh = lin.parent / "pub" / "FAKE-ssh_config"
@@ -715,7 +781,9 @@ def _ssh_g(path, host):
 def test_the_user_name_for_the_cluster_is_one_word(lin, monkeypatch, bad):
     # the user name goes into phiward's ssh config as it is typed: a name ssh cannot read is
     # refused at the question, and phiward's own file stays as it was
-    from phiward import pin
+    from phiward import pin, remote
+    if remote._ssh() is None:
+        pytest.skip("no system ssh")  # setup asks ssh where the alias goes
     _rows(monkeypatch)
     monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
     folder = lin / ".config" / "phiward"

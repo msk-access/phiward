@@ -47,7 +47,7 @@ def _ssh_file(cfg: config.Config) -> str:
     return cfg.ssh_config or "/dev/null"
 
 
-def _name_files(folder: str, etc: str = "/etc") -> List[Tuple[str, str]]:
+def _name_files(folder: str) -> List[Tuple[str, str]]:
     """The operator's passwd and group entries, and an nsswitch that reads only them, written in
     `folder`, as (file, where it is bound) for a gateway with no unix socket (Linux): ssh needs
     the user's name, and asking sssd or nscd would need a socket. Each is bound where the
@@ -62,7 +62,7 @@ def _name_files(folder: str, etc: str = "/etc") -> List[Tuple[str, str]]:
         pass
     out = []
     for name, text in files.items():
-        dest = os.path.realpath(os.path.join(etc, name))
+        dest = os.path.realpath(os.path.join("/etc", name))
         if os.path.isfile(dest):  # bwrap binds over a file that is there
             src = os.path.join(folder, name)
             with open(src, "w", encoding="utf-8") as fh:

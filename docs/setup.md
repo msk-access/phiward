@@ -548,6 +548,10 @@ Choices 1 and 3 then ask whether you work with an HPC cluster. With yes, they as
 name, its login host, your user name and work folder there, and the cluster folders to mask.
 `setup` adds the work folder to the copy remotes, writes phiward's ssh config and prints the
 lines to add to your own `~/.ssh/config` ([hpc.md](hpc.md#one-time-setup)).
+Without a system ssh client (`ssh` in `/usr/bin`, `/bin`, `/usr/sbin` or `/sbin`; phiward uses
+no other), `setup` says so: it cannot check
+where ssh sends the short name, and phiward cannot reach the cluster. Install the OpenSSH
+client with the system's package manager, then run `setup` again.
 
 When phiward's ssh config is already there, `setup` asks ssh where it sends the short name
 (`ssh -G`, no network); the defaults of the questions come from there too. When the host or user
