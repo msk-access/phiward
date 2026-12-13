@@ -277,7 +277,8 @@ setup writes a record of every file it made, in `~/.config/phiward`. Each env ha
 record, named by its contents (`claude-env.<sha256>.sha256`); whenever setup finds or places
 its env, it keeps only that env's record, and the records of envs another setup run is still
 moving in (from its work folder in `~/.phiward/claude-env-new`, while that folder is less than
-two hours old). When two setups overlap and `~/claude-env` then holds the other one's env,
+two hours old; setup never reads that folder when another account can change it, and asks for
+its `chmod go-w`). When two setups overlap and `~/claude-env` then holds the other one's env,
 setup keeps it and its record and says to run `phiward setup` again; that run takes it as
 setup's (when that env was made for socat only and this run needs bubblewrap, setup asks you to
 move it aside). When the overlap removed the record of the env setup just moved in, setup

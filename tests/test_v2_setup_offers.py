@@ -881,9 +881,12 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
         assert set(_records(home)) == before, _records(home)  # none written, none removed
         if how.endswith("swapped"):
             assert "Next: " + claude_env.MOVE_STEP in r.text, r.text
-        else:
-            assert "fix what the error names" in r.text and "No space left" in r.text, r.text
-            assert "mv ~/claude-env" not in r.text, r.text
+        else:  # the cause first; the env has no record now, so the next setup needs the `mv`
+            assert "fix what the error names (No space left" in r.text, r.text
+            assert r.text.endswith("then " + claude_env.MOVE_STEP), r.text
+            monkeypatch.setattr(claude_env.safeio, "write_new", real_write_new)
+            os.rename(target, lin / "FAKE-aside")
+            assert claude_env.make(home).ok
         return
     elif how == "new-record-gone":  # another run's cleanup removes the record setup just wrote
         before = set(_records(home))
@@ -979,7 +982,8 @@ def _recorded_env(home, root, socat_only=False):
 @pytest.mark.parametrize("when", ["in-its-work-folder", "in-a-bundle-work-folder",
                                   "in-a-stale-work-folder", "being-built",
                                   "moved-in-before-the-look", "moved-in-after-the-look",
-                                  "socat-only-moved-in-after-the-look", "aged-work-folder"])
+                                  "socat-only-moved-in-after-the-look", "aged-work-folder",
+                                  "work-parent-others-can-write"])
 def test_a_record_another_run_may_still_place_is_kept(lin, monkeypatch, when):
     """A setup run writes its record while its env waits in its work folder, then moves the env
     in with one rename. Another run that removes older records keeps that record whether the
@@ -990,10 +994,25 @@ def test_a_record_another_run_may_still_place_is_kept(lin, monkeypatch, when):
     only and this run needs bubblewrap, the step moves it aside). A run whose build left its
     work folder untouched for longer than STALE_WORK keeps its record through another run's
     cleanup while it moves (it touches the folder first). A work folder untouched for longer than any
-    run takes is a killed run's: its env keeps nothing. An env setup cannot read there (a
+    run takes is a killed run's: its env keeps nothing. A work folder another account can
+    change is never read (it could make every setup scan without end): setup refuses with its
+    chmod. An env setup cannot read there (a
     build in progress) is passed over."""
     home = str(lin)
     target = str(lin / "claude-env")
+    if when == "work-parent-others-can-write":  # never read: another account may fill it
+        assert claude_env.make(home).ok
+        kept = _records(home)
+        os.chmod(lin / ".phiward" / "claude-env-new", 0o777)
+        read = []
+        real_manifest = claude_env.manifest
+        monkeypatch.setattr(claude_env, "manifest",
+                            lambda root: read.append(root) or real_manifest(root))
+        r = claude_env.preflight(home)
+        assert not r.ok and "chmod go-w ~/.phiward ~/.phiward/claude-env-new" in r.text, r.text
+        assert not [p for p in read if "claude-env-new" in str(p)], read
+        assert _records(home) == kept
+        return
     if when == "aged-work-folder":  # another run's cleanup while this one moves its env in
         assert claude_env.make(home, only_socat=True).ok
         os.rename(target, lin / "FAKE-aside")

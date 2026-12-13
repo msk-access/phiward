@@ -312,12 +312,36 @@ STALE_WORK = 4 * CREATE_TIMEOUT  # s: a work folder touched longer ago holds no 
 _WORK_ENVS = ("env", "claude-env")  # make's build (`build`), the bundle's unpack (bundle.TOP)
 
 
+class _Unsafe(Exception):
+    pass
+
+
+def _work_parent_problem(parent: str) -> str:
+    """Why setup does not use `parent` (or the folder above it): a link, or another account
+    can change it; "" when it may."""
+    for d in (os.path.dirname(parent), parent):
+        if os.path.islink(d):
+            return f"{d} is a link"
+    return selfcheck.safe_path(parent) or ("it is a link" if os.path.islink(parent) else "")
+
+
+def _work_parent_refusal(parent: str, why: str) -> Result:
+    return Result(False, f"setup does not use {parent}: {why}. Next: run `chmod go-w "
+                         "~/.phiward ~/.phiward/claude-env-new` in your own terminal (or move a "
+                         "link aside), then `phiward setup` again")
+
+
 def _in_flight(home: str) -> List[str]:
     """The records of the envs in setup's work folders touched less than STALE_WORK ago:
     another run writes its record there, just before the rename that moves its env to
     ~/claude-env (`place()` touches its folder first). An env that cannot be read is skipped (a
     build in progress, a folder that went): no record setup wrote vouches for it."""
     parent = new_parent(home)
+    if not os.path.lexists(parent):
+        return []
+    why = _work_parent_problem(parent)
+    if why:  # another account may fill it: it is never read, and nothing is removed
+        raise _Unsafe(why)
     try:
         names = os.listdir(parent)
     except OSError:
@@ -353,7 +377,10 @@ def _drop_others(home: str, placed: str = "", names: Tuple[str, ...] = ()) -> Op
     except OSError as exc:
         return Result(False, f"setup cannot list its records in ~/.config/phiward "
                              f"({exc.strerror}). Next: {RECORDS_STEP}")
-    pinned = _in_flight(home)
+    try:
+        pinned = _in_flight(home)
+    except _Unsafe as exc:
+        return _work_parent_refusal(new_parent(home), str(exc))
     keep, unreadable = _look_placed(home, placed)
     if keep and placed in ("", keep):
         for old in listed:
@@ -395,13 +422,19 @@ def _look_placed(home: str, placed: str) -> Tuple[str, str]:
         safeio.write_new(placed, now)
     except ValueError:
         return keep, unreadable
-    except OSError as exc:  # it names the cause: never the `mv` of the env it vouches for
-        return "", f"{_write_step(home, placed)} ({exc.strerror})"
+    except OSError as exc:  # it names the cause; the env stays without a record, so the next
+        if _records_problem(home):  # setup needs the `mv` too
+            fix = "run `chmod 700 ~/.config/phiward`"
+        elif os.path.lexists(placed) and not os.path.isfile(placed):
+            fix = _unreadable_step(placed).split(", then ")[0]
+        else:
+            fix = "fix what the error names"
+        return "", f"{fix} ({exc.strerror}; ~/claude-env has no record now), then {MOVE_STEP}"
     return _look(home)
 
 
 def _write_step(home: str, rec: str) -> str:
-    """The step when setup cannot write its record `rec`."""
+    """The step when setup cannot write its record `rec` before its move."""
     if _records_problem(home):
         return RECORDS_STEP
     if os.path.lexists(rec) and not os.path.isfile(rec):  # a folder of that name
@@ -545,20 +578,15 @@ def work_parent(home: str) -> Tuple[str, Optional[Result]]:
     refusal when another account can change it or it is not on the home folder's file system
     (the env is moved into place with one rename)."""
     parent = new_parent(home)
-    why = ""
     for d in (os.path.dirname(parent), parent):  # 700 whatever the umask (`mkdir -p` is not)
         if os.path.islink(d):  # never through a link (safe_path follows one): nothing made
-            why = f"{d} is a link"
             break
         if not os.path.lexists(d):
             os.mkdir(d, 0o700)
             os.chmod(d, 0o700)
-    why = why or selfcheck.safe_path(parent)
-    if why or os.path.islink(parent):
-        return parent, Result(False, f"setup does not use {parent}: {why or 'it is a link'}. "
-                                     "Next: run `chmod go-w ~/.phiward ~/.phiward/claude-env-new` "
-                                     "in your own terminal (or move a link aside), then "
-                                     "`phiward setup` again")
+    why = _work_parent_problem(parent)
+    if why:
+        return parent, _work_parent_refusal(parent, why)
     if not _same_fs(parent, home):
         return parent, Result(False, f"{parent} and {home} are on different file systems, so "
                                      "setup cannot move the env into place in one step. Next: "
