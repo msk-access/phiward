@@ -809,8 +809,9 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
     elif how in ("later-run-in-flight", "aside-empty-folder", "aside-placeholder"):
         later = lin / "FAKE-later"  # moved aside after the look; a later run's record is
         # written before its own move, or an empty folder or the sandbox's file appears
-        later.mkdir()
-        (later / "FAKE-tool").write_text("FAKE-PT-0001\n")
+        (later / "sandbox-bin").mkdir(parents=True)  # what a full env holds
+        for name in ("bwrap", "socat"):
+            (later / "sandbox-bin" / name).write_text("FAKE-PT-0001\n")
         real_manifest = claude_env.manifest
 
         def aside():
@@ -935,7 +936,8 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
             assert "mv ~/claude-env" not in text and "chmod" not in text, text
             os.rename(lin / "FAKE-later", lin / "claude-env")
             assert claude_env.state(home) == "ours"
-            assert claude_env.preflight(home).ok
+            r = claude_env.make(home)  # the rerun keeps it
+            assert r.ok and "there already" in r.text, r.text
             assert len(_records(home)) == 2, _records(home)  # the later env's, the operator's
         elif how == "moved-before-the-look":
             assert "cannot find the record of ~/claude-env" in text, text
@@ -948,7 +950,8 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
             else:
                 assert "cannot find the record of ~/claude-env" in text, text
                 assert "Next: run `phiward setup` again" in text, text
-                assert claude_env.preflight(home) is None
+                r = claude_env.make(home)  # the rerun moves its env over the empty folder
+                assert r.ok and r.text.startswith("Made"), r.text
         elif how == "swapped-after-the-move":
             monkeypatch.setattr(claude_env, "manifest", real_manifest)
             assert "cannot find the record of ~/claude-env" in text, text
@@ -1018,7 +1021,7 @@ def test_a_record_another_run_may_still_place_is_kept(lin, monkeypatch, when):
         real_manifest = claude_env.manifest
         monkeypatch.setattr(claude_env, "manifest",
                             lambda root: read.append(root) or real_manifest(root))
-        r = claude_env.preflight(home)
+        r = claude_env.make(home)
         assert not r.ok and "chmod go-w ~/.phiward ~/.phiward/claude-env-new" in r.text, r.text
         if when == "phiward-folder-is-a-link":
             assert "/.phiward is a link" in r.text, r.text
@@ -1040,7 +1043,7 @@ def test_a_record_another_run_may_still_place_is_kept(lin, monkeypatch, when):
         def rename(src, dst, *a, **k):
             if dst == target:  # the env setup made before is back; its run cleans up
                 real_rename(str(lin / "FAKE-aside"), target)
-                assert claude_env.preflight(home).ok
+                assert claude_env.make(home, only_socat=True).ok  # it keeps its env
                 kept.append(set(_records(home)))
                 real_rename(target, str(lin / "FAKE-aside"))
             real_rename(src, dst, *a, **k)
@@ -1218,7 +1221,7 @@ def test_a_record_that_cannot_be_read_gets_its_own_step(lin, monkeypatch, what):
         os.rename(lin / "claude-env", lin / "claude-env.old")
         (d / old).chmod(0)
         r = claude_env.make(home)
-        assert r.ok and old not in _records(home), r.text
+        assert r.ok and old not in os.listdir(d), r.text  # names only: it cannot be read
         return
     assert claude_env.make(home).ok
     (rec,) = _records(home)
