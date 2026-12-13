@@ -264,42 +264,43 @@ def _vouching(home: str) -> str:
 
 
 def _look(home: str) -> Tuple[str, str]:
-    """(the record that matches ~/claude-env now, or ""; the step when no record matches
-    because the one named by its contents, or 0.2.0b3's, is there but cannot be read: "cannot
-    read" is not "no record"). One that cannot be read vouches for nothing; the next is still
-    looked at."""
+    """(the record that matches ~/claude-env now, or ""; the `chmod 600` step when no record
+    matches because one (its own, or 0.2.0b3's) is there but its mode keeps setup from reading
+    it: "cannot read" is not "no record"). A record no chmod fixes (a link, a folder, other
+    text) vouches for nothing, as no record does. One that cannot be read vouches for
+    nothing; the next is still looked at."""
     try:
         now = manifest(env_dir(home))
     except (OSError, ValueError):
         return "", ""
     step = ""
-    named = record_for(home, now)
-    for rec in (named, os.path.join(_record_dir(home), "claude-env.sha256")):
+    for rec in (record_for(home, now), os.path.join(_record_dir(home), "claude-env.sha256")):
         try:
-            if not os.path.lexists(rec):
-                continue
-            if safeio.read_text(rec) == now:
+            if os.path.lexists(rec) and safeio.read_text(rec) == now:
                 return rec, ""
-            if rec == named:  # its name says these files, its text does not
-                step = step or _unreadable_step(rec)
         except (OSError, ValueError):  # UnicodeDecodeError and safeio's refusals too
-            step = step or _unreadable_step(rec)
+            if _mode_is_the_cause(rec):
+                step = step or _unreadable_step(rec)
     return "", step
 
 
-def _unreadable_step(rec: str) -> str:
-    """The step for a record setup cannot use: `chmod 600` when its mode is the cause (a file
-    of this account's it may not read); else (a link, a folder, another account's file, or text
-    that is not what its name says) move it aside, which is safe: a record vouches only for an
-    env with exactly those files."""
-    name = "~/.config/phiward/" + os.path.basename(rec)
+def _mode_is_the_cause(rec: str) -> bool:
+    """A file of this account's whose mode keeps setup from reading it: `chmod 600` fixes it."""
     try:
         st = os.lstat(rec)
-        mode = (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+        return (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
                 and not os.access(rec, os.R_OK))
     except OSError:
-        mode = False
-    fix = f"chmod 600 {name}" if mode else f"mv {name} {name}.old"
+        return False
+
+
+def _unreadable_step(rec: str) -> str:
+    """The step for a record setup cannot use: `chmod 600` when its mode is the cause; else (a
+    link, a folder, another account's file, or text that is not what its name says) move it
+    aside, which is safe: a record vouches only for an env with exactly those files. Only
+    place() gives the `mv`, for the record it is about to write: the rerun writes it anew."""
+    name = "~/.config/phiward/" + os.path.basename(rec)
+    fix = f"chmod 600 {name}" if _mode_is_the_cause(rec) else f"mv {name} {name}.old"
     return f"run `{fix}` in your own terminal, then `phiward setup` again"
 
 

@@ -278,8 +278,8 @@ its env, it keeps only that env's record, and the records of envs another setup 
 moving in (from its work folder in `~/.phiward/claude-env-new`, while that folder is less than
 two hours old). When two setups overlap and `~/claude-env` then holds the other one's env,
 setup keeps it and its record and says to run `phiward setup` again; that run takes it as
-setup's. When setup cannot use the record of `~/claude-env`, it names the file and gives its
-`chmod 600` when the file's mode is the cause, else the `mv` that moves that file aside. It never writes over a `~/claude-env` with something
+setup's. When the mode of the record of `~/claude-env` keeps setup from reading it, setup
+names the file and gives its `chmod 600`, not the `mv` of the env. It never writes over a `~/claude-env` with something
 in it that it did not make, or one that changed since: it asks you to move it aside
 (`mv ~/claude-env ~/claude-env.old`). An empty folder at `~/claude-env` holds nothing, so setup
 moves its env over it. If you stop setup (Ctrl-C), or it is killed, at any point, run

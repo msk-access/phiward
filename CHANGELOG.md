@@ -38,8 +38,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   the records of envs a later setup run is still moving in from its work folder (a run writes
   its record before it moves its env in). Whenever its move happened (also when the move
   reported an error, or the env was moved away at once), it says it made the env. A record
-  setup cannot use is named, with its `chmod 600` when its mode is the cause, else the `mv`
-  of that file, instead of the `mv` of a healthy env. It gives the step for what is there:
+  whose mode keeps setup from reading it is named, with its `chmod 600`, instead of the `mv`
+  of a healthy env; the record a run is about to write, when it cannot be used, gets the `mv`
+  of that file. It gives the step for what is there:
   `chmod 700 ~/.config/phiward` for the folder's mode; `phiward setup` again when
   `~/claude-env` is gone, or holds another env setup made (it is kept), or holds an empty
   folder; the `rm` for the empty file Claude Code's sandbox leaves; else the `mv`. When an
