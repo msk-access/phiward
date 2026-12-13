@@ -320,7 +320,9 @@ def _step_for(home: str) -> str:
     if _records_problem(home):
         return RECORDS_STEP
     now = state(home)
-    if now == "none" or _empty_folder(env_dir(home)):  # the move takes an empty folder
+    # "ours": an env setup made appeared after the last look; the rerun keeps it. The move
+    # takes an empty folder
+    if now in ("none", "ours") or _empty_folder(env_dir(home)):
         return "run `phiward setup` again"
     return PLACEHOLDER_STEP if now == "placeholder" else MOVE_STEP
 

@@ -865,18 +865,21 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
             assert not r.ok and "mv ~/claude-env ~/claude-env.old" in r.text, r.text
         elif how == "later-run-in-flight":  # nothing removed; the later env, moved in, is ours
             monkeypatch.setattr(claude_env, "manifest", real_manifest)
-            assert "`phiward setup` again" in text and "mv ~/claude-env" not in text, text
+            assert "Next: run `phiward setup` again" in text, text
+            assert "mv ~/claude-env" not in text and "chmod" not in text, text
             os.rename(lin / "FAKE-later", lin / "claude-env")
             assert claude_env.state(home) == "ours"
             assert claude_env.preflight(home).ok
             assert len(_records(home)) == 2, _records(home)  # the later env's, the operator's
         elif how.startswith("aside-"):  # the step fits what is there; nothing removed
             monkeypatch.setattr(claude_env, "manifest", real_manifest)
-            assert "mv ~/claude-env" not in text and len(_records(home)) == 4, text
+            assert "mv ~/claude-env" not in text and "chmod" not in text, text
+            assert len(_records(home)) == 4, _records(home)
             if how == "aside-placeholder":
-                assert "rm ~/claude-env" in text, text
+                assert "Next: close every Claude Code session, then run `rm ~/claude-env`" in text
             else:
-                assert "`phiward setup` again" in text and claude_env.preflight(home) is None
+                assert "Next: run `phiward setup` again" in text, text
+                assert claude_env.preflight(home) is None
         elif how == "swapped-after-the-move":
             monkeypatch.setattr(claude_env, "manifest", real_manifest)
             assert "it is kept" in text and "mv ~/claude-env" not in text, text
