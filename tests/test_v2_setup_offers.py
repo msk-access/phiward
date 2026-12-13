@@ -865,6 +865,7 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
             assert not r.ok and "mv ~/claude-env ~/claude-env.old" in r.text, r.text
         elif how == "later-run-in-flight":  # nothing removed; the later env, moved in, is ours
             monkeypatch.setattr(claude_env, "manifest", real_manifest)
+            assert "cannot find the record of ~/claude-env" in text, text
             assert "Next: run `phiward setup` again" in text, text
             assert "mv ~/claude-env" not in text and "chmod" not in text, text
             os.rename(lin / "FAKE-later", lin / "claude-env")
@@ -878,6 +879,7 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
             if how == "aside-placeholder":
                 assert "Next: close every Claude Code session, then run `rm ~/claude-env`" in text
             else:
+                assert "cannot find the record of ~/claude-env" in text, text
                 assert "Next: run `phiward setup` again" in text, text
                 assert claude_env.preflight(home) is None
         elif how == "swapped-after-the-move":
