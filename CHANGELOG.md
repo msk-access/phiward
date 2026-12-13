@@ -25,6 +25,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Changed
 
+- Setup is no longer ok when, right after it placed `~/claude-env`, the env there is not the
+  one it moved or no record vouches for it (the records folder's mode, the env or its record
+  changed during the run). Before, it was ok. Setup now keeps the record of the env it moved
+  and of the env at `~/claude-env` (a later setup run may have placed it), removes the others,
+  says it made the env, and gives the step for the cause: `chmod 700 ~/.config/phiward` for the
+  folder's mode, else the `mv`. When an older record cannot be removed, the `chmod` is given
+  only when the folder's mode is the cause; otherwise the error and the file are named.
 - Each line of the broker's log starts with the date as well as the time. At the broker's start,
   a log over 50 MiB moves to `broker.log.1` and the new log says so; before, it was emptied with
   no notice.
