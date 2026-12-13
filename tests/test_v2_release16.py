@@ -63,11 +63,15 @@ def test_the_remote_argv_on_the_shared_connection_quotes_every_word(tree, monkey
     # the default route (the operator's shared connection), as production builds it
     from phiward import config, copying, remote, run
     monkeypatch.setattr(copying, "system_program", lambda name: "/usr/bin/ssh")
-    monkeypatch.setattr(remote, "shared_socket", lambda cfg, host: (str(tree / "pub" / "s"), ""))
+    monkeypatch.setattr(remote, "shared_socket",
+                        lambda cfg, host, **_: (str(tree / "pub" / "s"), ""))
     cfg = config.load(str(tree / "repo"))
     assert cfg.use_shared_connection
     rt, why = remote.route(cfg, "hpc-test")
     assert rt is not None and not rt.net, why
     cmd = run._remote_argv(rt, "hpc-test", ["wc", "-l", "a; touch x", "$(id)"])
-    assert cmd[-3:] == ["hpc-test", "--", "wc -l 'a; touch x' '$(id)'"], cmd
+    # phiward's watchdog starts first (`sh -c SCRIPT;`), then the words, quoted as before, with
+    # an empty stdin
+    assert cmd[-3:-1] == ["hpc-test", "--"] and cmd[-1].startswith("sh -c '") and \
+        cmd[-1].endswith("; wc -l 'a; touch x' '$(id)' </dev/null"), cmd
     assert "BatchMode=yes" in cmd and "ProxyCommand=none" in cmd and "-T" in cmd, cmd

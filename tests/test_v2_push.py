@@ -10,6 +10,7 @@ import os
 import shutil
 import socket
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -325,6 +326,27 @@ def test_a_pull_that_the_extraction_refuses_does_not_hang(tree, hpc):
     t.join(timeout=60)
     assert not t.is_alive(), "the pull hung"
     assert result["code"] != 0, result
+
+
+@needs_confine
+def test_a_cancelled_pull_fetches_no_further_source(tree, hpc, monkeypatch):
+    """The client cancelled (Ctrl-C) while the first source of a pull came in: the next source
+    is not fetched, and the request ends as cancelled (130)."""
+    fake_visible(tree)
+    started = []
+    real = subprocess.Popen
+
+    def popen(argv, *a, **k):
+        if "tar -c" in " ".join(map(str, argv)):
+            started.append(argv)
+        return real(argv, *a, **k)
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    out = io.StringIO()
+    code = copying.execute(["hpc-test:/work/me/res", "hpc-test:/work/me/res2",
+                            str(tree / "phi" / "pulled")], str(tree / "repo"),
+                           dict(os.environ), out, cancelled=lambda: bool(started))
+    assert len(started) == 1, started
+    assert code == 130, out.getvalue()
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux") or CONFINE_WHY is not None,

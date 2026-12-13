@@ -22,7 +22,7 @@ import stat
 import subprocess
 import tarfile
 from dataclasses import dataclass
-from typing import BinaryIO, Callable, List, Optional, Sequence, Tuple
+from typing import BinaryIO, Callable, Dict, List, Optional, Sequence, Tuple
 
 from phiward import config, confine, pathid
 
@@ -43,24 +43,38 @@ def _ssh_file(cfg: config.Config) -> str:
     return cfg.ssh_config or "/dev/null"
 
 
-def shared_socket(cfg: config.Config, host: str, timeout: float = 10) -> Tuple[str, str]:
-    """(the control socket of the operator's shared connection to `host`, "") or ("", why not).
-    The socket is the one the operator's ssh config names (`ssh -G`, no network), and the
-    connection must answer (`ssh -O check`); both run in the broker, outside every profile."""
+def ssh_settings(cfg: config.Config, host: str,
+                 timeout: float = 10) -> Optional[Dict[str, str]]:
+    """What the operator's ssh config sets for `host` (`ssh -G`: no network; keys in lower
+    case), or None when ssh cannot say. It runs in the broker, outside every profile."""
     ssh = _ssh()
     if ssh is None:
-        return "", "there is no system ssh"
+        return None
     env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~")}
     try:
         r = subprocess.run([ssh, "-G", "-F", _ssh_file(cfg), "--", host], capture_output=True,
                            text=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
+        return None
+    lines = (line.partition(" ") for line in r.stdout.splitlines())
+    return {k.lower(): v.strip() for k, _, v in lines}
+
+
+def shared_socket(cfg: config.Config, host: str, timeout: float = 10,
+                  settings: Optional[Dict[str, str]] = None) -> Tuple[str, str]:
+    """(the control socket of the operator's shared connection to `host`, "") or ("", why not).
+    The socket is the one the operator's ssh config names (`settings`, else `ssh_settings`), and
+    the connection must answer (`ssh -O check`); both run in the broker, outside every
+    profile."""
+    ssh = _ssh()
+    if ssh is None:
+        return "", "there is no system ssh"
+    env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~")}
+    if settings is None:
+        settings = ssh_settings(cfg, host, timeout)
+    if settings is None:
         return "", "ssh could not read its config"
-    sock = ""
-    for line in r.stdout.splitlines():
-        k, _, v = line.partition(" ")
-        if k.lower() == "controlpath":
-            sock = v.strip()
+    sock = settings.get("controlpath", "")
     if not cfg.ssh_config:
         return "", ("no [copy] ssh_config is set in the user config. The operator does the "
                     "one-time HPC setup (docs/hpc.md), then `kinit` and `ssh -fN " + host + "`")
@@ -138,14 +152,19 @@ def socket_problem(sock: str) -> str:
         d = os.path.dirname(d)
 
 
-def ssh_command(cfg: config.Config, sock: str = "") -> Optional[List[str]]:
+def ssh_command(cfg: config.Config, sock: str = "",
+                stdin_null: bool = False) -> Optional[List[str]]:
     """The ssh argv without the host: the operator's chosen config only, no proxy or local
     command, no forwarding, no terminal, never a prompt; with `sock`, through that socket and
-    never a new login."""
+    never a new login. `stdin_null`: the config sets `StdinNull yes`, which would end a push's
+    stream, and every remote run at once (its watchdog reads the end of stdin as the client
+    gone): ssh gets `StdinNull=no` (an ssh that knows the setting knows the option)."""
     ssh = _ssh()
     if ssh is None:
         return None
     cmd = [ssh, "-F", _ssh_file(cfg)] + SSH_OPTIONS
+    if stdin_null:
+        cmd += ["-o", "StdinNull=no"]
     if sock:
         cmd += ["-o", "ControlMaster=no", "-S", sock]
     return cmd
@@ -164,18 +183,24 @@ class Route:
 
 def route(cfg: config.Config, host: str) -> Tuple[Optional[Route], str]:
     """(the route to `host`, "") or (None, why not)."""
+    settings = ssh_settings(cfg, host)
+    stdin_null = (settings or {}).get("stdinnull", "no") != "no"
     if not cfg.use_shared_connection:
-        ssh = ssh_command(cfg)
+        ssh = ssh_command(cfg, stdin_null=stdin_null)
         if ssh is None:
             return None, "there is no system ssh"
         # the older way: ssh logs in itself, so it reads the credentials and has the network
         return Route(ssh, "", True, [], []), ""
-    sock, why = shared_socket(cfg, host)
+    if settings is None:  # said once: not asked again (a config that hangs waits once)
+        return None, ("there is no system ssh" if _ssh() is None else
+                      "ssh could not read its config")
+    sock, why = shared_socket(cfg, host, settings=settings)
     if why:
         return None, why
     from phiward import confine
     # on Linux the socket is bound at a fixed name in a fresh /tmp inside the request
-    ssh = ssh_command(cfg, confine.LINUX_SOCKET if confine.backend() == "bwrap" else sock)
+    ssh = ssh_command(cfg, confine.LINUX_SOCKET if confine.backend() == "bwrap" else sock,
+                      stdin_null)
     if ssh is None:
         return None, "there is no system ssh"
     from phiward import run

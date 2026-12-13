@@ -1,0 +1,303 @@
+"""The broker's replies in the spool: each file is published whole (every byte, then a rename),
+and a reply that cannot be written yet is kept whole (with `lost`) and written once it can, for as
+long as its client waits, also across a broker that is killed. Made-up ids and trees only; a
+spool folder made read-only stands in for a full disk."""
+
+import errno
+import io
+import json
+import os
+import shutil
+import tempfile
+import time
+
+import pytest
+
+from phiward import broker
+
+RID = "f" * 32
+root_ignores_modes = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores a folder's mode")
+
+
+@pytest.fixture()
+def spool(tree, monkeypatch):
+    path = tempfile.mkdtemp(prefix="ags-", dir="/tmp")
+    os.rmdir(path)  # Spool makes it, mode 0700
+    monkeypatch.setenv("PHIWARD_SPOOL", path)
+    s = broker.Spool(path)
+    yield s
+    os.chmod(path, 0o700)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def _names(s):
+    return sorted(s.names())
+
+
+# ---- one publish helper -------------------------------------------------------------------------
+
+@pytest.mark.parametrize("writes,whole", [(1, True), (0, False)], ids=["short", "none"])
+def test_a_reply_is_published_whole_or_not_at_all(spool, monkeypatch, writes, whole):
+    """A write that takes fewer bytes than asked (a file size limit, a disk that fills) is
+    written on until every byte is there; a write that takes none fails, and leaves nothing."""
+    real = os.write
+
+    def short(fd, data):
+        return real(fd, bytes(data[:writes])) if writes else 0
+    data = json.dumps({"exit": 7, "lost": True}).encode()
+    monkeypatch.setattr(os, "write", short)
+    try:
+        spool.write_new(f"done-{RID}.json", data)
+    except OSError:
+        assert not whole
+    else:
+        assert whole
+    finally:
+        monkeypatch.setattr(os, "write", real)
+    if whole:
+        assert (_names(spool), open(os.path.join(spool.path, f"done-{RID}.json"), "rb").read()) \
+            == ([f"done-{RID}.json"], data)
+    else:
+        assert _names(spool) == []
+
+
+def test_a_request_that_cannot_be_moved_into_place_leaves_no_temporary_file(spool, monkeypatch):
+    """The client's request goes through the same publish step: when it fails, the client says
+    so and the spool holds no half request and no temporary file."""
+    open(os.path.join(spool.path, "broker.alive"), "w").close()
+
+    def no_rename(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(os, "rename", no_rename)
+    out = io.StringIO()
+    assert broker.client("run", ["--", "true"], out, env=dict(os.environ)) == 3
+    assert "could not be written" in out.getvalue(), out.getvalue()
+    assert _names(spool) == ["broker.alive"]
+
+
+# ---- one reply record ---------------------------------------------------------------------------
+
+def _full(spool):
+    os.chmod(spool.path, 0o500)
+    return lambda: os.chmod(spool.path, 0o700)
+
+
+def _owe(b, spool, how):
+    """A reply the broker cannot write: the end of a run (exit 7), or the answer to a request
+    an earlier broker left (lost)."""
+    if how == "lost":
+        b.answer_lost()
+        return {"exit": 3, "lost": True}
+    b.finish(RID, {"exit": 7})
+    return {"exit": 7}
+
+
+def _reply(spool):
+    with open(os.path.join(spool.path, f"done-{RID}.json")) as fh:
+        return json.load(fh)
+
+
+@root_ignores_modes
+@pytest.mark.parametrize("how", ["ran", "lost"])
+def test_a_reply_that_cannot_be_written_yet_is_written_whole_later(tree, spool, monkeypatch, how):
+    """However long the disk stays full (past the hourly cleanup's age), the broker tries again
+    while the client waits, and the reply arrives whole: a lost request still says so. The log
+    says what to do, then that it is written."""
+    log = io.StringIO()
+    b = broker.Broker(spool, log)
+    # the request's output file is there before the disk fills (its client waits on it)
+    open(os.path.join(spool.path, f"out-{RID}.log"), "w").close()
+    clear = _full(spool)
+    try:
+        want = _owe(b, spool, how)
+        assert not os.path.isfile(os.path.join(spool.path, f"done-{RID}.json"))
+        later = time.time() + 2 * broker.GC_SECONDS
+        monkeypatch.setattr(broker.time, "time", lambda: later)
+        b.retry_late()  # still owed: tried again, not given up
+    finally:
+        clear()
+    b.retry_late()
+    assert _reply(spool) == want
+    said = log.getvalue()
+    assert "the broker tries again every second" in said and "written now" in said, said
+    assert "not tried again" not in said, said
+
+
+@root_ignores_modes
+@pytest.mark.parametrize("left", ["cancel-marker", "no-marker", "while-written", "while-run"])
+def test_a_reply_whose_client_left_is_not_tried_again(tree, spool, left):
+    """The client left: its cancel marker, or, when the full disk took no marker, the output
+    file it removes as it leaves, also while the command ran or the broker failed to write the
+    reply."""
+    log = io.StringIO()
+    b = broker.Broker(spool, log)
+    out = os.path.join(spool.path, f"out-{RID}.log")
+    open(out, "w").close()
+    if left == "while-written":
+        real = b.write_done
+
+        def write_done(rid, reply):  # the client leaves as the write fails
+            b.write_done = real
+            os.unlink(out)
+            return OSError(errno.ENOSPC, "No space left on device")
+        b.write_done = write_done
+        b.finish(RID, {"exit": 7})
+    else:
+        if left == "while-run":
+            os.unlink(out)
+        clear = _full(spool)
+        try:
+            b.finish(RID, {"exit": 7})
+        finally:
+            clear()
+        if left == "cancel-marker":
+            open(os.path.join(spool.path, f"cancel-{RID}"), "w").close()
+        elif left == "no-marker":
+            os.unlink(out)
+    b.retry_late()
+    b.retry_late()
+    assert not os.path.exists(os.path.join(spool.path, f"done-{RID}.json"))
+    assert "written now" not in log.getvalue()
+
+
+@root_ignores_modes
+def test_a_broker_killed_while_it_owes_a_reply_leaves_it_to_the_next_one(tree, spool):
+    """The first broker answers a request an earlier one left, but the disk is full; its hourly
+    cleanup keeps the request's files, and it is killed. The next broker answers the client."""
+    first = broker.Broker(spool, io.StringIO())
+    open(os.path.join(spool.path, f"out-{RID}.log"), "w").close()
+    clear = _full(spool)
+    try:
+        first.answer_lost()
+    finally:
+        clear()
+    old = time.time() - 2 * broker.GC_SECONDS
+    os.utime(os.path.join(spool.path, f"out-{RID}.log"), (old, old))
+    first.cleanup()  # what the main loop runs once a minute
+    assert f"out-{RID}.log" in _names(spool)
+    # killed here: its memory is gone; the next broker starts
+    broker.Broker(spool, io.StringIO()).answer_lost()
+    assert _reply(spool) == {"exit": 3, "lost": True}
+
+
+@root_ignores_modes
+def test_at_most_late_max_replies_wait(tree, spool, monkeypatch):
+    """Past LATE_MAX replies that wait, the next one is not kept, and the log says the client
+    waits until it is stopped; a run that was queued counts only once its reply waits."""
+    monkeypatch.setattr(broker, "LATE_MAX", 2)
+    log = io.StringIO()
+    b = broker.Broker(spool, log)
+    rids = [f"{i:032x}" for i in range(4)]
+    with b.owed_lock:
+        b.owed.update(dict.fromkeys(rids))  # queued or running
+    clear = _full(spool)
+    try:
+        for r in rids:
+            b.finish(r, {"exit": 0})
+    finally:
+        clear()
+    assert sum(v is not None for v in b.owed.values()) == 2 and len(b.owed) == 2, b.owed
+    assert log.getvalue().count("others wait: not kept") == 2, log.getvalue()
+
+
+@root_ignores_modes
+@pytest.mark.parametrize("when", ["at-once", "on-retry"])
+def test_a_reply_blocked_by_something_at_its_path_is_said_once_and_dropped(tree, spool, when):
+    """Something at the reply's own path (a folder) is not a full disk: the client refuses what
+    is there and leaves, so the reply is not kept; the log says what to remove."""
+    log = io.StringIO()
+    b = broker.Broker(spool, log)
+    open(os.path.join(spool.path, f"out-{RID}.log"), "w").close()
+    blocker = os.path.join(spool.path, f"done-{RID}.json")
+    if when == "on-retry":
+        clear = _full(spool)
+        try:
+            b.finish(RID, {"exit": 7})
+        finally:
+            clear()
+    os.mkdir(blocker)
+    open(os.path.join(blocker, "x"), "w").close()
+    if when == "at-once":
+        b.finish(RID, {"exit": 7})
+    else:
+        b.retry_late()
+    b.retry_late()
+    assert RID not in b.owed and os.path.isdir(blocker)
+    assert log.getvalue().count("Remove what is at that path") == 1, log.getvalue()
+
+
+@root_ignores_modes
+@pytest.mark.parametrize("left", [["job"], ["job", "out"]], ids=["claimed", "queued"])
+def test_a_lost_request_found_on_a_full_disk_is_answered_once_it_can_be(tree, spool, left):
+    """An earlier broker was killed after its claim (job-), before or after it made the output
+    file, and the disk is full when the next broker starts: the client still waits (no cancel
+    marker), so the reply is kept, said once, and written when the disk has room, even with no
+    output file for the client to remove."""
+    for kind in left:
+        name = f"job-{RID}.json" if kind == "job" else f"out-{RID}.log"
+        open(os.path.join(spool.path, name), "w").close()
+    log = io.StringIO()
+    b = broker.Broker(spool, log)
+    clear = _full(spool)
+    try:
+        b.answer_lost()
+    finally:
+        clear()
+    b.retry_late()
+    assert _reply(spool) == {"exit": 3, "lost": True}
+    said = log.getvalue()
+    assert said.count("an earlier broker ended") == 1 and said.count("tries again") == 1, said
+
+
+@pytest.mark.parametrize("then", ["retried", "killed"])
+def test_a_request_refused_on_a_full_disk_is_still_answered(tree, spool, monkeypatch, then):
+    """The broker cannot make a request's output file (a full disk), nor write its refusal: the
+    reply is kept for the waiting client and written once it can be; a broker killed before
+    that leaves the request to the next one (its job file stays, empty: the client's words are
+    gone). A request that is a second name of another file leaves that file as it was."""
+    other = tree / "pub" / "other.json"
+    other.parent.mkdir(exist_ok=True)
+    words = '{"v": 1, "cmd": "run", "args": ["FAKE-PT-0001"]}'
+    other.write_text(words)
+    os.link(str(other), os.path.join(spool.path, f"req-{RID}.json"))
+    b = broker.Broker(spool, io.StringIO())
+
+    real_create = b.spool.create
+
+    def create(name):  # the output file does not fit; an empty file does (the common case:
+        if name.startswith("out-"):  # when it does not either, no trace stays, as before)
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_create(name)
+    monkeypatch.setattr(b.spool, "create", create)
+    real = b.write_done
+
+    def write_done(rid, reply):  # the disk is full once
+        b.write_done = real
+        return OSError(errno.ENOSPC, "No space left on device")
+    b.write_done = write_done
+    b.claim(RID, f"req-{RID}.json")
+    job = os.path.join(spool.path, f"job-{RID}.json")
+    if then == "retried":
+        b.retry_late()
+        assert _reply(spool) == {"exit": 3} and not os.path.exists(job)
+    else:
+        assert os.path.getsize(job) == 0 and os.stat(job).st_nlink == 1
+        broker.Broker(spool, io.StringIO()).answer_lost()  # the next broker
+        assert _reply(spool) == {"exit": 3, "lost": True}
+    assert other.read_text() == words
+
+
+def test_the_hourly_cleanup_keeps_what_a_queued_request_needs(tree, spool):
+    """A request that waits its turn behind long runs keeps its job file and its cancel marker
+    however old: a cancel made more than an hour before its turn still stops it."""
+    b = broker.Broker(spool, io.StringIO())
+    names = [f"job-{RID}.json", f"out-{RID}.log", f"cancel-{RID}"]
+    old = time.time() - 2 * broker.GC_SECONDS
+    for name in names:
+        path = os.path.join(spool.path, name)
+        open(path, "w").close()
+        os.utime(path, (old, old))
+    with b.owed_lock:
+        b.owed[RID] = None
+    b.cleanup()
+    assert _names(spool) == sorted(names)

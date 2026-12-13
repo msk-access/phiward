@@ -270,6 +270,17 @@ phiward run --remote cluster -- squeue -u yourname
   `[remote] commands` for protected folders.
 - It uses the system `ssh` with `-F` your `[copy] ssh_config`, through the shared connection's
   socket, with `BatchMode=yes`, no proxy or local command, no forwarding, no terminal.
+- **A run that stops early stops on the host too.** Without a terminal, sshd sends a remote
+  command no signal when ssh goes, so phiward starts a small `sh` watchdog beside it: when ssh
+  goes (Ctrl-C, the broker stops, the network drops), the command and what it started get
+  SIGTERM, then SIGKILL a second later. This also ends, at the normal end of a run, a background
+  process the command left behind (`nohup x &`). A process that starts a session or a process
+  group of its own (`setsid`, `tmux`, a job `sbatch` submits, a shell with job control) is not
+  ended. Your login shell still runs the command, so its functions (`module`, say) work as
+  before, and the command's stdin is empty, as before. Your login files do not get that empty
+  stdin: a line in them that reads stdin (`read`, a tool that asks) waits until Ctrl-C. When
+  your ssh config sets `StdinNull yes` for the host, phiward passes `StdinNull=no`, so the run
+  does not end at once.
 - **Tested against a real cluster** from macOS: remote runs, a push, a pull into a protected
   folder, a refused push of `~/.ssh`, the session's own `ssh` failing, and a refusal with the
   shared connection stopped.

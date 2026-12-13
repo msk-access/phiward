@@ -235,9 +235,12 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
                  stdin_feed: Optional[Callable[[BinaryIO], None]] = None,
                  quiet: bool = False,
                  in_scratch: bool = False,
-                 report_placeholders: bool = False) -> int:
+                 report_placeholders: bool = False,
+                 hold_stdin: bool = False) -> int:
     """Run `cmd` in the gateway profile and write its masked output to `out`. `stdin_feed`, when
-    given, writes the command's input from the broker (a push's tar stream) in a thread."""
+    given, writes the command's input from the broker (a push's tar stream) in a thread.
+    `hold_stdin` gives the command a stdin that stays open, with nothing in it, until the command
+    ends (a remote run: its ssh's stdin closing stops the command on the host, REMOTE_WATCH)."""
     os.makedirs(cfg.cache_dir, mode=0o700, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix="run-", dir=cfg.cache_dir)
     argv: List[str] = []
@@ -257,7 +260,10 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
         if socket:
             cwd = "/"  # a request through the shared connection needs no working folder
         try:
-            proc = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin_feed else subprocess.DEVNULL,
+            # the write end of a held stdin is not inherited (close_fds, and Python's own
+            # non-inheritable pipes): no other command keeps it open
+            proc = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin_feed or hold_stdin
+                                    else subprocess.DEVNULL,
                                     stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, env=env, cwd=cwd,
                                     start_new_session=True, close_fds=True, pass_fds=fds)
@@ -373,6 +379,11 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
                 os.killpg(proc.pid, signal.SIGKILL)  # nothing it started outlives it
             except OSError:
                 pass
+            if hold_stdin:
+                try:
+                    proc.stdin.close()  # type: ignore[union-attr]
+                except OSError:
+                    pass
             with _RUNNING_LOCK:
                 _RUNNING.pop(proc.pid, None)
         if stdin_feed is not None:
@@ -749,11 +760,26 @@ def remote_root_regex(root: str) -> "re.Pattern[str]":
     return re.compile(sep + sep.join(parts) + r"(?:/[^\t\n]*|(?=[\s'\":;,)]|$))")
 
 
+# Started before every remote run: sshd sends a command run without a terminal no signal when the
+# ssh client goes (a cancel, a broker that stops, a lost network), so a quiet command would run on;
+# only the session's stdin closes. This `sh` leaves a watchdog in the background that holds that
+# stdin and, when it reads the end, ends the session's process group (sshd starts each command in
+# a session of its own): SIGTERM, then SIGKILL a second later for a program that ignores it. It
+# lets go of that stdin first: sshd on Linux may give one socket for stdin and stdout, and a
+# watchdog that held it would keep the session open for that second after a normal end. The
+# command itself runs in the login shell as before (its functions and aliases, `module` say),
+# with an empty stdin. The broker holds ssh's stdin open while the run lasts
+# (`run_confined(hold_stdin=True)`). No `!`, `\` or newline: one word in sh, csh and fish.
+REMOTE_WATCH = ("exec 3<&0; { trap '' TERM; cat >/dev/null; exec <&- 3<&-; kill 0; sleep 1; "
+                "kill -9 0; } <&3 >/dev/null 2>&1 &")
+
+
 def _remote_argv(rt, host: str, cmd: Sequence[str]) -> List[str]:
     """The ssh argv for a remote run on the route `rt` (remote.route: the operator's ssh config
-    only, no proxy or local command, no forwarding, no terminal, never a prompt); every word
-    quoted for the remote shell."""
-    return rt.ssh + [host, "--", " ".join(shlex.quote(w) for w in cmd)]
+    only, no proxy or local command, no forwarding, no terminal, never a prompt): REMOTE_WATCH
+    started, then the words, each quoted for the remote shell, with an empty stdin."""
+    return rt.ssh + [host, "--", f"sh -c {shlex.quote(REMOTE_WATCH)}; "
+                     + " ".join(shlex.quote(w) for w in cmd) + " </dev/null"]
 
 
 def _execute_remote(a: RunArgs, cwd: str, env: Dict[str, str], out: TextIO, cfg: config.Config,
@@ -805,7 +831,7 @@ def _execute_remote(a: RunArgs, cwd: str, env: Dict[str, str], out: TextIO, cfg:
         return run_confined(ssh, cfg, san, [], rt.net, out, a.table, label="remote run",
                             env=env, cwd=cwd, cancelled=cancelled, deny_read=rt.deny_read,
                             socket=rt.socket, allow_read=rt.allow_read,
-                            report_placeholders=True)
+                            report_placeholders=True, hold_stdin=True)
     except confine.ConfineError as exc:
         out.write(f"run refused: {exc}\n")
         return 3

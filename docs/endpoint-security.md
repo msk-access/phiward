@@ -292,6 +292,9 @@ gateway's profile, and says what is missing. It starts G2, D2, L4 and L5.
   the first value it sees). Match these rows on the image path `/usr/bin/ssh` with its parent
   `/usr/bin/sandbox-exec`, and on the fixed options exactly, in the order the shape gives them;
   the profile file, the ssh config, the socket, the host and the paths vary.
+  When the ssh config sets `StdinNull yes` for the host, C3, C7 and C8 also carry
+  `-o StdinNull=no` after `-T`: without stdin, a push would send nothing and a remote run would
+  end at once.
 - R1, R2 and C7 have no regex. Their full text is longer than 256 characters, and a regex for
   its first part would also admit that text with any command after it. If you need an
   exception for them, match the exact command line instead: R1 and R2 are the same on every
