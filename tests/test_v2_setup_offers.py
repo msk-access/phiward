@@ -703,7 +703,7 @@ def test_a_setup_that_finished_first_keeps_its_env_and_record(lin, monkeypatch, 
     cleanup listed it before this run began), the env there holds exactly the files that record
     names: setup writes it again, and the env is setup's."""
     home = str(lin)
-    if first == "record-gone-at-the-move":  # another hand removed it: never ok
+    if first == "record-gone-at-the-move":  # another run's cleanup removed it: written again
         target = str(lin / "claude-env")
         real_rename = os.rename
 
@@ -738,6 +738,7 @@ _ROOT = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the mode")
                                  "unlink-fails", "list-fails", "swapped-after-the-move", "new-record-gone",
                                  "later-run-in-flight", "aside-empty-folder", "aside-placeholder",
                                  "moved-before-the-look", "staging-gone",
+                                 "new-record-gone-and-swapped", "new-record-gone-disk-full",
                                  pytest.param("folder-read-only", marks=_ROOT),
                                  pytest.param("folder-unreadable", marks=_ROOT)])
 def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
@@ -852,6 +853,37 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
         assert not r.ok and not r.text.startswith("Made"), r.text
         assert "could not move the new env" in r.text, r.text
         assert claude_env.state(home) == "none"
+        return
+    elif how.startswith("new-record-gone-"):  # its record goes after the move; then the env is
+        before = set(_records(home))       # another (no record is written for it) or the disk
+        mine = lin / "FAKE-mine"           # is full (the error is named: no `mv` of the env)
+
+        def rename(src, dst, *a, **k):
+            real_rename(src, dst, *a, **k)
+            if dst == target:
+                for n in set(_records(home)) - before:
+                    real_unlink(d / n)
+                if how.endswith("swapped"):
+                    real_rename(target, str(lin / "FAKE-placed"))
+                    mine.mkdir()
+                    (mine / "FAKE-tool").write_text("FAKE-PT-0001\n")
+                    real_rename(str(mine), target)
+        monkeypatch.setattr(claude_env.os, "rename", rename)
+        if how.endswith("disk-full"):
+            def write_new(path, text, *a, **k):
+                if os.path.lexists(target):
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                return real_write_new(path, text, *a, **k)
+            real_write_new = claude_env.safeio.write_new
+            monkeypatch.setattr(claude_env.safeio, "write_new", write_new)
+        r = claude_env.make(home)
+        assert not r.ok and r.text.startswith("Made ~/claude-env"), r.text
+        assert set(_records(home)) == before, _records(home)  # none written, none removed
+        if how.endswith("swapped"):
+            assert "Next: " + claude_env.MOVE_STEP in r.text, r.text
+        else:
+            assert "fix what the error names" in r.text and "No space left" in r.text, r.text
+            assert "mv ~/claude-env" not in r.text, r.text
         return
     elif how == "new-record-gone":  # another run's cleanup removes the record setup just wrote
         before = set(_records(home))

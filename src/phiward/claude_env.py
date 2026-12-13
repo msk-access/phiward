@@ -393,9 +393,21 @@ def _look_placed(home: str, placed: str) -> Tuple[str, str]:
         if record_for(home, now) != placed:
             return keep, unreadable
         safeio.write_new(placed, now)
-    except (OSError, ValueError):
+    except ValueError:
         return keep, unreadable
+    except OSError as exc:  # it names the cause: never the `mv` of the env it vouches for
+        return "", f"{_write_step(home, placed)} ({exc.strerror})"
     return _look(home)
+
+
+def _write_step(home: str, rec: str) -> str:
+    """The step when setup cannot write its record `rec`."""
+    if _records_problem(home):
+        return RECORDS_STEP
+    if os.path.lexists(rec) and not os.path.isfile(rec):  # a folder of that name
+        return _unreadable_step(rec)
+    # a full disk, a quota, a read-only volume: the error says which
+    return "fix what the error names, then run `phiward setup` again"
 
 
 def _lacks(home: str, names: Tuple[str, ...]) -> Optional[Result]:
@@ -411,9 +423,9 @@ def _not_kept(home: str, now: str, unreadable: str, names: Tuple[str, ...] = ())
     vouches for it, `unreadable` the step for a record that cannot be read. One that lacks a
     program in `names` gets the step that moves it aside: a rerun cannot use it."""
     if now:  # a later setup run's env, or one setup made before, put back: it cannot tell
-        return _lacks(home, names) or Result(False, "~/claude-env holds another env setup made (a later setup run's, "
-                             "or one it made before, put back); it is kept. Next: run "
-                             "`phiward setup` again")
+        return _lacks(home, names) or Result(
+            False, "~/claude-env holds another env setup made (a later setup run's, or one it "
+                   "made before, put back); it is kept. Next: run `phiward setup` again")
     if unreadable:
         return Result(False, "setup cannot use the record of ~/claude-env in "
                              f"~/.config/phiward. Next: {unreadable}")
@@ -753,15 +765,9 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
         try:                  # files, so it is written anew (a link is replaced, not followed)
             safeio.write_new(rec, first)
         except OSError as exc:
-            if _records_problem(home):
-                step = RECORDS_STEP
-            elif os.path.lexists(rec) and not os.path.isfile(rec):  # a folder of that name
-                step = _unreadable_step(rec)
-            else:  # a full disk, a quota, a read-only volume: the error says which
-                step = "fix what the error names, then run `phiward setup` again"
             return Result(False, f"setup cannot write its record ~/.config/phiward/"
                                  f"{os.path.basename(rec)} ({exc.strerror}); nothing was "
-                                 f"placed. Next: {step}")
+                                 f"placed. Next: {_write_step(home, rec)}")
     try:
         os.rename(new, target)
     except OSError as exc:  # the move happened and reported an error (an NFS retry) only when
