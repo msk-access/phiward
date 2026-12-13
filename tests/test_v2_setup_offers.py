@@ -13,6 +13,7 @@ stub probes only. The Linux tests patch `sys.platform`, so they run on a Mac too
 """
 
 import ast
+import errno
 import hashlib
 import io
 import os
@@ -1035,6 +1036,8 @@ def test_a_record_another_run_may_still_place_is_kept(lin, monkeypatch, when):
                                   "not-utf8", pytest.param("stale-mode", marks=_ROOT),
                                   pytest.param("own-name-before-the-move", marks=_ROOT),
                                   "own-name-other-text", "own-name-folder",
+                                  "own-name-disk-full",
+                                  pytest.param("own-name-folder-mode", marks=_ROOT),
                                   pytest.param("mode-after-the-move", marks=_ROOT)])
 def test_a_record_that_cannot_be_read_gets_its_own_step(lin, monkeypatch, what):
     """A record whose mode keeps setup from reading it does not decide "no record": for the env
@@ -1057,13 +1060,34 @@ def test_a_record_that_cannot_be_read_gets_its_own_step(lin, monkeypatch, what):
             (d / rec).chmod(0)
         elif what == "own-name-other-text":
             (d / rec).write_text("FAKE-PT-0001 changed\n")
-        else:
+        elif what == "own-name-folder":
             (d / rec).unlink()
             (d / rec).mkdir()
-        r = claude_env.make(home)
-        if what == "own-name-folder":
+        else:
+            (d / rec).unlink()
+            if what == "own-name-disk-full":
+                def write_new(path, text, *a, **k):
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                monkeypatch.setattr(claude_env.safeio, "write_new", write_new)
+            else:  # the folder's mode changes during the run, after preflight's look
+                real_utime = os.utime
+
+                def utime(path, *a, **k):
+                    real_utime(path, *a, **k)
+                    os.chmod(d, 0o500)
+                monkeypatch.setattr(claude_env.os, "utime", utime)
+        try:
+            r = claude_env.make(home)
+        finally:
+            os.chmod(d, 0o700)
+        if what in ("own-name-folder", "own-name-disk-full", "own-name-folder-mode"):
             assert not r.ok and "nothing was placed" in r.text, r.text
-            assert f"run `mv ~/.config/phiward/{rec} ~/.config/phiward/{rec}.old`" in r.text
+            step = {"own-name-folder": f"run `mv ~/.config/phiward/{rec} "
+                                       f"~/.config/phiward/{rec}.old`",
+                    "own-name-disk-full": "fix what the error names, then run `phiward "
+                                          "setup` again",
+                    "own-name-folder-mode": "run `chmod 700 ~/.config/phiward`"}[what]
+            assert step in r.text and "mv ~/claude-env" not in r.text, r.text
             assert not os.path.lexists(lin / "claude-env")
             return
         assert r.ok and r.text.startswith("Made"), r.text
@@ -1395,14 +1419,21 @@ def test_a_look_that_fails_once_gives_the_step_for_what_is_there(lin, monkeypatc
     assert "Next: run `phiward setup` again" in r.text and "mv ~/claude-env" not in r.text, r.text
 
 
-def test_a_name_that_is_not_utf8_is_refused_not_a_crash(lin, monkeypatch):
-    """A file name in ~/claude-env that is not UTF-8 cannot be in its record: setup refuses with
-    the step that moves the folder aside; it does not stop with a traceback. (The name is
-    injected: macOS's file system refuses to make it; Linux's takes it.)"""
+@pytest.mark.parametrize("what", ["name", "link-target"])
+def test_a_name_that_is_not_utf8_is_refused_not_a_crash(lin, monkeypatch, what):
+    """A file name or a link target in ~/claude-env that is not UTF-8 cannot be in its record:
+    setup refuses with the step that moves the folder aside; it does not stop with a
+    traceback. (The name is injected: macOS's file system refuses to make it; Linux's takes
+    it.)"""
     home = str(lin)
     env = lin / "claude-env"
     env.mkdir()
     (env / "FAKE-x").write_text("x")
+    if what == "link-target":
+        os.symlink(b"FAKE-\xff", os.fsencode(str(env / "FAKE-link")))
+        r = claude_env.make(home)
+        assert not r.ok and "mv ~/claude-env ~/claude-env.old" in r.text, r.text
+        return
     bad = os.fsdecode(b"FAKE-\xff")
     real_listdir, real_lstat = os.listdir, os.lstat
     monkeypatch.setattr(claude_env.os, "listdir",

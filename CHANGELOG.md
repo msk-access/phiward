@@ -40,7 +40,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   reported an error, or the env was moved away at once), it says it made the env. A record
   whose mode keeps setup from reading it is named, with its `chmod 600`, instead of the `mv`
   of a healthy env; a record of the name a run is about to write that it cannot use is
-  written anew. It gives the step for what is there:
+  written anew (a folder of that name gets its `mv`). An env with a name or a link target that
+  is not UTF-8 is refused with the `mv`; before, setup stopped with a traceback. It gives the
+  step for what is there:
   `chmod 700 ~/.config/phiward` for the folder's mode; `phiward setup` again when
   `~/claude-env` is gone, or holds another env setup made (it is kept), or holds an empty
   folder; the `rm` for the empty file Claude Code's sandbox leaves; else the `mv`. When an

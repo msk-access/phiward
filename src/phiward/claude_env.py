@@ -211,10 +211,6 @@ def manifest(root: str) -> str:
         for name in sorted(os.listdir(os.path.join(root, rel))):
             if any(ord(c) < 32 or c == "\x7f" for c in name):
                 raise ValueError(f"{os.path.join(rel, name)!r} has a control character")
-            try:  # the record is UTF-8 text: a name that is not cannot be in it
-                name.encode("utf-8")
-            except UnicodeEncodeError:
-                raise ValueError(f"{os.path.join(rel, name)!r} is not a UTF-8 name") from None
             r = os.path.join(rel, name)
             p = os.path.join(root, r)
             st = os.lstat(p)
@@ -234,7 +230,12 @@ def manifest(root: str) -> str:
                 out.append((r, f"f {mode} {_sha256(p)}"))
             else:
                 raise ValueError(f"{r} is not a folder, a file or a link")
-    return "".join(f"{what} {r}\n" for r, what in sorted(out))
+    text = "".join(f"{what} {r}\n" for r, what in sorted(out))
+    try:  # the record is UTF-8 text: a name or a link target that is not cannot be in it
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("a name or a link target in the env is not UTF-8") from None
+    return text
 
 
 def state(home: str) -> str:
@@ -725,8 +726,13 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
     if _reads(rec) != first:  # missing, or one of that name it cannot use: its name says these
         try:                  # files, so it is written anew (a link is replaced, not followed)
             safeio.write_new(rec, first)
-        except OSError as exc:  # a folder of that name, or the records folder's mode
-            step = RECORDS_STEP if _records_problem(home) else _unreadable_step(rec)
+        except OSError as exc:
+            if _records_problem(home):
+                step = RECORDS_STEP
+            elif os.path.lexists(rec) and not os.path.isfile(rec):  # a folder of that name
+                step = _unreadable_step(rec)
+            else:  # a full disk, a quota, a read-only volume: the error says which
+                step = "fix what the error names, then run `phiward setup` again"
             return Result(False, f"setup cannot write its record ~/.config/phiward/"
                                  f"{os.path.basename(rec)} ({exc.strerror}); nothing was "
                                  f"placed. Next: {step}")
