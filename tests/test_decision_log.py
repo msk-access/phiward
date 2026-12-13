@@ -254,19 +254,31 @@ def test_a_log_that_cannot_be_written_changes_no_decision_and_doctor_says_so(tre
         doctor.main([])
         printed = capsys.readouterr().out
         assert "WARNING: the decision log" in printed, printed
+        if spoil is _older_file_is_a_folder:  # the warning names the move and the full path
+            older = "~/" + str((_folder(tree) / "decisions.jsonl.1").relative_to(tree / "home"))
+            assert f"cannot move to {older} when it reaches 10 MiB" in printed, printed
     finally:
         if _folder(tree).is_dir() and not _folder(tree).is_symlink():
             os.chmod(_folder(tree), 0o700)  # so the tree can be removed
 
 
-def test_a_full_log_moves_to_the_older_file_and_the_new_one_says_so(tree):
+@pytest.mark.parametrize("older_is_a_link", [False, True])
+def test_a_full_log_moves_to_the_older_file_and_the_new_one_says_so(tree, older_is_a_link):
     from phiward import decisionlog
     decisionlog.record("hook", "deny", "error")
+    older = _log(tree).with_name("decisions.jsonl.1")
+    target = tree / "pub" / "older-target.txt"
+    if older_is_a_link:  # the move replaces the link itself: doctor has nothing to say
+        target.write_text("FAKE-PT-0001\n")
+        os.symlink(target, older)
+        assert decisionlog.doctor_lines() == []
     with open(_log(tree), "r+b") as fh:
         fh.truncate(decisionlog.LIMIT + 1)  # sparse: no disk used
     decisionlog.record("hook", "ask", "protected-paths")
-    older = _log(tree).with_name("decisions.jsonl.1")
+    assert not older.is_symlink()
     assert older.stat().st_size == decisionlog.LIMIT + 1
+    if older_is_a_link:
+        assert target.read_text() == "FAKE-PT-0001\n"
     assert [(e["decision"], e["rule"]) for e in _entries(tree)] == [
         ("rotated", "size_limit"), ("ask", "protected-paths")]
 
