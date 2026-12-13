@@ -113,6 +113,7 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   The broker and `doctor` run `ssh -G` in the gateway (no network, no unix socket, no write
   outside a scratch folder), so a `Match exec` in an included file cannot change files or reach
   the network or a shared connection.
+  The check of a shared connection (`ssh -O check`) and a copy through it give ssh no config.
   `doctor` warns about a file the ssh config includes (or names and is not there yet) that is
   not under `~/.ssh` or the user config's folder, that is reached through a link, or that
   another account or group can change.

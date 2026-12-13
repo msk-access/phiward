@@ -1201,7 +1201,10 @@ verified** or **from reading the code** means it was not shown by a probe.
     or `Match exec` files the agent can write, and ssh reads `~/.ssh/known_hosts` and `id_*` (from
     reading the code). The broker and `doctor` run `ssh -G` in the gateway (no network, no
     unix socket, no write outside a scratch folder, its answer in files the gateway cannot
-    write; on Linux the user's name from a passwd file phiward writes), and `doctor` warns about an included file others can change.
+    write; on Linux the user's name from a passwd file phiward writes). The check of a shared
+    connection and a copy through it give ssh no config. A copy without the shared connection
+    reads the config in the gateway, with network. `doctor` warns about an included file others
+    can change.
 15. <a id="gap-15"></a>**The start environment** of the broker, `doctor` and `setup` comes from the operator's shell
     startup files (see gap 4) (from reading the code).
 

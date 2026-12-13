@@ -57,12 +57,12 @@ exceptions:
 | G2 | `phiward doctor` | `/usr/bin/sandbox-exec` | each `doctor` | the gateway's self-test: `/usr/bin/true` in the profile |
 | C1 | the broker | `/usr/bin/sandbox-exec` | each local `phiward copy` | makes the destination folder (`/bin/mkdir`) |
 | C2 | the broker | `/usr/bin/sandbox-exec` | each local `phiward copy` | copies the files (`/usr/bin/rsync`) |
-| C3 | the broker | `/usr/bin/sandbox-exec` | each copy from a remote host | runs `/usr/bin/ssh` through the user's shared connection; the remote host runs `tar -c` |
-| C7 | the broker | `/usr/bin/sandbox-exec` | each copy to a remote host | runs `/usr/bin/ssh` through the shared connection; the remote host runs a fixed script that makes the folder and unpacks with `tar -x` |
-| C8 | the broker | `/usr/bin/sandbox-exec` | each copy from a remote host, with `[remote] use_shared_connection = false` | as C3, but ssh logs in itself |
+| C3 | the broker | `/usr/bin/sandbox-exec` | each copy from a remote host | runs `/usr/bin/ssh` through the user's shared connection (it reads no ssh config); the remote host runs `tar -c` |
+| C7 | the broker | `/usr/bin/sandbox-exec` | each copy to a remote host | runs `/usr/bin/ssh` through the shared connection (it reads no ssh config); the remote host runs a fixed script that makes the folder and unpacks with `tar -x` |
+| C8 | the broker | `/usr/bin/sandbox-exec` | each copy from a remote host, with `[remote] use_shared_connection = false` | as C3, but ssh reads the ssh config and logs in itself |
 | C4 | the broker | `/usr/bin/sandbox-exec` | each copy from a remote host | unpacks what ssh receives, with a file in the package |
 | C5 | the broker (`doctor` too, with `-v`) | `/usr/bin/sandbox-exec`, then `/usr/bin/ssh` | each request to a remote host | reads the ssh config, in the gateway (no network, no write) |
-| C6 | the broker | `/usr/bin/ssh` | each request to a remote host | checks that the shared connection is up |
+| C6 | the broker | `/usr/bin/ssh` | each request to a remote host | checks that the shared connection is up (reads no ssh config) |
 | H1 | Claude Code | `/bin/sh` | each tool call, prompt and session start | the hook's script: clears the Python and loader variables, then runs phiward |
 | H2 | the H1 script | `/usr/bin/awk` | with each H1 | lists the variables to clear, from a file in the package |
 | H3 | the H1 script (exec) | the Python | with each H1 | the hook itself: decides the tool call, checks the prompt, or writes the session note |
@@ -147,18 +147,18 @@ C1 argv  /usr/bin/sandbox-exec -f <profile> /bin/mkdir -p -- <path>
 C1 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /bin/mkdir -p -- /
 C2 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/rsync -rt --ignore-existing --exclude=.claude/ --exclude=CLAUDE.md --exclude=CLAUDE.local.md --exclude=AGENTS.md --exclude=.mcp.json --exclude=.git -- <source> ... <dest>
 C2 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/rsync -rt --ignore-existing --exclude=\.claude/ --exclude=CLAUDE\.md --exclude=CLAUDE\.local\.md --exclude=AGENTS\.md --exclude=\.mcp\.json --exclude=\.git -- [^ ]
-C3 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S <socket> <host> -- <remote-pull>
+C3 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F /dev/null -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S <socket> <host> -- <remote-pull>
 C3 regex -
-C7 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S <socket> <host> -- <remote-push>
+C7 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F /dev/null -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S <socket> <host> -- <remote-push>
 C7 regex -
 C8 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T <host> -- <remote-pull>
 C8 regex -
 C4 argv  /usr/bin/sandbox-exec -f <profile> <python> -I <PKG>/phiward/tar_extract.py <path>
 C4 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb [^ ]+/bin/python[0-9.]* -I [^ ]+/site-packages/phiward/tar_extract\.py /
 C5 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -G -F <ssh-config> -- <host>
-C5 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/ssh -G -F [^ ]+ -- [^ ]+$
-C6 argv  /usr/bin/ssh -F <ssh-config> -S <socket> -O check -- <host>
-C6 regex ^/usr/bin/ssh -F [^ ]+ -S [^ ]+ -O check -- [^ ]+$
+C5 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/ssh -G( -v)? -F [^ ]+ -- [^ ]+$
+C6 argv  /usr/bin/ssh -F /dev/null -S <socket> -O check -- <host>
+C6 regex ^/usr/bin/ssh -F /dev/null -S [^ ]+ -O check -- [^ ]+$
 H1 argv  /bin/sh <PKG>/phiward/data/clean-exec.sh <python> -I -m phiward hook claude
 H1 argv  /bin/sh <PKG>/phiward/data/clean-exec.sh <python> -I -m phiward prompt-scan claude
 H1 argv  /bin/sh <PKG>/phiward/data/clean-exec.sh <python> -I -m phiward session-note claude

@@ -413,6 +413,7 @@ def test_queued_work_refuses_an_alias_retargeted_since_the_broker_started(tree, 
         remote.take_identities(None)
 
 
+@needs_confine
 @pytest.mark.parametrize("where, warned", [
     ("ssh-folder", False),   # ~/.ssh, mode 600: no session can change it
     ("project", True),       # a folder a session may write: it could retarget the alias
@@ -423,7 +424,9 @@ def test_queued_work_refuses_an_alias_retargeted_since_the_broker_started(tree, 
     ("link-in-project", True),     # a link a session could point elsewhere, to a file in ~/.ssh
     ("link-in-ssh-folder", True),  # a link even inside ~/.ssh: what ssh opens is the link
     ("ssh-folder-group", True),    # ~/.ssh itself writable by a group
-    ("variable", None),            # `${FAKE_VAR}` ssh cannot expand here: not taken as fine
+    # `${FAKE_VAR}`: an ssh that expands it (OpenSSH 10) cannot here, so not taken as fine;
+    # an older one reads the name as written, a file under ~/.ssh: no warning
+    ("variable", None),
     ("non-ascii", None),           # ssh writes the name escaped (\303\251): not taken as fine
 ])
 def test_doctor_names_an_ssh_include_others_can_change(tree, capsys, monkeypatch, where, warned):
@@ -466,8 +469,12 @@ def test_doctor_names_an_ssh_include_others_can_change(tree, capsys, monkeypatch
     monkeypatch.chdir(tree / "repo")
     doctor.main([])  # as an agent's tool runs it: no path from what ssh prints
     out = capsys.readouterr().out
+    asked = "WARNING: could not ask ssh which files it reads for hpc-test" in out
+    if where == "variable" and not asked:
+        assert "ssh config includes" not in out, out
+        return
     if warned is None:
-        assert "WARNING: could not ask ssh which files it reads for hpc-test" in out, out
+        assert asked, out
         return
     assert ("ssh config includes" in out) is warned and str(inc) not in out, out
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)  # the operator's terminal
@@ -481,9 +488,11 @@ def test_doctor_names_an_ssh_include_others_can_change(tree, capsys, monkeypatch
         assert "~/.ssh" in out and "Include" in out and "run commands as you" in out, out
 
 
-@pytest.mark.parametrize("ask", ["identity", "socket", "files-spoof", "files-erase",
+@needs_confine
+@pytest.mark.parametrize("ask", ["identity", "socket", "socket-open", "transfer",
+                                 "files-spoof", "files-erase",
                                  "files-partial", "files-bytes"])
-def test_ssh_is_asked_inside_the_gateway(tree, tmp_path, ask):
+def test_ssh_is_asked_inside_the_gateway(tree, tmp_path, monkeypatch, ask):
     # what the broker and doctor ask ssh (`ssh -G`) runs a `Match exec` of an included file:
     # it runs confined (no write outside a scratch folder, no network), and the answer still
     # comes from the files ssh reads
@@ -507,11 +516,14 @@ def test_ssh_is_asked_inside_the_gateway(tree, tmp_path, ask):
         "files-bytes": r"printf '\377' >&2",  # bytes that are not text: no answer
     }.get(ask, "printf 'user FAKE-spoof\\n'")
     late = home / ".ssh" / "FAKE-late"  # read after the exec
+    # socket-open: a socket is there, so phiward asks ssh whether the connection answers
+    # transfer: the ssh of a request through that socket
+    cp = home / ".ssh" / "c" if ask in ("socket-open", "transfer") else f"{tmp_path}/cm-%C"
     late.write_text("")
     os.chmod(late, 0o600)
     inc.write_text(f'Match exec "touch {ran}; {spoof}; false"\n  User FAKE-other\nInclude {late}\n'
                    "Host hpc-test\n"
-                   f"  HostName fake.example.invalid\n  ControlPath {tmp_path}/cm-%C\n")
+                   f"  HostName fake.example.invalid\n  ControlPath {cp}\n")
     os.chmod(inc, 0o600)
     ssh = tmp_path / "ssh_config"
     ssh.write_text(f"Include {inc}\nHost hpc-test\n  User FAKE-PT-0001\n")
@@ -525,9 +537,27 @@ def test_ssh_is_asked_inside_the_gateway(tree, tmp_path, ask):
         got = remote.files_read(str(ssh), "hpc-test")
         assert got is not None and str(inc) in got and str(late) in got, got
     else:
-        cfg = config.Config(ssh_config=str(ssh))
-        _sock, why = remote.shared_socket(cfg, "hpc-test")
-        assert "start your shared connection" in why, why  # the ControlPath was read
+        import socket
+        import threading
+        listen = socket.socket(socket.AF_UNIX)
+        if ask in ("socket-open", "transfer"):
+            monkeypatch.chdir(cp.parent)  # a short name: a socket's path has a length limit
+            listen.bind(cp.name)  # not ssh's: it takes ssh's call and closes it, no answer
+            listen.listen(1)
+            threading.Thread(target=lambda: listen.accept()[0].close(), daemon=True).start()
+        try:
+            cfg = config.Config(ssh_config=str(ssh))
+            if ask == "transfer":
+                import subprocess
+                argv = remote.ssh_command(cfg, str(cp)) + ["hpc-test", "--", "true"]
+                subprocess.run(argv, capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+            else:
+                _sock, why = remote.shared_socket(cfg, "hpc-test")
+                assert "start your shared connection" in why, why  # the ControlPath was read
+        finally:
+            listen.close()
+            if ask in ("socket-open", "transfer"):
+                os.unlink(cp)
     assert not ran.exists()
 
 

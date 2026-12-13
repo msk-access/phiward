@@ -517,7 +517,9 @@ def _check_ssh(ask: "Ask", file: str, alias: str, login: str, user: str, own: bo
 
 # a shared connection keeps the account it logged in with, whatever the ssh config says now
 _CLOSE_OLD = ("A shared connection to {alias} that is still open keeps the account it logged in "
-              "with: close it with `ssh -O exit {alias}`, then log in again (docs/hpc.md).")
+              "with. If its ControlPath has %C, %h or %r, the socket was named for that account "
+              "(`ls ~/.ssh` shows it): close it by that socket, `ssh -S OLD-SOCKET -O exit "
+              "{alias}`, then log in again (docs/hpc.md).")
 
 
 def _read_existing(path: str) -> Dict[str, Dict[str, Any]]:

@@ -128,7 +128,8 @@ def ssh_print(ssh_config: str, host: str, verbose: bool = False, timeout: float 
 def shared_socket(cfg: config.Config, host: str, timeout: float = 10) -> Tuple[str, str]:
     """(the control socket of the operator's shared connection to `host`, "") or ("", why not).
     The socket is the one the operator's ssh config names (`ssh -G`, no network), and the
-    connection must answer (`ssh -O check`): the first runs in the gateway (`ssh_print`)."""
+    connection must answer (`ssh -O check`, given no config): the first runs in the gateway
+    (`ssh_print`)."""
     ssh = _ssh()
     if ssh is None:
         return "", "there is no system ssh"
@@ -153,7 +154,8 @@ def shared_socket(cfg: config.Config, host: str, timeout: float = 10) -> Tuple[s
         return "", why
     sock = os.path.realpath(sock)
     try:
-        r = subprocess.run([ssh, "-F", _ssh_file(cfg), "-S", sock, "-O", "check", "--", host],
+        # no config: the socket is all `-O check` needs, and a config could run commands
+        r = subprocess.run([ssh, "-F", os.devnull, "-S", sock, "-O", "check", "--", host],
                            capture_output=True, timeout=timeout, env=env,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
@@ -297,13 +299,14 @@ def socket_problem(sock: str) -> str:
 
 
 def ssh_command(cfg: config.Config, sock: str = "") -> Optional[List[str]]:
-    """The ssh argv without the host: the operator's chosen config only, no proxy or local
-    command, no forwarding, no terminal, never a prompt; with `sock`, through that socket and
-    never a new login."""
+    """The ssh argv without the host: no proxy or local command, no forwarding, no terminal,
+    never a prompt. With `sock`, through that socket, never a new login, and no config (the
+    socket is all it needs, and a config could run commands); without, the operator's chosen
+    config only."""
     ssh = _ssh()
     if ssh is None:
         return None
-    cmd = [ssh, "-F", _ssh_file(cfg)] + SSH_OPTIONS
+    cmd = [ssh, "-F", os.devnull if sock else _ssh_file(cfg)] + SSH_OPTIONS
     if sock:
         cmd += ["-o", "ControlMaster=no", "-S", sock]
     return cmd
@@ -340,8 +343,7 @@ def route(cfg: config.Config, host: str) -> Tuple[Optional[Route], str]:
     if ssh is None:
         return None, "there is no system ssh"
     from phiward import run
-    allow = [cfg.ssh_config] if cfg.ssh_config else []
-    return Route(ssh, sock, False, run.gateway_hidden(cfg), allow), ""
+    return Route(ssh, sock, False, run.gateway_hidden(cfg), []), ""  # ssh reads no config
 
 
 # -- pushes ------------------------------------------------------------------------------------

@@ -288,14 +288,20 @@ on every machine that reads your home.
 
 The broker refuses every request after `[copy] ssh_config` changes, and a request to a host
 that ssh now sends to another account (for example through an `Include`), until you restart it.
-A shared connection that is still open keeps the account it logged in with: after you change
-the host or the user, close it (`ssh -O exit HOST`) and log in again. `setup`, `doctor` and the
+A shared connection that is still open keeps the account it logged in with. Close it before you
+change the host or the user (`ssh -O exit HOST`), then log in again. With `ControlPath
+~/.ssh/cm-%C` (or `%h`, `%r`) the socket's name follows the host and the user, so after the
+change `ssh -O exit HOST` looks for a new name: close the old one by its socket
+(`ssh -S OLD-SOCKET -O exit HOST`; `ls ~/.ssh` shows it, and `ssh -G HOST | grep controlpath`
+before the change names it). `setup`, `doctor` and the
 broker ask ssh with `ssh -G`, which also runs the `Match exec` commands of your ssh config. The
 broker and `doctor` run it in the gateway: no network, no unix socket (no SSH agent or shared
 connection), and no write outside a scratch folder. ssh's answer goes to files the gateway
 cannot write. On Linux, ssh there reads your user name from a passwd file phiward writes for
-it. A `Match localnetwork` sees no network there, so the broker refuses a host it changes.
-`setup` runs it in your terminal, as your own `ssh` does.
+it. A `Match localnetwork` sees no network there: the broker cannot tell which account it would
+choose on your real network. Do not use it to choose the account of a host phiward reaches.
+`setup` runs it in your terminal, as your own `ssh` does. A request through the shared
+connection gives ssh no config at all: the socket is all it needs.
 
 phiward protects `[copy] ssh_config` from sessions, but not a file it includes. `phiward doctor`
 asks ssh which files it reads for each host (`ssh -G -v`). It warns about an included file, or

@@ -560,7 +560,8 @@ in it, with the same `Host *` line. It checks a file you chose also when the sho
 only by `Host *` or an `Include`. When the short name goes to another account than your answers,
 `setup` asks whether to keep the copy remotes set for the old account (default no); the
 `[remote] roots` stay, so their paths are still masked. Close a shared connection that is still
-open (`ssh -O exit NAME`): it keeps the old account.
+open: it keeps the old account. A socket named with `%C`, `%h` or `%r` has the old account's
+name, so close it by that socket (`ssh -S OLD-SOCKET -O exit NAME`; `ls ~/.ssh` shows it).
 
 The cluster folders are written as `NAME:/path` in `[remote] roots`: they apply to that cluster
 only ([hpc.md](hpc.md#remote-roots-and-hosts)). When you add a second cluster and the roots name

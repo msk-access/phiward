@@ -585,7 +585,7 @@ def test_phiwards_ssh_config_sends_the_alias_where_the_answers_say(lin, monkeypa
         return
     assert f"{ssh} sends FAKE-hpc to FAKE-old@old.example.invalid" in flat, text
     # a shared connection still open keeps the account it logged in with
-    assert "ssh -O exit FAKE-hpc" in flat, text
+    assert "ssh -S OLD-SOCKET -O exit FAKE-hpc" in flat, text  # its socket has the old name
     if where == "default":
         assert "HostName new.example.invalid" in ssh.read_text(), text
         got = _ssh_g(ssh, "FAKE-hpc")
