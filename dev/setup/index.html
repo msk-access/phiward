@@ -2538,16 +2538,29 @@ list it writes, also on a re-run over a list you wrote without it. Until one of 
 name, its login host, your user name and work folder there, and the cluster folders to mask.
 <code>setup</code> adds the work folder to the copy remotes, writes phiward's ssh config and prints the
 lines to add to your own <code>~/.ssh/config</code> (<a href="../hpc/#one-time-setup">hpc.md</a>).</p>
+<p>When phiward's ssh config is already there, <code>setup</code> asks ssh where it sends the short name
+(<code>ssh -G</code>, no network). When the host or user differs from your answers, it says so. For its
+own file (<code>ssh_config</code> next to the user config) it asks to put your answers first in the file,
+followed by <code>Host *</code>, so options at the top of the old file still apply to every host. It keeps
+the old file in <code>.bak</code>. A file you chose yourself is never changed: <code>setup</code> prints the lines to
+put first in it. It checks a file you chose also when the short name is set only by <code>Host *</code> or
+an <code>Include</code>.</p>
 <h3 id="the-end-of-the-dialogue">The end of the dialogue<a class="headerlink" href="#the-end-of-the-dialogue" title="Permanent link">&para;</a></h3>
 <ol>
 <li><code>setup</code> shows the whole new file and the difference from the old one, and asks whether to
    write it. The default is <strong>No</strong>. After a no it names the next step: with no protected root,
    run <code>(cd ~ &amp;&amp; phiward setup)</code> again once you know the folder that holds protected data; else,
-   run it again to write the file. It exits with status 1.</li>
+   run it again to write the file. It exits with status 1.
+   After a yes it makes the results folder first, then checks it again. When something else made
+   that folder after your answer, or a link now sits on its path, <code>setup</code> refuses, writes no
+   config, names the folder and exits with status 3: check the folder above it, then run
+   <code>(cd ~ &amp;&amp; phiward setup)</code> again.</li>
 <li>It pins the derived folders (<a href="#6-pin-the-derived-folders">step 6</a>).</li>
 <li>When a program is new or changed, it lists the programs of <code>[broker] commands</code> as they are
    now, each with its path, and the count ("N found, M not installed here"). Then it asks
-   <strong>"Approve these N program(s) as they are now?"</strong> The broker runs only approved programs.</li>
+   <strong>"Approve these N program(s) as they are now?"</strong> The broker runs only approved programs.
+   It approves the content it showed you, not a later read: a program that changes after the
+   list is shown stays unapproved.</li>
 <li>The default is <strong>Yes</strong> on a first run (nothing approved before) with nothing marked.</li>
 <li>The default is <strong>No</strong> when you approved programs before, when a program is marked
      <code>(changed)</code>, or when a program in your home folder shadows a system program of the same
@@ -2890,8 +2903,9 @@ when they are not pinned). In your own terminal:</p>
 <p>It records, now, the folders phiward protects without being told (the <code>.git</code> of a work tree
 that holds a root, snapshot folders next to a root, other mounts of the same data), so a file
 the agent plants later cannot hide them. It also lists the programs of <code>[broker] commands</code> as
-they are now, and approves them with the same yes. Then restart the broker, so it uses the new
-pins; <code>pin</code> ends by printing the command: <code>(cd ~ &amp;&amp; phiward broker --service --write)</code>.</p>
+they are now, and approves them with the same yes: the content it showed, not a later read.
+Then restart the broker, so it uses the new pins; <code>pin</code> ends by printing the command:
+<code>(cd ~ &amp;&amp; phiward broker --service --write)</code>.</p>
 <h2 id="7-check-with-doctor">7. Check with doctor<a class="headerlink" href="#7-check-with-doctor" title="Permanent link">&para;</a></h2>
 <p>In the top folder of each project where the agent works (it reads <code>.claude/</code> there):</p>
 <div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>doctor

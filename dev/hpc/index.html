@@ -1575,8 +1575,10 @@ Hence two paths:</p>
 <h2 id="one-time-setup">One-time setup<a class="headerlink" href="#one-time-setup" title="Permanent link">&para;</a></h2>
 <p>The easy way: <code>phiward setup</code>, answer yes to the HPC question, and give the cluster's short
 name, login host, your user name and your work folder. It writes phiward's ssh config and the
-<code>[copy]</code> and <code>[remote]</code> settings, and prints the lines for your <code>~/.ssh/config</code>. Then do step 4
-below. The steps by hand, which do the same:</p>
+<code>[copy]</code> and <code>[remote]</code> settings, and prints the lines for your <code>~/.ssh/config</code>. When phiward's
+ssh config sends that name to another host or user than your answers, setup says so and
+offers to fix its own file (<a href="../setup/#the-hpc-questions">setup.md</a>). Then do step 4 below.
+The steps by hand, which do the same:</p>
 <p>Use one host name everywhere below (here <code>hpc</code>).</p>
 <ol>
 <li>In <code>~/.ssh/config</code>, add these lines to your existing entry for host <code>hpc</code> (keep its
