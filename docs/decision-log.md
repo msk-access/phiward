@@ -79,8 +79,8 @@ with the step when the folder is a link, is not yours, cannot be written by you,
 write it, or when the file is not a plain file of yours that only you can write. Inside an
 agent's sandbox the folder cannot be read, so run doctor in your own terminal.
 
-When the older file (`decisions.jsonl.1`) is there and is not a plain file (a folder, a link),
-the log cannot move to it at 10 MiB, and from then on nothing is recorded. doctor names the
+When the older file (`decisions.jsonl.1`) is a folder, the log cannot move to it at 10 MiB, and
+from then on nothing is recorded. (A file or a link there is replaced by the move.) doctor names the
 older file's full path on your system and the step: look at it, then move it away, for example
 on macOS `mv ~/Library/Logs/phiward/decisions.jsonl.1 ~/Library/Logs/phiward/decisions.jsonl.1.old-20261212`
 (on Linux the folder is `~/.local/state/phiward`).

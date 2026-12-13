@@ -348,6 +348,16 @@ def test_b1_a_done_file_that_cannot_be_written_yet_reaches_the_waiting_client(tr
     broker cannot create files in). The broker tries again while the client waits: the client
     gets the command's status, not a hang."""
     spool = broker.spool
+    bp = broker()
+    said = []  # the broker's log, read as it comes
+    os.set_blocking(bp.stdout.fileno(), False)
+
+    def says(text):
+        try:
+            said.append(os.read(bp.stdout.fileno(), 65536).decode(errors="replace"))
+        except BlockingIOError:
+            pass
+        return text in "".join(said)
     gate = tree / "gate"  # the command ends only once the spool is read-only
     c = _client(tree, ["sh", "-c", f"echo STARTED; while [ ! -e {gate} ]; do sleep 0.1; done; "
                        "echo ENDED; exit 7"])
@@ -356,34 +366,73 @@ def test_b1_a_done_file_that_cannot_be_written_yet_reaches_the_waiting_client(tr
         os.chmod(spool, 0o500)
         try:
             gate.touch()
-            assert _wait(lambda: _running(spool, "ENDED"))
-            time.sleep(2)  # the first try, and one more, fail
+            assert _wait(lambda: says("the broker tries again every second")), "".join(said)
             assert c.poll() is None  # the client still waits
+            # and the broker's log goes away: what it says of the retry must not stop it
+            bp.stdout.close()
         finally:
             os.chmod(spool, 0o700)
         out, _ = c.communicate(timeout=60)
     finally:
         c.kill()
     assert c.returncode == 1 and "ENDED" in out and "exit=1" in out, (c.returncode, out)
+    time.sleep(1.5)  # the retry's "written now" line has been tried
+    assert bp.poll() is None  # the broker still runs
 
 
 @needs_confine
 def test_b1_a_heartbeat_held_up_once_does_not_stop_a_running_command(tree, broker):
     """A laptop that slept, or a slow disk: the client finds the heartbeat old once. It gives the
     broker time to beat again, so the command is not cancelled and the client gets its result."""
+    import signal
     spool = broker.spool
+    bp = broker()
     gate = tree / "gate"
     c = _client(tree, ["sh", "-c", f"echo STARTED; while [ ! -e {gate} ]; do sleep 0.1; done"])
     try:
         assert _wait(lambda: _running(spool))
-        old = time.time() - 60
-        os.utime(os.path.join(spool, "broker.alive"), (old, old))
-        time.sleep(0.5)  # the client sees it old
+        # the broker is held, so the heartbeat stays old while the client looks (every 0.05 s)
+        os.kill(bp.pid, signal.SIGSTOP)
+        try:
+            old = time.time() - 60
+            os.utime(os.path.join(spool, "broker.alive"), (old, old))
+            time.sleep(1)
+        finally:
+            os.kill(bp.pid, signal.SIGCONT)
         gate.touch()
         out, _ = c.communicate(timeout=60)
     finally:
         c.kill()
     assert c.returncode == 0 and "stopped" not in out, (c.returncode, out)
+
+
+@needs_confine
+def test_b1_a_broker_killed_mid_command_and_started_again_answers_the_waiting_client(tree, broker):
+    """The broker is killed while a command runs, and the login service starts a new one at
+    once: the heartbeat stays fresh, so the client would wait for ever. The new broker answers
+    the request the old one left, and the client says the command may still run."""
+    import signal
+    spool = broker.spool
+    bp = broker()
+    gate = tree / "gate"
+    c = _client(tree, ["sh", "-c", f"echo STARTED; while [ ! -e {gate} ]; do sleep 0.1; done"])
+    new = None
+    try:
+        assert _wait(lambda: _running(spool))
+        os.kill(bp.pid, signal.SIGKILL)  # leaves its heartbeat and the job file
+        bp.wait()
+        new = subprocess.Popen([PY, "-m", "phiward", "broker"], cwd=str(tree / "home"),
+                               env=dict(os.environ, PYTHONPATH=SRC), stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        out, _ = c.communicate(timeout=60)
+    finally:
+        c.kill()
+        gate.touch()  # the old broker's command ends
+        if new is not None:
+            new.terminate()
+            new.wait(timeout=60)
+    assert c.returncode == 3 and "STARTED" in out and (
+        "a new one started; the command may still run" in out), (c.returncode, out)
 
 
 @needs_confine

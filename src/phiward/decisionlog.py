@@ -163,7 +163,8 @@ def doctor_lines() -> List[str]:
             # place for the older file
             if not os.access(path, os.W_OK):
                 raise PermissionError("the folder cannot be written")
-            older = os.path.lexists(os.path.join(path, NAME + ".1")) and not stat.S_ISREG(
+            # the move replaces a file, a link or anything else in place, but not a folder
+            older = os.path.lexists(os.path.join(path, NAME + ".1")) and stat.S_ISDIR(
                 os.stat(NAME + ".1", dir_fd=dfd, follow_symlinks=False).st_mode)
         finally:
             os.close(dfd)
@@ -177,7 +178,7 @@ def doctor_lines() -> List[str]:
     if older:
         day = datetime.date.today().strftime("%Y%m%d")
         return [f"WARNING: the decision log ({where}/{NAME}) cannot move to {where}/{NAME}.1 "
-                f"when it reaches {LIMIT // (1024 * 1024)} MiB: that is not a plain file, so from "
+                f"when it reaches {LIMIT // (1024 * 1024)} MiB: that is a folder, so from "
                 "then on refusals are not recorded. Look at it, then move it away: "
                 f"`mv {where}/{NAME}.1 {where}/{NAME}.1.old-{day}`"]
     return []

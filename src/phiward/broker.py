@@ -32,7 +32,9 @@ a running one is stopped. A client killed by another signal writes none. A done 
 be written yet (a full disk) is tried again every second until it is, until its client cancels,
 or for GC_SECONDS; at most LATE_MAX wait. The broker touches `broker.alive` every second; a client
 that finds it gone, or older than STALE for STALE more seconds of its own clock (a laptop that
-slept is not a broker that stopped), says so and exits 3. At most `QUEUE_PER_JOB` requests per
+slept is not a broker that stopped), says so and exits 3. A broker that starts answers each
+request an earlier one left unfinished (it was killed) with {"exit": 3, "lost": true}, so a client
+does not wait for it forever. At most `QUEUE_PER_JOB` requests per
 worker wait; past that a request is refused ("busy").
 
 Nothing asks the operator at run time: any prompt on the operator's
@@ -113,6 +115,8 @@ LATE_MAX = 1000  # done files that wait for space; past this, not tried again
 RETRY_ERRORS = {errno.ENOSPC, errno.EDQUOT, errno.EACCES, errno.EROFS}
 _ID = r"[0-9a-f]{16,64}"
 _REQ = re.compile(rf"req-({_ID})\.json")
+_JOB = re.compile(rf"job-({_ID})\.json")
+_OUT = re.compile(rf"out-({_ID})\.log")
 _LEFTOVER = re.compile(rf"(?:job|out|done|cancel|\.tmp)-{_ID}(?:\.json|\.log)?")
 _ENV_KEEP = re.compile(r"(?:PATH|HOME|USER|LOGNAME|LANG|LC_[A-Z]+|TZ|TERM)")
 
@@ -272,9 +276,13 @@ def _follow_plain(name: str, spool: str, req: str, outp: str, done: str,
                 out.write(_printable(pending) + "\n")
             try:
                 with _open_plain(done) as d:
-                    code = json.loads(d.read(4096).decode("utf-8")).get("exit")
+                    body = json.loads(d.read(4096).decode("utf-8"))
+                code = body.get("exit")
                 if isinstance(code, int):
                     answered.append(True)
+                    if body.get("lost") is True:
+                        out.write(f"{name} stopped: the broker ended before the command finished, "
+                                  "and a new one started; the command may still run\n")
                     return code
                 return 3
             except (ValueError, AttributeError, UnicodeDecodeError):
@@ -631,8 +639,13 @@ class Broker:
                 self.notes.task_done()
 
     def say(self, msg: str) -> None:
-        self.log.write(f"[broker {time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
-        self.log.flush()
+        """A line in the broker's log. A log that cannot be written (a full disk, a closed
+        pipe) loses the line; it never stops the broker or a request."""
+        try:
+            self.log.write(f"[broker {time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
+            self.log.flush()
+        except (OSError, ValueError):  # ValueError: the stream is closed
+            pass
 
     def serve(self) -> int:
         last_gc = last_beat = last_status = 0.0
@@ -666,6 +679,25 @@ class Broker:
                     self.claim(m.group(1), name)
             time.sleep(0.05)
         return 0
+
+    def answer_lost(self) -> None:
+        """At the start: a request with a job file (queued) or an output file (running) and no
+        done file was claimed by a broker that ended without finishing it (killed). Nothing here
+        will finish it, so its client, which waits while this broker beats, gets a done file
+        that says so."""
+        for name in self.spool.names():
+            m = _JOB.fullmatch(name) or _OUT.fullmatch(name)
+            if not m or self.spool.exists(f"done-{m.group(1)}.json"):
+                continue
+            rid = m.group(1)
+            self.say(f"request {rid[:8]}: an earlier broker ended before it finished; its "
+                     "client is told (its command may still run)")
+            try:
+                self.spool.write_new(f"done-{rid}.json",
+                                     json.dumps({"exit": 3, "lost": True}).encode())
+            except OSError:
+                self.finish(rid, 3)  # a full disk: tried again every second
+            self.spool.unlink(f"job-{rid}.json")
 
     def ready_line(self) -> str:
         """The start line: why requests are refused, in the order they are checked (the gateway
@@ -1112,6 +1144,7 @@ def main(argv: List[str]) -> int:
     broker = Broker(spool, sys.stderr, max_jobs)
     if moved:
         broker.say(moved)
+    broker.answer_lost()  # with the lock held: no other broker finishes these
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: setattr(broker, "stopping", True))
     try:
