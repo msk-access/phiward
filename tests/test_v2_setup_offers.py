@@ -696,10 +696,11 @@ def test_a_setup_that_finished_first_keeps_its_env_and_record(lin, monkeypatch, 
     """Two setups pass the first look while ~/claude-env is absent; one finishes first. The
     later one never touches the env or the record that is there. It asks for no `mv` when that
     env holds what it needs; an env made for socat only, when bubblewrap is needed too, gets the
-    step that moves it aside. When this setup's record is gone at the move, setup does not say it
-    made the env: it gives the step that moves it aside."""
+    step that moves it aside. When this setup's record is gone at the move, setup is not ok: it
+    says it made the env (the move happened), that it cannot find its record, and gives the
+    step that moves it aside, as the next setup does."""
     home = str(lin)
-    if first == "record-gone-at-the-move":  # another hand removed it: never "made it"
+    if first == "record-gone-at-the-move":  # another hand removed it: never ok
         target = str(lin / "claude-env")
         real_rename = os.rename
 
@@ -710,8 +711,12 @@ def test_a_setup_that_finished_first_keeps_its_env_and_record(lin, monkeypatch, 
                     os.unlink(lin / ".config" / "phiward" / n)
         monkeypatch.setattr(claude_env.os, "rename", rename)
         r = claude_env.make(home)
-        assert not r.ok and "mv ~/claude-env ~/claude-env.old" in r.text, r.text
+        assert not r.ok and r.text.startswith("Made ~/claude-env"), r.text
+        assert "cannot find the record of ~/claude-env" in r.text, r.text
+        assert "mv ~/claude-env ~/claude-env.old" in r.text, r.text
         assert claude_env.state(home) == "foreign"
+        r = claude_env.make(home)
+        assert not r.ok and "mv ~/claude-env ~/claude-env.old" in r.text, r.text
         return
     assert claude_env.make(home, only_socat=first == "socat-only").ok
     kept = _records(home)
@@ -726,16 +731,26 @@ def test_a_setup_that_finished_first_keeps_its_env_and_record(lin, monkeypatch, 
         assert r.ok and "mv ~/claude-env" not in r.text, r.text
 
 
+_ROOT = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the mode")
+
+
 @pytest.mark.parametrize("how", ["placed", "interrupt-after-move", "move-reported-failed",
-                                 "unlink-fails", "list-fails"])
+                                 "unlink-fails", "list-fails", "swapped-after-the-move", "new-record-gone",
+                                 pytest.param("folder-read-only", marks=_ROOT),
+                                 pytest.param("folder-unreadable", marks=_ROOT)])
 def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
     """Each env has its own record, named by what it holds. Wherever setup ends with its env in
     place (it placed it; a rerun after an interrupt right after the move finds it; the move
     happened but reported an error, as an NFS retry can), it keeps only that env's record. An
     env setup made before (here, a socat-only one moved aside), put back at ~/claude-env later,
-    is not setup's. A record it cannot remove, or a record folder it can no longer list: refused,
-    with the `chmod` and `rm` that fix it, and the env it placed counts as one of setup's
-    writes. A file of the operator's whose name only looks like a record is kept."""
+    is not setup's. An env put at ~/claude-env right after setup's move and look gets a
+    refusal and the `mv`, and keeps its record: setup cannot tell it from one that a later
+    setup run placed, whose record it must not remove. When the older
+    records cannot all go, setup is refused and the env it placed counts as one of setup's
+    writes. The step fits the cause: a record folder whose mode changed after the move (it
+    cannot be listed, read or changed) gets the `chmod`; a record that cannot go for another
+    reason (an immutable flag) gets the error and no `chmod`. A file of the operator's whose
+    name only looks like a record is kept."""
     home = str(lin)
     d = lin / ".config" / "phiward"
     assert claude_env.make(home, only_socat=True).ok
@@ -773,16 +788,64 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
                 raise PermissionError(13, "FAKE-denied")
             return real_listdir(path)
         monkeypatch.setattr(claude_env.os, "listdir", listdir)
-    if how in ("unlink-fails", "list-fails"):  # through setup: the placement is counted
-        del setup_cmd._WRITES[:]
+    elif how == "swapped-after-the-move":  # the older env is put back after setup's look
+        real_manifest = claude_env.manifest
+
+        def manifest(root):
+            out = real_manifest(root)
+            if root == target and not os.path.lexists(lin / "FAKE-placed"):
+                real_rename(target, str(lin / "FAKE-placed"))
+                real_rename(str(lin / "claude-env.old"), target)
+            return out
+        monkeypatch.setattr(claude_env, "manifest", manifest)
+    elif how == "new-record-gone":  # another hand removes only the record setup just wrote
+        before = set(_records(home))
+
+        def rename(src, dst, *a, **k):
+            real_rename(src, dst, *a, **k)
+            if dst == target:
+                for n in set(_records(home)) - before:
+                    real_unlink(d / n)
+        monkeypatch.setattr(claude_env.os, "rename", rename)
+    elif how.startswith("folder-"):  # the operator changes the folder's mode after the move
+        mode = 0o500 if how == "folder-read-only" else 0o600
+
+        def rename(src, dst, *a, **k):
+            real_rename(src, dst, *a, **k)
+            if dst == target:
+                os.chmod(d, mode)
+        monkeypatch.setattr(claude_env.os, "rename", rename)
+    if how not in ("placed", "interrupt-after-move", "move-reported-failed"):
+        del setup_cmd._WRITES[:]  # through setup: the placement is counted
         out = io.StringIO()
-        assert not setup_cmd._make_env(setup_cmd.Ask(io.StringIO("n\n"), out),
-                                       {"SHELL": "/bin/bash"})
+        try:
+            assert not setup_cmd._make_env(setup_cmd.Ask(io.StringIO("n\n"), out),
+                                           {"SHELL": "/bin/bash"})
+        finally:
+            os.chmod(d, 0o700)
         assert "made ~/claude-env" in setup_cmd._WRITES, setup_cmd._WRITES
         text = " ".join(out.getvalue().split())
-        assert "chmod 700 ~/.config/phiward" in text, text
-        if how == "unlink-fails":
-            assert "rm ~/.config/phiward/claude-env." in text, text
+        assert "Made ~/claude-env" in text, text
+        if how == "unlink-fails":  # the folder is fine: no chmod; the error and the file
+            assert "chmod" not in text and "FAKE-immutable" in text, text
+            assert "run `rm ~/.config/phiward/claude-env." in text, text
+            assert "immutable flag" in text, text
+        elif how == "folder-read-only":
+            assert "chmod 700 ~/.config/phiward && rm ~/.config/phiward/claude-env." in text, text
+        elif how == "new-record-gone":  # refused, and the older env's record is gone too
+            assert "cannot find the record of ~/claude-env" in text, text
+            assert "mv ~/claude-env ~/claude-env.old" in text, text
+            os.rename(lin / "claude-env", lin / "FAKE-aside")
+            os.rename(lin / "claude-env.old", lin / "claude-env")
+            assert claude_env.state(home) == "foreign"
+        elif how == "swapped-after-the-move":
+            monkeypatch.setattr(claude_env, "manifest", real_manifest)
+            assert "mv ~/claude-env ~/claude-env.old" in text, text
+            assert claude_env.state(home) == "ours"  # its record is kept: it may be a later run's
+        else:
+            assert "chmod 700 ~/.config/phiward" in text, text
+        if how == "folder-unreadable":  # it cannot be changed: the older record stays
+            assert len(_records(home)) == 3, _records(home)
         assert notes.exists()
         return
     r = claude_env.make(home)
