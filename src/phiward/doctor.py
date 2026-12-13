@@ -871,6 +871,40 @@ _FOLDED = ("  WARNING: no Claude Code settings file runs phiward", "  mode: none
            "  NOTE: no `--settings` file yet", "  WARNING: env.CLAUDE_CODE_DISABLE_FILE_MENTIONS is not")
 
 
+def _ssh_includes(cfg: config.Config, aliases: List[str], show: bool) -> None:
+    """A warning for each file ssh reads besides [copy] ssh_config itself (an Include, also one
+    that matches no file yet) that someone other than the operator could change or make:
+    phiward protects its ssh config from sessions, not the files it includes, and they decide
+    which account a copy or a remote run reaches and can run commands as the operator. What ssh
+    prints can come from a `Match exec` of such a file: names only with --show-paths."""
+    from phiward import remote
+    mine = os.path.realpath(cfg.ssh_config)
+    bases = ["~/.ssh"]
+    if not os.environ.get("PHIWARD_CONFIG"):  # its folder is guarded only then
+        bases.append(os.path.dirname(config.user_config_path()))
+    seen: List[str] = []
+    for host in aliases:
+        files = remote.files_read(cfg.ssh_config, host)
+        if files is None:
+            print(f"WARNING: could not ask ssh which files it reads for {host} (`ssh -G -v`, "
+                  "in the gateway), so the files your ssh config includes were not checked. "
+                  "Run `ssh -G -v HOST` in your terminal to see why.")
+            continue
+        for f in files:
+            if os.path.realpath(f) == mine or f in seen:
+                continue
+            seen.append(f)
+            why = remote.private_file_problem(f, [os.path.expanduser(b) for b in bases])
+            if why:
+                what = f"{f}, and {why}" if show else (
+                    "a file someone other than you could change or make (`phiward doctor "
+                    "--show-paths` in your terminal names it)")
+                print(f"WARNING: phiward's ssh config includes {what}: a change there "
+                      "can run commands as you and send copies and remote runs to another "
+                      "account. Move it under ~/.ssh (mode 600) and change the Include line, or "
+                      "remove the Include.")
+
+
 def main(argv: List[str]) -> int:
     if argv[:1] in (["-h"], ["--help"]):
         sys.stdout.write(HELP)
@@ -1066,7 +1100,9 @@ def main(argv: List[str]) -> int:
         print(f"WARNING: {len(shared)} [remote] roots entry(ies) name no alias, so each applies "
               f"to every alias ({', '.join(aliases)}): a run or a push to one cluster passes on "
               "a folder meant for another. In [remote] roots of your user config, write each "
-              f"as ALIAS:/path, for example \"{aliases[0]}:{shared[0]}\".")
+              f"as ALIAS:/path, for example \"{aliases[0]}:{shared[0] if show else '/path'}\".")
+    if cfg.ssh_config and aliases:
+        _ssh_includes(cfg, aliases, show)
     if cfg.remote_hosts and cfg.remote_commands and not cfg.remote_roots:
         print("WARNING: [remote] hosts is set but [remote] roots is empty: every remote run "
               "(`phiward run --remote`) is refused, since no remote path would be masked. Add "

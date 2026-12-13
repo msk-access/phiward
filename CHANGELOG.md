@@ -110,6 +110,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 - The broker refuses requests after `[copy] ssh_config` changes, and a request to a host that
   ssh now sends to another account than at its start (an `Include`), until it is restarted.
+  The broker and `doctor` run `ssh -G` in the gateway (no network, no unix socket, no write
+  outside a scratch folder), so a `Match exec` in an included file cannot change files or reach
+  the network or a shared connection.
+  `doctor` warns about a file the ssh config includes (or names and is not there yet) that is
+  not under `~/.ssh` or the user config's folder, that is reached through a link, or that
+  another account or group can change.
 - `setup`, `phiward pin` and setup's ssh repair write a file only over the content they read and
   showed (another writer meanwhile: nothing is written), and the ssh repair goes in place only
   once ssh reads the answers from it. Each write is flushed to the disk before it replaces the

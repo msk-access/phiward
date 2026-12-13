@@ -164,6 +164,11 @@ def _expand(answer: str, home: str) -> str:
     return os.path.normpath(v) if v.startswith("/") else v
 
 
+def _command_path(answer: str, home: str) -> str:
+    """A [broker] commands path as the loader reads it: `~/` only, never `$HOME`."""
+    return os.path.join(home, answer[2:]) if answer.startswith("~/") else answer
+
+
 def check_root(answer: str, home: str) -> str:
     """Why `answer` cannot be a protected root, or ""."""
     p = _expand(answer, home)
@@ -472,7 +477,7 @@ def _check_ssh(ask: "Ask", file: str, alias: str, login: str, user: str, own: bo
         why_not = ""
     except OSError as exc:
         seen, why_not = None, f"it is not a plain file of yours ({exc})"
-    got = remote.ssh_identity(file, alias)
+    got = remote.ssh_identity(file, alias, confined=False)
     if _same_account(got, login, user):
         return
     # `Host *` after the answers: options above any Host line still apply to every other host
@@ -488,7 +493,8 @@ def _check_ssh(ask: "Ask", file: str, alias: str, login: str, user: str, own: bo
         ask.say(f"Not changed: {why_not or 'it is not there'}.")
     elif own and ask.yes(f"Put your answers first in {file}?", True):
         def check(new: str) -> str:
-            return "" if _same_account(remote.ssh_identity(new, alias), login, user) else \
+            got = remote.ssh_identity(new, alias, confined=False)
+            return "" if _same_account(got, login, user) else \
                 "ssh does not read your answers from the changed file"
         try:
             _doing(f"change {file}", lambda: safeio.replace_checked(
@@ -1352,7 +1358,7 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                 f"there is no list {a}; the lists are "
                 + ", ".join("@" + k for k in config.COMMAND_PRESETS))
         if "/" in a:
-            q = _expand(a, home)
+            q = _command_path(a, home)
             if not q.startswith("/") or not os.path.exists(q):
                 return "a path must be absolute (or start with ~/) and exist"
             return ""
@@ -1375,7 +1381,10 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             a = ask.line("  Your scripts folder (Enter for none) > ")
             if not a or a.lower() in ("none", "n", "no", "skip"):
                 break
-            q = _expand(a, home)
+            q = _command_path(a, home)
+            if not q.startswith("/"):
+                ask.say("  Refused: it must be absolute (or start with ~/). Try again.")
+                continue
             if not os.path.isdir(q):
                 ask.say("  Refused: it is not an existing folder. Try again.")
                 continue
@@ -1461,7 +1470,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         known: Dict[str, str] = {}
         # the defaults are what ssh itself reads for the alias (Host *, Include, Match too);
         # a HostName that is the alias itself is ssh's fallback, not a setting
-        was = remote.ssh_identity(old_ssh, old_alias) if os.path.isfile(old_ssh) else None
+        was = remote.ssh_identity(old_ssh, old_alias, confined=False) \
+            if os.path.isfile(old_ssh) else None
         if was:
             known = {"user": was[1]}
             if was[0] != old_alias.lower():
@@ -1498,7 +1508,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             if not why:
                 break
             ask.say(f"  Refused: {why}. Try again.")
-        now = remote.ssh_identity(old_ssh, alias) if os.path.isfile(old_ssh) else None
+        now = remote.ssh_identity(old_ssh, alias, confined=False) \
+            if os.path.isfile(old_ssh) else None
         olds = [r for r in cp.get("remotes", []) if r.startswith(alias + ":")
                 and r != f"{alias}:{work}"]
         if now and olds and not _same_account(now, login, user):

@@ -4,6 +4,7 @@ A fake ssh prints lines: no test connects anywhere."""
 
 import io
 import os
+import sys
 import stat
 from pathlib import Path
 
@@ -342,6 +343,30 @@ def test_a_rerun_keeps_a_narrower_remote_root(tree, tmp_path):
     assert cfg.remote_roots == ["/work/me/phi"], cfg.remote_roots
 
 
+@pytest.mark.parametrize("tie", ["y", "n"])
+def test_a_second_cluster_at_the_copy_remotes_question_offers_to_tie_the_bare_roots(tree,
+                                                                                   tmp_path, tie):
+    # the same offer as in the HPC questions, when question 6 adds the second cluster
+    from phiward import config
+    from test_v2_release_review import _drive_setup
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text(f'[protected_paths]\nroots = ["{tree}/phi"]\n[copy]\nremotes = ["hpc-test:/work/me"]\n'
+                        '[remote]\nroots = ["/work/me"]\n[sanitize]\nsubjects = "none"\n')
+    answers = ["3", "n", "",       # profile; keep the roots
+               "", "", "",         # patterns, write places, programs
+               "n",                # network for gateway commands
+               "n", "other:/work/x", "",  # copy remotes: keep them, add a second cluster
+               tie,                # tie the bare root to hpc-test?
+               "n", "1", "n",      # shell network, subject identifiers, HPC
+               "y", "n", "n", "n"] # write, approve programs, wire, service
+    code, out = _drive_setup(tree, answers, cfg_path)
+    assert code == 0, out[-800:]
+    assert "would apply to other too: /work/me" in " ".join(out.split()), out[-1500:]
+    cfg = config.load(str(tree / "repo"), env=dict(os.environ, PHIWARD_CONFIG=str(cfg_path)))
+    first = ("hpc-test" if tie == "y" else "", "/work/me")
+    assert cfg.remote_root_hosts == [first, ("other", "/work/x")], cfg.remote_root_hosts
+
+
 @pytest.mark.parametrize("hosts, roots, warned", [
     ('["hpc-test"]', '["/data/protected"]', False),             # one alias: a bare root is its
     ('["hpc-test", "other"]', '["/data/protected"]', True),     # two: whose is it?
@@ -355,8 +380,8 @@ def test_doctor_names_a_bare_remote_root_shared_by_several_aliases(tree, capsys,
     doctor.main([])
     out = capsys.readouterr().out
     assert ("applies to every alias" in out) is warned, out
-    if warned:
-        assert "hpc-test:/data/protected" in out, out  # the exact edit
+    if warned:  # the form of the edit, and no protected path without --show-paths
+        assert "hpc-test:/path" in out and "/data/protected" not in out, out
 
 
 def test_a_remote_root_tied_to_an_alias_still_masks_everywhere(tree):
@@ -386,3 +411,149 @@ def test_queued_work_refuses_an_alias_retargeted_since_the_broker_started(tree, 
         assert r is None and "restart" in why and "hpc-test" in why, why
     finally:
         remote.take_identities(None)
+
+
+@pytest.mark.parametrize("where, warned", [
+    ("ssh-folder", False),   # ~/.ssh, mode 600: no session can change it
+    ("project", True),       # a folder a session may write: it could retarget the alias
+    ("group-writable", True),
+    ("missing-in-project", True),  # matches no file yet: a session could make it
+    ("ssh-cannot-say", None),      # no answer from ssh: a warning, not taken as fine
+    ("relative-missing", False),   # `Include config.d/*` in ~/.ssh, empty for now: fine
+    ("link-in-project", True),     # a link a session could point elsewhere, to a file in ~/.ssh
+    ("link-in-ssh-folder", True),  # a link even inside ~/.ssh: what ssh opens is the link
+    ("ssh-folder-group", True),    # ~/.ssh itself writable by a group
+    ("variable", None),            # `${FAKE_VAR}` ssh cannot expand here: not taken as fine
+    ("non-ascii", None),           # ssh writes the name escaped (\303\251): not taken as fine
+])
+def test_doctor_names_an_ssh_include_others_can_change(tree, capsys, monkeypatch, where, warned):
+    # what ssh reads for an alias (ssh -G -v, Include included) must be the operator's alone:
+    # phiward protects its ssh config, not the files it includes
+    from phiward import doctor, remote
+    if remote._ssh() is None:
+        pytest.skip("no system ssh")
+    home = Path(os.path.expanduser("~"))
+    folder = {"ssh-folder": home / ".ssh", "project": tree / "repo",
+              "group-writable": home / ".ssh" / "FAKE-shared",
+              "missing-in-project": tree / "repo", "ssh-cannot-say": home / ".ssh",
+              "relative-missing": home / ".ssh" / "config.d",
+              "link-in-project": home / ".ssh", "link-in-ssh-folder": home / ".ssh",
+              "ssh-folder-group": home / ".ssh", "variable": home / ".ssh",
+              "non-ascii": home / ".ssh"}[where]
+    folder.mkdir(parents=True, exist_ok=True)
+    (home / ".ssh").mkdir(mode=0o700, exist_ok=True)
+    os.chmod(home / ".ssh", 0o700)
+    if where == "group-writable":
+        os.chmod(folder, 0o770)
+    inc = folder / ("FAKE-caf\u00e9" if where == "non-ascii" else "FAKE-hosts")
+    if where not in ("missing-in-project", "relative-missing"):
+        inc.write_text("Host hpc-test\n  HostName fake.example.invalid\n")
+        os.chmod(inc, 0o600)
+    ssh = home / ".config" / "phiward" / "ssh_config"
+    ssh.parent.mkdir(parents=True, exist_ok=True)
+    if where.startswith("link-in"):
+        link = (tree / "repo" if where == "link-in-project" else home / ".ssh") / "FAKE-link"
+        link.symlink_to(inc)
+        inc = link
+    if where == "ssh-folder-group":
+        os.chmod(home / ".ssh", 0o770)
+    named = {"relative-missing": "config.d/FAKE-*",
+             "variable": "${FAKE_VAR}/FAKE-hosts"}.get(where, inc)
+    bad = "FAKE-not-an-option yes\n" if where == "ssh-cannot-say" else ""  # ssh -G fails
+    ssh.write_text(f"{bad}Include {named}\nHost hpc-test\n  User FAKE-PT-0001\n")
+    user_cfg(f'[copy]\nssh_config = "{ssh}"\n[remote]\nhosts = ["hpc-test"]\n'
+             'commands = ["squeue"]\nroots = ["hpc-test:/data/p"]\n')
+    monkeypatch.chdir(tree / "repo")
+    doctor.main([])  # as an agent's tool runs it: no path from what ssh prints
+    out = capsys.readouterr().out
+    if warned is None:
+        assert "WARNING: could not ask ssh which files it reads for hpc-test" in out, out
+        return
+    assert ("ssh config includes" in out) is warned and str(inc) not in out, out
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)  # the operator's terminal
+    doctor.main(["--show-paths"])
+    out = capsys.readouterr().out
+    if warned:
+        why = {"link-in-ssh-folder": "is a link", "ssh-folder-group": "can change",
+               "project": "is not under", "link-in-project": "is not under"}
+        assert f"includes {inc}, and " in out, out
+        assert why.get(where, "") in out, out
+        assert "~/.ssh" in out and "Include" in out and "run commands as you" in out, out
+
+
+@pytest.mark.parametrize("ask", ["identity", "socket", "files-spoof", "files-erase",
+                                 "files-partial", "files-bytes"])
+def test_ssh_is_asked_inside_the_gateway(tree, tmp_path, ask):
+    # what the broker and doctor ask ssh (`ssh -G`) runs a `Match exec` of an included file:
+    # it runs confined (no write outside a scratch folder, no network), and the answer still
+    # comes from the files ssh reads
+    from phiward import config, remote
+    if remote._ssh() is None:
+        pytest.skip("no system ssh")
+    home = Path(os.path.expanduser("~"))
+    (home / ".ssh").mkdir(mode=0o700, exist_ok=True)
+    os.chmod(home / ".ssh", 0o700)
+    ran = tmp_path / "FAKE-ran"
+    inc = home / ".ssh" / "FAKE-inc"
+    # it also tries to change ssh's answer, one way per case; `\144` is "d", so the command
+    # ssh echoes in its messages does not hold the words it prints
+    spoof = {
+        # its own lines in ssh's output: a whole line only adds a path doctor checks
+        "files-spoof": "; ".join(f"printf '%s\\n' >/proc/$PPID/fd/{fd}" % k for fd in (1, 2)
+                                 for k in ("user FAKE-spoof", "hostname spoof.invalid",
+                                           r"\144ebug1: Reading configuration data /FAKE-spoof")),
+        "files-erase": "perl -e 'truncate(STDERR, 0)'",  # what ssh said before (a pipe: kept)
+        "files-partial": "printf FAKE >&2",  # the start of ssh's next line: no answer
+        "files-bytes": r"printf '\377' >&2",  # bytes that are not text: no answer
+    }.get(ask, "printf 'user FAKE-spoof\\n'")
+    late = home / ".ssh" / "FAKE-late"  # read after the exec
+    late.write_text("")
+    os.chmod(late, 0o600)
+    inc.write_text(f'Match exec "touch {ran}; {spoof}; false"\n  User FAKE-other\nInclude {late}\n'
+                   "Host hpc-test\n"
+                   f"  HostName fake.example.invalid\n  ControlPath {tmp_path}/cm-%C\n")
+    os.chmod(inc, 0o600)
+    ssh = tmp_path / "ssh_config"
+    ssh.write_text(f"Include {inc}\nHost hpc-test\n  User FAKE-PT-0001\n")
+    if ask == "identity":
+        assert remote.ssh_identity(str(ssh), "hpc-test") == ("fake.example.invalid",
+                                                              "FAKE-PT-0001")
+    elif ask in ("files-partial", "files-bytes"):
+        # what ssh said was changed: no answer (doctor warns that it could not check)
+        assert remote.files_read(str(ssh), "hpc-test") is None
+    elif ask.startswith("files"):
+        got = remote.files_read(str(ssh), "hpc-test")
+        assert got is not None and str(inc) in got and str(late) in got, got
+    else:
+        cfg = config.Config(ssh_config=str(ssh))
+        _sock, why = remote.shared_socket(cfg, "hpc-test")
+        assert "start your shared connection" in why, why  # the ControlPath was read
+    assert not ran.exists()
+
+
+@pytest.mark.parametrize("etc", ["plain", "linked", "no-group-name"])
+def test_the_name_files_ssh_reads_in_the_gateway(tmp_path, monkeypatch, etc):
+    # Linux: ssh in the gateway reads the user's name from files phiward writes, bound where
+    # the system's are (a link such as authselect's nsswitch.conf: at what it points to); a
+    # group with no name leaves the group file out
+    import grp
+    from phiward import remote
+    root = tmp_path / "etc"
+    (root / "authselect").mkdir(parents=True)
+    for n in ("passwd", "group"):
+        (root / n).write_text("")
+    if etc == "linked":
+        (root / "authselect" / "nsswitch.conf").write_text("")
+        (root / "nsswitch.conf").symlink_to(root / "authselect" / "nsswitch.conf")
+    else:
+        (root / "nsswitch.conf").write_text("")
+    if etc == "no-group-name":
+        monkeypatch.setattr(grp, "getgrgid", lambda g: (_ for _ in ()).throw(KeyError(g)))
+    out = tmp_path / "names"
+    out.mkdir()
+    binds = {d: s for s, d in remote._name_files(str(out), str(root))}
+    want = {os.path.realpath(root / "passwd"), os.path.realpath(root / "nsswitch.conf")}
+    if etc != "no-group-name":
+        want.add(os.path.realpath(root / "group"))
+    assert set(binds) == want, binds
+    assert "passwd: files" in Path(binds[os.path.realpath(root / "nsswitch.conf")]).read_text()

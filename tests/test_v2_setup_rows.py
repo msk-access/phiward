@@ -218,6 +218,19 @@ def test_a_gateway_that_cannot_run_skips_its_questions_and_says_so(lin, monkeypa
     assert '"@genomics"' in data and "write_to" not in data, data  # closed, no new grant
 
 
+@pytest.mark.parametrize("answer", ["$HOME/FAKE-scripts", "${HOME}/FAKE-scripts"])
+def test_a_scripts_folder_is_asked_in_the_form_the_loader_reads(lin, monkeypatch, answer):
+    # [broker] commands entries are read with `~/` only: a `$HOME` one is refused at the
+    # question, where it can be fixed, never written and refused by the loader later
+    _rows(monkeypatch)
+    (lin / "FAKE-scripts").mkdir()
+    _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "", answer,
+                                         "~/FAKE-scripts"])
+    flat = " ".join(text.split())
+    assert "Refused: it must be absolute (or start with ~/)" in flat, text
+    assert flat.count("Your scripts folder") == 2, text
+
+
 def test_a_skip_keeps_what_the_config_has(lin, monkeypatch):
     _rows(monkeypatch, gateway="no")
     old = ("[protected_paths]\nroots = [\"%s\"]\n[broker]\ncommands = [\"FAKE-tool\"]\n"
@@ -602,7 +615,7 @@ def test_the_ssh_repair_is_checked_before_it_is_written(lin, monkeypatch, case):
     other = OLD_SSH + "# FAKE-PT-0001 edit\n"
     if case == "check-fails":  # ssh keeps reading the old account, whatever the file says
         monkeypatch.setattr(remote, "ssh_identity",
-                            lambda f, h, timeout=10: ("old.example.invalid", "FAKE-old"))
+                            lambda f, h, **k: ("old.example.invalid", "FAKE-old"))
     else:
         real = setup_cmd.Ask.yes
 

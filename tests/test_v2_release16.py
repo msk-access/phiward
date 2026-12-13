@@ -49,14 +49,13 @@ def test_replace_checked_writes_only_a_checked_text_over_what_was_read(tmp_path,
         return "FAKE refusal" if case == "check-fails" else ""
     before = sorted(p.name for p in tmp_path.iterdir())
     states = []  # what a reader sees at each move: the file it read or the whole new one
-    for name in ("replace", "link"):
-        real = getattr(os, name)
+    real = os.replace
 
-        def move(a, b, _real=real):
-            if b == str(target):
-                states.append(target.read_text() if target.exists() else None)
-            return _real(a, b)
-        monkeypatch.setattr(os, name, move)
+    def move(a, b):
+        if b == str(target):
+            states.append(target.read_text() if target.exists() else None)
+        return real(a, b)
+    monkeypatch.setattr(os, "replace", move)
     if case in ("ok", "new"):
         safeio.replace_checked(str(target), seen, "FAKE new\n", check=check, backup=True)
         assert target.read_text() == "FAKE new\n" and checked == ["FAKE new\n"]

@@ -289,9 +289,25 @@ on every machine that reads your home.
 The broker refuses every request after `[copy] ssh_config` changes, and a request to a host
 that ssh now sends to another account (for example through an `Include`), until you restart it.
 A shared connection that is still open keeps the account it logged in with: after you change
-the host or the user, close it (`ssh -O exit HOST`) and log in again. `setup` and the broker ask
-ssh with `ssh -G`, which also runs the `Match exec` commands of your ssh config, as every `ssh`
-does.
+the host or the user, close it (`ssh -O exit HOST`) and log in again. `setup`, `doctor` and the
+broker ask ssh with `ssh -G`, which also runs the `Match exec` commands of your ssh config. The
+broker and `doctor` run it in the gateway: no network, no unix socket (no SSH agent or shared
+connection), and no write outside a scratch folder. ssh's answer goes to files the gateway
+cannot write. On Linux, ssh there reads your user name from a passwd file phiward writes for
+it. A `Match localnetwork` sees no network there, so the broker refuses a host it changes.
+`setup` runs it in your terminal, as your own `ssh` does.
+
+phiward protects `[copy] ssh_config` from sessions, but not a file it includes. `phiward doctor`
+asks ssh which files it reads for each host (`ssh -G -v`). It warns about an included file, or
+one an `Include` names that does not exist yet, that is not under `~/.ssh` or the folder of
+your user config (when `PHIWARD_CONFIG` is not set), that is reached through a link, or that
+another account or group can change. Such a file can run commands as you and send copies to
+another account. Move it under `~/.ssh` (mode 600) and change the `Include` line, or remove
+the `Include`. The warning names the file only with `--show-paths`, in your own terminal.
+This check is best effort against a config that runs code: a `Match exec` writes into the
+same messages of ssh that `doctor` reads. A whole line it adds only adds a file to check. When
+a line looks cut or changed, or ssh names a file that is not ASCII (it escapes the name),
+`doctor` warns that it could not check, and never takes that as fine.
 
 ## Claude Code on the login node
 

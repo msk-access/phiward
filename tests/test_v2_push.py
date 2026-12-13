@@ -329,7 +329,9 @@ def test_a_pull_that_the_extraction_refuses_does_not_hang(tree, hpc):
 
 @pytest.mark.skipif(not sys.platform.startswith("linux") or CONFINE_WHY is not None,
                     reason="Linux confinement")
-def test_linux_socket_mode_reaches_only_the_shared_connection(tree, hpc):
+@pytest.mark.parametrize("mode", ["socket", "lookups"])
+def test_linux_socket_mode_reaches_only_the_shared_connection(tree, hpc, mode):
+    # lookups (`ssh -G` for the broker): no unix socket at all
     import subprocess
     other_dir = tempfile.mkdtemp(prefix="pwo-", dir="/tmp")
     other = socket.socket(socket.AF_UNIX)
@@ -338,14 +340,15 @@ def test_linux_socket_mode_reaches_only_the_shared_connection(tree, hpc):
     code = (
         "import socket\n"
         f"for p in ({confine.LINUX_SOCKET!r}, {os.path.join(other_dir, 'agent.sock')!r}):\n"
-        "    s = socket.socket(socket.AF_UNIX)\n"
         "    try:\n"
-        "        s.connect(p); print('open', p)\n"
+        "        socket.socket(socket.AF_UNIX).connect(p); print('open', p)\n"
         "    except OSError:\n"
         "        print('refused', p)\n")
     argv, fds = confine.gateway_command([sys.executable, "-I", "-c", code], [], [], False,
                                         deny_read=[str(hpc["home"] / ".ssh")],
-                                        socket=os.path.realpath(hpc["sock"]))
+                                        socket=os.path.realpath(hpc["sock"])
+                                        if mode == "socket" else "",
+                                        lookups=mode == "lookups")
     try:
         r = subprocess.run(argv, capture_output=True, text=True, pass_fds=fds, cwd="/", timeout=30)
     finally:
@@ -353,18 +356,21 @@ def test_linux_socket_mode_reaches_only_the_shared_connection(tree, hpc):
             os.close(fd)
         other.close()
         shutil.rmtree(other_dir, ignore_errors=True)
-    assert f"open {confine.LINUX_SOCKET}" in r.stdout, r.stdout + r.stderr
-    assert "refused" in r.stdout and "agent.sock" in r.stdout.split("refused")[1], r.stdout
+    assert (f"open {confine.LINUX_SOCKET}" in r.stdout) is (mode == "socket"), r.stdout + r.stderr
+    assert "refused" in r.stdout and "agent.sock" in r.stdout.split("refused")[-1], r.stdout
 
 
 @pytest.mark.skipif(sys.platform != "darwin" or CONFINE_WHY is not None, reason="macOS confinement")
-def test_the_one_socket_profile_can_look_up_the_user(tree, hpc):
+@pytest.mark.parametrize("mode", ["socket", "lookups"])
+def test_the_one_socket_profile_can_look_up_the_user(tree, hpc, mode):
     # the first run on HPC: real ssh said "No user exists for uid" (the fake ssh never
-    # asked); the profile must answer user lookups
+    # asked); the profile must answer user lookups (lookups: `ssh -G` for the broker)
     import pwd
     import subprocess
     prof = confine.seatbelt_gateway_profile([], [], False, deny_read=[str(hpc["home"] / ".ssh")],
-                                            socket=os.path.realpath(hpc["sock"]))
+                                            socket=os.path.realpath(hpc["sock"])
+                                            if mode == "socket" else "",
+                                            lookups=mode == "lookups")
     r = subprocess.run([confine.SANDBOX_EXEC, "-p", prof, "/usr/bin/id", "-un"],
                        capture_output=True, text=True, timeout=30)
     assert r.stdout.strip() == pwd.getpwuid(os.getuid()).pw_name, r.stderr

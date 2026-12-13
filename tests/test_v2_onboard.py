@@ -105,6 +105,26 @@ def test_init_sets_a_project_up_and_only_adds(tree):
     assert (proj / ".gitignore").read_text().count(".claude/settings.local.json") == 1
 
 
+def test_init_does_not_replace_a_repo_config_changed_while_it_read_it(tree, monkeypatch):
+    # another writer between init's read and its write: the newer file stays
+    from phiward import init, setup_cmd
+    proj = tree / "repo"
+    (proj / "data").mkdir()
+    cfg = proj / config.REPO_FILE
+    cfg.write_text("# FAKE-PT-0001 before\n")
+    real = setup_cmd._read_existing
+
+    def read(path):
+        got = real(path)
+        cfg.write_text("# FAKE-PT-0001 newer\n")
+        return got
+    monkeypatch.setattr(setup_cmd, "_read_existing", read)
+    out = []
+    assert init._add_roots(str(proj), ["data"], out) == 2
+    assert cfg.read_text() == "# FAKE-PT-0001 newer\n"
+    assert any("changed while init read it" in x for x in out), out
+
+
 def test_init_refuses_the_home_folder(tree):
     assert ph(["init"], tree / "home").returncode == 2
 

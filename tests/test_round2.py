@@ -192,15 +192,17 @@ def test_c_no_fifo_outside_the_roots(tree, broker):
 
 _PROBE = ("import ctypes, os, platform; libc = ctypes.CDLL(None, use_errno=True); "
           "x86 = platform.machine() in ('x86_64', 'amd64'); "
-          "nr = {'io_uring_setup': 425, 'unshare': 272 if x86 else 97, 'ptrace': 101 if x86 else 117}"
+          "nr = {'io_uring_setup': 425, 'unshare': 272 if x86 else 97, 'ptrace': 101 if x86 else 117,"
+          " 'pidfd_getfd': 438}"
           "[%r]; buf = ctypes.create_string_buffer(256); "
-          "args = {'io_uring_setup': (1, buf), 'unshare': (0x10000000,), 'ptrace': (16, 1, 0, 0)}[%r]; "
+          "args = {'io_uring_setup': (1, buf), 'unshare': (0x10000000,), 'ptrace': (16, 1, 0, 0),"
+          " 'pidfd_getfd': (0, 0, 0)}[%r]; "
           "r = libc.syscall(nr, *args); print('OPEN' if r >= 0 else 'BLOCKED-%%d' %% ctypes.get_errno())")
 
 
 @needs_confine
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the Linux seccomp filter")
-@pytest.mark.parametrize("call", ["io_uring_setup", "unshare", "ptrace"])
+@pytest.mark.parametrize("call", ["io_uring_setup", "unshare", "ptrace", "pidfd_getfd"])
 def test_c_linux_gateway_filter_blocks(tree, broker, call):
     code, out = gate(tree, ["--", PY, "-c", _PROBE % (call, call)])
     assert "BLOCKED-1" in out, out  # EPERM from the filter

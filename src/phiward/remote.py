@@ -16,15 +16,19 @@ by part without following a link, walks it by descriptors, and writes a tar stre
 remote side cannot ask for anything (the stream goes one way).
 """
 
+import grp
 import os
+import pwd
+import re
 import shlex
 import stat
 import subprocess
 import tarfile
+import tempfile
 from dataclasses import dataclass
 from typing import BinaryIO, Callable, Dict, List, Optional, Sequence, Tuple
 
-from phiward import config, confine, pathid
+from phiward import config, confine, pathid, safeio
 
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ProxyCommand=none", "-o", "ProxyJump=none",
                "-o", "PermitLocalCommand=no", "-o", "ClearAllForwardings=yes",
@@ -43,24 +47,99 @@ def _ssh_file(cfg: config.Config) -> str:
     return cfg.ssh_config or "/dev/null"
 
 
+def _name_files(folder: str, etc: str = "/etc") -> List[Tuple[str, str]]:
+    """The operator's passwd and group entries, and an nsswitch that reads only them, written in
+    `folder`, as (file, where it is bound) for a gateway with no unix socket (Linux): ssh needs
+    the user's name, and asking sssd or nscd would need a socket. Each is bound where the
+    system's file is (what a link there points to: authselect, NixOS); a group with no name
+    (LDAP) leaves the group file as it is."""
+    pw = pwd.getpwuid(os.getuid())
+    files = {"passwd": f"{pw.pw_name}:x:{pw.pw_uid}:{pw.pw_gid}::{pw.pw_dir}:/bin/sh\n",
+             "nsswitch.conf": "passwd: files\ngroup: files\nhosts: files\n"}
+    try:
+        files["group"] = f"{grp.getgrgid(pw.pw_gid).gr_name}:x:{pw.pw_gid}:\n"
+    except KeyError:
+        pass
+    out = []
+    for name, text in files.items():
+        dest = os.path.realpath(os.path.join(etc, name))
+        if os.path.isfile(dest):  # bwrap binds over a file that is there
+            src = os.path.join(folder, name)
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            out.append((src, dest))
+    return out
+
+
+def _one_each(text: str, keys: Sequence[str]) -> Optional[Dict[str, str]]:
+    """The value of each of `keys` in `ssh -G` output, which prints each once; None when one
+    is there twice (a line that did not come from ssh)."""
+    got: Dict[str, str] = {}
+    for line in text.splitlines():
+        k, _, v = line.partition(" ")
+        if k in keys:
+            if k in got:
+                return None
+            got[k] = v.strip()
+    return got
+
+
+def ssh_print(ssh_config: str, host: str, verbose: bool = False, timeout: float = 10,
+              confined: bool = True) -> Optional["subprocess.CompletedProcess[str]"]:
+    """`ssh -G` for `host` with the file `ssh_config` (`-v`: also the files it reads), run in
+    the gateway with no network and no write outside a scratch folder: a `Match exec` of the
+    config, or of a file it includes, runs there too. None when ssh or the gateway cannot.
+    `confined=False` only for setup, which runs in the operator's terminal as their own ssh."""
+    ssh = _ssh()
+    if ssh is None:
+        return None
+    scratch = os.path.realpath(tempfile.mkdtemp(prefix="phiward-ssh-"))
+    # not a write place of the gateway: ssh's answer goes to a file here, so a `Match exec` that
+    # opens it again (/proc/$PPID/fd/1) is refused and cannot add lines to it. Its messages
+    # (-v) go to a pipe a `Match exec` inherits: what it writes there is found (files_read).
+    # Bytes that are not UTF-8 are replaced: the answer is then wrong, and refused
+    names = os.path.realpath(tempfile.mkdtemp(prefix="phiward-ssh-names-"))
+    argv: List[str] = []
+    try:
+        cmd = [ssh, "-G"] + (["-v"] if verbose else []) + ["-F", ssh_config, "--", host]
+        binds = _name_files(names) if confined and confine.backend() == "bwrap" else []
+        argv, fds = confine.gateway_command(cmd, [scratch], [], lookups=True, binds=binds) \
+            if confined else (cmd, [])
+        with open(os.path.join(names, "out"), "w+", encoding="utf-8", errors="replace") as out:
+            try:
+                r = subprocess.run(argv, stdout=out, stderr=subprocess.PIPE, text=True,
+                                   errors="replace", timeout=timeout,
+                                   env={"PATH": "/usr/bin:/bin", "TMPDIR": scratch,
+                                        "HOME": os.path.expanduser("~")},
+                                   stdin=subprocess.DEVNULL, cwd=scratch, pass_fds=fds)
+            finally:
+                for fd in fds:
+                    os.close(fd)
+            out.seek(0)
+            return subprocess.CompletedProcess(argv, r.returncode, out.read(), r.stderr)
+    except (OSError, KeyError, subprocess.SubprocessError, confine.ConfineError):
+        return None  # KeyError: no passwd or group entry for this process
+    finally:
+        confine.release_profile(argv)
+        safeio.remove_tree(scratch)
+        safeio.remove_tree(names)
+
+
 def shared_socket(cfg: config.Config, host: str, timeout: float = 10) -> Tuple[str, str]:
     """(the control socket of the operator's shared connection to `host`, "") or ("", why not).
     The socket is the one the operator's ssh config names (`ssh -G`, no network), and the
-    connection must answer (`ssh -O check`); both run in the broker, outside every profile."""
+    connection must answer (`ssh -O check`): the first runs in the gateway (`ssh_print`)."""
     ssh = _ssh()
     if ssh is None:
         return "", "there is no system ssh"
     env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~")}
-    try:
-        r = subprocess.run([ssh, "-G", "-F", _ssh_file(cfg), "--", host], capture_output=True,
-                           text=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
+    r = ssh_print(_ssh_file(cfg), host, timeout=timeout)
+    if r is None:
         return "", "ssh could not read its config"
-    sock = ""
-    for line in r.stdout.splitlines():
-        k, _, v = line.partition(" ")
-        if k.lower() == "controlpath":
-            sock = v.strip()
+    got = _one_each(r.stdout, ["controlpath"])
+    if got is None:
+        return "", "ssh could not read its config"
+    sock = got.get("controlpath", "")
     if not cfg.ssh_config:
         return "", ("no [copy] ssh_config is set in the user config. The operator does the "
                     "one-time HPC setup (docs/hpc.md), then `kinit` and `ssh -fN " + host + "`")
@@ -84,24 +163,15 @@ def shared_socket(cfg: config.Config, host: str, timeout: float = 10) -> Tuple[s
     return sock, ""
 
 
-def ssh_identity(ssh_config: str, host: str, timeout: float = 10) -> Optional[Tuple[str, str]]:
+def ssh_identity(ssh_config: str, host: str, timeout: float = 10,
+                 confined: bool = True) -> Optional[Tuple[str, str]]:
     """(HostName, User) that ssh uses for `host` with the file `ssh_config` alone (`ssh -G`:
-    Host, Match and Include as ssh reads them, no network), or None when ssh cannot say."""
-    ssh = _ssh()
-    if ssh is None:
-        return None
-    env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~")}
-    try:
-        r = subprocess.run([ssh, "-G", "-F", ssh_config, "--", host], capture_output=True,
-                           text=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    got = {}
-    for line in r.stdout.splitlines() if r.returncode == 0 else []:
-        k, _, v = line.partition(" ")
-        if k in ("hostname", "user"):
-            got.setdefault(k, v.strip())
-    return (got["hostname"], got["user"]) if len(got) == 2 else None
+    Host, Match and Include as ssh reads them, no network, in the gateway), or None when ssh
+    cannot say."""
+    r = ssh_print(ssh_config, host, timeout=timeout, confined=confined)
+    got = _one_each(r.stdout, ["hostname", "user"]) if r is not None and r.returncode == 0 \
+        else None
+    return (got["hostname"], got["user"]) if got is not None and len(got) == 2 else None
 
 
 # (HostName, User) of each alias as ssh read them when the broker started (`take_identities`):
@@ -130,6 +200,66 @@ def identity_problem(cfg: config.Config, host: str) -> str:
         return ""
     return (f"the ssh config now sends {host} to another account than when the broker started; "
             "the operator checks the change and restarts the broker")
+
+
+def files_read(ssh_config: str, host: str, timeout: float = 10) -> Optional[List[str]]:
+    """The files ssh reads for `host` with the file `ssh_config` (its Include files too) and the
+    Include patterns that match no file yet, as ssh itself names them (`ssh -G -v`), or None
+    when ssh cannot say, or when something else (a `Match exec`) wrote into what it says."""
+    r = ssh_print(ssh_config, host, verbose=True, timeout=timeout)
+    if r is None or r.returncode != 0 or "Unable to expand" in r.stderr:  # an Include it could not read
+        return None
+    mark = "debug1: Reading configuration data "  # ssh's own lines start so
+    out = []
+    for line in r.stderr.splitlines():
+        if line.find("debug1: ", 1) >= 0 or "\ufffd" in line:
+            return None  # a `Match exec` wrote into what ssh says: it may hide a line
+        if line.startswith(mark):
+            out.append(line[len(mark):].strip())
+        else:
+            m = re.match(r"debug1: .* line \d+: include (.+) matched no files$", line)
+            if m:  # ssh names the pattern as written: `~/` or relative to ~/.ssh
+                out.append(os.path.join(os.path.expanduser("~/.ssh"),
+                                        os.path.expanduser(m.group(1))))
+    if any("\\" in f for f in out):
+        return None  # ssh writes a name that is not ASCII escaped (\303\251): not the one on disk
+    return out
+
+
+def private_file_problem(path: str, bases: Sequence[str]) -> str:
+    """Why `path` is not a file only the operator can change, or "": under one of `bases`
+    (folders no session may write) as ssh opens it, with no link below the base, and it (or,
+    while it does not exist, the folder it would be made in) and every folder up to the base
+    theirs and writable by no one else. A base that is a link is taken as the operator's
+    choice: the folders above what it points to are not checked."""
+    if len(path) == 200 and not os.path.lexists(path):
+        return "ssh shortened its name (over 200 characters), so phiward cannot check it"
+    p = os.path.abspath(path)
+    base = next((b for raw in bases for b in (os.path.abspath(raw), os.path.realpath(raw))
+                 if p.startswith(b + "/")), "")
+    if not base:
+        return "it is not under " + " or ".join(bases)
+    d = p
+    while d != base:
+        try:
+            st = os.lstat(d)
+        except FileNotFoundError:
+            d = os.path.dirname(d)  # not there yet: who could make it
+            continue
+        except OSError:
+            return "it cannot be read"
+        if stat.S_ISLNK(st.st_mode):
+            return f"{d} is a link, which could be pointed elsewhere"
+        if st.st_uid != os.getuid() or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return "another account or group can change it or a folder above it"
+        d = os.path.dirname(d)
+    try:
+        st = os.stat(base)
+    except OSError:
+        return "it cannot be read"
+    if st.st_uid != os.getuid() or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return f"another account or group can change {base}"
+    return ""
 
 
 def socket_problem(sock: str) -> str:
