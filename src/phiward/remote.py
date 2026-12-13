@@ -84,6 +84,26 @@ def shared_socket(cfg: config.Config, host: str, timeout: float = 10) -> Tuple[s
     return sock, ""
 
 
+def ssh_identity(ssh_config: str, host: str, timeout: float = 10) -> Optional[Tuple[str, str]]:
+    """(HostName, User) that ssh uses for `host` with the file `ssh_config` alone (`ssh -G`:
+    Host, Match and Include as ssh reads them, no network), or None when ssh cannot say."""
+    ssh = _ssh()
+    if ssh is None:
+        return None
+    env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~")}
+    try:
+        r = subprocess.run([ssh, "-G", "-F", ssh_config, "--", host], capture_output=True,
+                           text=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    got = {}
+    for line in r.stdout.splitlines() if r.returncode == 0 else []:
+        k, _, v = line.partition(" ")
+        if k in ("hostname", "user"):
+            got.setdefault(k, v.strip())
+    return (got["hostname"], got["user"]) if len(got) == 2 else None
+
+
 def socket_problem(sock: str) -> str:
     """Why the control socket at `sock` may not be trusted, "missing", or "" (a socket
     the agent made first, where the operator's ssh would find it, would receive a

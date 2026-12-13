@@ -547,16 +547,30 @@ name, its login host, your user name and work folder there, and the cluster fold
 `setup` adds the work folder to the copy remotes, writes phiward's ssh config and prints the
 lines to add to your own `~/.ssh/config` ([hpc.md](hpc.md#one-time-setup)).
 
+When phiward's ssh config is already there, `setup` asks ssh where it sends the short name
+(`ssh -G`, no network). When the host or user differs from your answers, it says so. For its
+own file (`ssh_config` next to the user config) it asks to put your answers first in the file,
+followed by `Host *`, so options at the top of the old file still apply to every host. It keeps
+the old file in `.bak`. A file you chose yourself is never changed: `setup` prints the lines to
+put first in it. It checks a file you chose also when the short name is set only by `Host *` or
+an `Include`.
+
 ### The end of the dialogue
 
 1. `setup` shows the whole new file and the difference from the old one, and asks whether to
    write it. The default is **No**. After a no it names the next step: with no protected root,
    run `(cd ~ && phiward setup)` again once you know the folder that holds protected data; else,
    run it again to write the file. It exits with status 1.
+   After a yes it makes the results folder first, then checks it again. When something else made
+   that folder after your answer, or a link now sits on its path, `setup` refuses, writes no
+   config, names the folder and exits with status 3: check the folder above it, then run
+   `(cd ~ && phiward setup)` again.
 2. It pins the derived folders ([step 6](#6-pin-the-derived-folders)).
 3. When a program is new or changed, it lists the programs of `[broker] commands` as they are
    now, each with its path, and the count ("N found, M not installed here"). Then it asks
    **"Approve these N program(s) as they are now?"** The broker runs only approved programs.
+   It approves the content it showed you, not a later read: a program that changes after the
+   list is shown stays unapproved.
    - The default is **Yes** on a first run (nothing approved before) with nothing marked.
    - The default is **No** when you approved programs before, when a program is marked
      `(changed)`, or when a program in your home folder shadows a system program of the same
@@ -925,8 +939,9 @@ phiward pin
 It records, now, the folders phiward protects without being told (the `.git` of a work tree
 that holds a root, snapshot folders next to a root, other mounts of the same data), so a file
 the agent plants later cannot hide them. It also lists the programs of `[broker] commands` as
-they are now, and approves them with the same yes. Then restart the broker, so it uses the new
-pins; `pin` ends by printing the command: `(cd ~ && phiward broker --service --write)`.
+they are now, and approves them with the same yes: the content it showed, not a later read.
+Then restart the broker, so it uses the new pins; `pin` ends by printing the command:
+`(cd ~ && phiward broker --service --write)`.
 
 ## 7. Check with doctor
 

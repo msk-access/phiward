@@ -10,6 +10,7 @@ reads before it is written and that `doctor` checks afterwards.
 import difflib
 import os
 import re
+import stat
 import sys
 import tempfile
 import threading
@@ -395,6 +396,66 @@ def approval(lines: List[str], home: str, before: bool) -> "Tuple[List[str], boo
         shown.append(x)
     changed = any(x.endswith("(changed)") for x in lines)
     return shown, not before and not changed and not shadows, found, missing
+
+
+def _make_results(folder: str, check: Callable[[str], str]) -> str:
+    """Make the results folder that was missing when the answer was checked; why it is
+    refused, or "". Setup must make it itself (one that is there now was made by another
+    program), it must be a folder of the operator's, and the answer's check must still pass
+    (a link put on the way since then fails it)."""
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        return "something made it after your answer"
+    except OSError as exc:
+        return f"it cannot be made ({type(exc).__name__})"
+    real = os.path.realpath(folder)
+    _WRITES.append(f"made a folder at {real}")
+    if real != folder:
+        return f"a link is on its path (it was made at {real})"
+    try:
+        st = os.lstat(folder)
+    except OSError as exc:
+        return f"it cannot be read ({type(exc).__name__})"
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        return "what is there now is not a folder of yours"
+    return check(folder)
+
+
+def _check_ssh(ask: "Ask", file: str, alias: str, login: str, user: str, own: bool) -> None:
+    """Whether phiward's ssh config sends `alias` to the HostName and User the operator
+    answered, as ssh reads it (`ssh -G`). If not, say where it goes; fix phiward's own file
+    after a yes (an entry first in the file wins in ssh), else give the lines to put first."""
+    from phiward import remote
+
+    def same(got: Optional[Tuple[str, str]]) -> bool:
+        return bool(got) and got[0].lower() == login.lower() and got[1] == user
+
+    got = remote.ssh_identity(file, alias)
+    if same(got):
+        return
+    fix = f"Host {alias}\n  HostName {login}\n  User {user}\n"
+    if got is None:
+        ask.say(f"Could not check phiward's ssh config {file} with `ssh -G`. Copies and remote "
+                f"runs go where it says; its first `Host {alias}` entry should say:")
+        ask.code("\n".join("    " + x for x in fix.splitlines()))
+        return
+    ask.say(f"phiward's ssh config {file} sends {alias} to {got[1]}@{got[0]}, not to "
+            f"{user}@{login} as you answered: copies and remote runs would go there.")
+    if own and ask.yes(f"Put your answers first in {file}?", True):
+        try:
+            # `Host *` after the answers: options above any Host line still apply to all
+            _write(file, fix + "Host *\n\n" + safeio.read_text(file))
+        except Exception as exc:  # noqa: BLE001 - said, with the lines to put there
+            ask.say(f"Not changed ({type(exc).__name__}).")
+        else:
+            _WRITES.append(f"changed phiward's ssh config {file} (the old file is in .bak)")
+            if same(remote.ssh_identity(file, alias)):
+                _done(ask, f"Changed phiward's ssh config: {file} (the old file is in .bak)")
+                return
+            ask.say("ssh still does not read your answers there.")
+    ask.say(f"Fix: put these lines first in {file}:")
+    ask.code("\n".join("    " + x for x in fix.splitlines()))
 
 
 def _read_existing(path: str) -> Dict[str, Dict[str, Any]]:
@@ -1175,6 +1236,7 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     created: List[str] = []
     ssh_file: Optional[Tuple[str, str]] = None
     hpc_lines: List[str] = []
+    hpc_check: Optional[Tuple[str, str, str]] = None  # (alias, login, user) to compare
 
     pp["roots"] = ask.many(
         "1. Protected roots",
@@ -1371,7 +1433,12 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                 break
             ask.say("  Refused: give the host name (letters, digits, . _ -). Try again.")
         udflt = (known.get("user") if alias == old_alias else "") or os.environ.get("USER", "")
-        user = ask.line(f"  Your user name there, as User in that entry [{udflt}] > ") or udflt
+        while True:
+            user = ask.line(f"  Your user name there, as User in that entry [{udflt}] > ") \
+                or udflt
+            if re.fullmatch(r"[A-Za-z0-9._][A-Za-z0-9._@-]*", user or ""):
+                break
+            ask.say("  Refused: give the user name (letters, digits, . _ @ -). Try again.")
         while True:
             wdflt = old_work if alias == old_alias else ""
             work = ask.line("  Your work folder there (absolute)"
@@ -1393,11 +1460,12 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             if r.startswith("/") and r not in rroots:
                 rroots.append(r)
         rm["roots"] = rroots
+        hpc_check = (alias, login, user)
         if cp.get("ssh_config") and _ssh_entry(_expand(cp["ssh_config"], home), alias):
-            ask.say(f"  phiward's ssh config already has `Host {alias}`; nothing to add there.")
-        elif cp.get("ssh_config"):
-            ask.say(f"  Kept your ssh config for phiward: {cp['ssh_config']}; add a `Host "
-                    f"{alias}` entry to it with HostName, User and the ControlPath below.")
+            ask.say(f"  phiward's ssh config already has `Host {alias}`; setup checks it below.")
+        elif cp.get("ssh_config"):  # `Host *` or an Include may still set it: checked below
+            ask.say(f"  Kept your ssh config for phiward: {cp['ssh_config']}; it needs a `Host "
+                    f"{alias}` entry with HostName, User and the ControlPath below.")
         else:
             ssh_path = os.path.join(os.path.dirname(path), "ssh_config")
             cp["ssh_config"] = ssh_path.replace(home, "~", 1) if ssh_path.startswith(home + "/") \
@@ -1447,9 +1515,15 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                 "setup)` again and give it." if not cfg.roots and not cfg.patterns else
                 "Next: run `(cd ~ && phiward setup)` again to write it.")
         return 1
-    for folder in created:  # the results folder, made only after the yes
-        os.makedirs(folder, mode=0o700, exist_ok=True)
-        _WRITES.append(f"made the results folder {folder}")
+    for folder in created:  # the results folder, made only after the yes, then checked again
+        why = _make_results(folder, check_write)
+        if why:
+            ask.say(f"Refused: the results folder {folder}: {why}.")
+            ask.say(f"The config was not written. Check {os.path.dirname(folder)}, then run "
+                    "`(cd ~ && phiward setup)` again.")
+            _nothing_more(ask)
+            return 3
+        _WRITES[-1] = f"made the results folder {folder}"
         _done(ask, f"Made the results folder: {folder}")
     _doing(f"write {path}", lambda: _write(path, text))
     _WRITES.append(f"wrote {path}" + (" (the old file is in .bak)" if old else ""))
@@ -1463,15 +1537,22 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                 fh.write(ssh_file[1])
             _WRITES.append(f"wrote phiward's ssh config {ssh_file[0]}")
             _done(ask, f"Written phiward's ssh config: {ssh_file[0]}")
+    if hpc_check:
+        mine = os.path.join(os.path.dirname(path), "ssh_config")
+        f = _expand(cp["ssh_config"], home)
+        # only phiward's own file is ever changed, and by its own name (never through a link)
+        _check_ssh(ask, mine if os.path.realpath(f) == os.path.realpath(mine) else f,
+                   *hpc_check, own=os.path.realpath(f) == os.path.realpath(mine))
     from phiward import pin
     pinned_cfg = config.load(os.getcwd(), env=dict(env, PHIWARD_CONFIG=path))
     if pinned_cfg.problem:
         ask.say(f"Not pinned: the new config cannot be used: {pinned_cfg.problem}")
     else:
         approve = True
+        records = pin.program_record(pinned_cfg)  # one scan: what is shown is what is approved
         if pinned_cfg.command_lists:
             pe = dict(env, PHIWARD_CONFIG=path)
-            lines = pin.describe(pinned_cfg, pe)
+            lines = pin.describe(pinned_cfg, pe, records)
             fresh = [x for x in lines if x.endswith(("(new)", "(changed)"))]
             if fresh and no_gateway:
                 approve = False  # the gateway's question: skipped, nothing new approved
@@ -1494,7 +1575,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                             "until you run `phiward pin`.")
         try:
             _doing("record the pins", lambda: pin.write_pins(
-                pinned_cfg, env=dict(env, PHIWARD_CONFIG=path), approve=approve))
+                pinned_cfg, env=dict(env, PHIWARD_CONFIG=path), approve=approve,
+                programs=records))
         except OSError as exc:
             ask.say(f"Not pinned ({type(exc).__name__}); run `phiward pin` later")
         else:

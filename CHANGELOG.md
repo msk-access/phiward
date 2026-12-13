@@ -25,6 +25,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Changed
 
+- `phiward setup` and `phiward pin` approve the program content they showed (one read).
+- `phiward setup` checks phiward's ssh config for the HPC short name with `ssh -G`. When it sends
+  the name to another host or user than your answers, setup says so, offers to put your answers
+  first in its own file (the old file in `.bak`), and prints the lines for a file you chose.
+- `phiward setup` makes the results folder itself after your yes, then checks it again; a folder
+  made by something else, or a link on its path, is refused before the config is written.
 - Setup is no longer ok when, right after it placed `~/claude-env`, the env there is not the
   one it moved or no record vouches for it (the records folder's mode, the env or its record
   changed during the run). Before, it was ok. Setup now keeps the record of the env it moved
