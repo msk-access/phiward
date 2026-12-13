@@ -421,7 +421,8 @@ def test_queued_work_refuses_an_alias_retargeted_since_the_broker_started(tree, 
         pytest.skip("no system ssh")
     # phiward's own ssh config is in the config's fingerprint; a file it includes is not
     inc = tmp_path / "FAKE-inc"
-    inc.write_text("Host hpc-test\n  HostName old.example.invalid\n  User FAKE-old\n")
+    cp = f"ControlPath {tmp_path}/cm-%C\n"  # read only by ssh -G, in the gateway
+    inc.write_text("Host hpc-test\n  HostName old.example.invalid\n  User FAKE-old\n  " + cp)
     ssh = tmp_path / "FAKE-ssh_config"
     ssh.write_text(f"Include {inc}\n")
     user_cfg(f'[copy]\nssh_config = "{ssh}"\n[remote]\nhosts = ["hpc-test"]\n'
@@ -436,9 +437,11 @@ def test_queued_work_refuses_an_alias_retargeted_since_the_broker_started(tree, 
                          str(tree / "repo"))
     if later in ("unchanged", "no-group-name"):  # on to the next step: no shared connection
         got = answer()
-        assert "start your shared connection" in got and "another account" not in got, got
+        # the ControlPath came from ssh in the gateway (else: "names no ControlPath")
+        assert "start your shared connection" in got and "ControlPath" not in got, got
+        assert "another account" not in got, got
         return
-    inc.write_text("Host hpc-test\n  HostName new.example.invalid\n  User FAKE-old\n"
+    inc.write_text("Host hpc-test\n  HostName new.example.invalid\n  User FAKE-old\n  " + cp
                    if later == "another-account" else "FAKE-not-an-option yes\n")
     got = answer()
     assert "refused" in got and "restarts the broker" in got and "hpc-test" in got, got
@@ -582,7 +585,8 @@ def test_a_match_exec_never_runs_outside_the_gateway_for_a_request(tree, tmp_pat
                 os.unlink(cp)
         listen.close()
     if ask != "transfer":
-        assert "start your shared connection" in got, got  # the ControlPath was read
+        # the ControlPath was read (else: "names no ControlPath")
+        assert "start your shared connection" in got and "ControlPath" not in got, got
     else:  # ssh ran, through the socket, and read no config
         assert "run refused" not in got and "remote run done" in got, got
         assert "debug1:" not in got, got

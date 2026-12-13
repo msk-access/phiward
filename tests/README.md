@@ -51,6 +51,9 @@ uv run --with pytest --with pytest-timeout python -m pytest --timeout=300 \
   and in `scripts/linux-check`. Run it in a Linux container that
   has them (Ubuntu 24.04: `apt-get install python3-venv bubblewrap r-base-core r-cran-renv`),
   with `PHIWARD_REQUIRE_CONFINE=1`, before a change to launch's list ships.
+- `scripts/linux-check` makes `/etc/nsswitch.conf` a link, as authselect does on RHEL. CI's
+  is a plain file. So the broker tests of test_v2_remote check the gateway's user lookup
+  through such a link only in linux-check: run it before a change to that lookup ships.
 
 ## Where a feature is tested
 
