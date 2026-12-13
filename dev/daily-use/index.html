@@ -2143,13 +2143,23 @@ anything: the broker's log has the reason.</p>
 </tr>
 <tr>
 <td><code>run stopped: cancelled</code></td>
-<td>The client was interrupted (Ctrl-C); the broker stopped the command.</td>
+<td>The client was interrupted (Ctrl-C). The command is stopped, or never starts if it still waited for a slot.</td>
 <td>None.</td>
 </tr>
 <tr>
 <td><code>run stopped: the broker stopped before the command finished</code></td>
-<td>The broker went away.</td>
-<td>The operator restarts it.</td>
+<td>The broker went away, or its heartbeat stayed old (over 10 s) for 10 s more. The client cancels the request: if the broker goes on, it stops the command, or never starts one that still waited. For a <code>--remote</code> run it stops the local SSH: what ran on the host may have finished, so check there.</td>
+<td>The operator restarts the broker, or reads its log.</td>
+</tr>
+<tr>
+<td><code>run stopped: the broker ended before the command finished, and a new one started; the command may still run</code></td>
+<td>The broker was killed while the command ran, and the login service started a new one.</td>
+<td>Run the command again once you know the first run ended (the operator can read the broker's log).</td>
+</tr>
+<tr>
+<td><code>run: the command may still run: its cancel marker (...) could not be written</code></td>
+<td>The client left without a result, and the spool folder took no new file (a full disk).</td>
+<td>The operator frees space on that disk and reads the broker's log.</td>
 </tr>
 </tbody>
 </table>
