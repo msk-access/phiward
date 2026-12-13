@@ -17,10 +17,12 @@ bubblewrap), it makes `~/claude-env` from conda-forge:
    decides: it takes the name only when nothing, or an empty folder, is there.
 
 It never writes over or deletes anything with content that it did not make: an env with no
-record, or one whose record does not match, is refused with the step that moves it aside. An
+record, or one whose record does not match, is refused with the step that moves it aside
+(when the record's mode keeps setup from reading it: its `chmod`). An
 interrupt or a kill at any point leaves nothing the next setup cannot handle by itself.
 """
 
+import contextlib
 import errno
 import hashlib
 import os
@@ -228,7 +230,12 @@ def manifest(root: str) -> str:
                 out.append((r, f"f {mode} {_sha256(p)}"))
             else:
                 raise ValueError(f"{r} is not a folder, a file or a link")
-    return "".join(f"{what} {r}\n" for r, what in sorted(out))
+    text = "".join(f"{what} {r}\n" for r, what in sorted(out))
+    try:  # the record is UTF-8 text: a name or a link target that is not cannot be in it
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("a name or a link target in the env is not UTF-8") from None
+    return text
 
 
 def state(home: str) -> str:
@@ -258,36 +265,127 @@ def state(home: str) -> str:
 def _vouching(home: str) -> str:
     """The record that matches ~/claude-env as it is now (its own, or 0.2.0b3's); "" when none
     does or a check cannot decide."""
+    return _look(home)[0]
+
+
+def _look(home: str) -> Tuple[str, str]:
+    """(the record that matches ~/claude-env now, or ""; the `chmod 600` step when no record
+    matches because one (its own, or 0.2.0b3's) is there but its mode keeps setup from reading
+    it: "cannot read" is not "no record"). A record no chmod fixes (a link, a folder, other
+    text) vouches for nothing, as no record does. One that cannot be read vouches for
+    nothing; the next is still looked at."""
     try:
         now = manifest(env_dir(home))
     except (OSError, ValueError):
-        return ""
+        return "", ""
+    step = ""
     for rec in (record_for(home, now), os.path.join(_record_dir(home), "claude-env.sha256")):
-        try:  # one that cannot be read vouches for nothing; the next is still looked at
-            if os.path.lexists(rec) and safeio.read_text(rec) == now:
-                return rec
-        except (OSError, ValueError, UnicodeDecodeError):
-            pass
-    return ""
-
-
-def _drop_others(home: str, placed: str = "") -> Optional[Result]:
-    """Keep only the record of the env at ~/claude-env: an env setup made before, put back
-    later, is not ours. Run wherever setup finds or places its own env. `placed` is the record
-    `place()` wrote: it is kept, then it must vouch for ~/claude-env. The record of the env at
-    ~/claude-env now is never removed: a later setup run may have placed it. Refused when no
-    record vouches for the env (the step fits the cause: the records folder's mode, else the
-    env or its record changed), when another env is there, or when a record cannot be removed
-    (the `chmod` only when the folder's mode is the cause)."""
-    keep = placed or _vouching(home)
-    spare = _vouching(home) if placed else keep
-    if keep:
         try:
-            old_ones = [r for r in records(home) if r not in (keep, spare)]
-        except OSError as exc:
-            return Result(False, f"setup cannot list its records in ~/.config/phiward "
-                                 f"({exc.strerror}). Next: {RECORDS_STEP}")
-        for old in old_ones:
+            if os.path.lexists(rec) and safeio.read_text(rec) == now:
+                return rec, ""
+        except (OSError, ValueError):  # UnicodeDecodeError and safeio's refusals too
+            if _mode_is_the_cause(rec):
+                step = step or _unreadable_step(rec)
+    return "", step
+
+
+def _mode_is_the_cause(rec: str) -> bool:
+    """A file of this account's whose mode keeps setup from reading it: `chmod 600` fixes it."""
+    try:
+        st = os.lstat(rec)
+        return (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+                and not os.access(rec, os.R_OK))
+    except OSError:
+        return False
+
+
+def _unreadable_step(rec: str) -> str:
+    """The step for a record setup cannot use: `chmod 600` when its mode is the cause; else
+    move it aside (a folder of that name, where place() cannot write its record), which is
+    safe: a record vouches only for an env with exactly those files."""
+    name = "~/.config/phiward/" + os.path.basename(rec)
+    fix = f"chmod 600 {name}" if _mode_is_the_cause(rec) else f"mv {name} {name}.old"
+    return f"run `{fix}` in your own terminal, then `phiward setup` again"
+
+
+STALE_WORK = 4 * CREATE_TIMEOUT  # s: a work folder touched longer ago holds no run in flight
+_WORK_ENVS = ("env", "claude-env")  # make's build (`build`), the bundle's unpack (bundle.TOP)
+
+
+class _Unsafe(Exception):
+    pass
+
+
+def _work_parent_problem(parent: str) -> str:
+    """Why setup does not use `parent` (or the folder above it): a link, or another account
+    can change it; "" when it may."""
+    for d in (os.path.dirname(parent), parent):
+        if os.path.islink(d):
+            return f"{d} is a link"
+    return selfcheck.safe_path(parent)
+
+
+def _work_parent_refusal(parent: str, why: str) -> Result:
+    return Result(False, f"setup does not use {parent}: {why}. Next: run `chmod go-w "
+                         "~/.phiward ~/.phiward/claude-env-new` in your own terminal (or move a "
+                         "link aside), then `phiward setup` again")
+
+
+def _in_flight(home: str) -> List[str]:
+    """The records of the envs in setup's work folders touched less than STALE_WORK ago:
+    another run writes its record there, just before the rename that moves its env to
+    ~/claude-env (`place()` touches its folder first). An env that cannot be read is skipped (a
+    build in progress, a folder that went): no record setup wrote vouches for it."""
+    parent = new_parent(home)
+    if not os.path.lexists(parent):
+        return []
+    why = _work_parent_problem(parent)
+    if why:  # another account may fill it: it is never read, and nothing is removed
+        raise _Unsafe(why)
+    try:
+        names = os.listdir(parent)
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        work = os.path.join(parent, name)
+        try:
+            st = os.lstat(work)
+        except OSError:
+            continue
+        if not stat.S_ISDIR(st.st_mode) or time.time() - st.st_mtime > STALE_WORK:
+            continue
+        for env in _WORK_ENVS:
+            with contextlib.suppress(OSError, ValueError):
+                out.append(record_for(home, manifest(os.path.join(work, env))))
+    return out
+
+
+def _drop_others(home: str, placed: str = "", names: Tuple[str, ...] = ()) -> Optional[Result]:
+    """Keep only the record of the env at ~/claude-env: an env setup made before, put back
+    later, is not ours. Run wherever setup finds or places its own env (`placed`: the record
+    `place()` wrote). In this order, so that no record of an env another run may still move in
+    is removed: list the records; take the records of the envs in fresh work folders (a run
+    writes its record there, then moves its env to ~/claude-env with one rename); then look at
+    ~/claude-env. That look decides: when no record vouches for it, or (after `place()`) it is
+    not `placed`, nothing is removed and the step fits what is there. Else the other records
+    go, and a last look must find the same record (an env put back during the removals is
+    refused). Refused also when a record cannot be removed (the `chmod` only when the folder's
+    mode is the cause). `names`: the programs this run needs in the env it keeps."""
+    try:
+        listed = records(home)
+    except OSError as exc:
+        return Result(False, f"setup cannot list its records in ~/.config/phiward "
+                             f"({exc.strerror}). Next: {RECORDS_STEP}")
+    try:
+        pinned = _in_flight(home)
+    except _Unsafe as exc:
+        return _work_parent_refusal(new_parent(home), str(exc))
+    keep, unreadable = _look_placed(home, placed)
+    if keep and placed in ("", keep):
+        for old in listed:
+            if old == keep or old in pinned:
+                continue
             try:
                 os.unlink(old)
             except FileNotFoundError:
@@ -303,14 +401,78 @@ def _drop_others(home: str, placed: str = "") -> Optional[Result]:
                 return Result(False, f"setup could not remove {name}, the record of an env "
                                      f"it made before ({exc.strerror}). Next: {step} in your "
                                      "own terminal, then `phiward setup` again")
-    now = _vouching(home) if placed else keep
-    if now and now == keep:
+        again, unreadable = _look_placed(home, placed)
+        if again == keep:
+            return None
+        keep = again
+    return _not_kept(home, keep, unreadable, names)
+
+
+def _look_placed(home: str, placed: str) -> Tuple[str, str]:
+    """`_look`; after `place()` (`placed`: its record), when that record is gone (another run's
+    cleanup listed it before this run began) and ~/claude-env holds exactly the files it names,
+    the record is written again: it vouches only for those files."""
+    keep, unreadable = _look(home)
+    if keep or not placed or os.path.lexists(placed):
+        return keep, unreadable
+    try:  # the env went or cannot be read: no record is written; the step fits what is there
+        now = manifest(env_dir(home))
+    except (OSError, ValueError):
+        return keep, unreadable
+    if record_for(home, now) != placed:
+        return keep, unreadable
+    try:
+        safeio.write_new(placed, now)
+    except OSError as exc:  # it names the cause; the env stays without a record, so the next
+        fix = ("run `chmod 700 ~/.config/phiward`" if _records_problem(home)  # setup needs
+               else "fix what the error names")                               # the `mv` too
+        return "", f"{fix} ({exc.strerror}; ~/claude-env has no record now), then {MOVE_STEP}"
+    return _look(home)
+
+
+def _write_step(home: str, rec: str) -> str:
+    """The step when setup cannot write its record `rec` before its move."""
+    if _records_problem(home):
+        return RECORDS_STEP
+    if os.path.lexists(rec) and not os.path.isfile(rec):  # a folder of that name
+        return _unreadable_step(rec)
+    # a full disk, a quota, a read-only volume: the error says which
+    return "fix what the error names, then run `phiward setup` again"
+
+
+def _lacks(home: str, names: Tuple[str, ...]) -> Optional[Result]:
+    """The refusal when the env setup made at ~/claude-env lacks a program this run needs."""
+    if all(os.path.lexists(os.path.join(sandbox_bin(home), name)) for name in names):
         return None
-    if now:  # another env was put at ~/claude-env after the move; its record is kept
-        return Result(False, f"~/claude-env changed after setup moved it there. Next: {MOVE_STEP}")
-    step = RECORDS_STEP if _records_problem(home) else MOVE_STEP
+    return Result(False, "~/claude-env was made for socat only, and now bubblewrap is needed "
+                         f"too. Next: {MOVE_STEP}")
+
+
+def _not_kept(home: str, now: str, unreadable: str, names: Tuple[str, ...] = ()) -> Result:
+    """The refusal when the env at ~/claude-env is not setup's to keep: `now` is the record that
+    vouches for it, `unreadable` the step for a record that cannot be read. One that lacks a
+    program in `names` gets the step that moves it aside: a rerun cannot use it."""
+    if now:  # a later setup run's env, or one setup made before, put back: it cannot tell
+        return _lacks(home, names) or Result(
+            False, "~/claude-env holds another env setup made (a later setup run's, or one it "
+                   "made before, put back); it is kept. Next: run `phiward setup` again")
+    if unreadable:
+        return Result(False, "setup cannot use the record of ~/claude-env in "
+                             f"~/.config/phiward. Next: {unreadable}")
     return Result(False, "setup cannot find the record of ~/claude-env in ~/.config/phiward "
-                         f"now. Next: {step}")
+                         f"now. Next: {_step_for(home)}")
+
+
+def _step_for(home: str) -> str:
+    """The step when no record vouches for what is at ~/claude-env."""
+    if _records_problem(home):
+        return RECORDS_STEP
+    now = state(home)
+    # "ours": an env setup made appeared after the last look; the rerun keeps it. The move
+    # takes an empty folder
+    if now in ("none", "ours") or _empty_folder(env_dir(home)):
+        return "run `phiward setup` again"
+    return PLACEHOLDER_STEP if now == "placeholder" else MOVE_STEP
 
 
 def _empty_folder(path: str) -> bool:
@@ -371,10 +533,10 @@ def _last_line(text: str) -> str:
     return (errors or lines or ["no output"])[-1]
 
 
-def preflight(home: str) -> Optional[Result]:
+def preflight(home: str, names: Tuple[str, ...] = ()) -> Optional[Result]:
     """Why setup may not make ~/claude-env here, with the step; None when it may (on x86_64,
-    HOME is the account's, a safe home folder, and no ~/claude-env yet: one setup made is ok,
-    with its text)."""
+    HOME is the account's, a safe home folder, and no ~/claude-env yet: one setup made with
+    the programs in `names` is ok, with its text)."""
     from phiward import hidden
     if hidden.arch() != "x86_64":
         return Result(False, f"setup makes ~/claude-env only on x86_64 Linux (this is "
@@ -394,11 +556,15 @@ def preflight(home: str) -> Optional[Result]:
                              f"Next: {RECORDS_STEP}")
     now = state(home)
     if now == "ours":
-        return _drop_others(home) or Result(True, "~/claude-env is there already (setup made "
-                                                  "it).")
+        return (_drop_others(home, names=names) or _lacks(home, names)
+                or Result(True, "~/claude-env is there already (setup made it)."))
     if now == "placeholder":
         return Result(False, f"~/claude-env is an empty file. Next: {PLACEHOLDER_STEP}")
     if now != "none" and not _empty_folder(env_dir(home)):  # an empty one: the move takes it
+        unreadable = _look(home)[1]
+        if unreadable:
+            return Result(False, "setup cannot use the record of ~/claude-env in "
+                                 f"~/.config/phiward. Next: {unreadable}")
         what = "has no record" if now == "foreign" else "changed since setup made it"
         return Result(False, f"~/claude-env is there and {what}. Next: {MOVE_STEP}")
     return None
@@ -409,20 +575,15 @@ def work_parent(home: str) -> Tuple[str, Optional[Result]]:
     refusal when another account can change it or it is not on the home folder's file system
     (the env is moved into place with one rename)."""
     parent = new_parent(home)
-    why = ""
     for d in (os.path.dirname(parent), parent):  # 700 whatever the umask (`mkdir -p` is not)
         if os.path.islink(d):  # never through a link (safe_path follows one): nothing made
-            why = f"{d} is a link"
             break
         if not os.path.lexists(d):
             os.mkdir(d, 0o700)
             os.chmod(d, 0o700)
-    why = why or selfcheck.safe_path(parent)
-    if why or os.path.islink(parent):
-        return parent, Result(False, f"setup does not use {parent}: {why or 'it is a link'}. "
-                                     "Next: run `chmod go-w ~/.phiward ~/.phiward/claude-env-new` "
-                                     "in your own terminal (or move a link aside), then "
-                                     "`phiward setup` again")
+    why = _work_parent_problem(parent)
+    if why:
+        return parent, _work_parent_refusal(parent, why)
     if not _same_fs(parent, home):
         return parent, Result(False, f"{parent} and {home} are on different file systems, so "
                                      "setup cannot move the env into place in one step. Next: "
@@ -622,25 +783,34 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
     # the record first: it vouches only for an env with exactly these files, so one left by an
     # interrupt or a kill is harmless. Then one rename: a folder moved over nothing or an empty
     # folder takes the name; over a folder with something in it, a file or a link it fails, and
-    # what is there stays. Nothing is ever undone
-    if not (os.path.lexists(rec) and _reads(rec) == first):
-        safeio.write_new(rec, first)
+    # what is there stays. Nothing is ever undone. The work folder is touched first: while it
+    # is fresh, another run keeps the record of the env in it (`_in_flight`)
+    os.utime(work)
+    if _reads(rec) != first:  # missing, or one of that name it cannot use: its name says these
+        try:                  # files, so it is written anew (a link is replaced, not followed)
+            safeio.write_new(rec, first)
+        except OSError as exc:
+            return Result(False, f"setup cannot write its record ~/.config/phiward/"
+                                 f"{os.path.basename(rec)} ({exc.strerror}); nothing was "
+                                 f"placed. Next: {_write_step(home, rec)}")
     try:
         os.rename(new, target)
-    except OSError as exc:
-        return _after_error(home, names, exc)
-    try:
-        again = manifest(target)
-    except ValueError:
-        again = ""
-    if again != first:
-        return Result(False, "~/claude-env changed while setup moved it into place. Next: "
-                             + MOVE_STEP)
+    except OSError as exc:  # the move happened and reported an error (an NFS retry) only when
+        if os.path.lexists(new) or not _holds(target, first):  # its env is there, not here
+            return _after_error(home, names, exc)
+    # one look decides what is there now (`_drop_others`); the move happened, so "Made" first
     done = (f"Made ~/claude-env in {time.monotonic() - start:.0f} s: {made} in "
             "~/claude-env/sandbox-bin.")
-    stop = _drop_others(home, rec)
+    stop = _drop_others(home, rec, names)
     # "Made" first even when not ok: setup counts the env it placed among its writes
     return Result(False, f"{done} But {stop.text}") if stop else Result(True, done)
+
+
+def _holds(path: str, text: str) -> bool:
+    try:
+        return manifest(path) == text
+    except (OSError, ValueError):
+        return False
 
 
 def _reads(path: str) -> str:
@@ -658,13 +828,10 @@ def _after_error(home: str, names: Tuple[str, ...], exc: OSError) -> Result:
     if now == "none":
         return Result(False, f"setup could not move the new env to ~/claude-env "
                              f"({type(exc).__name__}: {exc}). Next: run `phiward setup` again")
-    if now == "ours" and all(os.path.lexists(os.path.join(sandbox_bin(home), name))
-                             for name in names):
-        return _drop_others(home) or Result(True, "~/claude-env is in place (another setup "
-                                                  "may have made it); it is kept.")
     if now == "ours":
-        return Result(False, "~/claude-env was made for socat only, and now bubblewrap is "
-                             f"needed too. Next: {MOVE_STEP}")
+        return (_lacks(home, names) or _drop_others(home, names=names)
+                or Result(True, "~/claude-env is in place (another setup may have made it); "
+                                "it is kept."))
     if _empty_folder(env_dir(home)):
         return Result(False, f"setup cannot move its env over the empty folder ~/claude-env "
                              f"({exc.strerror}; a running Claude Code sandbox may hold it). "
@@ -679,12 +846,9 @@ def make(home: str, only_socat: bool = False) -> Result:
     """Make `~/claude-env` (module docstring). (ok, what to tell the operator, with the step
     when not ok). Its work folder is removed on every way out, an interrupt included."""
     start = time.monotonic()
-    stop = preflight(home)
+    names = ("socat",) if only_socat else ("bwrap", "socat")
+    stop = preflight(home, names)
     if stop is not None:
-        if stop.ok and not only_socat and not os.path.lexists(
-                os.path.join(sandbox_bin(home), "bwrap")):
-            return Result(False, "~/claude-env was made for socat only, and now bubblewrap is "
-                                 f"needed too. Next: {MOVE_STEP}")
         return stop
     stop = tool_problem(home)
     if stop is None:
@@ -696,7 +860,6 @@ def make(home: str, only_socat: bool = False) -> Result:
         new, stop = build(home, work, only_socat)
         if stop is not None:
             return stop
-        names = ("socat",) if only_socat else ("bwrap", "socat")
         what = "socat" if only_socat else "bubblewrap 0.13.1 and socat 1.8.1.3"
         return place(home, work, new, names, start, what)
     except (OSError, subprocess.SubprocessError) as exc:

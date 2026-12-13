@@ -33,11 +33,28 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   made by something else, or a link on its path, is refused before the config is written.
 - Setup is no longer ok when, right after it placed `~/claude-env`, the env there is not the
   one it moved or no record vouches for it (the records folder's mode, the env or its record
-  changed during the run). Before, it was ok. Setup now keeps the record of the env it moved
-  and of the env at `~/claude-env` (a later setup run may have placed it), removes the others,
-  says it made the env, and gives the step for the cause: `chmod 700 ~/.config/phiward` for the
-  folder's mode, else the `mv`. When an older record cannot be removed, the `chmod` is given
-  only when the folder's mode is the cause; otherwise the error and the file are named.
+  changed during the run). Before, it was ok. One look at `~/claude-env` decides. Setup
+  removes the other records only when the record of the env it moved vouches for it, and keeps
+  the records of envs a later setup run is still moving in from its work folder (a run writes
+  its record before it moves its env in). When another run's cleanup removed the record of
+  the env this run just moved in, setup writes it again: the env holds exactly what it names
+  (when that write fails, the step names the cause, then the `mv`: the env has no record).
+  Setup never reads `~/.phiward/claude-env-new` when another account can change it or a link
+  leads to it; it asks for its `chmod go-w`, or to move the link aside.
+  Whenever its move happened (also when the move reported an error and its env is at
+  `~/claude-env`), it says it made the env. A record
+  whose mode keeps setup from reading it is named, with its `chmod 600`, instead of the `mv`
+  of a healthy env; a record of the name a run is about to write that it cannot use is
+  written anew (a folder of that name gets its `mv`). An env with a name or a link target that
+  is not UTF-8 is refused with the `mv`; before, setup stopped with a traceback. It gives the
+  step for what is there:
+  `chmod 700 ~/.config/phiward` for the folder's mode; `phiward setup` again when
+  `~/claude-env` is gone, or holds another env setup made (it is kept), or holds an empty
+  folder; the `mv` for another env setup made for socat only when bubblewrap is needed (also
+  for `phiward setup --bubblewrap-from`, which before was ok on it and placed no bubblewrap);
+  the `rm` for the empty file Claude Code's sandbox leaves; else the `mv`. When an
+  older record cannot be removed, the `chmod` is given only when the folder's mode is the
+  cause; otherwise the error and the file are named.
 - Each line of the broker's log starts with the date as well as the time. At the broker's start,
   a log over 50 MiB moves to `broker.log.1` and the new log says so; before, it was emptied with
   no notice.

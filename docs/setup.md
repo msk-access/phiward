@@ -269,13 +269,25 @@ laptop and use `phiward run --remote`, or, on a node with no internet, the bundl
 machine with internet and carry it over ([hpc.md](hpc.md#no-internet-on-the-node-the-bundle)).
 
 A socat-only env does not become a full one: when Mode A later needs the newer bubblewrap (a
-home folder shared with a node whose bubblewrap cannot hide a socket), setup asks you to move it
-aside first (`mv ~/claude-env ~/claude-env.old`).
+home folder shared with a node whose bubblewrap cannot hide a socket), setup, or
+`phiward setup --bubblewrap-from`, asks you to move it aside first
+(`mv ~/claude-env ~/claude-env.old`).
 
 setup writes a record of every file it made, in `~/.config/phiward`. Each env has its own
 record, named by its contents (`claude-env.<sha256>.sha256`); whenever setup finds or places
-its env, it keeps only that env's record. It never writes over a `~/claude-env` with something
-in it that it did not make, or one that changed since: it asks you to move it aside
+its env, it keeps only that env's record, and the records of envs another setup run is still
+moving in (from its work folder in `~/.phiward/claude-env-new`, while that folder is less than
+two hours old; setup never reads that folder when another account can change it or it is
+reached through a link, and asks for its `chmod go-w`, or that you move the link aside). When
+two setups overlap and `~/claude-env` then holds the other one's env, setup keeps it and its
+record and says to run `phiward setup` again; that run takes it as setup's (when that env was
+made for socat only and this run needs bubblewrap, setup asks you to move it aside). When the
+overlap removed the record of the env setup just moved in, setup writes it again; when it
+cannot (a full disk), it names the cause, then asks you to move the env aside, as it has no
+record. When the mode of the record of `~/claude-env` keeps setup from reading it, setup names
+the file and gives its `chmod 600`, not the `mv` of the env. It never writes over a
+`~/claude-env` with something in it that it did not make, or one that changed since: it asks
+you to move it aside
 (`mv ~/claude-env ~/claude-env.old`). An empty folder at `~/claude-env` holds nothing, so setup
 moves its env over it. If you stop setup (Ctrl-C), or it is killed, at any point, run
 `phiward setup` again: it needs no other step. A killed setup leaves its work folder in
