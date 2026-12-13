@@ -274,7 +274,9 @@ def _children_never_see_the_real_home(request, monkeypatch):
     of its own; a child whose own PYTHONPATH drops CHILD_SITE; a child started without
     subprocess.Popen (pty.fork, os.exec*, os.system, os.posix_spawn), before this fixture (at
     import, in a module or session fixture), or from another thread (the failure is then only
-    a warning)."""
+    a warning). These reach the real home folder only on an operator's own machine: in CI and
+    linux-check it holds nothing. A made-up /etc/passwd under bwrap cannot close them: inside
+    it root's files show as owned by uid 65534, which phiward's owner checks refuse."""
     if request.node.get_closest_marker("real_home"):
         return
     real_init = subprocess.Popen.__init__

@@ -31,7 +31,11 @@ uv run --with pytest --with pytest-timeout python -m pytest --timeout=300 \
   `real_home` uses the real home folder on purpose (the macOS session canary, CI only), and a
   child with no `HOME`, or a Python child started with `-I`, `-E` or `-S` (phiward starts some
   of its own so), still finds your home folder in the password database
-  (`_children_never_see_the_real_home` in conftest.py lists all).
+  (`_children_never_see_the_real_home` in conftest.py lists all). This matters on your own
+  machine only: in CI and in linux-check the account's home folder holds nothing. Run the
+  suite in linux-check (a Linux container) to keep your home folder out entirely. A made-up
+  `/etc/passwd` under bubblewrap cannot close the gap: inside it, root's files show as owned
+  by uid 65534, so phiward's owner checks would refuse files that no real account owns.
 
 - `-m "not slow"`: the quick loop; it leaves out the cost and property tests over many entries
   (marked `slow`). Every full run and CI run them.
