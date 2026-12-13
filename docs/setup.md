@@ -274,9 +274,12 @@ aside first (`mv ~/claude-env ~/claude-env.old`).
 
 setup writes a record of every file it made, in `~/.config/phiward`. Each env has its own
 record, named by its contents (`claude-env.<sha256>.sha256`); whenever setup finds or places
-its env, it keeps only that env's record. When two setups overlap and `~/claude-env` then
-holds the other one's env, setup keeps it and its record and says to run `phiward setup` again;
-that run takes it as setup's. It never writes over a `~/claude-env` with something
+its env, it keeps only that env's record, and the records of envs another setup run is still
+moving in (from its work folder in `~/.phiward/claude-env-new`, while that folder is less than
+two hours old). When two setups overlap and `~/claude-env` then holds the other one's env,
+setup keeps it and its record and says to run `phiward setup` again; that run takes it as
+setup's. When setup cannot read the record of `~/claude-env`, it says which file and gives its
+`chmod 600` (or, for a link, the `mv` that moves the file aside). It never writes over a `~/claude-env` with something
 in it that it did not make, or one that changed since: it asks you to move it aside
 (`mv ~/claude-env ~/claude-env.old`). An empty folder at `~/claude-env` holds nothing, so setup
 moves its env over it. If you stop setup (Ctrl-C), or it is killed, at any point, run
