@@ -274,14 +274,16 @@ def _vouching(home: str) -> str:
 def _drop_others(home: str, placed: str = "") -> Optional[Result]:
     """Keep only the record of the env at ~/claude-env: an env setup made before, put back
     later, is not ours. Run wherever setup finds or places its own env. `placed` is the record
-    `place()` wrote: it alone is kept, then it must vouch for ~/claude-env. Refused when no
+    `place()` wrote: it is kept, then it must vouch for ~/claude-env. The record of the env at
+    ~/claude-env now is never removed: a later setup run may have placed it. Refused when no
     record vouches for the env (the step fits the cause: the records folder's mode, else the
     env or its record changed), when another env is there, or when a record cannot be removed
     (the `chmod` only when the folder's mode is the cause)."""
     keep = placed or _vouching(home)
+    spare = _vouching(home) if placed else keep
     if keep:
         try:
-            old_ones = [r for r in records(home) if r != keep]
+            old_ones = [r for r in records(home) if r not in (keep, spare)]
         except OSError as exc:
             return Result(False, f"setup cannot list its records in ~/.config/phiward "
                                  f"({exc.strerror}). Next: {RECORDS_STEP}")
@@ -304,7 +306,7 @@ def _drop_others(home: str, placed: str = "") -> Optional[Result]:
     now = _vouching(home) if placed else keep
     if now and now == keep:
         return None
-    if now:  # another env was put at ~/claude-env after the move; its record is gone now
+    if now:  # another env was put at ~/claude-env after the move; its record is kept
         return Result(False, f"~/claude-env changed after setup moved it there. Next: {MOVE_STEP}")
     step = RECORDS_STEP if _records_problem(home) else MOVE_STEP
     return Result(False, "setup cannot find the record of ~/claude-env in ~/.config/phiward "

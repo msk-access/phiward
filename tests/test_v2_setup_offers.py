@@ -743,8 +743,9 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
     place (it placed it; a rerun after an interrupt right after the move finds it; the move
     happened but reported an error, as an NFS retry can), it keeps only that env's record. An
     env setup made before (here, a socat-only one moved aside), put back at ~/claude-env later,
-    is not setup's, also when it is put back right after setup's move and look: setup is
-    refused, keeps only the record of the env it moved, and gives the `mv`. When the older
+    is not setup's. An env put at ~/claude-env right after setup's move and look gets a
+    refusal and the `mv`, and keeps its record: setup cannot tell it from one that a later
+    setup run placed, whose record it must not remove. When the older
     records cannot all go, setup is refused and the env it placed counts as one of setup's
     writes. The step fits the cause: a record folder whose mode changed after the move (it
     cannot be listed, read or changed) gets the `chmod`; a record that cannot go for another
@@ -840,7 +841,7 @@ def test_an_older_env_put_back_is_not_ours(lin, monkeypatch, how):
         elif how == "swapped-after-the-move":
             monkeypatch.setattr(claude_env, "manifest", real_manifest)
             assert "mv ~/claude-env ~/claude-env.old" in text, text
-            assert claude_env.state(home) == "changed"  # the older env lost its record
+            assert claude_env.state(home) == "ours"  # its record is kept: it may be a later run's
         else:
             assert "chmod 700 ~/.config/phiward" in text, text
         if how == "folder-unreadable":  # it cannot be changed: the older record stays
