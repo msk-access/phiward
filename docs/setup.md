@@ -550,8 +550,10 @@ lines to add to your own `~/.ssh/config` ([hpc.md](hpc.md#one-time-setup)).
 When phiward's ssh config is already there, `setup` asks ssh where it sends the short name
 (`ssh -G`, no network). When the host or user differs from your answers, it says so. For its
 own file (`ssh_config` next to the user config) it asks to put your answers first in the file,
-and keeps the old file in `.bak`. A file you chose yourself is never changed: `setup`
-prints the lines to put first in it.
+followed by `Host *`, so options at the top of the old file still apply to every host. It keeps
+the old file in `.bak`. A file you chose yourself is never changed: `setup` prints the lines to
+put first in it. It checks a file you chose also when the short name is set only by `Host *` or
+an `Include`.
 
 ### The end of the dialogue
 

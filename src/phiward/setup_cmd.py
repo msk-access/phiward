@@ -444,7 +444,8 @@ def _check_ssh(ask: "Ask", file: str, alias: str, login: str, user: str, own: bo
             f"{user}@{login} as you answered: copies and remote runs would go there.")
     if own and ask.yes(f"Put your answers first in {file}?", True):
         try:
-            _write(file, fix + "\n" + safeio.read_text(file))
+            # `Host *` after the answers: options above any Host line still apply to all
+            _write(file, fix + "Host *\n\n" + safeio.read_text(file))
         except Exception as exc:  # noqa: BLE001 - said, with the lines to put there
             ask.say(f"Not changed ({type(exc).__name__}).")
         else:
@@ -1462,10 +1463,9 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         hpc_check = (alias, login, user)
         if cp.get("ssh_config") and _ssh_entry(_expand(cp["ssh_config"], home), alias):
             ask.say(f"  phiward's ssh config already has `Host {alias}`; setup checks it below.")
-        elif cp.get("ssh_config"):
-            hpc_check = None  # the step to add the entry is said here
-            ask.say(f"  Kept your ssh config for phiward: {cp['ssh_config']}; add a `Host "
-                    f"{alias}` entry to it with HostName, User and the ControlPath below.")
+        elif cp.get("ssh_config"):  # `Host *` or an Include may still set it: checked below
+            ask.say(f"  Kept your ssh config for phiward: {cp['ssh_config']}; it needs a `Host "
+                    f"{alias}` entry with HostName, User and the ControlPath below.")
         else:
             ssh_path = os.path.join(os.path.dirname(path), "ssh_config")
             cp["ssh_config"] = ssh_path.replace(home, "~", 1) if ssh_path.startswith(home + "/") \

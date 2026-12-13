@@ -514,17 +514,24 @@ def test_the_results_folder_is_the_folder_setup_checked(lin, monkeypatch, plant)
 
 
 OLD_SSH = "Host FAKE-hpc\n  HostName old.example.invalid\n  User FAKE-old\n  ControlPath ~/.ssh/cm-%C\n"
+# options for every host first, then the alias and another host
+GLOBAL_SSH = ("ControlPath ~/.ssh/cm-%C\nHost FAKE-hpc\n  HostName old.example.invalid\n"
+              "  User FAKE-old\nHost FAKE-other\n  HostName other.example.invalid\n")
+# the alias set only by `Host *`, with no entry of its own
+STAR_SSH = "Host *\n  HostName old.example.invalid\n  User FAKE-old\n"
 
 
-@pytest.mark.parametrize("where, login", [
-    ("default", "new.example.invalid"),   # phiward's own file, at the default path
-    ("named", "new.example.invalid"),     # a file the operator named: never edited
-    ("default", "OLD.example.invalid"),   # the same host (ssh folds case): nothing to say
-])
+@pytest.mark.parametrize("where, login, old", [
+    ("default", "new.example.invalid", OLD_SSH),     # phiward's own file, at the default path
+    ("named", "new.example.invalid", OLD_SSH),       # a file the operator named: never edited
+    ("default", "OLD.example.invalid", OLD_SSH),     # the same host (ssh folds case): no word
+    ("default", "new.example.invalid", GLOBAL_SSH),  # the other hosts keep the global options
+    ("named", "new.example.invalid", STAR_SSH),      # checked also with no `Host FAKE-hpc`
+], ids=["own", "named", "same-host", "global-options", "host-star"])
 def test_phiwards_ssh_config_sends_the_alias_where_the_answers_say(lin, monkeypatch, where,
-                                                                   login):
-    # an existing `Host` entry for the alias is compared with the answers, by what ssh itself
-    # reads (`ssh -G`); setup fixes its own file after a yes, and names the fix for another one
+                                                                   login, old):
+    # the alias is compared with the answers, by what ssh itself reads (`ssh -G`); setup
+    # fixes its own file after a yes, and names the fix for another one
     from phiward import pin
     assert remote_ssh(), "these tests need the system ssh"
     _rows(monkeypatch)
@@ -533,7 +540,7 @@ def test_phiwards_ssh_config_sends_the_alias_where_the_answers_say(lin, monkeypa
     folder.mkdir(parents=True)
     own = folder / "ssh_config"
     ssh = own if where == "default" else lin.parent / "pub" / "FAKE-ssh_config"
-    ssh.write_text(OLD_SSH)
+    ssh.write_text(old)
     cfg = ""
     if where == "named":
         cfg = f'[copy]\nssh_config = "{ssh}"\n'
@@ -546,17 +553,19 @@ def test_phiwards_ssh_config_sends_the_alias_where_the_answers_say(lin, monkeypa
     flat = " ".join(text.split())
     assert path.exists(), text
     if login.startswith("OLD"):
-        assert "sends FAKE-hpc to" not in flat and ssh.read_text() == OLD_SSH, text
+        assert "sends FAKE-hpc to" not in flat and ssh.read_text() == old, text
         return
     assert f"{ssh} sends FAKE-hpc to FAKE-old@old.example.invalid" in flat, text
     if where == "default":
         assert "HostName new.example.invalid" in ssh.read_text(), text
         got = _ssh_g(ssh, "FAKE-hpc")
         assert got["hostname"] == "new.example.invalid" and got["user"] == "FAKE-old", got
-        assert (folder / "ssh_config.bak").read_text() == OLD_SSH
+        assert (folder / "ssh_config.bak").read_text() == old
+        assert "controlpath" in _ssh_g(ssh, "FAKE-other") or old != GLOBAL_SSH, text
     else:
-        assert ssh.read_text() == OLD_SSH, text  # never edited
+        assert ssh.read_text() == old, text  # never edited
         assert "HostName new.example.invalid" in flat and str(ssh) in flat, text
+        assert "put these lines first" in flat, text
 
 
 def remote_ssh():
