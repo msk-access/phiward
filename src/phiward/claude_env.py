@@ -22,6 +22,7 @@ record it cannot read: the step for that file). An
 interrupt or a kill at any point leaves nothing the next setup cannot handle by itself.
 """
 
+import contextlib
 import errno
 import hashlib
 import os
@@ -272,25 +273,33 @@ def _look(home: str) -> Tuple[str, str]:
     except (OSError, ValueError):
         return "", ""
     step = ""
-    for rec in (record_for(home, now), os.path.join(_record_dir(home), "claude-env.sha256")):
+    named = record_for(home, now)
+    for rec in (named, os.path.join(_record_dir(home), "claude-env.sha256")):
         try:
-            if os.path.lexists(rec) and safeio.read_text(rec) == now:
+            if not os.path.lexists(rec):
+                continue
+            if safeio.read_text(rec) == now:
                 return rec, ""
+            if rec == named:  # its name says these files, its text does not
+                step = step or _unreadable_step(rec)
         except (OSError, ValueError):  # UnicodeDecodeError and safeio's refusals too
             step = step or _unreadable_step(rec)
     return "", step
 
 
 def _unreadable_step(rec: str) -> str:
-    """The step for a record setup cannot read: its mode, for a file of this account's; else
-    (a link, a folder, another account's file) move it aside, as no chmod fixes those."""
+    """The step for a record setup cannot use: `chmod 600` when its mode is the cause (a file
+    of this account's it may not read); else (a link, a folder, another account's file, or text
+    that is not what its name says) move it aside, which is safe: a record vouches only for an
+    env with exactly those files."""
     name = "~/.config/phiward/" + os.path.basename(rec)
     try:
         st = os.lstat(rec)
-        own = stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+        mode = (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+                and not os.access(rec, os.R_OK))
     except OSError:
-        own = False
-    fix = f"chmod 600 {name}" if own else f"mv {name} {name}.old"
+        mode = False
+    fix = f"chmod 600 {name}" if mode else f"mv {name} {name}.old"
     return f"run `{fix}` in your own terminal, then `phiward setup` again"
 
 
@@ -318,10 +327,8 @@ def _in_flight(home: str) -> List[str]:
         if not stat.S_ISDIR(st.st_mode) or time.time() - st.st_mtime > STALE_WORK:
             continue
         for env in _WORK_ENVS:
-            try:
+            with contextlib.suppress(OSError, ValueError):
                 out.append(record_for(home, manifest(os.path.join(work, env))))
-            except (OSError, ValueError):
-                pass
     return out
 
 
@@ -362,10 +369,10 @@ def _drop_others(home: str, placed: str = "") -> Optional[Result]:
                 return Result(False, f"setup could not remove {name}, the record of an env "
                                      f"it made before ({exc.strerror}). Next: {step} in your "
                                      "own terminal, then `phiward setup` again")
-        again = _vouching(home)
+        again, unreadable = _look(home)
         if again == keep:
             return None
-        keep, unreadable = again, ""
+        keep = again
     return _not_kept(home, keep, unreadable)
 
 
@@ -377,7 +384,7 @@ def _not_kept(home: str, now: str, unreadable: str) -> Result:
                              "or one it made before, put back); it is kept. Next: run "
                              "`phiward setup` again")
     if unreadable:
-        return Result(False, "setup cannot read the record of ~/claude-env in "
+        return Result(False, "setup cannot use the record of ~/claude-env in "
                              f"~/.config/phiward. Next: {unreadable}")
     return Result(False, "setup cannot find the record of ~/claude-env in ~/.config/phiward "
                          f"now. Next: {_step_for(home)}")
@@ -387,9 +394,6 @@ def _step_for(home: str) -> str:
     """The step when no record vouches for what is at ~/claude-env."""
     if _records_problem(home):
         return RECORDS_STEP
-    unreadable = _look(home)[1]
-    if unreadable:
-        return unreadable
     now = state(home)
     # "ours": an env setup made appeared after the last look; the rerun keeps it. The move
     # takes an empty folder
@@ -486,7 +490,7 @@ def preflight(home: str) -> Optional[Result]:
     if now != "none" and not _empty_folder(env_dir(home)):  # an empty one: the move takes it
         unreadable = _look(home)[1]
         if unreadable:
-            return Result(False, "setup cannot read the record of ~/claude-env in "
+            return Result(False, "setup cannot use the record of ~/claude-env in "
                                  f"~/.config/phiward. Next: {unreadable}")
         what = "has no record" if now == "foreign" else "changed since setup made it"
         return Result(False, f"~/claude-env is there and {what}. Next: {MOVE_STEP}")
@@ -717,7 +721,7 @@ def place(home: str, work: str, new: str, names: Tuple[str, ...], start: float,
     if not os.path.lexists(rec):
         safeio.write_new(rec, first)
     elif _reads(rec) != first:  # its name says these files: it cannot be read, or changed
-        return Result(False, f"setup cannot read its record ~/.config/phiward/"
+        return Result(False, f"setup cannot use its record ~/.config/phiward/"
                              f"{os.path.basename(rec)}; nothing was placed. Next: "
                              + _unreadable_step(rec))
     try:

@@ -38,13 +38,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   the records of envs a later setup run is still moving in from its work folder (a run writes
   its record before it moves its env in). Whenever its move happened (also when the move
   reported an error, or the env was moved away at once), it says it made the env. A record
-  setup cannot read is named, with its `chmod 600` (or the `mv` of a link), instead of the
-  `mv` of a healthy env. It gives
-  the step for what is there: `chmod 700 ~/.config/phiward` for the folder's mode; `phiward
-  setup` again when `~/claude-env` is gone, or holds another env setup made (it is kept),
-  or holds an empty folder; the `rm` for the empty file Claude Code's sandbox leaves; else the
-  `mv`. When an older record cannot be removed, the `chmod` is given
-  only when the folder's mode is the cause; otherwise the error and the file are named.
+  setup cannot use is named, with its `chmod 600` when its mode is the cause, else the `mv`
+  of that file, instead of the `mv` of a healthy env. It gives the step for what is there:
+  `chmod 700 ~/.config/phiward` for the folder's mode; `phiward setup` again when
+  `~/claude-env` is gone, or holds another env setup made (it is kept), or holds an empty
+  folder; the `rm` for the empty file Claude Code's sandbox leaves; else the `mv`. When an
+  older record cannot be removed, the `chmod` is given only when the folder's mode is the
+  cause; otherwise the error and the file are named.
 - Each line of the broker's log starts with the date as well as the time. At the broker's start,
   a log over 50 MiB moves to `broker.log.1` and the new log says so; before, it was emptied with
   no notice.
