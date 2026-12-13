@@ -273,17 +273,18 @@ def _vouching(home: str) -> str:
 
 def _drop_others(home: str, placed: str = "") -> Optional[Result]:
     """Keep only the record of the env at ~/claude-env: an env setup made before, put back
-    later, is not ours. Run wherever setup finds or places its own env. `placed` is the record
-    `place()` wrote: it is kept, then it must vouch for ~/claude-env. The record of the env at
-    ~/claude-env now is never removed: a later setup run may have placed it. Refused when no
-    record vouches for the env (the step fits the cause: the records folder's mode, else the
-    env or its record changed), when another env is there, or when a record cannot be removed
-    (the `chmod` only when the folder's mode is the cause)."""
-    keep = placed or _vouching(home)
-    spare = _vouching(home) if placed else keep
-    if keep:
+    later, is not ours. Run wherever setup finds or places its own env. Records are removed
+    only once one vouches for ~/claude-env and, after `place()`, it is `placed`, the record
+    this run wrote: a record is written before its env's rename, so one that vouches for
+    nothing may be another setup run's on its way in. Otherwise nothing is removed, and the
+    step fits what is there: another env setup made is kept (run setup again), else
+    `_step_for`. Refused also when a record cannot be removed (the `chmod` only when the
+    folder's mode is the cause). Left open: an env moved aside and another run's env moved in
+    between the look and the removals loses its record; both runs refuse."""
+    keep = now = _vouching(home)
+    if keep and placed in ("", keep):
         try:
-            old_ones = [r for r in records(home) if r not in (keep, spare)]
+            old_ones = [r for r in records(home) if r != keep]
         except OSError as exc:
             return Result(False, f"setup cannot list its records in ~/.config/phiward "
                                  f"({exc.strerror}). Next: {RECORDS_STEP}")
@@ -303,14 +304,25 @@ def _drop_others(home: str, placed: str = "") -> Optional[Result]:
                 return Result(False, f"setup could not remove {name}, the record of an env "
                                      f"it made before ({exc.strerror}). Next: {step} in your "
                                      "own terminal, then `phiward setup` again")
-    now = _vouching(home) if placed else keep
-    if now and now == keep:
-        return None
-    if now:  # another env was put at ~/claude-env after the move; its record is kept
-        return Result(False, f"~/claude-env changed after setup moved it there. Next: {MOVE_STEP}")
-    step = RECORDS_STEP if _records_problem(home) else MOVE_STEP
+        now = _vouching(home)
+        if now == keep:
+            return None
+    if now:  # a later setup run's env, or one setup made before, put back: it cannot tell
+        return Result(False, "~/claude-env holds another env setup made (a later setup run's, "
+                             "or one it made before, put back); it is kept. Next: run "
+                             "`phiward setup` again")
     return Result(False, "setup cannot find the record of ~/claude-env in ~/.config/phiward "
-                         f"now. Next: {step}")
+                         f"now. Next: {_step_for(home)}")
+
+
+def _step_for(home: str) -> str:
+    """The step when no record vouches for what is at ~/claude-env."""
+    if _records_problem(home):
+        return RECORDS_STEP
+    now = state(home)
+    if now == "none":
+        return "run `phiward setup` again"
+    return PLACEHOLDER_STEP if now == "placeholder" else MOVE_STEP
 
 
 def _empty_folder(path: str) -> bool:
