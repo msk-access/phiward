@@ -143,6 +143,8 @@ Keep phiward's ssh config outside `~/.ssh`. Its `ControlPath` must be under `~/.
 `[remote] use_shared_connection = false` turns this off: ssh then logs in itself, so a request
 can read your key or ticket and has the network. The agent still cannot choose ssh's options or
 the paths, but a bug in ssh or rsync that the other end exploits could then reach a credential.
+Both ways read your ssh config with `ssh -G` first; when it does not answer within 10 seconds
+(a slow `Match exec`, say), the request is refused.
 
 ## `phiward copy`
 
@@ -278,9 +280,9 @@ phiward run --remote cluster -- squeue -u yourname
   group of its own (`setsid`, `tmux`, a job `sbatch` submits, a shell with job control) is not
   ended. Your login shell still runs the command, so its functions (`module`, say) work as
   before, and the command's stdin is empty, as before. Your login files do not get that empty
-  stdin: a line in them that reads stdin (`read`, a tool that asks) waits until Ctrl-C. When
-  your ssh config sets `StdinNull yes` for the host, phiward passes `StdinNull=no`, so the run
-  does not end at once.
+  stdin: a line in them that reads stdin (`read`, a tool that asks) waits until Ctrl-C. phiward
+  passes `StdinNull=no` to an ssh that knows it, so a `StdinNull yes` in your ssh config does not
+  end the run at once.
 - **Tested against a real cluster** from macOS: remote runs, a push, a pull into a protected
   folder, a refused push of `~/.ssh`, the session's own `ssh` failing, and a refusal with the
   shared connection stopped.

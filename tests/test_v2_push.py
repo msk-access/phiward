@@ -58,7 +58,8 @@ def hpc(tree, monkeypatch):
     fake.write_text(
         "#!/bin/sh\n"
         'case " $* " in\n'
-        f'  *" -G "*) echo "controlpath {sock}"; exit 0;;\n'
+        # what `ssh -G` says on OpenSSH 8.7 and later: it knows StdinNull
+        f'  *" -G "*) echo "controlpath {sock}"; echo "stdinnull no"; exit 0;;\n'
         '  *" -O "*) exit 0;;\n'
         f'  *"tar -c"*) cd {outbox} && exec tar -c -f - res;;\n'
         "esac\n"

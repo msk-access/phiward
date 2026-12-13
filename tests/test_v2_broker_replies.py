@@ -180,23 +180,41 @@ def test_a_broker_killed_while_it_owes_a_reply_leaves_it_to_the_next_one(tree, s
     assert _reply(spool) == {"exit": 3, "lost": True}
 
 
+def _can_run(monkeypatch):
+    """The gateway can run here (a Linux host without Landlock refuses every claim)."""
+    from phiward import confine
+    monkeypatch.setattr(confine, "landlock_problem", lambda: "")
+
+
+def _queued(b, spool, rids):
+    """Requests claimed and queued, as the main loop does (no worker takes them here)."""
+    for r in rids:
+        open(os.path.join(spool.path, f"req-{r}.json"), "w").close()
+        b.claim(r, f"req-{r}.json")
+    assert b.jobs.qsize() == len(rids)
+    while not b.jobs.empty():
+        os.close(b.jobs.get()[1])
+
+
 @root_ignores_modes
 def test_at_most_late_max_replies_wait(tree, spool, monkeypatch):
     """Past LATE_MAX replies that wait, the next one is not kept, and the log says the client
     waits until it is stopped; a run that was queued counts only once its reply waits."""
     monkeypatch.setattr(broker, "LATE_MAX", 2)
     log = io.StringIO()
+    _can_run(monkeypatch)
     b = broker.Broker(spool, log)
     rids = [f"{i:032x}" for i in range(4)]
-    with b.owed_lock:
-        b.owed.update(dict.fromkeys(rids))  # queued or running
+    _queued(b, spool, rids)
     clear = _full(spool)
     try:
         for r in rids:
             b.finish(r, {"exit": 0})
     finally:
         clear()
-    assert sum(v is not None for v in b.owed.values()) == 2 and len(b.owed) == 2, b.owed
+    b.retry_late()
+    done = [r for r in rids if os.path.exists(os.path.join(spool.path, f"done-{r}.json"))]
+    assert done == rids[:2], _names(spool)
     assert log.getvalue().count("others wait: not kept") == 2, log.getvalue()
 
 
@@ -287,17 +305,16 @@ def test_a_request_refused_on_a_full_disk_is_still_answered(tree, spool, monkeyp
     assert other.read_text() == words
 
 
-def test_the_hourly_cleanup_keeps_what_a_queued_request_needs(tree, spool):
+def test_the_hourly_cleanup_keeps_what_a_queued_request_needs(tree, spool, monkeypatch):
     """A request that waits its turn behind long runs keeps its job file and its cancel marker
     however old: a cancel made more than an hour before its turn still stops it."""
+    _can_run(monkeypatch)
     b = broker.Broker(spool, io.StringIO())
+    _queued(b, spool, [RID])
     names = [f"job-{RID}.json", f"out-{RID}.log", f"cancel-{RID}"]
+    open(os.path.join(spool.path, f"cancel-{RID}"), "w").close()
     old = time.time() - 2 * broker.GC_SECONDS
     for name in names:
-        path = os.path.join(spool.path, name)
-        open(path, "w").close()
-        os.utime(path, (old, old))
-    with b.owed_lock:
-        b.owed[RID] = None
+        os.utime(os.path.join(spool.path, name), (old, old))
     b.cleanup()
     assert _names(spool) == sorted(names)

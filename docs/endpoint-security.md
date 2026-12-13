@@ -147,11 +147,11 @@ C1 argv  /usr/bin/sandbox-exec -f <profile> /bin/mkdir -p -- <path>
 C1 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /bin/mkdir -p -- /
 C2 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/rsync -rt --ignore-existing --exclude=.claude/ --exclude=CLAUDE.md --exclude=CLAUDE.local.md --exclude=AGENTS.md --exclude=.mcp.json --exclude=.git -- <source> ... <dest>
 C2 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/rsync -rt --ignore-existing --exclude=\.claude/ --exclude=CLAUDE\.md --exclude=CLAUDE\.local\.md --exclude=AGENTS\.md --exclude=\.mcp\.json --exclude=\.git -- [^ ]
-C3 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S <socket> <host> -- <remote-pull>
+C3 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o StdinNull=no -o ControlMaster=no -S <socket> <host> -- <remote-pull>
 C3 regex -
-C7 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S <socket> <host> -- <remote-push>
+C7 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o StdinNull=no -o ControlMaster=no -S <socket> <host> -- <remote-push>
 C7 regex -
-C8 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T <host> -- <remote-pull>
+C8 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o StdinNull=no <host> -- <remote-pull>
 C8 regex -
 C4 argv  /usr/bin/sandbox-exec -f <profile> <python> -I <PKG>/phiward/tar_extract.py <path>
 C4 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb [^ ]+/bin/python[0-9.]* -I [^ ]+/site-packages/phiward/tar_extract\.py /
@@ -292,9 +292,9 @@ gateway's profile, and says what is missing. It starts G2, D2, L4 and L5.
   the first value it sees). Match these rows on the image path `/usr/bin/ssh` with its parent
   `/usr/bin/sandbox-exec`, and on the fixed options exactly, in the order the shape gives them;
   the profile file, the ssh config, the socket, the host and the paths vary.
-  When the ssh config sets `StdinNull yes` for the host, C3, C7 and C8 also carry
-  `-o StdinNull=no` after `-T`: without stdin, a push would send nothing and a remote run would
-  end at once.
+  C3, C7 and C8 carry `-o StdinNull=no` after `-T`: an ssh config may set `StdinNull yes`, and
+  without stdin, a push would send nothing and a remote run would end at once. An ssh older than
+  OpenSSH 8.7 does not know the option, and there the three rows leave it out.
 - R1, R2 and C7 have no regex. Their full text is longer than 256 characters, and a regex for
   its first part would also admit that text with any command after it. If you need an
   exception for them, match the exact command line instead: R1 and R2 are the same on every

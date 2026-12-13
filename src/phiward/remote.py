@@ -46,7 +46,9 @@ def _ssh_file(cfg: config.Config) -> str:
 def ssh_settings(cfg: config.Config, host: str,
                  timeout: float = 10) -> Optional[Dict[str, str]]:
     """What the operator's ssh config sets for `host` (`ssh -G`: no network; keys in lower
-    case), or None when ssh cannot say. It runs in the broker, outside every profile."""
+    case), or None when there is no ssh, or `ssh -G` cannot start or does not end within
+    `timeout` (a config ssh cannot parse gives no settings: the real ssh then fails on it too).
+    It runs in the broker, outside every profile."""
     ssh = _ssh()
     if ssh is None:
         return None
@@ -156,9 +158,10 @@ def ssh_command(cfg: config.Config, sock: str = "",
                 stdin_null: bool = False) -> Optional[List[str]]:
     """The ssh argv without the host: the operator's chosen config only, no proxy or local
     command, no forwarding, no terminal, never a prompt; with `sock`, through that socket and
-    never a new login. `stdin_null`: the config sets `StdinNull yes`, which would end a push's
+    never a new login. `stdin_null`: this ssh knows `StdinNull` (OpenSSH 8.7 and later), so
+    the config may set it, also only for a command (`Match command`), which would end a push's
     stream, and every remote run at once (its watchdog reads the end of stdin as the client
-    gone): ssh gets `StdinNull=no` (an ssh that knows the setting knows the option)."""
+    gone): ssh gets `StdinNull=no` (an older ssh would refuse the option)."""
     ssh = _ssh()
     if ssh is None:
         return None
@@ -184,16 +187,18 @@ class Route:
 def route(cfg: config.Config, host: str) -> Tuple[Optional[Route], str]:
     """(the route to `host`, "") or (None, why not)."""
     settings = ssh_settings(cfg, host)
-    stdin_null = (settings or {}).get("stdinnull", "no") != "no"
+    if settings is None:  # said once: not asked again (a config that hangs waits once)
+        return None, ("there is no system ssh" if _ssh() is None else
+                      "ssh could not read its config")
+    # `ssh -G` names every setting this ssh knows; it has no command, so a `Match command`
+    # would not show what the real run gets: StdinNull=no whenever the ssh knows it
+    stdin_null = "stdinnull" in settings
     if not cfg.use_shared_connection:
         ssh = ssh_command(cfg, stdin_null=stdin_null)
         if ssh is None:
             return None, "there is no system ssh"
         # the older way: ssh logs in itself, so it reads the credentials and has the network
         return Route(ssh, "", True, [], []), ""
-    if settings is None:  # said once: not asked again (a config that hangs waits once)
-        return None, ("there is no system ssh" if _ssh() is None else
-                      "ssh could not read its config")
     sock, why = shared_socket(cfg, host, settings=settings)
     if why:
         return None, why

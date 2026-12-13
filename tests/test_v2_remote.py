@@ -120,6 +120,118 @@ def _lives(pid):
         return bool(state) and not state.startswith("Z")
 
 
+# A fake ssh that does what sshd does with a remote command run without a terminal: the login
+# shell runs it in a session of its own; ssh's stdin reaches the command's (one socket for stdin
+# and stdout, as sshd on Linux may give, or pipes) until ssh ends; the session ends when the
+# command has exited and its output is closed. A `deaf=PID` line names a process to look at
+# then: the fake says whether it still ran when the session ended.
+_FAKE_SSHD = """
+import os, socket, subprocess, sys, threading, time
+login, channel, word = {login!r}, {channel!r}, sys.argv[-1]
+if channel == "socket":
+    mine, theirs = socket.socketpair()
+    p = subprocess.Popen(login + [word], stdin=theirs, stdout=theirs, stderr=subprocess.STDOUT,
+                         start_new_session=True)
+    theirs.close()
+    send, hang_up, reader = mine.sendall, lambda: mine.shutdown(socket.SHUT_WR), mine.makefile("rb")
+else:
+    p = subprocess.Popen(login + [word], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, start_new_session=True)
+    send = lambda b: (p.stdin.write(b), p.stdin.flush())
+    hang_up, reader = p.stdin.close, p.stdout
+gone = threading.Lock()
+def close():
+    with gone:
+        try:
+            hang_up()
+        except (OSError, ValueError):
+            pass
+def relay():
+    try:
+        while True:
+            b = os.read(0, 65536)
+            if not b:
+                break
+            send(b)
+    except (OSError, ValueError):
+        pass
+    close()  # ssh's stdin ended
+threading.Thread(target=relay, daemon=True).start()
+threading.Thread(target=lambda: (p.wait(), close()), daemon=True).start()  # sshd: command ended
+deaf = None
+for line in reader:
+    if line.startswith(b"deaf="):
+        deaf = int(line[5:])
+        continue
+    sys.stdout.buffer.write(line)
+    sys.stdout.flush()
+code = p.wait()
+if deaf:
+    # a zombie (killed, not yet reaped) does not run: its state, where /proc says it; else
+    # (no `ps` in the profile) it is looked at again a moment later, once reaped
+    def runs():
+        try:
+            with open(f"/proc/{{deaf}}/stat") as fh:
+                return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except FileNotFoundError:
+            if os.path.isdir("/proc/self"):
+                return False
+        try:
+            os.kill(deaf, 0)
+        except OSError:
+            return False
+        return True
+    said = "yes" if runs() and (time.sleep(0.2) or runs()) else "no"
+    print("left running at the session end: " + said, flush=True)
+os._exit(code if code >= 0 else 255)
+"""
+
+
+def _fake_sshd(tree, monkeypatch, login, channel="pipes"):
+    import sys
+    (tree / "pub").mkdir(exist_ok=True)
+    py = tree / "pub" / "fake_sshd.py"
+    py.write_text(_FAKE_SSHD.format(login=login, channel=channel))
+    fake = tree / "pub" / "fake-ssh"
+    fake.write_text(f"#!/bin/sh\nexec {sys.executable} -I {py} \"$@\"\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setattr(copying, "system_program", lambda name: str(fake))
+
+
+class _Said(io.StringIO):
+    """The run's output; `seen` is set once `line` was written."""
+
+    def __init__(self, line):
+        import threading
+        super().__init__()
+        self.line, self.seen = line, threading.Event()
+
+    def write(self, text):
+        if self.line in text:
+            self.seen.set()
+        return super().write(text)
+
+
+def _running(token):
+    """The pids of processes whose command line is `sleep TOKEN` that still run."""
+    import subprocess
+    if os.path.isdir("/proc/self"):
+        pids = []
+        for d in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{d}/cmdline", "rb") as fh:
+                    if fh.read() == f"sleep\0{token}\0".encode():
+                        pids.append(int(d))
+            except OSError:
+                pass
+    else:
+        r = subprocess.run(["ps", "-A", "-o", "pid=,args="], capture_output=True, text=True)
+        pids = [int(pid) for pid, _, cmd in (line.strip().partition(" ") for line in
+                                             r.stdout.splitlines()) if cmd.strip() == f"sleep {token}"]
+    return [pid for pid in pids if _lives(pid)]
+
+
+@needs_confine
 @pytest.mark.parametrize("login", _login_shells())
 @pytest.mark.parametrize("channel", ["pipes", "socket"])
 @pytest.mark.parametrize("ssh_goes", [False, True], ids=["ends", "ssh-goes"])
@@ -127,101 +239,79 @@ def test_a_remote_command_ends_when_its_ssh_goes(tree, monkeypatch, login, chann
     """sshd runs the remote command through the login shell, with no terminal, and sends it no
     signal when the ssh client goes (a cancel, a broker that stops): only its stdin closes.
     phiward's watchdog then ends the command and what it started, also a program that ignores
-    SIGTERM. While ssh stays, the command runs as before: same output, same exit status, an
-    empty stdin, and the session ends when the command does (sshd on Linux gives the command
-    one socket for stdin and stdout: the watchdog must not hold it)."""
-    import signal
-    import socket
-    import subprocess
+    SIGTERM. While ssh stays, the command runs as before: same output, an empty stdin, and the
+    session ends when the command does (sshd on Linux gives the command one socket for stdin
+    and stdout: the watchdog must not hold it)."""
+    import random
+    import threading
     import time
-    monkeypatch.setattr(copying, "system_program", lambda name: "/usr/bin/ssh")
-    from phiward import config, remote
-    cfg = config.load(str(tree / "repo"))
-    cfg.use_shared_connection = False
-    rt, why = remote.route(cfg, "hpc-test")
-    assert rt is not None, why
-    kid, deaf = tree / "pub" / "kid", tree / "pub" / "deaf"
+    user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["sh"]\nroots = ["/data/protected"]\n'
+             'use_shared_connection = false\n')
+    _fake_sshd(tree, monkeypatch, [login, "-c"], channel)
+    token = f"30.{random.randrange(10**6):06d}"
     # when ssh goes, the command and its child ignore SIGTERM (the watchdog's SIGKILL ends them);
-    # at a normal end, one leftover ignores it too, off the session's socket: alive until then
+    # at a normal end, one leftover ignores it too, off the session's channel: alive until then
+    # (every process the command starts is `sleep TOKEN`: one search finds them all)
     script = (("trap '' TERM; " if ssh_goes else
-               f"(trap '' TERM; exec sleep 30) </dev/null >/dev/null 2>&1 & echo $! > {deaf}; ")
-              + f"sleep 30 & echo $! > {kid}; "
-              "echo 'FAKE-PT-0001 started'; read x; echo \"in=$x\"; "
-              + ("sleep 30" if ssh_goes else "exit 7"))
-    word = run._remote_argv(rt, "hpc-test", ["sh", "-c", script])[-1]
-    if channel == "socket":
-        mine, theirs = socket.socketpair()
-        p = subprocess.Popen([login, "-c", word], stdin=theirs, stdout=theirs,
-                             stderr=subprocess.STDOUT, start_new_session=True)
-        theirs.close()
-        reader = mine.makefile("rb")
-        hang_up = lambda: mine.shutdown(socket.SHUT_WR)  # noqa: E731
-    else:  # a pipe that stays open while ssh runs
-        p = subprocess.Popen([login, "-c", word], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, start_new_session=True)
-        reader, hang_up = p.stdout, p.stdin.close
+               f"(trap '' TERM; exec sh -c 'echo deaf=$$; exec sleep {token} >/dev/null 2>&1' "
+               "</dev/null) & ")
+              + f"sleep {token} & "
+              "echo 'remote command started'; read x; echo \"in=$x\"; "
+              + (f"sleep {token}" if ssh_goes else "sleep 0.5; echo 'remote command finished'; "
+                 "exit 7"))
+    out = _Said("remote command started")
+    done = []
+    t = threading.Thread(target=lambda: done.append(run.execute(
+        ["--remote", "hpc-test", "--", "sh", "-c", script], str(tree / "repo"),
+        dict(os.environ), out, cancelled=lambda: ssh_goes and out.seen.is_set())))
+    t.start()
     try:
-        assert reader.readline() == b"FAKE-PT-0001 started\n"
-        if ssh_goes:
-            hang_up()  # what sshd does when the channel closes
-            assert p.wait(timeout=10) != 0
-            child = int(kid.read_text())
+        t.join(30)
+        assert done, out.getvalue()
+        text = out.getvalue()
+        if ssh_goes:  # the broker ended ssh: its stdin closed
+            assert done == [130], text
             end = time.time() + 10
-            while time.time() < end:
-                if not _lives(child):
-                    break
+            while _running(token) and time.time() < end:
                 time.sleep(0.05)
-            else:
-                raise AssertionError("the command's child still runs")
+            assert not _running(token), "the command or its child still runs"
         else:
-            line = reader.readline()
-            assert (line, p.wait(timeout=10)) == (b"in=\n", 7)
-            hang_up()  # sshd closes the command's stdin once the command exited
-            # the session's end comes with the command's, and what it left running ends: on
-            # SIGTERM, before the SIGKILL that ends the deaf one (the watchdog holds no socket)
-            assert reader.read() == b""
-            assert _lives(int(deaf.read_text()))
+            # what it left running ends with the session, on SIGTERM; the deaf one still ran
+            # when the session ended (the watchdog held no channel past the command's end)
+            assert done == [1] and "in=\n" in text and "remote command finished" in text, text
+            assert "left running at the session end: yes" in text, text
     finally:
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        reader.close()
-        if channel == "socket":
-            mine.close()
-        else:
-            p.stdin.close()
+        for pid in _running(token):
+            os.kill(pid, 9)
 
 
+@needs_confine
 def test_a_function_of_the_remote_login_shell_still_runs(tree, monkeypatch):
     """A listed name may be a function of the login shell (Lmod's `module`, from the host's
     bashrc): the login shell runs the words itself, as before the watchdog."""
-    import subprocess
-    monkeypatch.setattr(copying, "system_program", lambda name: "/usr/bin/ssh")
-    from phiward import config, remote
-    cfg = config.load(str(tree / "repo"))
-    cfg.use_shared_connection = False
-    rt, why = remote.route(cfg, "hpc-test")
-    assert rt is not None, why
-    word = run._remote_argv(rt, "hpc-test", ["module", "avail"])[-1]
-    r = subprocess.run(["/bin/bash", "-c", "module() { echo \"FAKE-PT-0001 module $*\"; }; "
-                        "export -f module; exec bash -c \"$0\"", word],
-                       stdin=subprocess.PIPE, capture_output=True, text=True, timeout=10,
-                       start_new_session=True)  # as sshd starts it: the watchdog ends this group
-    assert (r.returncode, r.stdout) == (0, "FAKE-PT-0001 module avail\n"), r
+    user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["module"]\nroots = ["/data/protected"]\n'
+             'use_shared_connection = false\n')
+    _fake_sshd(tree, monkeypatch, ["/bin/bash", "-c", "module() { echo \"ran module $*\"; }; eval \"$0\""])
+    out = io.StringIO()
+    code = run.execute(["--remote", "hpc-test", "--", "module", "avail"], str(tree / "repo"),
+                       dict(os.environ), out)
+    assert code == 0 and "ran module avail\n" in out.getvalue(), out.getvalue()
 
 
 @pytest.mark.parametrize("shared", [True, False], ids=["shared-connection", "own-login"])
-@pytest.mark.parametrize("sets", [True, False])
-def test_ssh_always_reads_its_stdin(tree, monkeypatch, sets, shared):
+@pytest.mark.parametrize("says", ["stdinnull yes", "stdinnull no", ""],
+                         ids=["set", "set-for-commands-only", "older-ssh"])
+def test_ssh_always_reads_its_stdin(tree, monkeypatch, says, shared):
     """A config's `StdinNull yes` would end a push's stream, and every remote run at once (its
-    watchdog reads the end of stdin as the client gone): ssh gets `StdinNull=no` then, read
-    from what the config sets for the host (`ssh -G`); otherwise nothing new."""
+    watchdog reads the end of stdin as the client gone). `ssh -G` has no command, so it misses
+    a `Match command` or `Match sessiontype` that sets it for the real run: every ssh that knows
+    the setting (`ssh -G` names it) gets `StdinNull=no`; an older ssh, which would refuse the
+    option, does not."""
     from phiward import config, remote
     fake = tree / "pub" / "fake-ssh"
     fake.parent.mkdir(exist_ok=True)
     fake.write_text("#!/bin/sh\necho 'hostname hpc-test'\n"
-                    + ("echo 'stdinnull yes'\n" if sets else ""))
+                    + (f"echo '{says}'\n" if says else ""))
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(copying, "system_program", lambda name: str(fake))
     monkeypatch.setattr(remote, "shared_socket",
@@ -230,17 +320,21 @@ def test_ssh_always_reads_its_stdin(tree, monkeypatch, sets, shared):
     cfg.use_shared_connection = shared
     rt, why = remote.route(cfg, "hpc-test")
     assert rt is not None, why
-    assert ("StdinNull=no" in rt.ssh) is sets, rt.ssh
+    assert ("StdinNull=no" in rt.ssh) is bool(says), rt.ssh
 
 
-def test_an_ssh_config_that_cannot_be_read_is_said_once(tree, monkeypatch):
-    """`ssh -G` fails (a `Match exec` that hangs past the timeout): the shared connection's
-    route is refused at once, with no second try that would wait as long again."""
+@pytest.mark.parametrize("shared", [True, False], ids=["shared-connection", "own-login"])
+def test_an_ssh_config_that_cannot_be_read_is_said_once(tree, monkeypatch, shared):
+    """`ssh -G` fails (a `Match exec` that hangs past the timeout): the route is refused at
+    once, with no second try that would wait as long again, and not run without knowing whether
+    ssh would read its stdin."""
     from phiward import config, remote
     monkeypatch.setattr(copying, "system_program", lambda name: "/usr/bin/ssh")
     asked = []
     monkeypatch.setattr(remote, "ssh_settings", lambda cfg, host, timeout=10: asked.append(1))
-    rt, why = remote.route(config.load(str(tree / "repo")), "hpc-test")
+    cfg = config.load(str(tree / "repo"))
+    cfg.use_shared_connection = shared
+    rt, why = remote.route(cfg, "hpc-test")
     assert (rt, why, len(asked)) == (None, "ssh could not read its config", 1)
 
 
