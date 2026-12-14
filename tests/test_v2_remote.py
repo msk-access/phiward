@@ -216,6 +216,38 @@ class _Said(io.StringIO):
         return super().write(text)
 
 
+def _processes(pids, since):
+    """For a failure only: each of `pids` (/proc status: State, PPid, NSpid, NSsid; stat: pgid,
+    sid), every process's pid, ppid, pgid, sid, state and command (never the environment), and
+    the seconds since `since` (time.monotonic)."""
+    import time
+
+    def stat(pid):
+        with open(f"/proc/{pid}/stat") as fh:
+            f = fh.read().rsplit(")", 1)[1].split()
+        return f"state={f[0]} ppid={f[1]} pgid={f[2]} sid={f[3]}"
+    if not os.path.isdir("/proc/self"):
+        return "no /proc"
+    lines = [f"{time.monotonic() - since:.1f} s since the cancel"]
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/status") as fh:
+                st = [ln for ln in fh.read().splitlines()
+                      if ln.split(":")[0] in ("State", "PPid", "NSpid", "NSsid")]
+            lines.append(f"survivor {pid}: {stat(pid)}; " + "; ".join(st))
+        except OSError as exc:
+            lines.append(f"survivor {pid}: {exc.strerror}")
+    lines.append("pid ppid pgid sid state command:")
+    for d in sorted(filter(str.isdigit, os.listdir("/proc")), key=int):
+        try:
+            with open(f"/proc/{d}/cmdline", "rb") as fh:
+                cmd = fh.read().replace(b"\0", b" ").decode("utf-8", "replace")[:120]
+            lines.append(f"{d} {stat(d)} {cmd}")
+        except OSError:
+            pass
+    return "\n".join(lines)
+
+
 def _running(token):
     """The pids of processes whose command line is `sleep TOKEN` that still run."""
     import subprocess
@@ -278,6 +310,7 @@ def test_a_remote_command_ends_when_its_ssh_goes(tree, monkeypatch, login, chann
                 time.sleep(0.05)
             assert len(seen) == 2, (seen, out.getvalue())
             cancel.set()  # the broker ends ssh: its stdin closes on the host
+            cancelled_at = time.monotonic()
         t.join(30)
         assert done, out.getvalue()
         text = out.getvalue()
@@ -287,7 +320,7 @@ def test_a_remote_command_ends_when_its_ssh_goes(tree, monkeypatch, login, chann
             while any(map(_lives, seen)) and time.time() < end:
                 time.sleep(0.05)
             assert not any(map(_lives, seen)) and not _running(token), \
-                "the command or its child still runs"
+                "the command or its child still runs\n" + _processes(seen, cancelled_at)
         else:
             # what it left running ends with the session, on SIGTERM; the deaf one still ran
             # when the session ended (the watchdog held no channel past the command's end)
