@@ -156,6 +156,7 @@ C8 regex -
 C4 argv  /usr/bin/sandbox-exec -f <profile> <python> -I <PKG>/phiward/tar_extract.py <path>
 C4 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb [^ ]+/bin/python[0-9.]* -I [^ ]+/site-packages/phiward/tar_extract\.py /
 C5 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -G -F <ssh-config> -- <host>
+C5 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -G -v -F <ssh-config> -- <host>
 C5 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/ssh -G( -v)? -F [^ ]+ -- [^ ]+$
 C6 argv  /usr/bin/ssh -F /dev/null -S <socket> -O check -- <host>
 C6 regex ^/usr/bin/ssh -F /dev/null -S [^ ]+ -O check -- [^ ]+$

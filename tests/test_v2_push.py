@@ -57,7 +57,9 @@ def hpc(tree, monkeypatch):
     fake.write_text(
         "#!/bin/sh\n"
         'case " $* " in\n'
-        f'  *" -G "*) echo "controlpath {sock}"; exit 0;;\n'
+        # as real ssh -G: the host name and user too (the broker reads them at start)
+        f'  *" -G "*) printf "hostname hpc-test\\nuser FAKE-PT-0001\\ncontrolpath {sock}\\n"; '
+        'exit 0;;\n'
         '  *" -O "*) exit 0;;\n'
         f'  *"tar -c"*) cd {outbox} && exec tar -c -f - res;;\n'
         "esac\n"

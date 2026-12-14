@@ -410,7 +410,8 @@ def _broker_answer(b, tmp_path):
 
 @needs_confine
 @pytest.mark.parametrize("later", ["unchanged", "no-group-name", "another-account",
-                                   "ssh-cannot-say"])
+                                   "ssh-cannot-say", "ssh-never-could-say",
+                                   "no-scratch-at-start", "no-ssh"])
 def test_queued_work_refuses_an_alias_retargeted_since_the_broker_started(tree, tmp_path,
                                                                           monkeypatch, later):
     # the broker takes each alias's account at start (ssh -G, in the gateway); a request to an
@@ -422,7 +423,8 @@ def test_queued_work_refuses_an_alias_retargeted_since_the_broker_started(tree, 
     # phiward's own ssh config is in the config's fingerprint; a file it includes is not
     inc = tmp_path / "FAKE-inc"
     cp = f"ControlPath {tmp_path}/cm-%C\n"  # read only by ssh -G, in the gateway
-    inc.write_text("Host hpc-test\n  HostName old.example.invalid\n  User FAKE-old\n  " + cp)
+    inc.write_text("FAKE-not-an-option yes\n" if later == "ssh-never-could-say"  # ssh -G fails
+                   else "Host hpc-test\n  HostName old.example.invalid\n  User FAKE-old\n  " + cp)
     ssh = tmp_path / "FAKE-ssh_config"
     ssh.write_text(f"Include {inc}\n")
     user_cfg(f'[copy]\nssh_config = "{ssh}"\n[remote]\nhosts = ["hpc-test"]\n'
@@ -433,18 +435,39 @@ def test_queued_work_refuses_an_alias_retargeted_since_the_broker_started(tree, 
         def no_name(gid):
             raise KeyError(gid)
         monkeypatch.setattr(grp, "getgrgid", no_name)
-    answer = _broker_run(tmp_path, ["--remote", "hpc-test", "--", "squeue"],
-                         str(tree / "repo"))
+    with monkeypatch.context() as start:
+        if later == "no-scratch-at-start":  # ssh's scratch folder cannot be made at start
+            import tempfile
+
+            def no_scratch(*a, **k):
+                raise OSError(28, "FAKE no space left")
+            start.setattr(tempfile, "mkdtemp", no_scratch)
+        if later == "no-ssh":  # no system ssh on the broker's host
+            start.setattr(remote, "_ssh", lambda: None)
+        answer = _broker_run(tmp_path, ["--remote", "hpc-test", "--", "squeue"],
+                             str(tree / "repo"))
+    if later == "no-ssh":
+        monkeypatch.setattr(remote, "_ssh", lambda: None)
+        got = answer()
+        assert "refused" in got and "no system ssh" in got and "OpenSSH" in got, got
+        assert "ssh config" not in got, got  # not the cause
+        return
     if later in ("unchanged", "no-group-name"):  # on to the next step: no shared connection
         got = answer()
         # the ControlPath came from ssh in the gateway (else: "names no ControlPath")
         assert "start your shared connection" in got and "ControlPath" not in got, got
         assert "another account" not in got, got
         return
-    inc.write_text("Host hpc-test\n  HostName new.example.invalid\n  User FAKE-old\n  " + cp
-                   if later == "another-account" else "FAKE-not-an-option yes\n")
+    if later not in ("ssh-never-could-say", "no-scratch-at-start"):  # no account at start
+        inc.write_text("Host hpc-test\n  HostName new.example.invalid\n  User FAKE-old\n  " + cp
+                       if later == "another-account" else "FAKE-not-an-option yes\n")
     got = answer()
     assert "refused" in got and "restarts the broker" in got and "hpc-test" in got, got
+    # the cause as it is: another account, or no answer from ssh
+    assert ("another account" in got) == (later == "another-account"), got
+    when = {"ssh-cannot-say": " now ", "ssh-never-could-say": "when the broker started",
+            "no-scratch-at-start": "when the broker started"}.get(later)
+    assert when is None or when in got, got
 
 
 @needs_confine
@@ -469,6 +492,7 @@ def test_doctor_names_an_ssh_include_others_can_change(tree, capsys, monkeypatch
     from phiward import doctor, remote
     if remote._ssh() is None:
         pytest.skip("no system ssh")
+    monkeypatch.delenv("FAKE_VAR", raising=False)  # doctor's ssh gets no FAKE_VAR: nor the probe
     home = Path(os.path.expanduser("~"))
     folder = {"ssh-folder": home / ".ssh", "project": tree / "repo",
               "group-writable": home / ".ssh" / "FAKE-shared",

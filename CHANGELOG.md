@@ -109,7 +109,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 ### Fixed
 
 - The broker refuses requests after `[copy] ssh_config` changes, and a request to a host that
-  ssh now sends to another account than at its start (an `Include`), until it is restarted.
+  ssh now sends to another account than at its start (an `Include`), or for which ssh could not
+  name the account (at the start or at the request), until it is restarted.
   The broker and `doctor` run `ssh -G` in the gateway (no network, no unix socket, no write
   outside a scratch folder), so a `Match exec` in an included file cannot change files or reach
   the network or a shared connection.

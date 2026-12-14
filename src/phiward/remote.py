@@ -189,17 +189,33 @@ def aliases(cfg: config.Config) -> List[str]:
 def take_identities(cfg: Optional[config.Config]) -> None:
     """At the broker's start: the account ssh reaches for each alias (None: forget them)."""
     _AT_START.clear()
-    for host in aliases(cfg) if cfg is not None else []:
-        _AT_START[host] = ssh_identity(_ssh_file(cfg), host)
+    hosts = aliases(cfg) if cfg is not None else []
+    for host in hosts:  # each alias is the broker's before ssh is asked: none goes unchecked
+        _AT_START[host] = None
+    for host in hosts:
+        try:
+            _AT_START[host] = ssh_identity(_ssh_file(cfg), host)
+        except Exception:  # noqa: BLE001 - stays None: requests to it are refused
+            pass
 
 
 def identity_problem(cfg: config.Config, host: str) -> str:
     """Why a request to `host` is refused because ssh now sends it to another account than at
-    the broker's start (the ssh config, or a file it includes, changed), or ""."""
+    the broker's start (the ssh config, or a file it includes, changed), or cannot say which
+    account it reaches, now or at the start; or ""."""
     if host not in _AT_START:  # not the broker, or a host the config gained (config_print)
         return ""
-    if ssh_identity(_ssh_file(cfg), host) == _AT_START[host]:
+    then, now = _AT_START[host], ssh_identity(_ssh_file(cfg), host)
+    if then is not None and now == then:
         return ""
+    if _ssh() is None:
+        return ("there is no system ssh (/usr/bin, /bin, /usr/sbin, /sbin) to say which account "
+                f"{host} reaches; the operator installs the OpenSSH client and restarts the broker")
+    if then is None or now is None:  # no answer is never taken as the same account
+        when = "when the broker started" if then is None else "now"
+        return (f"ssh could not say which account it reaches for {host} {when} (`ssh -G` with "
+                "[copy] ssh_config failed or took over 10 s); the operator fixes the ssh config "
+                "or a file it includes, and restarts the broker")
     return (f"the ssh config now sends {host} to another account than when the broker started; "
             "the operator checks the change and restarts the broker")
 
