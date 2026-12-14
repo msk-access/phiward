@@ -244,10 +244,10 @@ def ssh_command(cfg: config.Config, sock: str = "",
                 stdin_null: bool = False) -> Optional[List[str]]:
     """The ssh argv without the host: the operator's chosen config only, no proxy or local
     command, no forwarding, no terminal, never a prompt; with `sock`, through that socket and
-    never a new login. `stdin_null`: this ssh knows `StdinNull` (OpenSSH 8.7 and later), so
-    the config may set it, also only for a command (`Match command`), which would end a push's
-    stream, and every remote run at once (its watchdog reads the end of stdin as the client
-    gone): ssh gets `StdinNull=no` (an older ssh would refuse the option)."""
+    never a new login. `stdin_null`: a remote run, and this ssh knows `StdinNull` (OpenSSH 8.7
+    and later), so the config may set it, also only for a command (`Match command`), which
+    would end every remote run at once (its watchdog reads the end of stdin as the client gone):
+    ssh gets `StdinNull=no` (an older ssh would refuse the option)."""
     ssh = _ssh()
     if ssh is None:
         return None
@@ -268,22 +268,29 @@ class Route:
     net: bool
     deny_read: List[str]
     allow_read: List[str]
+    # the operator's ssh config sets `StdinNull yes` for the host (as `ssh -G` reads it): a push
+    # would send nothing; a remote run overrides it (`route(watch=True)`)
+    no_stdin: bool = False
 
 
-def route(cfg: config.Config, host: str) -> Tuple[Optional[Route], str]:
-    """(the route to `host`, "") or (None, why not)."""
+def route(cfg: config.Config, host: str, watch: bool = False) -> Tuple[Optional[Route], str]:
+    """(the route to `host`, "") or (None, why not). `watch`: a remote run, whose watchdog needs
+    ssh's stdin open while the run lasts: it gets `StdinNull=no`. A copy keeps the operator's
+    setting (`Route.no_stdin`)."""
     settings, why = ssh_settings(cfg, host)
     if settings is None:  # said once: not asked again (a config that hangs waits once)
         return None, why
     # `ssh -G` names every setting this ssh knows; it has no command, so a `Match command`
-    # would not show what the real run gets: StdinNull=no whenever the ssh knows it
-    stdin_null = "stdinnull" in settings
+    # would not show what the real run gets: a remote run gets StdinNull=no whenever the ssh
+    # knows it
+    stdin_null = watch and "stdinnull" in settings
+    no_stdin = settings.get("stdinnull") == "yes"
     if not cfg.use_shared_connection:
         ssh = ssh_command(cfg, stdin_null=stdin_null)
         if ssh is None:
             return None, "there is no system ssh"
         # the older way: ssh logs in itself, so it reads the credentials and has the network
-        return Route(ssh, "", True, [], []), ""
+        return Route(ssh, "", True, [], [], no_stdin), ""
     sock, why = shared_socket(cfg, host, settings=settings)
     if why:
         return None, why
@@ -295,7 +302,7 @@ def route(cfg: config.Config, host: str) -> Tuple[Optional[Route], str]:
         return None, "there is no system ssh"
     from phiward import run
     allow = [cfg.ssh_config] if cfg.ssh_config else []
-    return Route(ssh, sock, False, run.gateway_hidden(cfg), allow), ""
+    return Route(ssh, sock, False, run.gateway_hidden(cfg), allow, no_stdin), ""
 
 
 # -- pushes ------------------------------------------------------------------------------------

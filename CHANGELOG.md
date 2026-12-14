@@ -105,8 +105,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - `phiward run --remote`: a command on the host now ends when its ssh goes (a cancel, a broker
   that stops), also a program that ignores SIGTERM and what it started in the command's
   process group. The login shell still runs the command, so its functions (`module`) work. phiward
-  passes `StdinNull=no` to an ssh that knows it (OpenSSH 8.7 and later), so a `StdinNull yes`
-  in the ssh config, also one under `Match command`, does not end a run or a push at once.
+  passes `StdinNull=no` to a remote run's ssh that knows it (OpenSSH 8.7 and later), so a
+  `StdinNull yes` in the ssh config, also one under `Match command`, does not end a run at once.
+  A push keeps the config's setting: when `ssh -G` shows `StdinNull yes` for the host, the push
+  is refused, with the setting to change.
   When `ssh -G` does not answer within 10 seconds, cannot start or rejects the ssh config, the
   request is refused, with no second wait, also with `use_shared_connection = false`; the
   refusal names the ssh config to check, says that ssh could not start, or gives the command

@@ -129,6 +129,17 @@ def test_a_connection_that_is_not_running_is_refused(tree, hpc, monkeypatch, how
     assert not hpc["sink"].exists()
 
 
+def test_a_push_through_a_config_that_sets_stdinnull_is_refused(tree, hpc):
+    """`StdinNull yes` in the operator's ssh config for the host (as `ssh -G` reads it) would
+    give the push's ssh no stdin: the push is refused with the setting to change, and nothing is
+    sent. phiward does not override it for a push."""
+    fake = tree / "pub" / "fake-ssh"
+    fake.write_text(fake.read_text().replace('echo "stdinnull no"', 'echo "stdinnull yes"'))
+    code, out = push(tree, "README.md", "hpc-test:/work/me")
+    assert code == 2 and "sets `StdinNull yes`" in out and "first value it finds" in out, out
+    assert not hpc["sink"].exists()
+
+
 def test_the_route_reads_no_credential_and_has_no_network(tree, hpc):
     from phiward import config
     rt, why = remote.route(config.load(str(tree / "repo")), "hpc-test")

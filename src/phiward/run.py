@@ -813,7 +813,7 @@ def _execute_remote(a: RunArgs, cwd: str, env: Dict[str, str], out: TextIO, cfg:
         out.write(f"run refused: {why}\n")
         return 2
     from phiward import remote as rmt
-    rt, why = rmt.route(cfg, a.remote)
+    rt, why = rmt.route(cfg, a.remote, watch=True)
     if rt is None:
         out.write(f"run refused: {why}\n")
         return 2

@@ -344,15 +344,16 @@ def test_a_function_of_the_remote_login_shell_still_runs(tree, monkeypatch):
     assert code == 0 and "ran module avail\n" in out.getvalue(), out.getvalue()
 
 
+@pytest.mark.parametrize("what", ["remote-run", "copy"])
 @pytest.mark.parametrize("shared", [True, False], ids=["shared-connection", "own-login"])
 @pytest.mark.parametrize("says", ["stdinnull yes", "stdinnull no", ""],
                          ids=["set", "set-for-commands-only", "older-ssh"])
-def test_ssh_always_reads_its_stdin(tree, monkeypatch, says, shared):
-    """A config's `StdinNull yes` would end a push's stream, and every remote run at once (its
-    watchdog reads the end of stdin as the client gone). `ssh -G` has no command, so it misses
-    a `Match command` or `Match sessiontype` that sets it for the real run: every ssh that knows
-    the setting (`ssh -G` names it) gets `StdinNull=no`; an older ssh, which would refuse the
-    option, does not."""
+def test_only_a_remote_runs_ssh_overrides_stdinnull(tree, monkeypatch, says, shared, what):
+    """A config's `StdinNull yes` would end every remote run at once (its watchdog reads the end
+    of stdin as the client gone). `ssh -G` has no command, so it misses a `Match command` or
+    `Match sessiontype` that sets it for the real run: a remote run's ssh that knows the setting
+    (`ssh -G` names it) gets `StdinNull=no`; an older ssh, which would refuse the option, does
+    not. A copy's ssh never does: the operator's setting stands for what a push sends."""
     from phiward import config, remote
     fake = tree / "pub" / "fake-ssh"
     fake.parent.mkdir(exist_ok=True)
@@ -362,11 +363,25 @@ def test_ssh_always_reads_its_stdin(tree, monkeypatch, says, shared):
     monkeypatch.setattr(copying, "system_program", lambda name: str(fake))
     monkeypatch.setattr(remote, "shared_socket",
                         lambda cfg, host, **_: (str(tree / "pub" / "s"), ""))
-    cfg = config.load(str(tree / "repo"))
-    cfg.use_shared_connection = shared
-    rt, why = remote.route(cfg, "hpc-test")
-    assert rt is not None, why
-    assert ("StdinNull=no" in rt.ssh) is bool(says), rt.ssh
+    if what == "remote-run":  # `phiward run --remote`, up to the start of its ssh
+        user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["sh"]\n'
+                 'roots = ["/data/protected"]\n'
+                 + ("" if shared else "use_shared_connection = false\n"))
+        started = []
+        monkeypatch.setattr(run, "run_confined",
+                            lambda cmd, *a, **k: started.append(cmd) or 0)
+        out = io.StringIO()
+        code = run.execute(["--remote", "hpc-test", "--", "sh", "-c", "true"],
+                           str(tree / "repo"), dict(os.environ), out)
+        assert code == 0 and len(started) == 1, out.getvalue()
+        ssh = started[0]
+    else:
+        cfg = config.load(str(tree / "repo"))
+        cfg.use_shared_connection = shared
+        rt, why = remote.route(cfg, "hpc-test")
+        assert rt is not None, why
+        ssh = rt.ssh
+    assert ("StdinNull=no" in ssh) is (what == "remote-run" and bool(says)), ssh
 
 
 @pytest.mark.parametrize("shared", [True, False], ids=["shared-connection", "own-login"])
