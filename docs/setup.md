@@ -562,7 +562,10 @@ answers from it, and only if no one changed the file since `setup` read it; it k
 file in `.bak`. A file you chose yourself is never changed: `setup` prints the lines to put first
 in it, with the same `Host *` line. It checks a file you chose also when the short name is set
 only by `Host *` or an `Include`. When the short name goes to another account than your answers,
-`setup` asks whether to keep the copy remotes set for the old account (default no); the
+or ssh cannot say which account it went to (no system ssh, or `ssh -G` with phiward's ssh config
+fails), `setup` asks whether to keep the copy remotes set for it (default no). Copy remotes set
+before phiward had an ssh config (`setup --first-run --remote`) were set for the short name
+only: `setup` names them and asks whether to keep them (default yes). In each case the
 `[remote] roots` stay, so their paths are still masked. Close a shared connection that is still
 open: it keeps the old account. A socket named with `%C`, `%h` or `%r` has the old account's
 name, so close it by that socket (`ssh -S OLD-SOCKET -O exit NAME`; `ls ~/.ssh` shows it).

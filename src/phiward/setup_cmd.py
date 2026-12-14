@@ -1515,17 +1515,33 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             if not why:
                 break
             ask.say(f"  Refused: {why}. Try again.")
-        now = remote.ssh_identity(old_ssh, alias, confined=False) \
-            if os.path.isfile(old_ssh) else None
+        now = remote.ssh_identity(old_ssh, alias, confined=False) if old_ssh else None
         olds = [r for r in cp.get("remotes", []) if r.startswith(alias + ":")
                 and r != f"{alias}:{work}"]
-        if now and olds and not _same_account(now, login, user):
-            # the answers send the alias to another account: what was set for the old one is
-            # asked about; its [remote] roots stay (a root dropped would stop masking there)
-            ask.say(f"  {alias} goes to {now[1]}@{now[0]} now; your answers send it to "
-                    f"{user}@{login}. Copy remotes set for {now[1]}@{now[0]}: {', '.join(olds)}")
-            if not ask.yes(f"  Keep them for {user}@{login}?", False):
-                cp["remotes"] = [r for r in cp.get("remotes", []) if r not in olds]
+        keep = True
+        if olds and not old_ssh:
+            # no ssh config of phiward's yet (`setup --first-run --remote`): they were set for
+            # the short name, not for an account; said and asked, kept by default
+            ask.say(f"  Copy remotes set for the short name {alias} only (phiward had no ssh "
+                    f"config): {', '.join(olds)}")
+            keep = ask.yes(f"  Keep them for {user}@{login} too?", True)
+        elif olds and not _same_account(now, login, user):
+            # the answers send the alias to another account, or ssh cannot say which account
+            # it went to (never taken as the answered one): what was set for it is asked
+            # about; its [remote] roots stay (a root dropped would stop masking there)
+            if now is None:
+                cause = ("there is no system ssh" if remote._ssh() is None
+                         else f"`ssh -G -F {old_ssh} {alias}` failed or took over 10 s; run it "
+                         "to see why")
+                ask.say(f"  Setup cannot tell which account {alias} went to ({cause}). Copy "
+                        f"remotes set for {alias}: {', '.join(olds)}")
+            else:
+                ask.say(f"  {alias} goes to {now[1]}@{now[0]} now; your answers send it to "
+                        f"{user}@{login}. Copy remotes set for {now[1]}@{now[0]}: "
+                        f"{', '.join(olds)}")
+            keep = ask.yes(f"  Keep them for {user}@{login}?", False)
+        if not keep:
+            cp["remotes"] = [r for r in cp.get("remotes", []) if r not in olds]
         remotes = list(cp.get("remotes", []))
         if f"{alias}:{work}" not in remotes:
             remotes.append(f"{alias}:{work}")

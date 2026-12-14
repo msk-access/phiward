@@ -741,24 +741,41 @@ def test_the_cluster_defaults_come_from_what_ssh_reads(lin, monkeypatch):
 
 
 @pytest.mark.parametrize("keep", ["n", "y"])
-def test_a_retargeted_alias_asks_about_its_old_copy_remotes(lin, monkeypatch, keep):
-    # the answers send the alias to another account: its old copy remotes are asked about
+@pytest.mark.parametrize("why", ["another-account", "ssh-cannot-say", "no-ssh",
+                                 "no-ssh-config"])
+def test_a_retargeted_alias_asks_about_its_old_copy_remotes(lin, monkeypatch, keep, why):
+    # the answers send the alias to another account, or ssh cannot say which account it went
+    # to (an unknown account is never the answered one): its old copy remotes are asked about
     # (default no); its roots stay, since a root dropped would stop masking that path
     from phiward import pin, remote
-    if remote._ssh() is None:
+    if why == "no-ssh":
+        monkeypatch.setattr(remote, "_ssh", lambda: None)
+    elif remote._ssh() is None:
         pytest.skip("no system ssh")  # setup asks ssh where the alias goes
     _rows(monkeypatch)
     monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
     ssh = lin.parent / "pub" / "FAKE-ssh_config"
-    ssh.write_text(OLD_SSH)
-    cfg = (f'[copy]\nssh_config = "{ssh}"\nremotes = ["FAKE-hpc:/FAKE/oldwork"]\n'
+    ssh.write_text("FAKE-not-an-option yes\n" + OLD_SSH if why == "ssh-cannot-say" else OLD_SSH)
+    # no-ssh-config: as `setup --first-run --remote` writes it, remotes for the short name only
+    own = "" if why == "no-ssh-config" else f'ssh_config = "{ssh}"\n'
+    cfg = (f'[copy]\n{own}remotes = ["FAKE-hpc:/FAKE/oldwork"]\n'
            '[remote]\nhosts = ["FAKE-hpc"]\nroots = ["FAKE-hpc:/FAKE/oldwork"]\n')
     answers = ["1", str(lin.parent / "phi"), "", "", "", "n", "1",
                "y", "", "new.example.invalid", "FAKE-new", "/FAKE/work", keep, "",
                "y", "y", "n", "n", "n", "n"]
     _code, text, path = _dialogue(lin, answers, cfg_text=cfg)
     flat = " ".join(text.split())
-    assert "FAKE-hpc:/FAKE/oldwork" in flat and "FAKE-old@old.example.invalid" in flat, text
+    assert "FAKE-hpc:/FAKE/oldwork" in flat and "Keep them for FAKE-new@new.example.invalid" \
+        in flat, text
+    # the cause as it is: the account ssh names, or why setup cannot tell
+    assert ("FAKE-old@old.example.invalid" in flat) is (why == "another-account"), text
+    cause = {"ssh-cannot-say": f"`ssh -G -F {ssh} FAKE-hpc` failed or took over 10 s",
+             "no-ssh": "there is no system ssh"}.get(why)
+    assert cause is None or ("cannot tell which account FAKE-hpc went to" in flat
+                             and cause in flat), text
+    if why == "no-ssh-config":  # set for the short name, no account: kept unless dropped
+        assert "set for the short name FAKE-hpc only" in flat and "account" not in \
+            flat.split("set for the short name")[1][:120], text
     got = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
     assert ("FAKE-hpc:/FAKE/oldwork" in got.remotes) is (keep == "y"), text
     assert "FAKE-hpc:/FAKE/work" in got.remotes, text

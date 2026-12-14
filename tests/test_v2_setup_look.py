@@ -90,8 +90,11 @@ DEFAULTS = sorted([
     ("yes", "Approve these found program s", "default"),
     ("yes", "Do you work with an", "False"),
     ("yes", "Fix it now?", "True"),
-    # an alias the answers send to another account: its old copy remotes go unless kept
+    # an alias the answers send to another account, or whose account ssh cannot say: its old
+    # copy remotes go unless kept
     ("yes", "Keep them for user login", "False"),
+    # remotes set for the short name only (no ssh config of phiward's): kept unless dropped
+    ("yes", "Keep them for user login", "True"),
     ("yes", "Keep your config as it", "True"),
     ("yes", "Limit the network of shell", "bool(nw.get('limit', profile == 1))"),
     ("yes", "Put ~/claude-env/sandbox-bin first on PATH", "True"),

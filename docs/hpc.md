@@ -287,7 +287,8 @@ on every machine that reads your home.
 ### When the ssh config changes
 
 The broker refuses every request after `[copy] ssh_config` changes, and a request to a host
-that ssh now sends to another account (for example through an `Include`), until you restart it.
+that ssh now sends to another account (for example through an `Include`), or for which ssh
+cannot say which account it reaches, until you restart it.
 A shared connection that is still open keeps the account it logged in with. Close it before you
 change the host or the user (`ssh -O exit HOST`), then log in again. With `ControlPath
 ~/.ssh/cm-%C` (or `%h`, `%r`) the socket's name follows the host and the user, so after the
