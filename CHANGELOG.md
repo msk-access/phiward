@@ -107,8 +107,7 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   process group. The login shell still runs the command, so its functions (`module`) work. phiward
   passes `StdinNull=no` to a remote run's ssh that knows it (OpenSSH 8.7 and later), so a
   `StdinNull yes` in the ssh config, also one under `Match command`, does not end a run at once.
-  A push keeps the config's setting: when `ssh -G` shows `StdinNull yes` for the host, the push
-  is refused, with the setting to change.
+  A push keeps the config's setting.
   When `ssh -G` does not answer within 10 seconds, cannot start or rejects the ssh config, the
   request is refused, with no second wait, also with `use_shared_connection = false`; the
   refusal names the ssh config to check, says that ssh could not start, or gives the command
@@ -118,6 +117,11 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   process), then start it again. An ssh that reads its config and does not end in time, or is
   interrupted with Ctrl-C (`ssh -G`, `ssh -O check`, also in `phiward setup`), is
   stopped with the `Match exec` helpers it started.
+- `phiward copy` to a host: a push whose stream does not reach the host (an ssh config that
+  sets `StdinNull yes` for it, also under `Match command`) fails with the setting to check.
+  Before, with a `tar` that takes an empty stream for an empty archive (bsdtar), it said
+  `copy sent` though nothing arrived. The stream now starts with a fixed line that the host
+  checks before it unpacks.
 - The broker: a done file and a request are written whole or not at all. A reply that cannot be
   written yet (a full disk) is kept and written once it can be, while its client waits. A broker
   killed while a reply waits leaves the request to the next broker, which answers it as lost, so

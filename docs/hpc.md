@@ -290,9 +290,10 @@ phiward run --remote cluster -- squeue -u yourname
   as before, and the command's stdin is empty, as before. Your login files do not get that
   empty stdin: a line in them that reads stdin (`read`, a tool that asks) waits until Ctrl-C.
   phiward passes `StdinNull=no` to a remote run's ssh that knows it, so a `StdinNull yes` in
-  your ssh config does not end the run at once. A push keeps that setting: when `ssh -G` shows
-  `StdinNull yes` for the host, the push is refused. One set only under `Match command` (which
-  `ssh -G` cannot see) gives the push an empty stream: do not set it for a host you push to.
+  your ssh config does not end the run at once. A push keeps that setting. Its stream starts
+  with a fixed line, and the host refuses a push whose first line does not arrive, so a
+  `StdinNull yes` that applies to a push (also under `Match command`) makes it fail, never look
+  sent.
 - **Tested against a real cluster** from macOS: remote runs, a push, a pull into a protected
   folder, a refused push of `~/.ssh`, the session's own `ssh` failing, and a refusal with the
   shared connection stopped.

@@ -529,12 +529,6 @@ def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sani
     if rt is None:
         out.write(f"copy refused: {why}\n")
         return 2
-    if rt.no_stdin:
-        out.write("copy refused: phiward's ssh config ([copy] ssh_config) sets `StdinNull yes` "
-                  "for this host, so the push's ssh would read nothing to send. The operator "
-                  "changes or removes the `StdinNull yes` that applies to the host there (ssh "
-                  "uses the first value it finds), then push again\n")
-        return 2
     run.add_remote_roots(san, cfg)
     sent = rmt.Counts()
     cmd = rt.ssh + [host, "--", rmt.receive_script(path)]

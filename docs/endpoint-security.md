@@ -295,8 +295,8 @@ gateway's profile, and says what is missing. It starts G2, D2, L4 and L5.
   A remote run's ssh (`phiward run --remote`, above the list) carries `-o StdinNull=no` after
   `-T`: an ssh config may set `StdinNull yes`, and without stdin a remote run would end at once.
   An ssh older than OpenSSH 8.7 does not know the option, and there it is left out. A copy's ssh
-  (C3, C7, C8) does not carry it: a push is refused when `ssh -G` shows `StdinNull yes` for the
-  host.
+  (C3, C7, C8) does not carry it. A push's stream starts with a fixed line, and its remote
+  command (C7) fails when that line does not arrive.
 - R1, R2 and C7 have no regex. Their full text is longer than 256 characters, and a regex for
   its first part would also admit that text with any command after it. If you need an
   exception for them, match the exact command line instead: R1 and R2 are the same on every

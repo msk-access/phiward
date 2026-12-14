@@ -268,15 +268,12 @@ class Route:
     net: bool
     deny_read: List[str]
     allow_read: List[str]
-    # the operator's ssh config sets `StdinNull yes` for the host (as `ssh -G` reads it): a push
-    # would send nothing; a remote run overrides it (`route(watch=True)`)
-    no_stdin: bool = False
 
 
 def route(cfg: config.Config, host: str, watch: bool = False) -> Tuple[Optional[Route], str]:
     """(the route to `host`, "") or (None, why not). `watch`: a remote run, whose watchdog needs
     ssh's stdin open while the run lasts: it gets `StdinNull=no`. A copy keeps the operator's
-    setting (`Route.no_stdin`)."""
+    setting (a push whose stream does not arrive fails on the host: `_RECEIVE`)."""
     settings, why = ssh_settings(cfg, host)
     if settings is None:  # said once: not asked again (a config that hangs waits once)
         return None, why
@@ -284,13 +281,12 @@ def route(cfg: config.Config, host: str, watch: bool = False) -> Tuple[Optional[
     # would not show what the real run gets: a remote run gets StdinNull=no whenever the ssh
     # knows it
     stdin_null = watch and "stdinnull" in settings
-    no_stdin = settings.get("stdinnull") == "yes"
     if not cfg.use_shared_connection:
         ssh = ssh_command(cfg, stdin_null=stdin_null)
         if ssh is None:
             return None, "there is no system ssh"
         # the older way: ssh logs in itself, so it reads the credentials and has the network
-        return Route(ssh, "", True, [], [], no_stdin), ""
+        return Route(ssh, "", True, [], []), ""
     sock, why = shared_socket(cfg, host, settings=settings)
     if why:
         return None, why
@@ -302,7 +298,7 @@ def route(cfg: config.Config, host: str, watch: bool = False) -> Tuple[Optional[
         return None, "there is no system ssh"
     from phiward import run
     allow = [cfg.ssh_config] if cfg.ssh_config else []
-    return Route(ssh, sock, False, run.gateway_hidden(cfg), allow, no_stdin), ""
+    return Route(ssh, sock, False, run.gateway_hidden(cfg), allow), ""
 
 
 # -- pushes ------------------------------------------------------------------------------------
@@ -473,6 +469,7 @@ def feeder(sources: Sequence[Source], limit: int, counts: Counts) -> Callable[[B
     """A function that writes the tar stream of the sources into ssh's input. It never resolves
     a path again: only the checked ones, opened without following a link."""
     def feed(stream: BinaryIO) -> None:
+        stream.write(PUSH_LINE)
         with tarfile.open(fileobj=stream, mode="w|", format=tarfile.PAX_FORMAT) as tar:
             def visit(name: str, fd: int, st: os.stat_result) -> None:
                 ti = tarfile.TarInfo(name)
@@ -499,11 +496,18 @@ def feeder(sources: Sequence[Source], limit: int, counts: Counts) -> Callable[[B
     return feed
 
 
-# the receiving side of a push, in sh (the login shell may be csh or fish): make the folder,
-# then refuse when it is, by its real path, the home folder or above it (a push there could plant
-# your login files; a name cannot tell where a cluster keeps home folders), then unpack. Only
-# characters that sh, csh and fish all leave alone inside single quotes.
-_RECEIVE = ('mkdir -p -- "$1" && d=$(cd -- "$1" && pwd -P) && h=$(cd && pwd -P) && '
+# the first line of a push's stream, before the tar stream: the host checks it arrived
+PUSH_LINE = b"phiward-push\n"
+# the receiving side of a push, in sh (the login shell may be csh or fish): refuse when the
+# stream's first line did not arrive (ssh gave the command no stdin: `StdinNull yes` in the ssh
+# config, which a push keeps; some tar takes an empty stream for an empty archive), make the
+# folder, then refuse when it is, by its real path, the home folder or above it (a push there
+# could plant your login files; a name cannot tell where a cluster keeps home folders), then
+# unpack the rest. `read` takes the line alone from a pipe. Only characters that sh, csh and
+# fish all leave alone inside single quotes.
+_RECEIVE = ('IFS= read -r p; case "$p" in phiward-push) ;; *) echo "phiward: no data reached the '
+            'host: check that the ssh config of phiward does not set StdinNull yes for it" >&2; '
+            'exit 3;; esac && mkdir -p -- "$1" && d=$(cd -- "$1" && pwd -P) && h=$(cd && pwd -P) && '
             'case "$d" in /) exit 3;; esac && case "$h/" in "$d"/*) '
             'echo "phiward: the destination is your home folder or above it" >&2; exit 3;; esac '
             # keep existing files: --skip-old-files where tar has it (GNU tar 1.28 and later),
@@ -513,8 +517,8 @@ _RECEIVE = ('mkdir -p -- "$1" && d=$(cd -- "$1" && pwd -P) && h=$(cd && pwd -P) 
 
 
 def receive_script(path: str) -> str:
-    """The remote command of a push: make the folder, check it is not the home folder or above
-    it, unpack the stream into it. The path holds only safe characters (copying._SAFE_PATH);
+    """The remote command of a push: check the stream's first line arrived, make the folder,
+    check it is not the home folder or above it, unpack the stream into it. The path holds only safe characters (copying._SAFE_PATH);
     quoting keeps it one word in sh, csh and fish."""
     return f"sh -c {shlex.quote(_RECEIVE)} sh {shlex.quote(path)}"
 

@@ -408,7 +408,8 @@ def _remote_push(tmp_path, dest, home):
         info.size = len(data)
         t.addfile(info, io.BytesIO(data))
     script = remote.receive_script(str(dest))
-    return subprocess.run(["/bin/sh", "-c", script], input=buf.getvalue(), capture_output=True,
+    return subprocess.run(["/bin/sh", "-c", script], input=remote.PUSH_LINE + buf.getvalue(),
+                          capture_output=True,
                           env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, timeout=30)
 
 
@@ -718,7 +719,7 @@ def test_a_push_sends_files_without_the_executable_bit(tmp_path):
     os.chmod(script, 0o755)
     buf = io.BytesIO()
     remote.feeder(remote.resolve([str(src) + "/"], str(tmp_path)), 1 << 30, remote.Counts())(buf)
-    buf.seek(0)
+    buf.seek(len(remote.PUSH_LINE))  # the stream's first line, then the tar stream
     with tarfile.open(fileobj=buf) as t:
         modes = {m.name: m.mode for m in t.getmembers()}
     assert modes["run.sh"] == 0o644
