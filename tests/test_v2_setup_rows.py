@@ -12,6 +12,7 @@ skip. The rows only pick messages: no decision reads them.
 Made-up trees and stub rows only. The Linux tests patch `sys.platform`, so they run on a Mac too.
 """
 
+import errno
 import io
 import os
 import sys
@@ -493,7 +494,8 @@ def _plant_before_the_write(monkeypatch, plant):
     monkeypatch.setattr(setup_cmd.Ask, "yes", yes)
 
 
-@pytest.mark.parametrize("case", ["first", "rerun", "made-since", "made-at-the-move"])
+@pytest.mark.parametrize("case", ["first", "rerun", "made-since", "made-at-the-move",
+                                  "no-hard-links"])
 def test_setup_writes_the_config_only_over_the_file_it_read(lin, monkeypatch, case):
     # an empty or half-written config loads, with nothing protected: a reader sees the file
     # setup read or the whole new one. A config another program made after setup read the
@@ -517,6 +519,10 @@ def test_setup_writes_the_config_only_over_the_file_it_read(lin, monkeypatch, ca
     monkeypatch.setattr(os, "replace", move)
     monkeypatch.setattr(os, "link", lambda a, b, **kw: move(a, b, lambda a, b: real_link(
         a, b, **kw)))
+    if case == "no-hard-links":  # FAT, some shares: a new file cannot get its name by a link
+        def no_link(a, b, **kw):
+            raise OSError(errno.EPERM, "Operation not permitted")
+        monkeypatch.setattr(os, "link", no_link)
     if case == "made-since":
         def plant():
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -529,6 +535,11 @@ def test_setup_writes_the_config_only_over_the_file_it_read(lin, monkeypatch, ca
     names = [n.name for n in path.parent.iterdir()]
     assert not [n for n in names if n.endswith(".tmp")], names
     bak = path.parent / "config.toml.bak"
+    if case == "no-hard-links":  # nothing written, the cause and the next step, no traceback
+        assert not path.exists() and f"{path}: its file system has no hard links" in flat, text
+        assert f"touch {path}" in flat and "Nothing was written." in flat, text
+        assert "Then run `(cd ~ && phiward setup)` again" in flat, text
+        return
     if case in ("made-since", "made-at-the-move"):
         assert path.read_text() == other and "changed since setup read it" in flat, text
         assert states == ([other] if case == "made-at-the-move" else []) \

@@ -1630,8 +1630,9 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                 "this home.")
     try:
         _doing(f"write {path}", lambda: _write(path, text, seen))
-    except safeio.Changed:
-        ask.say(CHANGED.format(path=path))
+    except (safeio.Changed, safeio.NoHardLinks) as exc:
+        ask.say(CHANGED.format(path=path) if isinstance(exc, safeio.Changed) else
+                f"{exc} Then run `(cd ~ && phiward setup)` again.")
         _nothing_more(ask)
         return 3
     _WRITES.append(f"wrote {path}" + (" (the old file is in .bak)" if old else ""))
@@ -1642,6 +1643,9 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                    lambda: safeio.replace_checked(ssh_file[0], None, ssh_file[1]))
         except safeio.Changed:
             ask.say(f"Kept phiward's ssh config as it is: {ssh_file[0]}")
+        except safeio.NoHardLinks as exc:
+            ask.say(f"Not written: phiward's ssh config. {exc} Then run "
+                    "`(cd ~ && phiward setup)` again.")
         except OSError as exc:
             ask.say(f"Not written: phiward's ssh config {ssh_file[0]} ({type(exc).__name__}).")
         else:
@@ -1692,8 +1696,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             _doing("record the pins", lambda: pin.write_pins(
                 pinned_cfg, env=pe0, approve=approve, programs=records, seen=pins_seen))
         except OSError as exc:
-            why = "it changed since setup read it" if isinstance(exc, safeio.Changed) \
-                else type(exc).__name__
+            why = ("it changed since setup read it" if isinstance(exc, safeio.Changed)
+                   else str(exc) if isinstance(exc, safeio.NoHardLinks) else type(exc).__name__)
             ask.say(f"Not pinned ({why}); run `phiward pin` later")
         else:
             _WRITES.append("recorded the pins (as `phiward pin` does)")
@@ -1755,6 +1759,8 @@ def _write_pending(ask: Ask, path: str, env: Dict[str, str],
             _write(path, text, seen)
         except safeio.Changed:
             ask.say(CHANGED.format(path=path))
+        except safeio.NoHardLinks as exc:
+            ask.say(f"{exc} Then run `(cd ~ && phiward setup)` again.")
         else:
             _WRITES.append(f"wrote {path} (the old file is in .bak)")
             _done(ask, f"Written: {path} (mode 0600, the old file is in .bak)")
@@ -2006,6 +2012,11 @@ def first_run(argv: List[str], fout: TextIO) -> int:
         data["remote"] = {"roots": sorted(set(remotes))}  # ALIAS:/path: that alias only
     try:
         _write(path, dump(data), None)
+    except safeio.NoHardLinks as exc:
+        sys.stderr.write(f"setup --first-run: {exc} Then run `(cd ~ && phiward setup)` in "
+                         "your own terminal (--first-run makes only a config that is not "
+                         "there).\n")
+        return 2
     except safeio.Changed:
         sys.stderr.write("setup --first-run: a user config was made meanwhile; change it in "
                          "your own terminal with `(cd ~ && phiward setup)`. Nothing was "

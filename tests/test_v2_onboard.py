@@ -125,6 +125,60 @@ def test_init_does_not_replace_a_repo_config_changed_while_it_read_it(tree, monk
     assert any("changed while init read it" in x for x in out), out
 
 
+@pytest.mark.parametrize("entry", ["init", "first-run", "pin"])
+def test_a_new_file_where_there_are_no_hard_links_is_refused_plainly(tree, monkeypatch, capsys,
+                                                                      entry):
+    # a file not there yet gets its name by a hard link (never over a file another program
+    # makes meanwhile); where the file system has none (FAT, some shares), nothing is written,
+    # and the message says why and what to do, with no traceback
+    import errno
+    from phiward import init, pin, setup_cmd
+
+    def no_link(*a, **kw):
+        raise OSError(errno.EPERM, "Operation not permitted")  # as FAT and some shares answer
+    monkeypatch.setattr(os, "link", no_link)
+    out = io.StringIO()
+    if entry == "init":
+        proj = tree / "repo"
+        (proj / "data").mkdir(exist_ok=True)
+        target = proj / config.REPO_FILE
+        lines = []
+        code = init._add_roots(str(proj), ["data"], lines)
+        out.write("\n".join(lines))
+    elif entry == "first-run":
+        for name in ("PHIWARD_CONFIG", "PHIWARD_SPOOL"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("HOME", str(tree / "home"))
+        target = tree / "home" / ".config" / "phiward" / "config.toml"
+        code = setup_cmd.main(["--first-run", "--root", str(tree / "phi")], fout=out)
+    else:
+        Path(os.environ["PHIWARD_CONFIG"]).write_text(
+            f'[protected_paths]\nroots = ["{tree}/phi"]\n[broker]\ncommands = ["FAKE-tool"]\n')
+        monkeypatch.setattr(pin, "program_record",
+                            lambda cfg, path=None: ["a" * 64 + "  /FAKE/bin/FAKE-tool"])
+        target = Path(pin.pins_path())
+
+        class TtyIO(io.StringIO):
+            def isatty(self):
+                return True
+        out = TtyIO()  # pin asks for a yes in a terminal
+        code = pin.main([], TtyIO("\ny\n"), out)
+    text = " ".join((out.getvalue() + capsys.readouterr().err).split())
+    assert code != 0 and not target.exists(), text
+    assert f"{target}: its file system has no hard links" in text, text
+    assert "was not written" in text and f"touch {target}" in text, text
+    then = {"init": "run the same `phiward init` again",
+            "first-run": "Then run `(cd ~ && phiward setup)` in your own terminal",
+            "pin": "Then run `phiward pin` again"}[entry]
+    assert then in text, text
+    assert not [n for n in os.listdir(target.parent) if n.endswith(".tmp")]
+    if entry != "first-run":  # the step works: over an empty file, still with no hard links
+        target.touch()
+        again = (init._add_roots(str(proj), ["data"], []) if entry == "init"
+                 else pin.main([], TtyIO("\ny\n"), TtyIO()))
+        assert again == 0 and target.read_text(), target
+
+
 def test_init_refuses_the_home_folder(tree):
     assert ph(["init"], tree / "home").returncode == 2
 

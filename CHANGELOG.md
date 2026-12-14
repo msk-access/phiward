@@ -122,7 +122,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   showed (another writer meanwhile: nothing is written), and the ssh repair goes in place only
   once ssh reads the answers from it. Each write is flushed to the disk before it replaces the
   file. A file they found missing is written only while its name is still free, so a file
-  another program makes meanwhile is kept.
+  another program makes meanwhile is kept. That takes a hard link: on a file system without
+  them (FAT, some network shares), `setup`, `setup --first-run`, `phiward init` and
+  `phiward pin` write nothing, say so, and say to make an empty file there first.
 - `setup` reads the cluster defaults with `ssh -G` (no own ssh_config parser), expands `$HOME` in
   paths as the loader does, prints `Host *` after the lines to put in a file you chose, says to
   close an open shared connection after the account changes, and asks whether to keep the copy

@@ -230,6 +230,9 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
         return 1
     try:
         write_pins(cfg, drop=drop, programs=progs, seen=seen)
+    except safeio.NoHardLinks as exc:
+        fout.write(f"pin refused: {exc} Then run `phiward pin` again.\n")
+        return 3
     except safeio.Changed:
         fout.write(f"pin refused: {pins_path()} changed since it was shown (another `phiward pin` "
                    "or setup wrote it). Nothing was written; run `phiward pin` again.\n")

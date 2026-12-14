@@ -97,6 +97,9 @@ def _add_roots(project: str, roots: List[str], out: List[str]) -> int:
     except safeio.Changed:
         out.append(f"{config.REPO_FILE}: changed while init read it; not changed, run it again")
         return 2
+    except safeio.NoHardLinks as exc:
+        out.append(f"{exc} Then run the same `phiward init` again.")
+        return 2
     out.append(f"{config.REPO_FILE}: {len(have)} protected root(s)")
     return 0
 

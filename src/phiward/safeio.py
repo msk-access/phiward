@@ -6,7 +6,9 @@ regular file of bounded size, and, unless `follow` is set, without following a l
 part. The caller checks where it may be.
 """
 
+import errno
 import os
+import shlex
 import stat
 from typing import Callable, Optional, Union
 
@@ -23,6 +25,12 @@ class Changed(OSError):
 
 class CheckFailed(OSError):
     """The new text did not pass its check (`replace_checked`); the file was not changed."""
+
+
+class NoHardLinks(OSError):
+    """A file that was not there could not be made: its file system has no hard links
+    (`replace_checked`). Its text says why and how to make the file; the caller adds what to
+    run then. Nothing was written."""
 
 
 def read_text(path: str, limit: int = LIMIT, follow: bool = False) -> str:
@@ -127,7 +135,7 @@ def replace_checked(path: str, seen: Optional[bytes], text: Union[str, bytes],
        there was no file, the new one gets the name only while it is still free (os.link
        refuses a name that exists: Changed), so a file made since step 4 is never replaced.
        That needs a file system with hard links: on one without (FAT, some network shares),
-       writing a file that is not there yet fails (OSError) and nothing is written.
+       writing a file that is not there yet fails (NoHardLinks) and nothing is written.
     On any failure the new files are removed and `path` is as it was (its `.bak` may already
     hold `seen`, which is what `path` holds), except a failure to remove the temp name after
     the link: `path` is written then, and the error is raised. Over an existing file, another writer can still
@@ -151,6 +159,15 @@ def replace_checked(path: str, seen: Optional[bytes], text: Union[str, bytes],
                 os.link(tmp, path, follow_symlinks=False)
             except FileExistsError:
                 raise Changed(f"{path} was made since it was read") from None
+            except OSError as exc:
+                if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
+                    raise
+                raise NoHardLinks(
+                    f"{path}: its file system has no hard links, which phiward needs to make a "
+                    "file that is not there yet (so it never writes over one another program "
+                    "makes at the same moment). The file was not written. Make an empty file "
+                    f"there first (`touch {shlex.quote(path)}`): phiward writes over a file that "
+                    "is there.") from None
             os.unlink(tmp)  # one name left; a failure here is raised, never hidden
         else:
             os.replace(tmp, path)  # whole or not at all: a reader never sees a part
