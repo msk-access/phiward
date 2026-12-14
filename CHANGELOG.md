@@ -121,7 +121,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - `setup`, `phiward pin` and setup's ssh repair write a file only over the content they read and
   showed (another writer meanwhile: nothing is written), and the ssh repair goes in place only
   once ssh reads the answers from it. Each write is flushed to the disk before it replaces the
-  file.
+  file. A file they found missing is written only while its name is still free, so a file
+  another program makes meanwhile is kept.
 - `setup` reads the cluster defaults with `ssh -G` (no own ssh_config parser), expands `$HOME` in
   paths as the loader does, prints `Host *` after the lines to put in a file you chose, says to
   close an open shared connection after the account changes, and asks whether to keep the copy

@@ -493,11 +493,12 @@ def _plant_before_the_write(monkeypatch, plant):
     monkeypatch.setattr(setup_cmd.Ask, "yes", yes)
 
 
-@pytest.mark.parametrize("case", ["first", "rerun", "made-since"])
+@pytest.mark.parametrize("case", ["first", "rerun", "made-since", "made-at-the-move"])
 def test_setup_writes_the_config_only_over_the_file_it_read(lin, monkeypatch, case):
     # an empty or half-written config loads, with nothing protected: a reader sees the file
     # setup read or the whole new one. A config another program made after setup read the
-    # folder is kept as it is. Mode 0600, the old file in .bak, no temp file left
+    # folder is kept as it is, also one made after the last look, as the new file moves into
+    # place (made-at-the-move). Mode 0600, the old file in .bak, no temp file left
     from helpers import pack_bin
     _rows(monkeypatch, gateway="no")
     monkeypatch.setenv("PATH", pack_bin(lin))
@@ -505,13 +506,17 @@ def test_setup_writes_the_config_only_over_the_file_it_read(lin, monkeypatch, ca
     old = f'[protected_paths]\nroots = ["{lin.parent / "phi"}"]\n'
     other = "# FAKE-PT-0001 made by another program\n"
     states = []  # what a reader sees at each move into place
-    real = os.replace
+    real, real_link = os.replace, os.link
 
-    def move(a, b):
+    def move(a, b, real=real):
         if b == str(path):
+            if case == "made-at-the-move":  # another program makes it as the new one moves in
+                path.write_text(other)
             states.append(path.read_text() if path.exists() else None)
         return real(a, b)
     monkeypatch.setattr(os, "replace", move)
+    monkeypatch.setattr(os, "link", lambda a, b, **kw: move(a, b, lambda a, b: real_link(
+        a, b, **kw)))
     if case == "made-since":
         def plant():
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -524,13 +529,14 @@ def test_setup_writes_the_config_only_over_the_file_it_read(lin, monkeypatch, ca
     names = [n.name for n in path.parent.iterdir()]
     assert not [n for n in names if n.endswith(".tmp")], names
     bak = path.parent / "config.toml.bak"
-    if case == "made-since":
+    if case in ("made-since", "made-at-the-move"):
         assert path.read_text() == other and "changed since setup read it" in flat, text
-        assert states == [] and not bak.exists(), states
+        assert states == ([other] if case == "made-at-the-move" else []) \
+            and not bak.exists(), states
         return
     assert "Written:" in text, text
     assert states == [None if case == "first" else old], states
-    assert os.stat(path).st_mode & 0o777 == 0o600
+    assert os.stat(path).st_mode & 0o777 == 0o600 and os.stat(path).st_nlink == 1
     assert bak.read_text() == old if case == "rerun" else not bak.exists()
 
 

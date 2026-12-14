@@ -123,11 +123,15 @@ def replace_checked(path: str, seen: Optional[bytes], text: Union[str, bytes],
     4. the file must still be `seen` (Changed): another program, or another phiward run that
        waited at a question, wrote it since; a missing file must still be missing;
     5. the backup becomes `path.bak` (the file before this write), and the new file takes the
-       place of `path` (os.replace: a reader sees the old file or the whole new one, and no
-       file system feature beyond a rename is needed).
+       place of `path` (os.replace: a reader sees the old file or the whole new one). Where
+       there was no file, the new one gets the name only while it is still free (os.link
+       refuses a name that exists: Changed), so a file made since step 4 is never replaced.
+       That needs a file system with hard links: on one without (FAT, some network shares),
+       writing a file that is not there yet fails (OSError) and nothing is written.
     On any failure the new files are removed and `path` is as it was (its `.bak` may already
-    hold `seen`, which is what `path` holds). Between steps 4 and 5 another writer can still
-    slip in (no lock): the window is a few system calls long."""
+    hold `seen`, which is what `path` holds), except a failure to remove the temp name after
+    the link: `path` is written then, and the error is raised. Over an existing file, another writer can still
+    slip in between steps 4 and 5 (no lock): the window is a few system calls long."""
     tmp = _temp_beside(path, text if isinstance(text, bytes) else text.encode("utf-8"), mode)
     bak = ""
     try:
@@ -140,7 +144,16 @@ def replace_checked(path: str, seen: Optional[bytes], text: Union[str, bytes],
             raise Changed(f"{path} changed since it was read")
         if bak:
             os.replace(bak, path + ".bak")
-        os.replace(tmp, path)  # whole or not at all: a reader never sees a part
+        if seen is None:
+            try:
+                # whole, never over a file made since the look, and the temp name itself
+                # (a link put in its place is not followed)
+                os.link(tmp, path, follow_symlinks=False)
+            except FileExistsError:
+                raise Changed(f"{path} was made since it was read") from None
+            os.unlink(tmp)  # one name left; a failure here is raised, never hidden
+        else:
+            os.replace(tmp, path)  # whole or not at all: a reader never sees a part
     except BaseException:
         _unlink_quietly(tmp)
         if bak:
