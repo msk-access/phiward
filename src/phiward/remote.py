@@ -22,6 +22,7 @@ import signal
 import stat
 import subprocess
 import tarfile
+import threading
 from dataclasses import dataclass
 from typing import BinaryIO, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -52,17 +53,38 @@ def _ask(argv: List[str], timeout: Optional[float] = None
     """(`argv` run to its end, "") for an ssh that reads its config, or (None, why): "timeout"
     when it does not end within `timeout` (ASK_SECONDS), else why it could not start. It runs
     in a process group of its own: on the timeout, and on any interruption (Ctrl-C), the group
-    is killed, so a `Match exec` helper that hangs ends with it, and ssh is reaped."""
+    is killed, so a `Match exec` helper that hangs ends with it, and ssh is reaped. A Ctrl-C
+    while ssh starts is held, then raised again once `p` is known: one raised before `Popen`
+    returned would leave the group running, with no pid to stop it. (Only the main thread gets
+    Ctrl-C as an exception, whichever thread the system gives the signal to: it holds it.)"""
     env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~")}
+    came: List[int] = []
+    hold = threading.current_thread() is threading.main_thread() \
+        and callable(signal.getsignal(signal.SIGINT))
+    old = signal.signal(signal.SIGINT, lambda *_: came.append(1)) if hold else None
+    p = None
     try:
-        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, env=env, start_new_session=True)
-    except OSError as exc:
-        return None, (f"the system ssh ({argv[0]}) could not start: {exc.strerror or exc}. "
-                      f"Check that `{argv[0]} -V` runs, then try again")
-    try:
+        try:
+            p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, env=env,
+                                 start_new_session=True)
+        finally:
+            if hold:
+                try:
+                    signal.signal(signal.SIGINT, old)
+                except BaseException:  # another signal's handler raised before the swap
+                    signal.signal(signal.SIGINT, old)
+                    raise
+                if came:  # as it came, to the handler it was for
+                    signal.raise_signal(signal.SIGINT)
         out, err = p.communicate(timeout=ASK_SECONDS if timeout is None else timeout)
     except BaseException as exc:
+        if p is None:
+            if isinstance(exc, OSError):
+                return None, (f"the system ssh ({argv[0]}) could not start: "
+                              f"{exc.strerror or exc}. Check that `{argv[0]} -V` runs, then "
+                              "try again")
+            raise
         _stop(p)
         if isinstance(exc, subprocess.TimeoutExpired):
             return None, "timeout"

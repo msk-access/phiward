@@ -342,10 +342,13 @@ def test_an_ssh_config_that_cannot_be_read_is_said_once(tree, monkeypatch, share
     """`ssh -G` does not answer in time (a `Match exec` whose helper hangs), is interrupted
     (Ctrl-C), cannot start, or rejects the config (exits nonzero): the request is refused at
     once, with no second try that would wait as long again, and not run without knowing whether
-    ssh would read its stdin. The helper the query started ends with it, and the refusal names
-    the cause and where to look."""
+    ssh would read its stdin. The helper the query started ends with it, also when Ctrl-C comes
+    before Python has finished starting ssh (a loaded machine), and the refusal names the cause
+    and where to look."""
     import random
     import signal
+    import subprocess
+    import time
     from phiward import remote
     # long enough for a loaded machine to start the fake ssh and its helper
     monkeypatch.setattr(remote, "ASK_SECONDS", 5 if how == "hangs" else 60)
@@ -359,7 +362,7 @@ def test_an_ssh_config_that_cannot_be_read_is_said_once(tree, monkeypatch, share
     ask = (f'  *" -G "*) echo x >> {pub}/asked; echo "line 2: Bad configuration option" >&2\n'
            "     exit 255;;\n" if how == "rejected" else
            f'  *" -G "*) echo x >> {pub}/asked; sleep {token} & echo $! > {pub}/helper\n'
-           + ("     kill -INT $PPID\n" if how == "interrupted" else "")
+           + (f"     kill -INT $PPID; : > {pub}/sent\n" if how == "interrupted" else "")
            + f"     exec sleep {token};;\n")
     fake.write_text("#!/bin/sh\n"
                     'case " $* " in\n'
@@ -377,6 +380,17 @@ def test_an_ssh_config_that_cannot_be_read_is_said_once(tree, monkeypatch, share
     argv = ["--remote", "hpc-test", "--", "wc", "-l", "x"]
     try:
         if how == "interrupted":
+            start = subprocess.Popen.__init__
+
+            def slow_start(self, args, *a, **kw):
+                # ssh runs, and Python is slow to finish starting it: Ctrl-C comes first
+                start(self, args, *a, **kw)
+                end = time.monotonic() + 30
+                while "-G" in args and not (pub / "sent").exists() and time.monotonic() < end:
+                    time.sleep(0.01)
+                if "-G" in args:
+                    time.sleep(0.05)  # the signal sent: it has come, not only been sent
+            monkeypatch.setattr(subprocess.Popen, "__init__", slow_start)
             # Python's own Ctrl-C handler, also where this run was started with SIGINT ignored
             old = signal.signal(signal.SIGINT, signal.default_int_handler)
             try:
@@ -406,6 +420,10 @@ def test_an_ssh_config_that_cannot_be_read_is_said_once(tree, monkeypatch, share
         if how == "hangs":
             assert "`ssh -G hpc-test` did not answer within 5 seconds" in said, said
             assert f"the `Match exec` lines and the `Include`s of {ssh_config}" in said, said
+        # killed with its process group: it ends a moment later (ssh, not it, is reaped)
+        end = time.monotonic() + 10
+        while (_lives(helper) or _running(token)) and time.monotonic() < end:
+            time.sleep(0.05)
         assert not _lives(helper) and not _running(token), "the query's helper still runs"
     finally:
         for pid in _running(token):
