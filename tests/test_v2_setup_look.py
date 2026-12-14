@@ -93,7 +93,9 @@ DEFAULTS = sorted([
     # an alias the answers send to another account, or whose account ssh cannot say: its old
     # copy remotes go unless kept
     ("yes", "Keep them for user login", "False"),
-    # remotes set for the short name only (no ssh config of phiward's): kept unless dropped
+    # remotes set for the short name only (no ssh config of phiward's): kept unless dropped.
+    # Both reduce to one key here; test_v2_setup_rows'
+    # test_a_retargeted_alias_asks_about_its_old_copy_remotes tells them apart (Enter in each)
     ("yes", "Keep them for user login", "True"),
     ("yes", "Keep your config as it", "True"),
     ("yes", "Limit the network of shell", "bool(nw.get('limit', profile == 1))"),

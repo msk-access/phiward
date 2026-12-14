@@ -740,7 +740,7 @@ def test_the_cluster_defaults_come_from_what_ssh_reads(lin, monkeypatch):
     assert path.exists() and "sends FAKE-hpc to" not in text, text
 
 
-@pytest.mark.parametrize("keep", ["n", "y"])
+@pytest.mark.parametrize("keep", ["n", "y", ""])  # "": Enter, the default
 @pytest.mark.parametrize("why", ["another-account", "ssh-cannot-say", "no-ssh",
                                  "no-ssh-config"])
 def test_a_retargeted_alias_asks_about_its_old_copy_remotes(lin, monkeypatch, keep, why):
@@ -765,8 +765,11 @@ def test_a_retargeted_alias_asks_about_its_old_copy_remotes(lin, monkeypatch, ke
                "y", "y", "n", "n", "n", "n"]
     _code, text, path = _dialogue(lin, answers, cfg_text=cfg)
     flat = " ".join(text.split())
-    assert "FAKE-hpc:/FAKE/oldwork" in flat and "Keep them for FAKE-new@new.example.invalid" \
-        in flat, text
+    # each case its own question and default: "too? [Y/n]" only with no ssh config yet
+    kept_by_default = why == "no-ssh-config"
+    asked = ("Keep them for FAKE-new@new.example.invalid too? [Y/n]" if kept_by_default
+             else "Keep them for FAKE-new@new.example.invalid? [y/N]")
+    assert "FAKE-hpc:/FAKE/oldwork" in flat and asked in flat, text
     # the cause as it is: the account ssh names, or why setup cannot tell
     assert ("FAKE-old@old.example.invalid" in flat) is (why == "another-account"), text
     cause = {"ssh-cannot-say": f"`ssh -G -F {ssh} FAKE-hpc` failed or took over 10 s",
@@ -777,7 +780,8 @@ def test_a_retargeted_alias_asks_about_its_old_copy_remotes(lin, monkeypatch, ke
         assert "set for the short name FAKE-hpc only" in flat and "account" not in \
             flat.split("set for the short name")[1][:120], text
     got = config.load("/", env=dict(os.environ, PHIWARD_CONFIG=str(path)))
-    assert ("FAKE-hpc:/FAKE/oldwork" in got.remotes) is (keep == "y"), text
+    kept = keep == "y" or (keep == "" and kept_by_default)
+    assert ("FAKE-hpc:/FAKE/oldwork" in got.remotes) is kept, text
     assert "FAKE-hpc:/FAKE/work" in got.remotes, text
     assert "/FAKE/oldwork" in got.remote_roots, text
 
