@@ -110,11 +110,22 @@ def test_no_control_path_is_refused(tree, monkeypatch):
     assert sock == "" and "ssh_config" in why and "hpc.md" in why
 
 
-def test_a_connection_that_is_not_running_is_refused(tree, hpc):
-    hpc["srv"].close()
-    os.unlink(hpc["sock"])
+@pytest.mark.parametrize("how", ["gone", "hangs"])
+def test_a_connection_that_is_not_running_is_refused(tree, hpc, monkeypatch, how):
+    """No socket: start the connection. A connection that does not answer `ssh -O check` in
+    time: said as such, and stopped before it is started again."""
+    if how == "gone":
+        hpc["srv"].close()
+        os.unlink(hpc["sock"])
+    else:
+        monkeypatch.setattr(remote, "ASK_SECONDS", 2)
+        fake = tree / "pub" / "fake-ssh"
+        fake.write_text(fake.read_text().replace('*" -O "*) exit 0;;', '*" -O "*) exec sleep 30;;'))
     code, out = push(tree, "README.md", "hpc-test:/work/me")
     assert code == 2 and "ssh -fN hpc-test" in out, out
+    if how == "hangs":
+        assert "did not answer `ssh -O check` within 2 seconds" in out, out
+        assert "ssh -O exit hpc-test" in out and "start it again" in out, out
     assert not hpc["sink"].exists()
 
 

@@ -95,15 +95,23 @@ def _stop(p: "subprocess.Popen[str]") -> None:
 def ssh_settings(cfg: config.Config, host: str,
                  timeout: Optional[float] = None) -> Tuple[Optional[Dict[str, str]], str]:
     """(what the operator's ssh config sets for `host`, "") (`ssh -G`: no network; keys in
-    lower case), or (None, the refusal): there is no ssh, or `ssh -G` cannot start or does not
-    end within `timeout` (a config ssh cannot parse gives no settings: the real ssh then fails
-    on it too). It runs in the broker, outside every profile."""
+    lower case), or (None, the refusal): there is no ssh, or `ssh -G` cannot start, does not
+    end within `timeout`, or fails (a config ssh rejects). It runs in the broker, outside every
+    profile."""
     ssh = _ssh()
     if ssh is None:
         return None, "there is no system ssh"
-    r, why = _ask([ssh, "-G", "-F", _ssh_file(cfg), "--", host], timeout)
+    argv = [ssh, "-G", "-F", _ssh_file(cfg), "--", host]
+    r, why = _ask(argv, timeout)
     if r is None:
         return None, unreadable(cfg, host, ssh, why)
+    if r.returncode != 0:
+        # ssh's own error may quote the config: the operator runs it to see it. phiward's
+        # `ssh -G` sees only PATH and HOME (the request's environment is the agent's to set)
+        where = f" in {cfg.ssh_config}" if cfg.ssh_config else ""
+        return None, (f"`{shlex.join(argv)}` failed (exit status {r.returncode}). Run it to see "
+                      f"ssh's error{where}, fix it, then try again. phiward runs it with only "
+                      "PATH and HOME set: write out any other `${VAR}` there")
     lines = (line.partition(" ") for line in r.stdout.splitlines())
     return {k.lower(): v.strip() for k, _, v in lines}, ""
 
@@ -146,8 +154,14 @@ def shared_socket(cfg: config.Config, host: str, timeout: Optional[float] = None
     if why:
         return "", why
     sock = os.path.realpath(sock)
-    r, _ = _ask([ssh, "-F", _ssh_file(cfg), "-S", sock, "-O", "check", "--", host], timeout)
-    if r is None or r.returncode != 0:
+    r, why = _ask([ssh, "-F", _ssh_file(cfg), "-S", sock, "-O", "check", "--", host], timeout)
+    if r is None and why == "timeout":
+        return "", (f"the shared connection to {host} did not answer `ssh -O check` within "
+                    f"{ASK_SECONDS:g} seconds. Stop it (`ssh -O exit {host}`, or end its ssh "
+                    f"process), then start it again: kinit, then ssh -fN {host} (docs/hpc.md)")
+    if r is None:
+        return "", why
+    if r.returncode != 0:
         return "", START_IT.format(host=host)
     return sock, ""
 

@@ -107,10 +107,14 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   process group. The login shell still runs the command, so its functions (`module`) work. phiward
   passes `StdinNull=no` to an ssh that knows it (OpenSSH 8.7 and later), so a `StdinNull yes`
   in the ssh config, also one under `Match command`, does not end a run or a push at once.
-  When `ssh -G` does not answer within 10 seconds or cannot start, the request is refused, with
-  no second wait, also with `use_shared_connection = false`; the refusal names the ssh config
-  to check, or says that ssh could not start. An ssh that reads its config and does not end in
-  time, or is interrupted with Ctrl-C (`ssh -G`, `ssh -O check`, also in `phiward setup`), is
+  When `ssh -G` does not answer within 10 seconds, cannot start or rejects the ssh config, the
+  request is refused, with no second wait, also with `use_shared_connection = false`; the
+  refusal names the ssh config to check, says that ssh could not start, or gives the command
+  that shows ssh's error (it no longer says the config lacks a ControlPath; `ssh -G` sees only
+  `PATH` and `HOME`, so a `${VAR}` there must be written out). A shared connection that does
+  not answer `ssh -O check` in time is said as such: stop it (`ssh -O exit HOST`, or end its ssh
+  process), then start it again. An ssh that reads its config and does not end in time, or is
+  interrupted with Ctrl-C (`ssh -G`, `ssh -O check`, also in `phiward setup`), is
   stopped with the `Match exec` helpers it started.
 - The broker: a done file and a request are written whole or not at all. A reply that cannot be
   written yet (a full disk) is kept and written once it can be, while its client waits. A broker

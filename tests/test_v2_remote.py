@@ -195,7 +195,9 @@ def _fake_sshd(tree, monkeypatch, login, channel="pipes"):
     py = tree / "pub" / "fake_sshd.py"
     py.write_text(_FAKE_SSHD.format(login=login, channel=channel))
     fake = tree / "pub" / "fake-ssh"
-    fake.write_text(f"#!/bin/sh\nexec {sys.executable} -I {py} \"$@\"\n")
+    # `ssh -G` (the config query) ends at once, as the real one does for a config it reads
+    fake.write_text(f"#!/bin/sh\ncase \" $* \" in *\" -G \"*) exit 0;; esac\n"
+                    f"exec {sys.executable} -I {py} \"$@\"\n")
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(copying, "system_program", lambda name: str(fake))
 
@@ -335,12 +337,13 @@ def test_ssh_always_reads_its_stdin(tree, monkeypatch, says, shared):
 
 
 @pytest.mark.parametrize("shared", [True, False], ids=["shared-connection", "own-login"])
-@pytest.mark.parametrize("how", ["hangs", "interrupted", "cannot-start"])
+@pytest.mark.parametrize("how", ["hangs", "interrupted", "cannot-start", "rejected"])
 def test_an_ssh_config_that_cannot_be_read_is_said_once(tree, monkeypatch, shared, how):
     """`ssh -G` does not answer in time (a `Match exec` whose helper hangs), is interrupted
-    (Ctrl-C), or cannot start: the request is refused at once, with no second try that would
-    wait as long again, and not run without knowing whether ssh would read its stdin. The
-    helper the query started ends with it, and the refusal names the cause and where to look."""
+    (Ctrl-C), cannot start, or rejects the config (exits nonzero): the request is refused at
+    once, with no second try that would wait as long again, and not run without knowing whether
+    ssh would read its stdin. The helper the query started ends with it, and the refusal names
+    the cause and where to look."""
     import random
     import signal
     from phiward import remote
@@ -353,11 +356,14 @@ def test_an_ssh_config_that_cannot_be_read_is_said_once(tree, monkeypatch, share
     # a Match exec helper that hangs: started by ssh, in ssh's process group; when
     # interrupted, Ctrl-C comes once it runs (to the process that asks ssh, as a terminal's
     # would): only an `ssh -G` that is asked can send it
+    ask = (f'  *" -G "*) echo x >> {pub}/asked; echo "line 2: Bad configuration option" >&2\n'
+           "     exit 255;;\n" if how == "rejected" else
+           f'  *" -G "*) echo x >> {pub}/asked; sleep {token} & echo $! > {pub}/helper\n'
+           + ("     kill -INT $PPID\n" if how == "interrupted" else "")
+           + f"     exec sleep {token};;\n")
     fake.write_text("#!/bin/sh\n"
                     'case " $* " in\n'
-                    f'  *" -G "*) echo x >> {pub}/asked; sleep {token} & echo $! > {pub}/helper\n'
-                    + ("     kill -INT $PPID\n" if how == "interrupted" else "")
-                    + f"     exec sleep {token};;\n"
+                    + ask +
                     "esac\n"
                     f"echo x >> {pub}/ran\n")
     if how != "cannot-start":
@@ -387,6 +393,15 @@ def test_an_ssh_config_that_cannot_be_read_is_said_once(tree, monkeypatch, share
             assert f"Check that `{fake} -V` runs" in said, said
             return
         assert (pub / "asked").read_text() == "x\n", said
+        if how == "rejected":
+            # the cause is the config ssh rejects, not a setting it seems to lack
+            assert "ControlPath" not in said, said
+            assert f"`{fake} -G -F {ssh_config} -- hpc-test` failed (exit status 255)" in said, said
+            assert f"Run it to see ssh's error in {ssh_config}" in said, said
+            assert "only PATH and HOME" in said, said
+            # ssh's error may quote the config: it is not passed on
+            assert "Bad configuration option" not in said, said
+            return
         helper = int((pub / "helper").read_text())
         if how == "hangs":
             assert "`ssh -G hpc-test` did not answer within 5 seconds" in said, said
@@ -408,7 +423,8 @@ def test_remote_output_is_masked(tree, monkeypatch):
                   "echo '42 /data/protected/P-9990001-T01/sample.bam'\n")
     wc.chmod(wc.stat().st_mode | stat.S_IXUSR)
     fake = tree / "pub" / "fake-ssh"
-    fake.write_text(f"#!/bin/sh\nfor last; do :; done\nPATH={wc.parent}:$PATH exec /bin/sh -c \"$last\"\n")
+    fake.write_text(f"#!/bin/sh\ncase \" $* \" in *\" -G \"*) exit 0;; esac\n"
+                    f"for last; do :; done\nPATH={wc.parent}:$PATH exec /bin/sh -c \"$last\"\n")
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(copying, "system_program", lambda name: str(fake))
     out = io.StringIO()

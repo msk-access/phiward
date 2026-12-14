@@ -10,6 +10,7 @@ reads before it is written and that `doctor` checks afterwards.
 import difflib
 import os
 import re
+import shlex
 import stat
 import sys
 import tempfile
@@ -436,8 +437,10 @@ def _check_ssh(ask: "Ask", file: str, alias: str, login: str, user: str, own: bo
         return
     fix = f"Host {alias}\n  HostName {login}\n  User {user}\n"
     if got is None:
-        ask.say(f"Could not check phiward's ssh config {file} with `ssh -G`. Copies and remote "
-                f"runs go where it says; its first `Host {alias}` entry should say:")
+        cmd = shlex.join([remote._ssh() or "ssh", "-G", "-F", file, "--", alias])
+        ask.say(f"Could not check phiward's ssh config {file} with `ssh -G` (run `{cmd}` to see "
+                "why; phiward runs it with only PATH and HOME set, so write out any other "
+                f"`${{VAR}}` there). Its first `Host {alias}` entry should say:")
         ask.code("\n".join("    " + x for x in fix.splitlines()))
         return
     ask.say(f"phiward's ssh config {file} sends {alias} to {got[1]}@{got[0]}, not to "

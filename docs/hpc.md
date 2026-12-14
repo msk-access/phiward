@@ -146,7 +146,11 @@ the paths, but a bug in ssh or rsync that the other end exploits could then reac
 Both ways read your ssh config with `ssh -G` first; when it does not answer within 10 seconds
 (a slow `Match exec`, say), the request is refused, and the message names the file to check.
 A helper that the slow `Match exec` started is stopped with it. When ssh cannot start, the
-message says so.
+message says so. When `ssh -G` rejects the file (an option it does not know, say), the
+message gives the command to run to see ssh's error. phiward runs `ssh -G` with only `PATH` and
+`HOME` set, so write out any other `${VAR}` in phiward's ssh config. A shared connection that
+does not answer `ssh -O check` within 10 seconds is said as such: stop it (`ssh -O exit HOST`,
+or end its ssh process), then start it again.
 
 ## `phiward copy`
 
