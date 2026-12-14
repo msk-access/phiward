@@ -98,23 +98,36 @@ def _reply(spool):
 
 
 @root_ignores_modes
+@pytest.mark.parametrize("lookup", ["found", "denied"])
 @pytest.mark.parametrize("how", ["ran", "lost"])
-def test_a_reply_that_cannot_be_written_yet_is_written_whole_later(tree, spool, monkeypatch, how):
+def test_a_reply_that_cannot_be_written_yet_is_written_whole_later(tree, spool, monkeypatch, how,
+                                                                   lookup):
     """However long the disk stays full (past the hourly cleanup's age), the broker tries again
     while the client waits, and the reply arrives whole: a lost request still says so. The log
-    says what to do, then that it is written."""
+    says what to do, then that it is written. `denied`: a try where the client's output file
+    cannot be looked up (an error other than not found) does not take its client for gone."""
     log = io.StringIO()
     b = broker.Broker(spool, log)
     # the request's output file is there before the disk fills (its client waits on it)
-    open(os.path.join(spool.path, f"out-{RID}.log"), "w").close()
+    out = f"out-{RID}.log"
+    open(os.path.join(spool.path, out), "w").close()
+    real = os.stat
     clear = _full(spool)
     try:
         want = _owe(b, spool, how)
         assert not os.path.isfile(os.path.join(spool.path, f"done-{RID}.json"))
         later = time.time() + 2 * broker.GC_SECONDS
         monkeypatch.setattr(broker.time, "time", lambda: later)
+
+        def stat(name, *a, **k):
+            if name == out:
+                raise OSError(errno.EACCES, "Permission denied")
+            return real(name, *a, **k)
+        if lookup == "denied":
+            monkeypatch.setattr(os, "stat", stat)
         b.retry_late()  # still owed: tried again, not given up
     finally:
+        monkeypatch.setattr(os, "stat", real)
         clear()
     b.retry_late()
     assert _reply(spool) == want

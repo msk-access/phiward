@@ -407,6 +407,17 @@ class Spool:
         except OSError:
             return False
 
+    def missing(self, name: str) -> bool:
+        """Whether `name` is known to be gone: a lookup that fails otherwise (a denied search)
+        says nothing about it."""
+        try:
+            os.stat(name, dir_fd=self.fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            pass
+        return False
+
     def read_request(self, name: str) -> Dict[str, Any]:
         """The request in `name`, checked; raises SpoolError."""
         try:
@@ -856,13 +867,14 @@ class Broker:
     def retry_late(self) -> None:
         """Each done file not written yet, tried once more, however long it takes: dropped when
         written, when its client has left (its cancel marker, or the output file it removes as
-        it leaves, when there was one: a client that left on a full disk could not write the
-        marker), or on an error that does not clear."""
+        it leaves, when there was one, found missing: a client that left on a full disk could not
+        write the marker), or on an error that does not clear. A lookup that fails otherwise
+        keeps the reply."""
         with self.owed_lock:
             items = [(rid, kept) for rid, kept in self.owed.items() if kept is not None]
         for rid, (reply, had_out) in items:
             if self.spool.exists(f"cancel-{rid}") or \
-                    (had_out and not self.spool.exists(f"out-{rid}.log")):
+                    (had_out and self.spool.missing(f"out-{rid}.log")):
                 pass  # its client left
             else:
                 exc = self.write_done(rid, reply)
