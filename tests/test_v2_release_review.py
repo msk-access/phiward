@@ -90,6 +90,8 @@ class _Spool:
     def exists(self, name):
         return False
 
+    found = exists  # a lookup that fails is never asked for here
+
 
 def test_the_broker_refuses_requests_after_the_config_changes(tree):
     import io

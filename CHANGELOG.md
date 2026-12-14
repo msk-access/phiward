@@ -121,6 +121,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   killed while a reply waits leaves the request to the next broker, which answers it as lost, so
   the client does not wait forever. The hourly cleanup keeps the files of a request that waits its
   turn, so a cancel still stops it.
+- The broker no longer reads a spool file that cannot be looked up (an error other than "not
+  found", such as an I/O error) as missing. A request whose cancel marker cannot be looked up is
+  refused, or its command is stopped and its result not trusted (exit 3), with the cause and the
+  next step; before, it ran on. At the start, a done file that cannot be looked up is left as
+  it is; before, it was replaced with "lost". A kept reply is dropped only when its client's
+  output file is found missing.
 - `phiward copy` from a host: a pull that was cancelled between two sources stops there.
 - setup's `~/claude-env`: a setup stopped with Ctrl-C, or killed, at any point no longer leaves
   an empty `~/claude-env` that the next setup asked you to move aside, and says it made the env

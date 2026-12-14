@@ -407,16 +407,21 @@ class Spool:
         except OSError:
             return False
 
-    def missing(self, name: str) -> bool:
-        """Whether `name` is known to be gone: a lookup that fails otherwise (a denied search)
-        says nothing about it."""
+    def found(self, name: str) -> bool:
+        """Whether `name` is there. A lookup that fails otherwise (a denied search, an I/O error)
+        says nothing about it: it raises OSError."""
         try:
             os.stat(name, dir_fd=self.fd, follow_symlinks=False)
         except FileNotFoundError:
-            return True
+            return False
+        return True
+
+    def missing(self, name: str) -> bool:
+        """Whether `name` is known to be gone (`found`)."""
+        try:
+            return not self.found(name)
         except OSError:
-            pass
-        return False
+            return False
 
     def read_request(self, name: str) -> Dict[str, Any]:
         """The request in `name`, checked; raises SpoolError."""
@@ -743,14 +748,24 @@ class Broker:
         """At the start: a request with a job file (queued) or an output file (running) and no
         done file was claimed by a broker that ended without finishing it (killed). Nothing here
         will finish it, so its client, which waits while this broker beats, gets a done file
-        that says so."""
+        that says so. A done file that cannot be looked up may hold the answer: left as it is."""
         seen: Set[str] = set()
         for name in self.spool.names():
             m = _JOB.fullmatch(name) or _OUT.fullmatch(name)
-            if not m or m.group(1) in seen or self.spool.exists(f"done-{m.group(1)}.json"):
+            if not m or m.group(1) in seen:
                 continue
             rid = m.group(1)
             seen.add(rid)  # a queued one has both files
+            try:
+                if self.spool.found(f"done-{rid}.json"):
+                    continue
+            except OSError as exc:
+                self.say(f"request {rid[:8]}: an earlier broker may have ended before it "
+                         f"finished, but its done file cannot be looked up ({_why(exc)}): it is "
+                         "left as it is, and its client waits until it is stopped (Ctrl-C). "
+                         f"Check the spool folder ({self.spool.path}) and its disk, then "
+                         f"restart the broker: {restart_hint()}")
+                continue
             self.say(f"request {rid[:8]}: an earlier broker ended before it finished; its "
                      "client is told (its command may still run)")
             self.finish(rid, {"exit": 3, "lost": True}, self.spool.exists(f"out-{rid}.log"))
@@ -905,7 +920,12 @@ class Broker:
                     out.write(f"refused: the broker cannot use this request ({exc})\n")
                     rule = "bad_request"
                     return
-                if self.spool.exists(f"cancel-{rid}"):  # cancelled while it waited
+                try:
+                    gone = self.spool.found(f"cancel-{rid}")
+                except OSError as exc:  # it may be cancelled: never taken for "not cancelled"
+                    self.unsure(rid, exc, out, f"{body['cmd']} refused")
+                    return
+                if gone:  # cancelled while it waited
                     out.write(f"{body['cmd']} stopped: cancelled before it started\n")
                     code, rule = 130, "cancelled"
                 else:
@@ -917,8 +937,27 @@ class Broker:
             if rule:  # `execute` records its own
                 self.note("failed" if rule == "error" else "refuse", rule)
 
+    def unsure(self, rid: str, exc: OSError, out: TextIO, what: str) -> None:
+        """A request's cancel marker cannot be looked up (an error other than not found)."""
+        self.say(f"request {rid[:8]}: {what}: its cancel marker cannot be looked up "
+                 f"({_why(exc)}). Check the spool folder ({self.spool.path}) and its disk")
+        out.write(f"{what}: the broker cannot tell whether this request was cancelled (its "
+                  f"cancel marker cannot be looked up ({_why(exc)})). The operator checks the "
+                  f"spool folder and its disk, and restarts the broker: {restart_hint()}.\n")
+
     def execute(self, rid: str, body: Dict[str, Any], out: TextIO) -> int:
-        cancelled = lambda: self.spool.exists(f"cancel-{rid}")  # noqa: E731
+        unknown: List[OSError] = []
+
+        def cancelled() -> bool:
+            # once it may be cancelled, it stays so: the output reader and the watch that stops
+            # the command each ask, and a later lookup that works must not undo the stop
+            if unknown:
+                return True
+            try:
+                return self.spool.found(f"cancel-{rid}")
+            except OSError as exc:  # it may be cancelled: the command is stopped
+                unknown[:] = unknown or [exc]
+                return True
         if self.unapproved:
             self.say(f"request {rid[:8]} refused: {len(self.unapproved)} listed program(s) "
                      "not approved")
@@ -957,6 +996,9 @@ class Broker:
                 code = copying.execute(body["args"], body["cwd"], env, out, cancelled)
         finally:
             run.log.fn = None
+        if unknown:  # stopped, or it ended first: its result is not trusted
+            self.unsure(rid, unknown[0], out, f"{body['cmd']} ended")
+            code = 3
         self.say(f"request {rid[:8]}: reported exit {code}")
         self.note("ran", body["cmd"], exit=code)
         return code

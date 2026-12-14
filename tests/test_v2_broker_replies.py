@@ -9,9 +9,11 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import time
 
 import pytest
+from helpers import needs_confine
 
 from phiward import broker
 
@@ -193,6 +195,36 @@ def test_a_broker_killed_while_it_owes_a_reply_leaves_it_to_the_next_one(tree, s
     assert _reply(spool) == {"exit": 3, "lost": True}
 
 
+def test_a_done_file_that_cannot_be_looked_up_is_not_taken_for_missing(tree, spool, monkeypatch):
+    """At the start, a request's done file that cannot be looked up (an error other than not
+    found) may hold its answer: the broker leaves it as it is, and its log says why and what to
+    do. Once the lookup works again, the next start finds the answer and leaves it too."""
+    for name, text in ((f"job-{RID}.json", ""), (f"out-{RID}.log", ""),
+                       (f"done-{RID}.json", json.dumps({"exit": 0}))):
+        with open(os.path.join(spool.path, name), "w") as fh:
+            fh.write(text)
+    real = os.stat
+
+    def stat(name, *a, **k):
+        if name == f"done-{RID}.json":
+            raise OSError(errno.EIO, "Input/output error")
+        return real(name, *a, **k)
+    log = io.StringIO()
+    monkeypatch.setattr(os, "stat", stat)
+    try:
+        broker.Broker(spool, log).answer_lost()
+    finally:
+        monkeypatch.setattr(os, "stat", real)
+    assert _reply(spool) == {"exit": 0}
+    assert {f"job-{RID}.json", f"out-{RID}.log"} <= set(_names(spool))
+    said = log.getvalue()
+    assert "cannot be looked up (Input/output error)" in said and "restart the broker" in said, \
+        said
+    again = io.StringIO()
+    broker.Broker(spool, again).answer_lost()
+    assert _reply(spool) == {"exit": 0} and again.getvalue() == ""
+
+
 def _can_run(monkeypatch):
     """The gateway can run here (a Linux host without Landlock refuses every claim)."""
     from phiward import confine
@@ -331,3 +363,39 @@ def test_the_hourly_cleanup_keeps_what_a_queued_request_needs(tree, spool, monke
         os.utime(os.path.join(spool.path, name), (old, old))
     b.cleanup()
     assert _names(spool) == sorted(names)
+
+
+@needs_confine
+def test_a_cancel_marker_that_cannot_be_looked_up_once_stops_the_command(tree, spool,
+                                                                          monkeypatch):
+    """While a command runs, its output reader and its watch both check the cancel marker. One
+    lookup that fails (an error other than not found), seen by the reader alone, still stops the
+    command: a later lookup that works does not make it "not cancelled" again."""
+    out, failed = io.StringIO(), []
+    real = os.stat
+    me = threading.current_thread
+
+    def stat(name, *a, **k):
+        if name == f"cancel-{RID}" and not failed and me() is runner and \
+                "STARTED" in out.getvalue():
+            failed.append(1)  # once, in the thread that reads the output
+            raise OSError(errno.EIO, "Input/output error")
+        return real(name, *a, **k)
+    b = broker.Broker(spool, io.StringIO())
+    body = {"cmd": "run", "args": ["--", "sh", "-c", "echo STARTED; exec sleep 600"],
+            "cwd": str(tree / "repo")}
+    got = []
+    runner = threading.Thread(target=lambda: got.append(b.execute(RID, body, out)), daemon=True)
+    monkeypatch.setattr(os, "stat", stat)
+    from phiward import run
+    try:
+        runner.start()
+        runner.join(20)
+        stopped = not runner.is_alive()  # by the broker, before the cleanup below
+    finally:
+        run.end_all()  # what the test left running, on a failure
+        runner.join(10)
+        monkeypatch.setattr(os, "stat", real)
+    assert stopped and failed and got == [3], out.getvalue()
+    assert "cancel marker cannot be looked up (Input/output error)" in out.getvalue(), \
+        out.getvalue()
