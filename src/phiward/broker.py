@@ -36,11 +36,11 @@ leaves); at most LATE_MAX wait. The broker touches `broker.alive` every second; 
 finds it gone, or older than STALE for STALE more seconds of its own clock (a laptop that slept
 is not a broker that stopped), says so and exits 3. A broker that starts answers each request an
 earlier one left unfinished (it was killed) with {"exit": 3, "lost": true}, so a client does not
-wait for it forever (the hourly cleanup of old spool files keeps the files of a request that
-waits, runs or waits for its done file, however long it is quiet; a broker killed while a done
-file waits leaves that request to the next one, which answers it as lost: its output file, or,
-when it had none, its job file, kept empty). At most `QUEUE_PER_JOB` requests per worker wait; past
-that a request is refused ("busy").
+wait for it forever. A request's trace is its output file: the hourly cleanup of old spool
+files keeps it and its cancel marker until its done file is known to be there, however long it
+is quiet, and never keeps a job file (the client's words). A broker killed while a done file
+waits leaves that request to the next one, which answers it as lost. At most `QUEUE_PER_JOB`
+requests per worker wait; past that a request is refused ("busy").
 
 Nothing asks the operator at run time: any prompt on the operator's
 screen or terminal is in reach of the agent's code. Grants come from the user config
@@ -391,15 +391,6 @@ class Spool:
         except OSError:
             pass
 
-    def empty(self, name: str) -> None:
-        """`name` removed, then made again, new and empty (`create`): what was there is gone,
-        never written to (it may be a second name of another file)."""
-        self.unlink(name)
-        try:
-            os.close(self.create(name))
-        except OSError:
-            pass
-
     def exists(self, name: str) -> bool:
         try:
             os.stat(name, dir_fd=self.fd, follow_symlinks=False)
@@ -663,13 +654,10 @@ class Broker:
         # back no answer, no done file and not the main loop (a full queue drops the entry)
         self.notes: queue.Queue[Any] = queue.Queue(maxsize=NOTES_MAX)
         threading.Thread(target=self.write_notes, daemon=True).start()
-        # the one record of each request this broker owes a done file: id -> None while it waits
-        # or runs, else the whole reply that could not be written yet (a full disk) and whether
-        # its output file was made, which the main loop tries again, so no worker waits on the
-        # disk. The job, output and cancel files of these ids stay, however long they are quiet,
-        # so a broker that starts after this one was killed still finds them (`answer_lost`; a
-        # kept reply without an output file keeps its job file, empty)
-        self.owed: Dict[str, Optional[Tuple[Dict[str, Any], bool]]] = {}
+        # each reply that could not be written yet (a full disk): id -> the whole reply and
+        # whether its output file was made, which the main loop tries again, so no worker waits
+        # on the disk
+        self.owed: Dict[str, Tuple[Dict[str, Any], bool]] = {}
         self.owed_lock = threading.Lock()
 
     def note(self, decision: str, rule: str, exit: Optional[int] = None) -> None:
@@ -736,12 +724,22 @@ class Broker:
         return 0
 
     def cleanup(self) -> None:
-        """The hourly cleanup of old spool files, keeping the job file, the output file and the
-        cancel marker of every request this broker owes a done file."""
-        with self.owed_lock:
-            owed = list(self.owed)
-        keep = {f"{kind}-{rid}{ext}" for rid in owed
-                for kind, ext in (("job", ".json"), ("out", ".log"), ("cancel", ""))}
+        """The hourly cleanup of old spool files. A request's output file is its trace: it and
+        the cancel marker stay, however old, until the done file is known to be there (a lookup
+        that fails keeps them), so a queued request can still be cancelled and a next broker
+        still answers it (`answer_lost`). A job file is never kept: it holds the client's
+        words."""
+        keep: Set[str] = set()
+        for name in self.spool.names():
+            m = _OUT.fullmatch(name)
+            if not m:
+                continue
+            try:
+                answered = self.spool.found(f"done-{m.group(1)}.json")
+            except OSError:
+                answered = False
+            if not answered:
+                keep |= {name, f"cancel-{m.group(1)}"}
         self.spool.collect_garbage(keep)
 
     def answer_lost(self) -> None:
@@ -756,13 +754,20 @@ class Broker:
                 continue
             rid = m.group(1)
             seen.add(rid)  # a queued one has both files
+            unknown: Optional[OSError] = None
             try:
                 if self.spool.found(f"done-{rid}.json"):
                     continue
             except OSError as exc:
+                unknown = exc
+            try:  # the trace the hourly cleanup keeps (a claimed one had only its job file)
+                os.close(self.spool.create(f"out-{rid}.log"))
+            except OSError:
+                pass
+            if unknown is not None:
                 self.say(f"request {rid[:8]}: an earlier broker may have ended before it "
-                         f"finished, but its done file cannot be looked up ({_why(exc)}): it is "
-                         "left as it is, and its client waits until it is stopped (Ctrl-C). "
+                         f"finished, but its done file cannot be looked up ({_why(unknown)}): it "
+                         "is left as it is, and its client waits until it is stopped (Ctrl-C). "
                          f"Check the spool folder ({self.spool.path}) and its disk, then "
                          f"restart the broker: {restart_hint()}")
                 continue
@@ -827,8 +832,6 @@ class Broker:
                 self.finish(rid, {"exit": 3})
                 self.note("refuse", "busy")
             return
-        with self.owed_lock:
-            self.owed[rid] = None
         self.jobs.put((rid, outfd))
 
     def worker(self) -> None:
@@ -848,24 +851,22 @@ class Broker:
         while the client waits, so the client gets it as it was. `had_out`: the request's output
         file was made (by this broker, or by one before it): its going means its client left."""
         exc = self.write_done(rid, reply)
-        kept = full = False
-        with self.owed_lock:
-            if exc is not None and exc.errno in RETRY_ERRORS:
-                waiting = sum(r is not None for r in self.owed.values())
-                full = self.owed.get(rid) is None and waiting >= LATE_MAX
-                kept = not full
-            if kept:  # an output file that goes later means its client left
-                self.owed[rid] = (reply, had_out)
-            else:
-                self.owed.pop(rid, None)
-        # the client's words never stay; a kept reply without an output file keeps the job
-        # file's name, empty: the one trace a next broker answers, should this one be killed
-        if kept and not had_out:
-            self.spool.empty(f"job-{rid}.json")
-        else:
-            self.spool.unlink(f"job-{rid}.json")
+        self.spool.unlink(f"job-{rid}.json")  # the client's words never stay
         if exc is None:
             return
+        kept = full = False
+        if exc.errno in RETRY_ERRORS:
+            if not had_out:  # the trace a next broker answers, should this one be killed: an
+                try:         # empty output file, in the room the job file left
+                    os.close(self.spool.create(f"out-{rid}.log"))
+                    had_out = True
+                except OSError:
+                    pass
+            with self.owed_lock:
+                full = len(self.owed) >= LATE_MAX
+                kept = not full
+                if kept:  # an output file that goes later means its client left
+                    self.owed[rid] = (reply, had_out)
         where, why = os.path.join(self.spool.path, f"done-{rid}.json"), _why(exc)
         if kept:
             self.say(f"request {rid[:8]}: its exit status ({reply['exit']}) cannot be written to "
@@ -886,7 +887,7 @@ class Broker:
         write the marker), or on an error that does not clear. A lookup that fails otherwise
         keeps the reply."""
         with self.owed_lock:
-            items = [(rid, kept) for rid, kept in self.owed.items() if kept is not None]
+            items = list(self.owed.items())
         for rid, (reply, had_out) in items:
             if self.spool.exists(f"cancel-{rid}") or \
                     (had_out and self.spool.missing(f"out-{rid}.log")):
@@ -901,7 +902,6 @@ class Broker:
                     self.say(f"request {rid[:8]}: its exit status cannot be written to "
                              f"{os.path.join(self.spool.path, f'done-{rid}.json')} ({_why(exc)}). "
                              "Remove what is at that path")
-            self.spool.unlink(f"job-{rid}.json")  # its trace, when it had no output file
             with self.owed_lock:
                 self.owed.pop(rid, None)
 

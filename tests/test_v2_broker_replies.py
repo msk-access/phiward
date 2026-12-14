@@ -225,6 +225,67 @@ def test_a_done_file_that_cannot_be_looked_up_is_not_taken_for_missing(tree, spo
     assert _reply(spool) == {"exit": 0} and again.getvalue() == ""
 
 
+def _age(spool):
+    """Every spool file made older than the hourly cleanup's age."""
+    old = time.time() - 2 * broker.GC_SECONDS
+    for name in spool.names():
+        os.utime(os.path.join(spool.path, name), (old, old), follow_symlinks=False)
+
+
+@pytest.mark.parametrize("left", [["out"], ["job"], ["job", "out"]],
+                         ids=["running", "claimed", "queued"])
+def test_a_request_whose_done_file_cannot_be_looked_up_outlives_the_hourly_cleanup(
+        tree, spool, monkeypatch, left):
+    """At the start, an earlier broker's request whose done file cannot be looked up is left as
+    it is, and the log asks for a restart. While the lookup fails, the hourly cleanup keeps the
+    request's trace however old, so the restart still answers its client."""
+    for kind in left:
+        name = f"job-{RID}.json" if kind == "job" else f"out-{RID}.log"
+        open(os.path.join(spool.path, name), "w").close()
+    real = os.stat
+
+    def stat(name, *a, **k):
+        if name == f"done-{RID}.json":
+            raise OSError(errno.EIO, "Input/output error")
+        return real(name, *a, **k)
+    monkeypatch.setattr(os, "stat", stat)
+    try:
+        b = broker.Broker(spool, io.StringIO())
+        b.answer_lost()
+        _age(spool)
+        b.cleanup()  # the lookup still fails an hour later
+    finally:
+        monkeypatch.setattr(os, "stat", real)
+    broker.Broker(spool, io.StringIO()).answer_lost()  # the restart the log asks for
+    assert _reply(spool) == {"exit": 3, "lost": True}, _names(spool)
+
+
+@root_ignores_modes
+def test_a_kept_reply_never_keeps_the_clients_words(tree, spool, monkeypatch):
+    """A request's words (its job file) that could not be removed when it ran (the unlink
+    failed), and whose reply waits for room on the disk: the hourly cleanup removes them like
+    any other old file. Only the output file and the cancel marker stay."""
+    _can_run(monkeypatch)
+    b = broker.Broker(spool, io.StringIO())
+    with open(os.path.join(spool.path, f"req-{RID}.json"), "w") as fh:
+        fh.write('{"v": 1, "cmd": "run", "args": ["FAKE-PT-0001"], "cwd": "/"}')
+    b.claim(RID, f"req-{RID}.json")
+    rid, outfd = b.jobs.get()
+    open(os.path.join(spool.path, f"cancel-{RID}"), "w").close()
+    real_unlink = b.spool.unlink
+    monkeypatch.setattr(b.spool, "unlink",
+                        lambda n: None if n.startswith("job-") else real_unlink(n))
+    real = b.write_done
+    b.write_done = lambda r, reply: OSError(errno.ENOSPC, "No space left on device")
+    b.run_job(rid, outfd)  # cancelled before it started; its reply does not fit
+    b.write_done = real
+    monkeypatch.setattr(b.spool, "unlink", real_unlink)
+    assert RID in b.owed and f"job-{RID}.json" in _names(spool)
+    _age(spool)
+    b.cleanup()
+    assert _names(spool) == sorted([f"out-{RID}.log", f"cancel-{RID}"])
+
+
 def _can_run(monkeypatch):
     """The gateway can run here (a Linux host without Landlock refuses every claim)."""
     from phiward import confine
@@ -316,8 +377,9 @@ def test_a_lost_request_found_on_a_full_disk_is_answered_once_it_can_be(tree, sp
 def test_a_request_refused_on_a_full_disk_is_still_answered(tree, spool, monkeypatch, then):
     """The broker cannot make a request's output file (a full disk), nor write its refusal: the
     reply is kept for the waiting client and written once it can be; a broker killed before
-    that leaves the request to the next one (its job file stays, empty: the client's words are
-    gone). A request that is a second name of another file leaves that file as it was."""
+    that leaves the request to the next one (its trace is an empty output file, made in the room
+    the job file left: the client's words are gone). A request that is a second name of another
+    file leaves that file as it was."""
     other = tree / "pub" / "other.json"
     other.parent.mkdir(exist_ok=True)
     words = '{"v": 1, "cmd": "run", "args": ["FAKE-PT-0001"]}'
@@ -327,8 +389,11 @@ def test_a_request_refused_on_a_full_disk_is_still_answered(tree, spool, monkeyp
 
     real_create = b.spool.create
 
-    def create(name):  # the output file does not fit; an empty file does (the common case:
-        if name.startswith("out-"):  # when it does not either, no trace stays, as before)
+    failed = []
+
+    def create(name):  # the output file does not fit at the claim; an empty one does once the
+        if name.startswith("out-") and not failed:  # job file is gone (the common case: when
+            failed.append(name)  # it does not either, no trace stays, as before)
             raise OSError(errno.ENOSPC, "No space left on device")
         return real_create(name)
     monkeypatch.setattr(b.spool, "create", create)
@@ -339,20 +404,23 @@ def test_a_request_refused_on_a_full_disk_is_still_answered(tree, spool, monkeyp
         return OSError(errno.ENOSPC, "No space left on device")
     b.write_done = write_done
     b.claim(RID, f"req-{RID}.json")
-    job = os.path.join(spool.path, f"job-{RID}.json")
+    assert not os.path.exists(os.path.join(spool.path, f"job-{RID}.json"))
     if then == "retried":
         b.retry_late()
-        assert _reply(spool) == {"exit": 3} and not os.path.exists(job)
+        assert _reply(spool) == {"exit": 3}
     else:
-        assert os.path.getsize(job) == 0 and os.stat(job).st_nlink == 1
+        out = os.path.join(spool.path, f"out-{RID}.log")
+        assert os.path.getsize(out) == 0 and os.stat(out).st_nlink == 1
         broker.Broker(spool, io.StringIO()).answer_lost()  # the next broker
         assert _reply(spool) == {"exit": 3, "lost": True}
     assert other.read_text() == words
 
 
 def test_the_hourly_cleanup_keeps_what_a_queued_request_needs(tree, spool, monkeypatch):
-    """A request that waits its turn behind long runs keeps its job file and its cancel marker
-    however old: a cancel made more than an hour before its turn still stops it."""
+    """A request that waits its turn behind long runs keeps its output file (its trace) and its
+    cancel marker however old: a cancel made more than an hour before its turn still stops it.
+    Its job file, the client's words, is never kept: past an hour it goes, and the request is
+    refused at its turn."""
     _can_run(monkeypatch)
     b = broker.Broker(spool, io.StringIO())
     _queued(b, spool, [RID])
@@ -362,7 +430,7 @@ def test_the_hourly_cleanup_keeps_what_a_queued_request_needs(tree, spool, monke
     for name in names:
         os.utime(os.path.join(spool.path, name), (old, old))
     b.cleanup()
-    assert _names(spool) == sorted(names)
+    assert _names(spool) == sorted(names[1:])
 
 
 @needs_confine

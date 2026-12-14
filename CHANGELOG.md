@@ -125,13 +125,16 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - The broker: a done file and a request are written whole or not at all. A reply that cannot be
   written yet (a full disk) is kept and written once it can be, while its client waits. A broker
   killed while a reply waits leaves the request to the next broker, which answers it as lost, so
-  the client does not wait forever. The hourly cleanup keeps the files of a request that waits its
-  turn, so a cancel still stops it.
+  the client does not wait forever. A request's trace is its output file: the hourly cleanup
+  keeps it and the cancel marker until the done file is known to be there, so a cancel still
+  stops a request that waits its turn. The cleanup never keeps a job file (the client's words):
+  as before, a request that waits more than an hour is refused at its turn.
 - The broker no longer reads a spool file that cannot be looked up (an error other than "not
   found", such as an I/O error) as missing. A request whose cancel marker cannot be looked up is
   refused, or its command is stopped and its result not trusted (exit 3), with the cause and the
   next step; before, it ran on. At the start, a done file that cannot be looked up is left as
-  it is; before, it was replaced with "lost". A kept reply is dropped only when its client's
+  it is, and the request's trace outlives the hourly cleanup until the restart answers it;
+  before, it was replaced with "lost". A kept reply is dropped only when its client's
   output file is found missing.
 - `phiward copy` from a host: a pull that was cancelled between two sources stops there.
 - setup's `~/claude-env`: a setup stopped with Ctrl-C, or killed, at any point no longer leaves
