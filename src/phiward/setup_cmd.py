@@ -1643,9 +1643,12 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                    lambda: safeio.replace_checked(ssh_file[0], None, ssh_file[1]))
         except safeio.Changed:
             ask.say(f"Kept phiward's ssh config as it is: {ssh_file[0]}")
-        except safeio.NoHardLinks as exc:
-            ask.say(f"Not written: phiward's ssh config. {exc} Then run "
-                    "`(cd ~ && phiward setup)` again.")
+        except safeio.NoHardLinks:
+            # an empty file would give ssh no ControlPath: the whole block, to write by hand
+            ask.say(f"Not written: phiward's ssh config. Its file system has no hard links, "
+                    "which phiward needs to make a file that is not there yet. Write these "
+                    f"lines to {ssh_file[0]} yourself, then run `(cd ~ && phiward setup)` again:")
+            ask.code("\n".join("    " + x for x in ssh_file[1].splitlines()))
         except OSError as exc:
             ask.say(f"Not written: phiward's ssh config {ssh_file[0]} ({type(exc).__name__}).")
         else:

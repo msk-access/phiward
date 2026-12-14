@@ -803,6 +803,36 @@ def test_a_retargeted_alias_asks_about_its_old_copy_remotes(lin, monkeypatch, ke
     assert "/FAKE/oldwork" in got.remote_roots, text
 
 
+def test_without_hard_links_setup_shows_the_ssh_config_to_write(lin, monkeypatch):
+    # phiward's ssh config is new, and its file system has no hard links: it is not written.
+    # An empty file would give ssh no ControlPath, so setup shows the whole block (the
+    # ControlPath too) and the file to put it in
+    from phiward import pin, remote
+    if remote._ssh() is None:
+        pytest.skip("no system ssh")  # setup asks ssh where the alias goes
+    _rows(monkeypatch)
+    monkeypatch.setattr(pin, "program_record", lambda cfg, path=None: [])
+
+    def no_link(*a, **kw):
+        raise OSError(errno.EPERM, "Operation not permitted")  # FAT, some shares
+    monkeypatch.setattr(os, "link", no_link)
+    cfg = ('[copy]\nremotes = ["FAKE-hpc:/FAKE/oldwork"]\n'
+           '[remote]\nhosts = ["FAKE-hpc"]\nroots = ["FAKE-hpc:/FAKE/oldwork"]\n')
+    answers = ["1", str(lin.parent / "phi"), "", "", "", "n", "1",
+               "y", "", "new.example.invalid", "FAKE-new", "/FAKE/work", "y", "",
+               "y", "y", "n", "n", "n", "n"]
+    _code, text, path = _dialogue(lin, answers, cfg_text=cfg)
+    own = path.parent / "ssh_config"
+    flat = " ".join(text.split())
+    assert not own.exists() and f"Write these lines to {own}" in flat, text
+    shown = flat.split(f"Write these lines to {own}")[1][:400]
+    for line in ("Host FAKE-hpc", "HostName new.example.invalid", "User FAKE-new",
+                 "ControlPath ~/.ssh/cm-%C", "ControlMaster no",
+                 "then run `(cd ~ && phiward setup)` again"):
+        assert line in shown, text
+    assert f"touch {own}" not in flat, text
+
+
 def remote_ssh():
     from phiward import remote
     return remote._ssh()
