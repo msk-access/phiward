@@ -159,8 +159,14 @@ def dump(data: Dict[str, Dict[str, Any]]) -> str:
 # ---- checking one answer --------------------------------------------------------------------
 
 def _expand(answer: str, home: str) -> str:
-    return os.path.normpath(home + answer[1:]) if answer == "~" or answer.startswith("~/") \
-        else os.path.normpath(answer) if answer.startswith("/") else answer
+    """A path answer as every later load reads it (`~`, `$HOME`, `${HOME}`): one expander."""
+    v = config._expand_root(answer, home)
+    return os.path.normpath(v) if v.startswith("/") else v
+
+
+def _command_path(answer: str, home: str) -> str:
+    """A [broker] commands path as the loader reads it: `~/` only, never `$HOME`."""
+    return os.path.join(home, answer[2:]) if answer.startswith("~/") else answer
 
 
 def check_root(answer: str, home: str) -> str:
@@ -194,6 +200,38 @@ def check_pattern(answer: str, home: str) -> str:
         return "it may not hold '..' or a variable"
     from phiward import pathmatch
     return pathmatch.problem(p) or ""
+
+
+def _root_covers(roots: List[str], host: str, folder: str) -> bool:
+    """Whether a [remote] roots entry (bare, or tied to `host`) is `folder` or above it."""
+    for entry in roots:
+        h, r = config.split_remote_root(entry)
+        r = os.path.normpath(r)
+        if h in ("", host) and (folder == r or folder.startswith(r.rstrip("/") + "/")):
+            return True
+    return False
+
+
+def _aliases(data: Dict[str, Dict[str, Any]]) -> List[str]:
+    """The ssh aliases a config reaches: [remote] hosts and the hosts of [copy] remotes."""
+    return sorted(set(data.get("remote", {}).get("hosts", [])) | {
+        r.split(":", 1)[0] for r in data.get("copy", {}).get("remotes", []) if ":" in r})
+
+
+def _offer_tie(ask: "Ask", data: Dict[str, Dict[str, Any]], reached: List[str],
+               alias: str) -> None:
+    """Before roots are added for `alias`, a second alias: [remote] roots that name no alias
+    apply to every alias, so those of a config that reached one alias are offered to be tied
+    to it (asked once a run; a no keeps them as they are)."""
+    rm = data.get("remote", {})
+    bare = [r for r in rm.get("roots", []) if not config.split_remote_root(r)[0]]
+    if not bare or len(reached) != 1 or alias in reached:
+        return
+    reached.append(alias)  # asked once: the config now reaches two aliases
+    ask.say(f"  These [remote] roots name no alias, so they would apply to {alias} too: "
+            f"{', '.join(bare)}")
+    if ask.yes(f"  Tie them to {reached[0]}, the cluster they were for?", True):
+        rm["roots"] = [f"{reached[0]}:{r}" if r in bare else r for r in rm["roots"]]
 
 
 def check_remote(answer: str) -> str:
@@ -422,40 +460,66 @@ def _make_results(folder: str, check: Callable[[str], str]) -> str:
     return check(folder)
 
 
+def _same_account(got: Optional[Tuple[str, str]], login: str, user: str) -> bool:
+    """Whether ssh's (HostName, User) is the answered one (ssh folds the case of HostName)."""
+    return bool(got) and got[0].lower() == login.lower() and got[1] == user
+
+
 def _check_ssh(ask: "Ask", file: str, alias: str, login: str, user: str, own: bool) -> None:
     """Whether phiward's ssh config sends `alias` to the HostName and User the operator
     answered, as ssh reads it (`ssh -G`). If not, say where it goes; fix phiward's own file
-    after a yes (an entry first in the file wins in ssh), else give the lines to put first."""
+    after a yes (an entry first in the file wins in ssh), else give the lines to put first.
+    The fix goes in place only once ssh reads the answers from it, and only over the file as
+    it was read here (`safeio.replace_checked`)."""
     from phiward import remote
-
-    def same(got: Optional[Tuple[str, str]]) -> bool:
-        return bool(got) and got[0].lower() == login.lower() and got[1] == user
-
-    got = remote.ssh_identity(file, alias)
-    if same(got):
+    try:  # the file the repair would replace, read before ssh reads it
+        seen: Optional[bytes] = safeio.snapshot(file) if own else None
+        why_not = ""
+    except OSError as exc:
+        seen, why_not = None, f"it is not a plain file of yours ({exc})"
+    got = remote.ssh_identity(file, alias, confined=False)
+    if _same_account(got, login, user):
         return
-    fix = f"Host {alias}\n  HostName {login}\n  User {user}\n"
+    # `Host *` after the answers: options above any Host line still apply to every other host
+    fix = f"Host {alias}\n  HostName {login}\n  User {user}\nHost *\n"
     if got is None:
         ask.say(f"Could not check phiward's ssh config {file} with `ssh -G`. Copies and remote "
-                f"runs go where it says; its first `Host {alias}` entry should say:")
+                f"runs go where it says; put these lines first in it:")
         ask.code("\n".join("    " + x for x in fix.splitlines()))
         return
     ask.say(f"phiward's ssh config {file} sends {alias} to {got[1]}@{got[0]}, not to "
             f"{user}@{login} as you answered: copies and remote runs would go there.")
-    if own and ask.yes(f"Put your answers first in {file}?", True):
+    if own and seen is None:
+        ask.say(f"Not changed: {why_not or 'it is not there'}.")
+    elif own and ask.yes(f"Put your answers first in {file}?", True):
+        def check(new: str) -> str:
+            got = remote.ssh_identity(new, alias, confined=False)
+            return "" if _same_account(got, login, user) else \
+                "ssh does not read your answers from the changed file"
         try:
-            # `Host *` after the answers: options above any Host line still apply to all
-            _write(file, fix + "Host *\n\n" + safeio.read_text(file))
+            _doing(f"change {file}", lambda: safeio.replace_checked(
+                file, seen, fix.encode("utf-8") + b"\n" + seen, check=check, backup=True))
+        except safeio.Changed:
+            ask.say(f"Not changed: {file} changed since setup read it.")
+        except safeio.CheckFailed as exc:
+            ask.say(f"Not changed: {exc}.")
         except Exception as exc:  # noqa: BLE001 - said, with the lines to put there
             ask.say(f"Not changed ({type(exc).__name__}).")
         else:
             _WRITES.append(f"changed phiward's ssh config {file} (the old file is in .bak)")
-            if same(remote.ssh_identity(file, alias)):
-                _done(ask, f"Changed phiward's ssh config: {file} (the old file is in .bak)")
-                return
-            ask.say("ssh still does not read your answers there.")
+            _done(ask, f"Changed phiward's ssh config: {file} (the old file is in .bak)")
+            ask.say(_CLOSE_OLD.format(alias=alias))
+            return
     ask.say(f"Fix: put these lines first in {file}:")
     ask.code("\n".join("    " + x for x in fix.splitlines()))
+    ask.say(_CLOSE_OLD.format(alias=alias))
+
+
+# a shared connection keeps the account it logged in with, whatever the ssh config says now
+_CLOSE_OLD = ("A shared connection to {alias} that is still open keeps the account it logged in "
+              "with. If its ControlPath has %C, %h or %r, the socket was named for that account "
+              "(`ls ~/.ssh` shows it): close it by that socket, `ssh -S OLD-SOCKET -O exit "
+              "{alias}`, then log in again (docs/hpc.md).")
 
 
 def _read_existing(path: str) -> Dict[str, Dict[str, Any]]:
@@ -465,12 +529,16 @@ def _read_existing(path: str) -> Dict[str, Dict[str, Any]]:
     return {s: dict(b) for s, b in raw.items() if isinstance(b, dict)}
 
 
-def _write(path: str, text: str) -> None:
-    folder = os.path.dirname(path)
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    if os.path.exists(path):
-        safeio.write_new(path + ".bak", safeio.read_text(path))
-    safeio.write_new(path, text)
+def _write(path: str, text: str, seen: Optional[bytes]) -> None:
+    """Write the config `text` over `seen`, the file as setup read it and showed its changes
+    (None: there was none); the file before is kept as `.bak`. safeio.Changed when another
+    program wrote it since."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    safeio.replace_checked(path, seen, text, backup=True)
+
+
+CHANGED = ("Not written: {path} changed since setup read it (another program or another setup "
+           "run wrote it). Run `(cd ~ && phiward setup)` again to see its changes.")
 
 
 # what a team template may set: shared, non-grant settings. Never a write place, the network,
@@ -480,29 +548,6 @@ TEAM_KEYS = {("broker", "commands"), ("sanitize", "packs"), ("remote", "hosts"),
              ("remote", "commands"), ("remote", "roots"), ("protected_paths", "patterns"),
              ("protected_paths", "snapshot_names"), ("copy", "push_limit_gib"),
              ("sanitize", "inventory_limit"), ("broker", "max_output_lines")}
-
-
-def _ssh_entry(path: str, host: str) -> Dict[str, str]:
-    """The HostName and User of `Host host` in an ssh config file, or {} (read only)."""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read(1 << 20)
-    except OSError:
-        return {}
-    out: Dict[str, str] = {}
-    inside = False
-    for line in text.splitlines():
-        words = line.split()
-        if not words:
-            continue
-        key = words[0].lower()
-        if key in ("host", "match"):
-            inside = key == "host" and host in words[1:]
-            if inside:
-                out["found"] = "yes"
-        elif inside and key in ("hostname", "user") and len(words) > 1:
-            out[key] = words[1]
-    return out
 
 
 def _in_project(path: str) -> bool:
@@ -1157,6 +1202,7 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             ask.say(f"Note: '{sec}.{key}' is no longer used (nothing asks at run time); it is "
                     "dropped from the new file.")
     pp, br, cp = (data.setdefault(s, {}) for s in ("protected_paths", "broker", "copy"))
+    reached = _aliases(data)  # the aliases the config reached before this run
 
     ask.say("phiward setup, in 5 steps. Each step says what it changes before it does. What you "
             "type here does not reach the agent; Ctrl-C stops, and setup lists what it wrote.")
@@ -1256,11 +1302,13 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                           patterns=[_expand(p, home) for p in pp["patterns"]],
                           derived_roots=[config.cache_dir(env)])
 
-    def check_write(a: str, may_create: bool = False) -> str:
+    def check_write(a: str, missing: bool = False) -> str:
+        """Why `a` cannot be a write place, or "". `missing`: it was not there when the
+        answer was read (decided once, by the caller), so its folder is checked instead."""
         p = _expand(a, home)
         if not p.startswith("/"):
             return "it must be absolute (or start with ~/)"
-        if may_create and not os.path.exists(p):
+        if missing:
             parent = os.path.realpath(os.path.dirname(p))
             if not os.path.isdir(parent):
                 return "its folder does not exist"
@@ -1296,12 +1344,13 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             a = ask.line(f"  Results folder [{suggest}] > ") or suggest
             if a.lower() in ("none", "n", "no", "skip"):
                 break
-            why = check_write(a, may_create=True)
+            missing = not os.path.lexists(_expand(a, home))  # decided once: made below if so
+            why = check_write(a, missing=missing)
             if why:
                 ask.say(f"  Refused: {why}. Try again.")
                 continue
             br["write_to"] = [a]
-            if not os.path.exists(_expand(a, home)):
+            if missing:
                 created.append(_expand(a, home))
             break
 
@@ -1311,7 +1360,7 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                 f"there is no list {a}; the lists are "
                 + ", ".join("@" + k for k in config.COMMAND_PRESETS))
         if "/" in a:
-            q = _expand(a, home)
+            q = _command_path(a, home)
             if not q.startswith("/") or not os.path.exists(q):
                 return "a path must be absolute (or start with ~/) and exist"
             return ""
@@ -1334,7 +1383,10 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             a = ask.line("  Your scripts folder (Enter for none) > ")
             if not a or a.lower() in ("none", "n", "no", "skip"):
                 break
-            q = _expand(a, home)
+            q = _command_path(a, home)
+            if not q.startswith("/"):
+                ask.say("  Refused: it must be absolute (or start with ~/). Try again.")
+                continue
             if not os.path.isdir(q):
                 ask.say("  Refused: it is not an existing folder. Try again.")
                 continue
@@ -1366,12 +1418,14 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         new_remotes = [r for r in cp["remotes"] if r not in old_remotes]
         if new_remotes:
             # a push lands only under [remote] roots: each remote's folder is one
+            for r in new_remotes:
+                _offer_tie(ask, data, reached, r.split(":", 1)[0])
             rm6 = data.setdefault("remote", {})
             rroots = list(rm6.get("roots", []))
             for r in new_remotes:  # a remote kept from before keeps the roots the operator chose
-                folder = r.split(":", 1)[1]
-                if not any(folder == x or folder.startswith(x.rstrip("/") + "/") for x in rroots):
-                    rroots.append(folder)
+                host, folder = r.split(":", 1)
+                if not _root_covers(rroots, host, folder):
+                    rroots.append(r)  # ALIAS:/path: that alias only
             rm6["roots"] = rroots
             ask.say("  Each new remote folder is also a [remote] root: a push goes only there, and "
                     "what lands there is masked in remote output.")
@@ -1411,10 +1465,24 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             ask.yes("Do you work with an HPC cluster (copies, jobs)?", False):
         ask.say("  phiward reaches it only through your own shared SSH connection (you log in; "
                 "no request can read your key or ticket).")
+        from phiward import remote
+        if remote._ssh() is None:
+            # the defaults below and the checks after the answers come from ssh itself
+            ask.say("  No system ssh here (/usr/bin, /bin, /usr/sbin, /sbin): setup cannot "
+                    "check the short name, and phiward cannot reach the cluster. Install "
+                    "the OpenSSH client, then run setup again.")
         rm0 = data.get("remote", {}) or {}
         old_alias = (rm0.get("hosts") or ["hpc"])[0]
         old_ssh = _expand(cp["ssh_config"], home) if cp.get("ssh_config") else ""
-        known = _ssh_entry(old_ssh, old_alias) if old_ssh else {}
+        known: Dict[str, str] = {}
+        # the defaults are what ssh itself reads for the alias (Host *, Include, Match too);
+        # a HostName that is the alias itself is ssh's fallback, not a setting
+        was = remote.ssh_identity(old_ssh, old_alias, confined=False) \
+            if os.path.isfile(old_ssh) else None
+        if was:
+            known = {"user": was[1]}
+            if was[0] != old_alias.lower():
+                known["hostname"] = was[0]
         old_work = next((r.split(":", 1)[1] for r in cp.get("remotes", [])
                          if r.startswith(old_alias + ":")), "")
         while True:
@@ -1447,6 +1515,33 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             if not why:
                 break
             ask.say(f"  Refused: {why}. Try again.")
+        now = remote.ssh_identity(old_ssh, alias, confined=False) if old_ssh else None
+        olds = [r for r in cp.get("remotes", []) if r.startswith(alias + ":")
+                and r != f"{alias}:{work}"]
+        keep = True
+        if olds and not old_ssh:
+            # no ssh config of phiward's yet (`setup --first-run --remote`): they were set for
+            # the short name, not for an account; said and asked, kept by default
+            ask.say(f"  Copy remotes set for the short name {alias} only (phiward had no ssh "
+                    f"config): {', '.join(olds)}")
+            keep = ask.yes(f"  Keep them for {user}@{login} too?", True)
+        elif olds and not _same_account(now, login, user):
+            # the answers send the alias to another account, or ssh cannot say which account
+            # it went to (never taken as the answered one): what was set for it is asked
+            # about; its [remote] roots stay (a root dropped would stop masking there)
+            if now is None:
+                cause = ("there is no system ssh" if remote._ssh() is None
+                         else f"`ssh -G -F {old_ssh} {alias}` failed or took over 10 s; run it "
+                         "to see why")
+                ask.say(f"  Setup cannot tell which account {alias} went to ({cause}). Copy "
+                        f"remotes set for {alias}: {', '.join(olds)}")
+            else:
+                ask.say(f"  {alias} goes to {now[1]}@{now[0]} now; your answers send it to "
+                        f"{user}@{login}. Copy remotes set for {now[1]}@{now[0]}: "
+                        f"{', '.join(olds)}")
+            keep = ask.yes(f"  Keep them for {user}@{login}?", False)
+        if not keep:
+            cp["remotes"] = [r for r in cp.get("remotes", []) if r not in olds]
         remotes = list(cp.get("remotes", []))
         if f"{alias}:{work}" not in remotes:
             remotes.append(f"{alias}:{work}")
@@ -1455,17 +1550,16 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         rm["hosts"] = sorted(set(rm.get("hosts", [])) | {alias})
         rm.setdefault("commands", ["squeue", "sacct", "sinfo"])
         masked = ask.line(f"  Protected folders on the cluster, masked in remote output [{work}] > ")
+        _offer_tie(ask, data, reached, alias)
         rroots = list(rm.get("roots", []))
         for r in ([masked] if masked else [work]):
-            if r.startswith("/") and r not in rroots:
-                rroots.append(r)
+            if r.startswith("/") and not _root_covers(rroots, alias, r):
+                rroots.append(f"{alias}:{r}")  # that alias only
         rm["roots"] = rroots
         hpc_check = (alias, login, user)
-        if cp.get("ssh_config") and _ssh_entry(_expand(cp["ssh_config"], home), alias):
-            ask.say(f"  phiward's ssh config already has `Host {alias}`; setup checks it below.")
-        elif cp.get("ssh_config"):  # `Host *` or an Include may still set it: checked below
-            ask.say(f"  Kept your ssh config for phiward: {cp['ssh_config']}; it needs a `Host "
-                    f"{alias}` entry with HostName, User and the ControlPath below.")
+        if cp.get("ssh_config"):  # checked below with ssh itself (Host *, Include, Match)
+            ask.say(f"  Kept your ssh config for phiward: {cp['ssh_config']}; setup checks below "
+                    f"where it sends {alias}. It needs the ControlPath below for {alias}.")
         else:
             ssh_path = os.path.join(os.path.dirname(path), "ssh_config")
             cp["ssh_config"] = ssh_path.replace(home, "~", 1) if ssh_path.startswith(home + "/") \
@@ -1486,10 +1580,14 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     if data.get("network", {}).get("allowed_domains") == []:
         del data["network"]["allowed_domains"]  # limit = true with no host: none at all
     text = dump(data)
-    old = ""
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as fh:
-            old = fh.read()
+    try:  # what the diff is made from is what the write replaces (safeio.replace_checked)
+        seen = safeio.snapshot(path)
+    except OSError as exc:
+        ask.say(f"Refused: {path} is not a plain file of yours ({exc}). Put the file itself "
+                "there (not a link), then run `(cd ~ && phiward setup)` again.")
+        _nothing_more(ask)
+        return 3
+    old = seen.decode("utf-8", "replace") if seen is not None else ""
     cfg = _trial_load(text, env)
     ask.say("")
     ask.say("The new user config:")
@@ -1525,16 +1623,35 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             return 3
         _WRITES[-1] = f"made the results folder {folder}"
         _done(ask, f"Made the results folder: {folder}")
-    _doing(f"write {path}", lambda: _write(path, text))
+    if any(config.split_remote_root(r)[0] and f'"{r}"' not in old
+           for r in data.get("remote", {}).get("roots", [])):
+        ask.say("Note: a [remote] roots entry written as ALIAS:/path applies to that alias only. "
+                "An older phiward refuses that form: update phiward on every machine that reads "
+                "this home.")
+    try:
+        _doing(f"write {path}", lambda: _write(path, text, seen))
+    except (safeio.Changed, safeio.NoHardLinks) as exc:
+        ask.say(CHANGED.format(path=path) if isinstance(exc, safeio.Changed) else
+                f"{exc} Then run `(cd ~ && phiward setup)` again.")
+        _nothing_more(ask)
+        return 3
     _WRITES.append(f"wrote {path}" + (" (the old file is in .bak)" if old else ""))
     _done(ask, f"Written: {path} (mode 0600" + (", the old file is in .bak)" if old else ")"))
     if ssh_file:
-        if os.path.lexists(ssh_file[0]):
+        try:  # only where there was none (a file there is kept: checked below)
+            _doing(f"write {ssh_file[0]}",
+                   lambda: safeio.replace_checked(ssh_file[0], None, ssh_file[1]))
+        except safeio.Changed:
             ask.say(f"Kept phiward's ssh config as it is: {ssh_file[0]}")
+        except safeio.NoHardLinks:
+            # an empty file would give ssh no ControlPath: the whole block, to write by hand
+            ask.say(f"Not written: phiward's ssh config. Its file system has no hard links, "
+                    "which phiward needs to make a file that is not there yet. Write these "
+                    f"lines to {ssh_file[0]} yourself, then run `(cd ~ && phiward setup)` again:")
+            ask.code("\n".join("    " + x for x in ssh_file[1].splitlines()))
+        except OSError as exc:
+            ask.say(f"Not written: phiward's ssh config {ssh_file[0]} ({type(exc).__name__}).")
         else:
-            fd = os.open(ssh_file[0], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(ssh_file[1])
             _WRITES.append(f"wrote phiward's ssh config {ssh_file[0]}")
             _done(ask, f"Written phiward's ssh config: {ssh_file[0]}")
     if hpc_check:
@@ -1550,6 +1667,11 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
     else:
         approve = True
         records = pin.program_record(pinned_cfg)  # one scan: what is shown is what is approved
+        pe0 = dict(env, PHIWARD_CONFIG=path)
+        try:  # the pins file as it is when its list is shown: the write replaces only that
+            pins_seen: Any = safeio.snapshot(pin.pins_path(pe0))
+        except OSError:
+            pins_seen = pin.READ_NOW  # read again at the write, which then says why not
         if pinned_cfg.command_lists:
             pe = dict(env, PHIWARD_CONFIG=path)
             lines = pin.describe(pinned_cfg, pe, records)
@@ -1575,10 +1697,11 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                             "until you run `phiward pin`.")
         try:
             _doing("record the pins", lambda: pin.write_pins(
-                pinned_cfg, env=dict(env, PHIWARD_CONFIG=path), approve=approve,
-                programs=records))
+                pinned_cfg, env=pe0, approve=approve, programs=records, seen=pins_seen))
         except OSError as exc:
-            ask.say(f"Not pinned ({type(exc).__name__}); run `phiward pin` later")
+            why = ("it changed since setup read it" if isinstance(exc, safeio.Changed)
+                   else str(exc) if isinstance(exc, safeio.NoHardLinks) else type(exc).__name__)
+            ask.say(f"Not pinned ({why}); run `phiward pin` later")
         else:
             _WRITES.append("recorded the pins (as `phiward pin` does)")
             n = len(pin.pinnable(pinned_cfg))
@@ -1617,8 +1740,14 @@ def _write_pending(ask: Ask, path: str, env: Dict[str, str],
     data = {sec: dict(keys) for sec, keys in data.items()}  # unchanged when nothing is written
     _apply_pending(data)
     text = dump(data)
-    with open(path, encoding="utf-8") as fh:
-        old = fh.read()
+    try:  # what the diff is made from is what the write replaces (safeio.replace_checked)
+        seen = safeio.snapshot(path)
+    except OSError as exc:
+        ask.say(f"Refused: {path} is not a plain file of yours ({exc}). Put the file itself "
+                "there (not a link), then run `(cd ~ && phiward setup)` again.")
+        _PENDING.clear()
+        return None
+    old = seen.decode("utf-8", "replace") if seen is not None else ""
     cfg = _trial_load(text, env)
     ask.say("")
     ask.say("Changes to your user config:")
@@ -1629,10 +1758,16 @@ def _write_pending(ask: Ask, path: str, env: Dict[str, str],
     if cfg.problem:
         ask.say(f"This file cannot be used: {cfg.problem}")
     elif ask.yes(f"Write it to {path}? (Comments are kept in the .bak file.)", True):
-        _write(path, text)
-        _WRITES.append(f"wrote {path} (the old file is in .bak)")
-        _done(ask, f"Written: {path} (mode 0600, the old file is in .bak)")
-        return cfg
+        try:
+            _write(path, text, seen)
+        except safeio.Changed:
+            ask.say(CHANGED.format(path=path))
+        except safeio.NoHardLinks as exc:
+            ask.say(f"{exc} Then run `(cd ~ && phiward setup)` again.")
+        else:
+            _WRITES.append(f"wrote {path} (the old file is in .bak)")
+            _done(ask, f"Written: {path} (mode 0600, the old file is in .bak)")
+            return cfg
     ask.say("The config was not written.")
     _PENDING.clear()
     return None
@@ -1877,8 +2012,19 @@ def first_run(argv: List[str], fout: TextIO) -> int:
         data["copy"] = {"remotes": remotes}
         # a push lands only under [remote] roots: each remote's folder is one (it adds masking of
         # remote output; it grants nothing a copy remote does not)
-        data["remote"] = {"roots": sorted({r.split(":", 1)[1] for r in remotes})}
-    _write(path, dump(data))
+        data["remote"] = {"roots": sorted(set(remotes))}  # ALIAS:/path: that alias only
+    try:
+        _write(path, dump(data), None)
+    except safeio.NoHardLinks as exc:
+        sys.stderr.write(f"setup --first-run: {exc} Then run `(cd ~ && phiward setup)` in "
+                         "your own terminal (--first-run makes only a config that is not "
+                         "there).\n")
+        return 2
+    except safeio.Changed:
+        sys.stderr.write("setup --first-run: a user config was made meanwhile; change it in "
+                         "your own terminal with `(cd ~ && phiward setup)`. Nothing was "
+                         "written.\n")
+        return 2
     fout.write(f"setup --first-run: wrote {path} with {len(roots)} protected root(s) and "
                f"{len(remotes)} copy remote(s); no write places, no network. From now on only "
                "you change it, with `(cd ~ && phiward setup)` in your own terminal.\n"

@@ -155,6 +155,28 @@ def remote_root_parts(root: str) -> List[str]:
     return [p for p in root.split("/") if p and p != "."]
 
 
+# a [remote] roots entry tied to one alias, as [copy] remotes write it: ALIAS:/path
+REMOTE_ROOT = re.compile(r"([A-Za-z0-9_.@-]+):(/.*)", re.S)
+
+
+def split_remote_root(entry: str) -> Tuple[str, str]:
+    """(the alias, the path) of a [remote] roots entry: ("", entry) for a bare path, which
+    applies to every alias."""
+    m = REMOTE_ROOT.fullmatch(entry)
+    return (m.group(1), m.group(2)) if m else ("", entry)
+
+
+def remote_root_for(cfg: "Config", host: str, path: Optional[str] = None) -> bool:
+    """Whether a [remote] root applies to `host` (bare, or tied to `host`), and, with `path`,
+    whether `path` is that root or below it."""
+    for h, r in cfg.remote_root_hosts:
+        if h not in ("", host):
+            continue
+        if path is None or path == r or path.startswith(r.rstrip("/") + "/"):
+            return True
+    return False
+
+
 def domain_problem(d: str) -> str:
     """Why `d` cannot be an allowed host, or "". A wildcard needs a name of its own below a
     public suffix: `*.example.org`, never `*.org` or `*.co.uk`."""
@@ -297,6 +319,9 @@ class Config:
     remote_commands: List[str] = field(default_factory=list)  # programs it may run there
     remote_roots: List[str] = field(default_factory=list)  # protected paths there, masked
     remote_root_entries: List[int] = field(default_factory=list)  # each one's place in the file
+    # (the alias an `ALIAS:/path` entry is tied to, or "" for every alias, the path): what
+    # `run --remote` and a push check; masking reads remote_roots, all of them on every host
+    remote_root_hosts: List[Tuple[str, str]] = field(default_factory=list)
     ssh_config: str = ""  # the ssh config file a remote copy uses (else none: -F /dev/null)
     # HPC requests join the operator's shared SSH connection (no key, no ticket,
     # no network but its socket); false: ssh logs in itself and must read the credentials
@@ -769,7 +794,7 @@ def _check_paths(cfg: Config) -> str:
     for i, p in zip(places, cfg.remote_roots):
         if not p.startswith("/"):  # a path on the remote host: no ~ or $HOME to expand here
             return (f"[remote] roots entry {i} must be an absolute path on the remote host: "
-                    "write the remote's absolute path")
+                    "write the remote's absolute path (or ALIAS:/path for one alias)")
         if not remote_root_parts(normalize(p)):  # its mask would never match
             return (f"[remote] roots entry {i} names no folder (such as `/`), so it would mask "
                     "nothing: remove that entry from [remote] roots of your user config, or "
@@ -1035,7 +1060,11 @@ def _merge(cfg: Config, data: Dict[str, Dict[str, Any]], home: str, repo: bool) 
     for key, target in (("hosts", cfg.remote_hosts), ("commands", cfg.remote_commands),
                         ("roots", cfg.remote_roots)):
         for n, v in enumerate(rm.get(key, []), 1):
-            v = os.path.normpath(v) if key == "roots" else v
+            if key == "roots":
+                host, v = split_remote_root(v)
+                v = os.path.normpath(v)
+                if (host, v) not in cfg.remote_root_hosts:
+                    cfg.remote_root_hosts.append((host, v))
             if v not in target:
                 target.append(v)
                 if key == "roots":

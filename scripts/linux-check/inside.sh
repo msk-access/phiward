@@ -6,6 +6,12 @@ set -e
 apt-get update -qq >/dev/null
 apt-get install -y -qq bubblewrap curl git nodejs rsync tabix >/dev/null  # node, curl: CI's runners have them
 useradd -m tester
+# /etc/nsswitch.conf as a link, as authselect makes it (RHEL, HPC login nodes): the gateway's
+# `ssh -G` reads the user's name through phiward's own copy, bound where the link points (the
+# broker tests in tests/test_v2_remote.py refuse otherwise)
+mkdir -p /etc/authselect
+mv /etc/nsswitch.conf /etc/authselect/nsswitch.conf
+ln -s authselect/nsswitch.conf /etc/nsswitch.conf
 # a Docker socket where a host with Docker has one (GitHub's runners, most workstations), behind
 # the /var/run -> /run link: the gateway must still start (it once failed on this)
 [ -L /var/run ] || { echo "linux-check: expected /var/run to be a link" >&2; exit 1; }

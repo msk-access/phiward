@@ -114,10 +114,19 @@ def test_doctor_is_silent_when_the_config_is_the_same(tree, monkeypatch, capsys)
     assert _headless(tree) == ([], [])
 
 
-def test_a_change_after_the_start_is_seen(tree, monkeypatch, capsys):
-    _stand_in_broker(_current())
+@pytest.mark.parametrize("what", ["config", "ssh_config"])
+def test_a_change_after_the_start_is_seen(tree, monkeypatch, capsys, what):
+    # also a change of phiward's ssh config alone: queued work must not go to another account
+    ssh = tree / "pub" / "FAKE-ssh_config"
+    ssh.write_text("Host FAKE-hpc\n  HostName old.example.invalid\n")
     with open(config.user_config_path(), "a", encoding="utf-8") as fh:
-        fh.write("\n# FAKE-PT-0001 edit\n")
+        fh.write(f'\n[copy]\nssh_config = "{ssh}"\n')
+    _stand_in_broker(_current())
+    if what == "ssh_config":
+        ssh.write_text("Host FAKE-hpc\n  HostName new.example.invalid\n")
+    else:
+        with open(config.user_config_path(), "a", encoding="utf-8") as fh:
+            fh.write("\n# FAKE-PT-0001 edit\n")
     lines = _lines(_doctor(tree, monkeypatch, capsys))
     assert len(lines) == 1 and lines[0].startswith("WARNING: "), lines
 

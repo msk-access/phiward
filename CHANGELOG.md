@@ -7,6 +7,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Added
 
+- `[remote] roots` entries may name their host: `HOST:/path` applies to that host only, `/path`
+  to every host (as before). A `run --remote` and a push need a root for that host; remote
+  output is masked by every root. `setup` writes the `HOST:/path` form and offers to tie bare
+  roots to the first cluster when you add a second; `doctor` warns about a bare root when the
+  config reaches two or more hosts. An older phiward refuses the `HOST:/path` form.
+
 - A one-line installer, `install.sh`, served from each release tag:
   `sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX/install.sh)"`.
   It shows what it will do and asks once. It downloads uv's release archive and refuses it unless
@@ -118,6 +124,34 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   upgrade, or local copies are blocked.
 
 ### Fixed
+
+- The broker refuses requests after `[copy] ssh_config` changes, and a request to a host that
+  ssh now sends to another account than at its start (an `Include`), or for which ssh could not
+  name the account (at the start or at the request), until it is restarted.
+  The broker and `doctor` run `ssh -G` in the gateway (no network, no unix socket, no write
+  outside a scratch folder), so a `Match exec` in an included file cannot change files or reach
+  the network or a shared connection.
+  The check of a shared connection (`ssh -O check`) and a copy through it give ssh no config.
+  `doctor` warns about a file the ssh config includes (or names and is not there yet) that is
+  not under `~/.ssh` or the user config's folder, that is reached through a link, or that
+  another account or group can change.
+- `setup`, `phiward pin` and setup's ssh repair write a file only over the content they read and
+  showed (another writer meanwhile: nothing is written), and the ssh repair goes in place only
+  once ssh reads the answers from it. Each write is flushed to the disk before it replaces the
+  file. A file they found missing is written only while its name is still free, so a file
+  another program makes meanwhile is kept. That takes a hard link: on a file system without
+  them (FAT, some network shares), `setup`, `setup --first-run`, `phiward init` and
+  `phiward pin` write nothing, say so, and say to make an empty file there first. For
+  phiward's ssh config, setup shows the whole block to write there instead.
+- `setup` reads the cluster defaults with `ssh -G` (no own ssh_config parser), expands `$HOME` in
+  paths as the loader does, prints `Host *` after the lines to put in a file you chose, says to
+  close an open shared connection after the account changes, and asks whether to keep the copy
+  remotes of an alias that now goes to another account, or for which ssh cannot say which
+  account it went to (default no), or that were set before phiward had an ssh config
+  (default yes).
+- Without a system ssh client, `setup` says so at the HPC step: it cannot check the cluster's
+  short name, and phiward cannot reach the cluster. It names the step to install one.
+- A results folder made by another program while `setup` checked the answer is refused.
 
 - setup's `~/claude-env`: a setup stopped with Ctrl-C, or killed, at any point no longer leaves
   an empty `~/claude-env` that the next setup asked you to move aside, and says it made the env

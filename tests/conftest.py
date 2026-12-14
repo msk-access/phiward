@@ -252,6 +252,16 @@ def tree(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_broker_identities():
+    """The accounts a broker recorded at its start (remote.take_identities) belong to that
+    test's broker: the next test starts with none."""
+    from phiward import remote
+    remote.take_identities(None)
+    yield
+    remote.take_identities(None)
+
+
+@pytest.fixture(autouse=True)
 def _no_download(monkeypatch):
     """setup's download of micromamba never reaches the network in a test: the opener refuses
     (a test of the download passes an opener of its own)."""

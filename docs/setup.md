@@ -157,7 +157,9 @@ terminal, setup prints plain ASCII words (`ok`, `-`, `FAIL`). Text is wrapped to
 It writes `~/.config/phiward/config.toml` (or the file that `$PHIWARD_CONFIG` names;
 see [configuration.md](configuration.md#where-the-files-are)) with mode 0600, and keeps the old
 file as `config.toml.bak` (each run replaces the `.bak` file, so copy it away if you want to
-keep an older one).
+keep an older one). It writes only over the file it showed you the changes of: when another
+program or another `setup` wrote it meanwhile, it writes nothing and says to run it again. The
+same holds for `phiward pin` and the pins file.
 
 Once a config exists, `setup` is yours only: it refuses to run without a terminal, and the hook
 refuses it as an agent command. These two checks are a convenience, not a boundary: a program can
@@ -558,14 +560,31 @@ Choices 1 and 3 then ask whether you work with an HPC cluster. With yes, they as
 name, its login host, your user name and work folder there, and the cluster folders to mask.
 `setup` adds the work folder to the copy remotes, writes phiward's ssh config and prints the
 lines to add to your own `~/.ssh/config` ([hpc.md](hpc.md#one-time-setup)).
+Without a system ssh client (`ssh` in `/usr/bin`, `/bin`, `/usr/sbin` or `/sbin`; phiward uses
+no other), `setup` says so: it cannot check
+where ssh sends the short name, and phiward cannot reach the cluster. Install the OpenSSH
+client with the system's package manager, then run `setup` again.
 
 When phiward's ssh config is already there, `setup` asks ssh where it sends the short name
-(`ssh -G`, no network). When the host or user differs from your answers, it says so. For its
-own file (`ssh_config` next to the user config) it asks to put your answers first in the file,
-followed by `Host *`, so options at the top of the old file still apply to every host. It keeps
-the old file in `.bak`. A file you chose yourself is never changed: `setup` prints the lines to
-put first in it. It checks a file you chose also when the short name is set only by `Host *` or
-an `Include`.
+(`ssh -G`, no network); the defaults of the questions come from there too. When the host or user
+differs from your answers, it says so. For its own file (`ssh_config` next to the user config)
+it asks to put your answers first in the file, followed by `Host *`, so options at the top of
+the old file still apply to every host. The changed file goes in place only once ssh reads your
+answers from it, and only if no one changed the file since `setup` read it; it keeps the old
+file in `.bak`. A file you chose yourself is never changed: `setup` prints the lines to put first
+in it, with the same `Host *` line. It checks a file you chose also when the short name is set
+only by `Host *` or an `Include`. When the short name goes to another account than your answers,
+or ssh cannot say which account it went to (no system ssh, or `ssh -G` with phiward's ssh config
+fails), `setup` asks whether to keep the copy remotes set for it (default no). Copy remotes set
+before phiward had an ssh config (`setup --first-run --remote`) were set for the short name
+only: `setup` names them and asks whether to keep them (default yes). In each case the
+`[remote] roots` stay, so their paths are still masked. Close a shared connection that is still
+open: it keeps the old account. A socket named with `%C`, `%h` or `%r` has the old account's
+name, so close it by that socket (`ssh -S OLD-SOCKET -O exit NAME`; `ls ~/.ssh` shows it).
+
+The cluster folders are written as `NAME:/path` in `[remote] roots`: they apply to that cluster
+only ([hpc.md](hpc.md#remote-roots-and-hosts)). When you add a second cluster and the roots name
+none, `setup` offers to tie them to the first one.
 
 ### The end of the dialogue
 
