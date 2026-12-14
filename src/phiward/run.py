@@ -761,14 +761,14 @@ def remote_root_regex(root: str) -> "re.Pattern[str]":
 
 
 # Started before every remote run: sshd sends a command run without a terminal no signal when the
-# ssh client goes (a cancel, a broker that stops, a lost network), so a quiet command would run on;
-# only the session's stdin closes. This `sh` leaves a watchdog in the background that holds that
-# stdin and, when it reads the end, ends the session's process group (sshd starts each command in
-# a session of its own): SIGTERM, then SIGKILL a second later for a program that ignores it. It
-# lets go of that stdin first: sshd on Linux may give one socket for stdin and stdout, and a
-# watchdog that held it would keep the session open for that second after a normal end. The
-# command itself runs in the login shell as before (its functions and aliases, `module` say),
-# with an empty stdin. The broker holds ssh's stdin open while the run lasts
+# ssh client goes (a cancel, a broker that stops; a lost network once sshd notices it), so a quiet
+# command would run on; only the session's stdin closes. This `sh` leaves a watchdog in the
+# background that holds that stdin and, when it reads the end, ends the session's process group
+# (sshd starts each command in a session of its own): SIGTERM, then SIGKILL a second later for a
+# program that ignores it. It lets go of that stdin first: sshd on Linux may give one socket for
+# stdin and stdout, and a watchdog that held it would keep the session open for that second after a
+# normal end. The command itself runs in the login shell as before (its functions and aliases,
+# `module` say), with an empty stdin. The broker holds ssh's stdin open while the run lasts
 # (`run_confined(hold_stdin=True)`). No `!`, `\` or newline: one word in sh, csh and fish.
 REMOTE_WATCH = ("exec 3<&0; { trap '' TERM; cat >/dev/null; exec <&- 3<&-; kill 0; sleep 1; "
                 "kill -9 0; } <&3 >/dev/null 2>&1 &")
