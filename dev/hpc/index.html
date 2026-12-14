@@ -638,6 +638,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="phiward run --remote HOST -- CMD">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#remote-roots-and-hosts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remote roots and hosts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-the-ssh-config-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the ssh config changes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1466,6 +1494,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="phiward run --remote HOST -- CMD">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#remote-roots-and-hosts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remote roots and hosts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-the-ssh-config-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the ssh config changes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1607,7 +1663,7 @@ The steps by hand, which do the same:</p>
 <div class="highlight"><pre><span></span><code><span class="k">[remote]</span>
 <span class="n">hosts</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"hpc"</span><span class="p">]</span>
 <span class="n">commands</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"squeue"</span><span class="p">,</span><span class="w"> </span><span class="s2">"sacct"</span><span class="p">,</span><span class="w"> </span><span class="s2">"sinfo"</span><span class="p">]</span>
-<span class="n">roots</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"/data/protected"</span><span class="p">]</span>
+<span class="n">roots</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"hpc:/data/protected"</span><span class="p">]</span>
 </code></pre></div>
 <p>Then run <code>phiward doctor</code>: a mistake in the file shows as a <code>PROBLEM</code>. If the broker runs
    already, restart it: it refuses requests after the config changes, until you do
@@ -1744,13 +1800,13 @@ is refused. A copy between two remotes is refused.</p>
 <div class="highlight"><pre><span></span><code><span class="k">[remote]</span>
 <span class="n">hosts</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"cluster"</span><span class="p">]</span><span class="w">                     </span><span class="c1"># hosts the agent may name</span>
 <span class="n">commands</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"squeue"</span><span class="p">,</span><span class="w"> </span><span class="s2">"sacct"</span><span class="p">,</span><span class="w"> </span><span class="s2">"sinfo"</span><span class="p">,</span><span class="w"> </span><span class="s2">"wc"</span><span class="p">,</span><span class="w"> </span><span class="s2">"du"</span><span class="p">]</span><span class="w">   </span><span class="c1"># programs it may run there; empty = none</span>
-<span class="n">roots</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"/data/protected"</span><span class="p">]</span><span class="w">                </span><span class="c1"># protected paths on the host, masked in the output</span>
+<span class="n">roots</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"cluster:/data/protected"</span><span class="p">]</span><span class="w">        </span><span class="c1"># protected paths on the host, masked in the output</span>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>run<span class="w"> </span>--remote<span class="w"> </span>cluster<span class="w"> </span>--<span class="w"> </span>squeue<span class="w"> </span>-u<span class="w"> </span>yourname
 </code></pre></div>
 <ul>
 <li>Only hosts in <code>[remote] hosts</code> and programs in <code>[remote] commands</code> are allowed, and only
-  when <code>[remote] roots</code> names at least one folder. These keys
+  when <code>[remote] roots</code> names at least one folder for that host. These keys
   come from your user config only; a repo config cannot set them. The program is one bare name.
   Every word reaches the remote shell quoted, so <code>;</code>, <code>$()</code> and the like are plain text there.
   A word with <code>!</code>, a newline or another control character is refused: a csh or tcsh login
@@ -1775,6 +1831,43 @@ is refused. A copy between two remotes is refused.</p>
   folder, a refused push of <code>~/.ssh</code>, the session's own <code>ssh</code> failing, and a refusal with the
   shared connection stopped.</li>
 </ul>
+<h3 id="remote-roots-and-hosts">Remote roots and hosts<a class="headerlink" href="#remote-roots-and-hosts" title="Permanent link">&para;</a></h3>
+<p>A <code>[remote] roots</code> entry is <code>HOST:/path</code> (it applies to that host only) or <code>/path</code> (it applies
+to every host). <code>phiward setup</code> writes the <code>HOST:/path</code> form. A run on a host, and a push to it,
+need a root for that host. Remote output is masked by every root, whatever host it names.
+Two short names for one cluster (a login and a transfer node) are two hosts: give a root for
+each. When the config reaches two or more hosts, <code>phiward doctor</code> warns about a <code>/path</code> entry
+and names the <code>HOST:/path</code> edit. An older phiward refuses the <code>HOST:/path</code> form: update phiward
+on every machine that reads your home.</p>
+<h3 id="when-the-ssh-config-changes">When the ssh config changes<a class="headerlink" href="#when-the-ssh-config-changes" title="Permanent link">&para;</a></h3>
+<p>The broker refuses every request after <code>[copy] ssh_config</code> changes, and a request to a host
+that ssh now sends to another account (for example through an <code>Include</code>), or for which ssh
+cannot say which account it reaches, until you restart it.
+A shared connection that is still open keeps the account it logged in with. Close it before you
+change the host or the user (<code>ssh -O exit HOST</code>), then log in again. With <code>ControlPath
+~/.ssh/cm-%C</code> (or <code>%h</code>, <code>%r</code>) the socket's name follows the host and the user, so after the
+change <code>ssh -O exit HOST</code> looks for a new name: close the old one by its socket
+(<code>ssh -S OLD-SOCKET -O exit HOST</code>; <code>ls ~/.ssh</code> shows it, and <code>ssh -G HOST | grep controlpath</code>
+before the change names it). <code>setup</code>, <code>doctor</code> and the
+broker ask ssh with <code>ssh -G</code>, which also runs the <code>Match exec</code> commands of your ssh config. The
+broker and <code>doctor</code> run it in the gateway: no network, no unix socket (no SSH agent or shared
+connection), and no write outside a scratch folder. ssh's answer goes to files the gateway
+cannot write. On Linux, ssh there reads your user name from a passwd file phiward writes for
+it. A <code>Match localnetwork</code> sees no network there: the broker cannot tell which account it would
+choose on your real network. Do not use it to choose the account of a host phiward reaches.
+<code>setup</code> runs it in your terminal, as your own <code>ssh</code> does. A request through the shared
+connection gives ssh no config at all: the socket is all it needs.</p>
+<p>phiward protects <code>[copy] ssh_config</code> from sessions, but not a file it includes. <code>phiward doctor</code>
+asks ssh which files it reads for each host (<code>ssh -G -v</code>). It warns about an included file, or
+one an <code>Include</code> names that does not exist yet, that is not under <code>~/.ssh</code> or the folder of
+your user config (when <code>PHIWARD_CONFIG</code> is not set), that is reached through a link, or that
+another account or group can change. Such a file can run commands as you and send copies to
+another account. Move it under <code>~/.ssh</code> (mode 600) and change the <code>Include</code> line, or remove
+the <code>Include</code>. The warning names the file only with <code>--show-paths</code>, in your own terminal.
+This check is best effort against a config that runs code: a <code>Match exec</code> writes into the
+same messages of ssh that <code>doctor</code> reads. A whole line it adds only adds a file to check. When
+a line looks cut or changed, or ssh names a file that is not ASCII (it escapes the name),
+<code>doctor</code> warns that it could not check, and never takes that as fine.</p>
 <h2 id="claude-code-on-the-login-node">Claude Code on the login node<a class="headerlink" href="#claude-code-on-the-login-node" title="Permanent link">&para;</a></h2>
 <p>You can also run Claude Code on the HPC login node itself, as one user without admin rights.
 Its sandbox then confines the shell there (Mode A), with phiward's hook. The gateway works there

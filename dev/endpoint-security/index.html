@@ -1663,21 +1663,21 @@ exceptions:</p>
 <td>the broker</td>
 <td><code>/usr/bin/sandbox-exec</code></td>
 <td>each copy from a remote host</td>
-<td>runs <code>/usr/bin/ssh</code> through the user's shared connection; the remote host runs <code>tar -c</code></td>
+<td>runs <code>/usr/bin/ssh</code> through the user's shared connection (it reads no ssh config); the remote host runs <code>tar -c</code></td>
 </tr>
 <tr>
 <td>C7</td>
 <td>the broker</td>
 <td><code>/usr/bin/sandbox-exec</code></td>
 <td>each copy to a remote host</td>
-<td>runs <code>/usr/bin/ssh</code> through the shared connection; the remote host runs a fixed script that makes the folder and unpacks with <code>tar -x</code></td>
+<td>runs <code>/usr/bin/ssh</code> through the shared connection (it reads no ssh config); the remote host runs a fixed script that makes the folder and unpacks with <code>tar -x</code></td>
 </tr>
 <tr>
 <td>C8</td>
 <td>the broker</td>
 <td><code>/usr/bin/sandbox-exec</code></td>
 <td>each copy from a remote host, with <code>[remote] use_shared_connection = false</code></td>
-<td>as C3, but ssh logs in itself</td>
+<td>as C3, but ssh reads the ssh config and logs in itself</td>
 </tr>
 <tr>
 <td>C4</td>
@@ -1688,17 +1688,17 @@ exceptions:</p>
 </tr>
 <tr>
 <td>C5</td>
-<td>the broker</td>
-<td><code>/usr/bin/ssh</code></td>
+<td>the broker (<code>doctor</code> too, with <code>-v</code>)</td>
+<td><code>/usr/bin/sandbox-exec</code>, then <code>/usr/bin/ssh</code></td>
 <td>each request to a remote host</td>
-<td>reads the ssh config (no network)</td>
+<td>reads the ssh config, in the gateway (no network, no write)</td>
 </tr>
 <tr>
 <td>C6</td>
 <td>the broker</td>
 <td><code>/usr/bin/ssh</code></td>
 <td>each request to a remote host</td>
-<td>checks that the shared connection is up</td>
+<td>checks that the shared connection is up (reads no ssh config)</td>
 </tr>
 <tr>
 <td>H1</td>
@@ -1921,18 +1921,19 @@ C1 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /bin/mkdir -p -- &lt;path&gt;
 C1 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /bin/mkdir -p -- /
 C2 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/rsync -rt --ignore-existing --exclude=.claude/ --exclude=CLAUDE.md --exclude=CLAUDE.local.md --exclude=AGENTS.md --exclude=.mcp.json --exclude=.git -- &lt;source&gt; ... &lt;dest&gt;
 C2 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/rsync -rt --ignore-existing --exclude=\.claude/ --exclude=CLAUDE\.md --exclude=CLAUDE\.local\.md --exclude=AGENTS\.md --exclude=\.mcp\.json --exclude=\.git -- [^ ]
-C3 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/ssh -F &lt;ssh-config&gt; -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S &lt;socket&gt; &lt;host&gt; -- &lt;remote-pull&gt;
+C3 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/ssh -F /dev/null -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S &lt;socket&gt; &lt;host&gt; -- &lt;remote-pull&gt;
 C3 regex -
-C7 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/ssh -F &lt;ssh-config&gt; -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S &lt;socket&gt; &lt;host&gt; -- &lt;remote-push&gt;
+C7 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/ssh -F /dev/null -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S &lt;socket&gt; &lt;host&gt; -- &lt;remote-push&gt;
 C7 regex -
 C8 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/ssh -F &lt;ssh-config&gt; -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T &lt;host&gt; -- &lt;remote-pull&gt;
 C8 regex -
 C4 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; &lt;python&gt; -I &lt;PKG&gt;/phiward/tar_extract.py &lt;path&gt;
 C4 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb [^ ]+/bin/python[0-9.]* -I [^ ]+/site-packages/phiward/tar_extract\.py /
-C5 argv  /usr/bin/ssh -G -F &lt;ssh-config&gt; -- &lt;host&gt;
-C5 regex ^/usr/bin/ssh -G -F [^ ]+ -- [^ ]+$
-C6 argv  /usr/bin/ssh -F &lt;ssh-config&gt; -S &lt;socket&gt; -O check -- &lt;host&gt;
-C6 regex ^/usr/bin/ssh -F [^ ]+ -S [^ ]+ -O check -- [^ ]+$
+C5 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/ssh -G -F &lt;ssh-config&gt; -- &lt;host&gt;
+C5 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/ssh -G -v -F &lt;ssh-config&gt; -- &lt;host&gt;
+C5 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/ssh -G( -v)? -F [^ ]+ -- [^ ]+$
+C6 argv  /usr/bin/ssh -F /dev/null -S &lt;socket&gt; -O check -- &lt;host&gt;
+C6 regex ^/usr/bin/ssh -F /dev/null -S [^ ]+ -O check -- [^ ]+$
 H1 argv  /bin/sh &lt;PKG&gt;/phiward/data/clean-exec.sh &lt;python&gt; -I -m phiward hook claude
 H1 argv  /bin/sh &lt;PKG&gt;/phiward/data/clean-exec.sh &lt;python&gt; -I -m phiward prompt-scan claude
 H1 argv  /bin/sh &lt;PKG&gt;/phiward/data/clean-exec.sh &lt;python&gt; -I -m phiward session-note claude

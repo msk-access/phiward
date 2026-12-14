@@ -2989,7 +2989,12 @@ verified</strong> or <strong>from reading the code</strong> means it was not sho
     write patterns there (measured, sandbox-runtime 0.0.82). A remote copy's
     <code>rsync</code> reads <code>~/.popt</code> on Linux (confirmed in Docker); an operator <code>ssh_config</code> may <code>Include</code>
     or <code>Match exec</code> files the agent can write, and ssh reads <code>~/.ssh/known_hosts</code> and <code>id_*</code> (from
-    reading the code).
+    reading the code). The broker and <code>doctor</code> run <code>ssh -G</code> in the gateway (no network, no
+    unix socket, no write outside a scratch folder, its answer in files the gateway cannot
+    write; on Linux the user's name from a passwd file phiward writes). The check of a shared
+    connection and a copy through it give ssh no config. A copy without the shared connection
+    reads the config in the gateway, with network. <code>doctor</code> warns about an included file others
+    can change.
 15. <a id="gap-15"></a><strong>The start environment</strong> of the broker, <code>doctor</code> and <code>setup</code> comes from the operator's shell
     startup files (see gap 4) (from reading the code).</p>
 <p><strong>On a cluster</strong>

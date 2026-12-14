@@ -2117,6 +2117,21 @@ anything: the broker's log has the reason.</p>
 <td>The operator reads the change and restarts the broker.</td>
 </tr>
 <tr>
+<td><code>run refused: the ssh config now sends HOST to another account than when the broker started</code></td>
+<td>ssh reaches another host name or user for the alias than at the broker's start: <code>[copy] ssh_config</code> or a file it includes changed.</td>
+<td>The operator checks the change and restarts the broker.</td>
+</tr>
+<tr>
+<td><code>run refused: ssh could not say which account it reaches for HOST ...</code></td>
+<td><code>ssh -G</code> with <code>[copy] ssh_config</code> failed or took over 10 s, at the broker's start or now (a bad line, or a <code>Match exec</code> that runs long).</td>
+<td>The operator fixes the ssh config or a file it includes, and restarts the broker.</td>
+</tr>
+<tr>
+<td><code>run refused: there is no system ssh (...) to say which account HOST reaches ...</code></td>
+<td>The broker's host has no ssh in <code>/usr/bin</code>, <code>/bin</code>, <code>/usr/sbin</code> or <code>/sbin</code> (phiward uses no other).</td>
+<td>The operator installs the OpenSSH client and restarts the broker.</td>
+</tr>
+<tr>
 <td><code>refused: N program(s) of [broker] commands differ from what the operator approved</code></td>
 <td>A listed program changed, is new, cannot be read or is a link.</td>
 <td>The operator runs <code>phiward doctor</code>, checks the programs, runs <code>phiward pin</code> and restarts the broker.</td>

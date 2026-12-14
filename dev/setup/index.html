@@ -2192,7 +2192,9 @@ terminal, setup prints plain ASCII words (<code>ok</code>, <code>-</code>, <code
 <p>It writes <code>~/.config/phiward/config.toml</code> (or the file that <code>$PHIWARD_CONFIG</code> names;
 see <a href="../configuration/#where-the-files-are">configuration.md</a>) with mode 0600, and keeps the old
 file as <code>config.toml.bak</code> (each run replaces the <code>.bak</code> file, so copy it away if you want to
-keep an older one).</p>
+keep an older one). It writes only over the file it showed you the changes of: when another
+program or another <code>setup</code> wrote it meanwhile, it writes nothing and says to run it again. The
+same holds for <code>phiward pin</code> and the pins file.</p>
 <p>Once a config exists, <code>setup</code> is yours only: it refuses to run without a terminal, and the hook
 refuses it as an agent command. These two checks are a convenience, not a boundary: a program can
 fake a terminal. What stops an agent is that Claude Code's sandbox (or <code>launch</code>) denies writes
@@ -2549,14 +2551,30 @@ list it writes, also on a re-run over a list you wrote without it. Until one of 
 <p>Choices 1 and 3 then ask whether you work with an HPC cluster. With yes, they ask for its short
 name, its login host, your user name and work folder there, and the cluster folders to mask.
 <code>setup</code> adds the work folder to the copy remotes, writes phiward's ssh config and prints the
-lines to add to your own <code>~/.ssh/config</code> (<a href="../hpc/#one-time-setup">hpc.md</a>).</p>
+lines to add to your own <code>~/.ssh/config</code> (<a href="../hpc/#one-time-setup">hpc.md</a>).
+Without a system ssh client (<code>ssh</code> in <code>/usr/bin</code>, <code>/bin</code>, <code>/usr/sbin</code> or <code>/sbin</code>; phiward uses
+no other), <code>setup</code> says so: it cannot check
+where ssh sends the short name, and phiward cannot reach the cluster. Install the OpenSSH
+client with the system's package manager, then run <code>setup</code> again.</p>
 <p>When phiward's ssh config is already there, <code>setup</code> asks ssh where it sends the short name
-(<code>ssh -G</code>, no network). When the host or user differs from your answers, it says so. For its
-own file (<code>ssh_config</code> next to the user config) it asks to put your answers first in the file,
-followed by <code>Host *</code>, so options at the top of the old file still apply to every host. It keeps
-the old file in <code>.bak</code>. A file you chose yourself is never changed: <code>setup</code> prints the lines to
-put first in it. It checks a file you chose also when the short name is set only by <code>Host *</code> or
-an <code>Include</code>.</p>
+(<code>ssh -G</code>, no network); the defaults of the questions come from there too. When the host or user
+differs from your answers, it says so. For its own file (<code>ssh_config</code> next to the user config)
+it asks to put your answers first in the file, followed by <code>Host *</code>, so options at the top of
+the old file still apply to every host. The changed file goes in place only once ssh reads your
+answers from it, and only if no one changed the file since <code>setup</code> read it; it keeps the old
+file in <code>.bak</code>. A file you chose yourself is never changed: <code>setup</code> prints the lines to put first
+in it, with the same <code>Host *</code> line. It checks a file you chose also when the short name is set
+only by <code>Host *</code> or an <code>Include</code>. When the short name goes to another account than your answers,
+or ssh cannot say which account it went to (no system ssh, or <code>ssh -G</code> with phiward's ssh config
+fails), <code>setup</code> asks whether to keep the copy remotes set for it (default no). Copy remotes set
+before phiward had an ssh config (<code>setup --first-run --remote</code>) were set for the short name
+only: <code>setup</code> names them and asks whether to keep them (default yes). In each case the
+<code>[remote] roots</code> stay, so their paths are still masked. Close a shared connection that is still
+open: it keeps the old account. A socket named with <code>%C</code>, <code>%h</code> or <code>%r</code> has the old account's
+name, so close it by that socket (<code>ssh -S OLD-SOCKET -O exit NAME</code>; <code>ls ~/.ssh</code> shows it).</p>
+<p>The cluster folders are written as <code>NAME:/path</code> in <code>[remote] roots</code>: they apply to that cluster
+only (<a href="../hpc/#remote-roots-and-hosts">hpc.md</a>). When you add a second cluster and the roots name
+none, <code>setup</code> offers to tie them to the first one.</p>
 <h3 id="the-end-of-the-dialogue">The end of the dialogue<a class="headerlink" href="#the-end-of-the-dialogue" title="Permanent link">&para;</a></h3>
 <ol>
 <li><code>setup</code> shows the whole new file and the difference from the old one, and asks whether to

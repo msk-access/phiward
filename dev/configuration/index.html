@@ -1994,10 +1994,10 @@ what a repo config may do with it. Each key links to its section below.</p>
 </tr>
 <tr>
 <td><a href="#remote"><code>[remote] roots</code></a></td>
-<td>list of absolute paths</td>
+<td>list of <code>/absolute/path</code> or <code>HOST:/absolute/path</code></td>
 <td>none: every push and every remote run is refused</td>
 <td>ignored</td>
-<td>Protected paths there: masked, and a push goes only under one.</td>
+<td>Protected paths there: masked, and a push goes only under one for that host.</td>
 </tr>
 <tr>
 <td><a href="#remote"><code>[remote] use_shared_connection</code></a></td>
@@ -2350,11 +2350,13 @@ and the derived protected folders. Details and limits:
 - <strong><code>commands</code></strong> (list): the programs it may run there, as bare names. The default is empty,
   which refuses every remote run. Nothing confines a command on the remote side: this list is
   what limits its effects.
-- <strong><code>roots</code></strong> (list of absolute paths on the remote host; a <code>~/</code> or relative entry, or one
-  that names no folder such as <code>/</code>, is refused when the config loads): masked in the output as
-  <code>&lt;PROTECTED&gt;</code>. A push (<code>phiward copy</code> to a remote) goes only under one of these. With none,
-  every push and every remote run is refused: no remote path would be masked. <code>phiward setup</code>
-  makes each new copy remote's folder one; add the other protected folders on the host yourself.
+- <strong><code>roots</code></strong> (list of absolute paths on the remote host, each as <code>/path</code> for every host or
+  <code>HOST:/path</code> for that host only; a <code>~/</code> or relative entry, or one that names no folder such
+  as <code>/</code>, is refused when the config loads): masked in the output as <code>&lt;PROTECTED&gt;</code>, every root
+  on every host. A push (<code>phiward copy</code> to a remote) goes only under a root for that host, and
+  a remote run needs one for its host: with none, it is refused, as no remote path would be
+  masked. <code>phiward setup</code> makes each new copy remote's folder one, as <code>HOST:/path</code>; add the
+  other protected folders on the host yourself (<a href="../hpc/#remote-roots-and-hosts">hpc.md</a>).
 - <strong>After an upgrade:</strong> an older phiward accepted a <code>roots</code> entry that names no folder (such
   as <code>/</code>), which masks nothing. Now the whole config is refused, so every phiward command
   refuses, local ones too. <code>phiward doctor</code> names the entry by its number: remove it, or
