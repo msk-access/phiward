@@ -617,11 +617,22 @@ def test_an_mcp_file_that_is_a_fifo_does_not_hold_doctor(tree, home, monkeypatch
     assert data["config"] == "problem" and data["mcp"] == "unknown", data
 
 
-def test_a_pins_file_that_cannot_be_looked_at_is_unreadable(tree, home, monkeypatch, capsys):
+@pytest.mark.parametrize("why", ["a path through a file", "a folder that cannot be read"])
+def test_a_pins_file_that_cannot_be_looked_at_is_unreadable(tree, home, monkeypatch, capsys,
+                                                            why):
     from phiward import pin
     protect(tree, [], best_effort=False)
     (tree / "a-file").write_text("")  # lstat of a path below it fails, but not as "missing"
-    monkeypatch.setattr(pin, "pins_path", lambda *a, **k: str(tree / "a-file" / "pinned.toml"))
+    where = str(tree / "a-file" / "pinned.toml")
+    monkeypatch.setattr(pin, "pins_path", lambda *a, **k: where)
+    if why == "a folder that cannot be read":  # as for mode 000, also when the tests run as root
+        lstat = os.lstat
+
+        def denied(path, *a, **k):
+            if os.fspath(path) == where:
+                raise PermissionError(13, "made-up: permission denied", where)
+            return lstat(path, *a, **k)
+        monkeypatch.setattr(os, "lstat", denied)
     _code, data = _json(monkeypatch, tree, capsys)
     got = data["pinned_programs"]
     assert got["pins"] == "unreadable" and got["approved"] == got["fingerprint"] == "unknown", got
