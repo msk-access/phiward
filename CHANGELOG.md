@@ -130,6 +130,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- An MCP entry that starts `phiward launch` but has no `--` and a program after it (for
+  example `{"command": "phiward", "args": ["launch"]}`) is no longer one `phiward mcp wrap`
+  can change. `doctor` and the hook's advice offered `wrap` for it, which `wrap` refused. Now
+  `mcp list`, `wrap`, `doctor` and the hook all say the same: fix the entry, or remove it and
+  add the server again. A name with an entry that `wrap` gives a new id (a copy) still gets
+  `wrap` from `doctor`, as from `list`.
 - The broker refuses requests after `[copy] ssh_config` changes, and a request to a host that
   ssh now sends to another account than at its start (an `Include`), or for which ssh could not
   name the account (at the start or at the request), until it is restarted.

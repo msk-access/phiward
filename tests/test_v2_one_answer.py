@@ -76,6 +76,10 @@ def test_entry_state_names_each_kind(t):
     assert mcp_config.entry_state(dict(w, env={"PATH": "/x"})) == "changed"
     # a bare entry with such a key is still one `wrap` can wrap (it then says to remove the key)
     assert mcp_config.entry_state(dict(BARE, cwd="/tmp")) == "bare"
+    # the launcher by its own name with no `--` and a program: `wrap` cannot change it
+    for cmd in ("phiward", w["command"]):
+        for args in (["launch"], ["launch", "srv"]):
+            assert mcp_config.entry_state({"command": cmd, "args": args}) == "malformed"
 
 
 # --- mcp list --------------------------------------------------------------------------------------
@@ -178,6 +182,18 @@ def test_doctor_headless_lists_only_wrappable_names_for_wrap(t):
     assert "srv" in probs and "cannot be wrapped" in probs, probs
 
 
+# a copy (`copied`) beside an entry on this machine or a changed one: `wrap` gives the copy an id,
+# but the other entry keeps the name not wrapped, so doctor says it cannot be wrapped, as the
+# hook's advice does
+@pytest.mark.parametrize("other", ["here", "changed"])
+def test_doctor_keeps_a_copy_beside_an_entry_wrap_cannot_fix_as_cannot_be_wrapped(t, other):
+    project = {"srv": HERE if other == "here" else dict(_wrapped(t, "00000000000000b2"),
+                                                         cwd="/tmp")}
+    _files(t, user={"srv": _wrapped(t), "other": _wrapped(t)}, project=project)
+    probs = "\n".join(doctor.headless_problems(str(t / "repo"), str(t / "home")))
+    assert "cannot be wrapped: srv" in probs, probs
+
+
 # an entry whose `args` is not a list has no command phiward can read: the hook's advice says
 # it cannot be wrapped, as `list` does, and never offers `wrap`
 def test_advice_for_an_entry_with_args_that_are_not_a_list_does_not_offer_wrap(t, capsys):
@@ -186,6 +202,47 @@ def test_advice_for_an_entry_with_args_that_are_not_a_list_does_not_offer_wrap(t
     assert rc == 2
     assert "phiward mcp wrap" not in err and "cannot be wrapped" in err, err
     assert "cannot be wrapped" in _list(capsys)
+
+
+# an entry that starts phiward's launcher by its own name but has no `--` and a program after it
+# is one `wrap` refuses: `list`, `wrap`, `unwrap`, doctor and the hook's advice all say to fix the
+# entry and none offers `wrap` for it; a `copied` entry of the same name is one `wrap` changes, so
+# then `list` and doctor offer `wrap` for the name
+@pytest.mark.parametrize("args", [["launch"], ["launch", "srv"], ["launch", "--entry",
+                                                                   "00000000000000b5", "--"]])
+@pytest.mark.parametrize("by_path", [False, True], ids=["by-name", "by-path"])
+@pytest.mark.parametrize("sibling", [None, "wrapped", "copied"])
+def test_a_malformed_launcher_entry_gets_one_answer_fix_it(t, capsys, args, by_path, sibling):
+    cmd = str(t / "bin" / "phiward") if by_path else "phiward"
+    user = {"srv": {"command": cmd, "args": args}}
+    if sibling == "copied":
+        user["other"] = _wrapped(t)  # the same entry id as the project's `srv`
+    _files(t, user=user, project={"srv": _wrapped(t)} if sibling else None)
+    user_file = t / "home" / ".claude.json"
+    before = user_file.read_text()
+    offers = sibling == "copied"
+    lines = [ln for ln in _list(capsys).splitlines() if ln.startswith("srv")]
+    mine = next(ln for ln in lines if ".claude.json" in ln)
+    assert "fix the entry" in mine and "phiward mcp wrap" not in mine, lines
+    assert any("phiward mcp wrap srv" in ln for ln in lines) == offers, lines
+    report = _doctor(t)
+    assert ("phiward mcp wrap srv" in report) == offers, report
+    probs = "\n".join(doctor.headless_problems(str(t / "repo"), str(t / "home")))
+    if not offers:
+        assert "cannot be wrapped" in report and "fix the entry" in report, report
+        assert "cannot be wrapped" in probs and "fix the entry" in probs, probs
+    else:
+        assert "unwrapped: other, srv" in probs, probs
+    # Claude Code says the tool is the user entry's: that one is malformed
+    code, err = _hook(t, "mcp__srv__run_command", "srv")
+    assert code == 2 and "phiward mcp wrap" not in err, err
+    assert "cannot be wrapped" in err and "fix the entry" in err, err
+    assert mcp_config.main(["wrap", "srv", "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "fix the entry" in out and ("nothing to change" in out) != offers, out
+    assert user_file.read_text() == before
+    assert mcp_config.main(["unwrap", "srv", "--yes"]) == 0
+    assert user_file.read_text() == before
 
 
 # --- the docs say what `list` says -----------------------------------------------------------------
