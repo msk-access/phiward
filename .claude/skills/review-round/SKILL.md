@@ -18,8 +18,9 @@ The round and the rules of work are in
    that shows it, and the smallest change at the source.
 4. **Ordinary use that must keep working** (the documented examples).
 5. **For a review of a diff:** copy "The diff pass" and "Review rules" from
-   `.agents/rules/review-rounds.md` into the brief, whole. The scope is the whole diff
-   (`git diff origin/develop...HEAD`), not the last commit: commit the fixes before each pass.
+   `.agents/rules/review-rounds.md` into the brief, whole. The scope is the whole diff from a
+   freshly fetched base (`git diff $BASE..HEAD`, as the rules say), not the last commit: commit
+   the fixes before each pass.
 6. **Rules of work:** copy the list "Rules of work for every reviewer and every experiment"
    from `.agents/rules/review-rounds.md` into the brief, whole.
 7. **Output:** a review file (per invariant: holds or not, file:line, the test, its result, the

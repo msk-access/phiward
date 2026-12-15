@@ -29,10 +29,11 @@ did not see; it is not a formality.
 
 A fresh reviewer (Opus or Fable) runs it before every push.
 
-- **Scope:** `git diff origin/develop...HEAD`, the whole diff, not only the last commit.
-  Commit the fixes before each pass: the diff does not show uncommitted changes. Make the
-  reviewer's copy with `cp -R`, which keeps `origin/develop`; a `git clone` of the checkout
-  may not have it.
+- **Scope:** the whole diff, not only the last commit. Commit the fixes before each pass: the
+  diff does not show uncommitted changes. Fetch the base first (`git fetch origin develop`), so
+  a stale base adds no unrelated changes, and take `BASE=$(git merge-base origin/develop HEAD)`.
+  Make the reviewer's copy with `git clone --branch <branch> <checkout> <copy>` and review
+  `git diff $BASE..HEAD` in it.
 - Write a one-line walkthrough for each changed file.
 - For each changed hunk, read the callers and callees of every changed function (`grep -rn` the
   name in `src/` and `tests/`). Then answer each question:
@@ -117,7 +118,8 @@ brief says what correct means.
 
 - Made-up data only (`FAKE-PT-0001`). Never read real data, real configs, `~/.claude*`, the
   operator's `~/.phiward` or any credential.
-- Work on a copy (`git clone` or `cp -R`), never in the repository; never `git worktree add` on it.
+- Work on a copy made with `git clone`, never in the repository; never `git worktree add` on
+  it. A `cp -R` of a worktree is no copy: its git commands still change the original.
 - A scratch `HOME` for anything that runs phiward. Never run `setup`, `broker --service`, `pin`,
   `carryover` or `install` against the real home folder, and never start a login service.
 - Never run the real `claude`; use a stub on `PATH`. Of the sandbox check, run only
