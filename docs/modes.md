@@ -188,7 +188,7 @@ What `list` may say about a server, and what to do:
 | not wrapped: it was wrapped without an entry id | an older phiward wrote it | `phiward mcp wrap NAME` |
 | not wrapped: it names `phiward` without its path | a folder on `PATH` the agent can write could supply another launcher | `phiward mcp wrap NAME` (writes the full path) |
 | not wrapped: its `phiward` is not the installed launcher | the entry names another `phiward` file | `phiward mcp wrap NAME` |
-| not wrapped: its `phiward launch` has no `--` and a program | the entry is malformed | fix the entry |
+| not wrapped: its `phiward launch` has no `--` and a program | the entry is malformed: `wrap`, `doctor` and the hook say it cannot be wrapped | fix the entry, or remove it and add the server again |
 | not wrapped: it has options before `--` that wrapped entries do not take | `--tool`, `--memory` or `--report` in a launcher entry | `phiward mcp wrap NAME` (drops them, and says so) |
 | not wrapped: it starts phiward through | `uvx`, `env`, `uv run`, `pipx run` or Python with `-m phiward` in front of the launcher: what their words mean differs, so `wrap` does not rewrite it | edit the entry so its command is the server program itself, then `phiward mcp wrap NAME` |
 | listens on this machine / no command phiward can read | phiward cannot wrap it | its command tools may make only gateway calls |

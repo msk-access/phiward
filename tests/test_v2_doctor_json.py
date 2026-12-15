@@ -454,6 +454,7 @@ def _servers(tree, user, local=None, project=None):
     ("one name, remote and bare", {"not_wrapped": 1}),
     ("runner", {"cannot_wrap": 1}),  # starts phiward through another program
     ("changed", {"cannot_wrap": 1}),  # its `cwd` changes what runs
+    ("malformed", {"cannot_wrap": 1}),  # its `launch` has no `--` and a program after it
     ("not an object", {}),  # no server phiward can read: nothing to count
 ])
 def test_mcp_counts_each_kind_once(tree, home, monkeypatch, capsys, kind, want):
@@ -478,6 +479,8 @@ def test_mcp_counts_each_kind_once(tree, home, monkeypatch, capsys, kind, want):
             "phiward", "launch", "--entry", "00000000000000c1", "--", "npx", "srv"]}})
     elif kind == "changed":
         _servers(tree, {"fake-srv-1": dict(w, cwd=str(tree / "repo"))})
+    elif kind == "malformed":
+        _servers(tree, {"fake-srv-1": {"command": "phiward", "args": ["launch"]}})
     else:
         _servers(tree, {"fake-srv-1": "fake-mcp-prog"})
     _code, out = _doctor(monkeypatch, tree, capsys, "--json")
