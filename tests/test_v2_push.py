@@ -713,16 +713,17 @@ def _kill(word):
 
 
 @needs_confine
-@pytest.mark.parametrize("what", ["run", "cancelled", "pull", "ssh-G", "ssh-O"])
+@pytest.mark.parametrize("what", ["run", "cancelled", "reaped", "pull", "ssh-G", "ssh-O"])
 def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what):
     """The broker stops (`run.end_all`, then it exits) while a request's process starts or
     runs: a command whose start has not returned yet, a cancelled command whose request has
-    not ended yet, a pull's ssh, an `ssh -G` whose config runs a helper, the `ssh -O check` of
-    the shared connection. Each process ends with the stop, the requests' scratch folders are
-    removed, and nothing starts after it."""
+    not ended yet, a command that ended and was reaped while what it started in its group runs
+    on, a pull's ssh, an `ssh -G` whose config runs a helper, the `ssh -O check` of the shared
+    connection. Each process ends with the stop, the requests' scratch folders are removed,
+    and nothing starts after it."""
     fake_visible(tree)
-    word = {"run": "623.1", "cancelled": "613.1", "pull": "619.1", "ssh-G": "621.1",
-            "ssh-O": "617.1"}[what]
+    word = {"run": "623.1", "cancelled": "613.1", "reaped": "611.1", "pull": "619.1",
+            "ssh-G": "621.1", "ssh-O": "617.1"}[what]
     fake = tree / "pub" / "fake-ssh"
     if what == "pull":
         fake.write_text(fake.read_text().replace("exec tar -c -f - res;;",
@@ -755,6 +756,9 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
     if what in ("run", "cancelled"):
         work = lambda: run.run_confined(["/bin/sleep", word], cfg, Sanitizer.from_config(cfg),
                                         [], False, out, cancelled=cancel.is_set)
+    elif what == "reaped":  # the request has not taken it out of the registry yet
+        work = lambda: run.start(["/bin/sh", "-c", f"sleep {word} >/dev/null 2>&1 &"],
+                                 []).wait()
     elif what == "pull":
         work = lambda: copying.execute(["hpc-test:/work/me/res", str(tree / "phi" / "p")],
                                        str(tree / "repo"), dict(os.environ), out)
@@ -771,6 +775,9 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
         if what == "cancelled":
             cancel.set()  # the request's cancel ends the command first
             assert _wait_for(lambda: not _running(word), 5), "the cancel did not end it"
+        if what == "reaped":
+            worker.join(5)  # its leader is reaped before the stop
+            assert not worker.is_alive()
         stopper.start()
         stopper.join(10)
         assert not stopper.is_alive(), "the stop did not end"
@@ -792,11 +799,10 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
 
 
 @needs_confine
-@pytest.mark.parametrize("what", ["pull", "ssh-G", "ssh-O", "stop"])
+@pytest.mark.parametrize("what", ["pull", "ssh-G", "ssh-O"])
 def test_a_finished_ssh_gets_no_signal_after_it_is_reaped(tree, hpc, monkeypatch, what):
     """Once a pull's ssh, an `ssh -G` or an `ssh -O check` has ended and been reaped, its
-    process group number is free and may soon be another's: phiward sends it no signal, also
-    not when the broker stops before the request takes it out of the registry ("stop")."""
+    process group number is free and may soon be another's: phiward sends it no signal."""
     fake_visible(tree)
     cfg = config.load(str(tree / "repo"))
     started = []
@@ -823,11 +829,8 @@ def test_a_finished_ssh_gets_no_signal_after_it_is_reaped(tree, hpc, monkeypatch
         assert code == 0, out.getvalue()
     elif what == "ssh-G":
         assert remote.ssh_print(str(tree / "home" / "phiward-ssh"), "hpc-test") is not None
-    elif what == "ssh-O":
-        remote.shared_socket(cfg, "hpc-test")
     else:
-        run.start(["/bin/sleep", "0"], []).wait()  # ended and reaped, not yet taken out
-        run.end_all()
+        remote.shared_socket(cfg, "hpc-test")
     assert started, "no ssh ran"
     assert late == [], f"{what}: a signal to a reaped process group: {late}"
 

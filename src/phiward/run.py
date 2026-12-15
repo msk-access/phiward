@@ -304,8 +304,9 @@ def end_all() -> None:
             _CLOSED = True
             running = list(_RUNNING.values())
             for proc, _folders in running:
-                if proc.returncode is None:  # reaped: its number may be another's now
-                    _kill(proc)
+                # also once reaped: what it started may run on in its group (its request ends
+                # it later, which a stop does not wait for)
+                _kill(proc)
         for _proc, folders in running:
             for folder in folders:
                 safeio.remove_tree(folder)

@@ -126,8 +126,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 ### Fixed
 
 - When the broker stops, no process group it started runs on: also a command whose start
-  ended after the stop, a pull's ssh, an `ssh -G` with the helpers its `Match exec` started, and the check
-  of a shared connection (`ssh -O check`). Nothing starts after the stop. A stop while the
+  ended after the stop, what a command that already ended left in its group, a pull's ssh,
+  an `ssh -G` with the helpers its `Match exec` started, and the check of a shared connection
+  (`ssh -O check`). Nothing starts after the stop. A stop while the
   broker starts asks ssh about no further alias. An `ssh -G` of the broker or `doctor` that
   does not answer in 10 s, or that a Ctrl-C interrupts, ends with its helpers too; `setup`
   runs it in your terminal, as before. (A program that leaves its process group is not
