@@ -798,9 +798,10 @@ Options:
                  scheduled agent): exit 0 when the session would be guarded, 1 with the
                  reasons when not (docs/unattended.md); a NOTE (for example: no rule masks
                  subject identifiers) does not change the exit status
-  --json         the same checks as one JSON object, for a script or a status page: counts,
-                 yes/no and fixed words, never a path or a name from your data; a field doctor
-                 cannot decide says "unknown"; the exit status is doctor's (docs/cli.md)
+  --json         the same checks as one JSON object, phiward's configuration report for a
+                 reviewer, a script or a status page: counts, yes/no and fixed words, never a
+                 path or a name from your data; a field doctor cannot decide says "unknown";
+                 the exit status is doctor's (docs/cli.md)
   -h, --help     show this help
 
 Show the config in force and whether it loads, and what may turn the guards off: the
@@ -2019,6 +2020,86 @@ def _version_text(v: Any) -> str:
         all(isinstance(x, int) for x in v) else UNKNOWN
 
 
+def _platform() -> str:
+    if sys.platform.startswith("linux"):
+        return "linux"
+    return "macos" if sys.platform == "darwin" else "other"
+
+
+def machine_answers(project: str, home: str) -> Dict[str, Any]:
+    """What this machine can do, as setup's first screen says it (`machine`'s rows): each row's
+    answer only (its text and step can name a path); None where the row does not exist here.
+    A part that fails is "unknown", that part alone."""
+    from phiward import machine, wholetool
+
+    def answer(fn: Any) -> Any:
+        row = _field(fn)
+        if row is None:
+            return None
+        # fixed words only: anything else is not an answer doctor can give
+        return row.answer if isinstance(row, machine.Row) and \
+            row.answer in ("yes", "no", UNKNOWN) else UNKNOWN
+    gw, la = _field(machine.gateway), _field(machine.launchers)
+    ma = _field(lambda: machine.mode_a(project, home))
+    out: Dict[str, Any] = {
+        "mode_a": answer(lambda: ma),
+        "socat": answer(lambda: machine.socat(
+            project, home, ma.answer if isinstance(ma, machine.Row) else None)),
+        "gateway": answer(lambda: gw),
+        "mode_b": answer(lambda: machine.mode_b(gw, la)),
+        "launchers": answer(lambda: la)}
+    # Mode B's inner mode: unix sockets rest on Claude Code's own sandbox (machine._mode_b)
+    out["mode_b_inner"] = (_field(lambda: wholetool.landlock_abi() < wholetool.UNIX_ABI)
+                           if out["mode_b"] == "yes" else None)
+    return out
+
+
+def mcp_counts(project: str, home: str) -> Any:
+    """The MCP servers by name (merged across scopes, as `bare_split`): wrapped, remote, not
+    wrapped (`phiward mcp wrap` can wrap it) or cannot be wrapped. "unknown" when a config file
+    cannot be read: it may name a server that runs with the operator's rights."""
+    from phiward import mcp_config
+    found = mcp_config.servers(project, home)
+    if any(n.startswith("\0") for n in found):
+        return UNKNOWN
+    states = mcp_config.name_states(project, home)
+    out = dict.fromkeys(("servers", "wrapped", "remote", "not_wrapped", "cannot_wrap"), 0)
+    for s in found.values():
+        out["servers"] += 1
+        if s.remote:
+            out["remote"] += 1
+        elif s.wrapped:
+            out["wrapped"] += 1
+        elif mcp_config.cannot_wrap_why(states.get(s.name, set())):
+            out["cannot_wrap"] += 1
+        else:
+            out["not_wrapped"] += 1
+    return out
+
+
+def _approved_programs(pins: str) -> Tuple[Any, Any]:
+    """(how many distinct approved records carry a content hash, one sha256 over the distinct
+    approved records), by the pins file's state: none, (0, None); unreadable, unknown; ok, the
+    file read once here: an `approved` that is not a list of text is unknown, never "none"."""
+    import hashlib
+    import re
+    from phiward import _toml, pin
+    if pins == "none":
+        return 0, None
+    if pins != "ok":
+        return UNKNOWN, UNKNOWN
+    raw, _ = _toml.load_file(pin.pins_path())
+    progs = raw.get("programs", {}) if isinstance(raw, dict) else None
+    records = progs.get("approved", []) if isinstance(progs, dict) else None
+    if not isinstance(records, list) or not all(isinstance(r, str) for r in records):
+        return UNKNOWN, UNKNOWN
+    records = sorted(set(records))
+    if not records:
+        return 0, None
+    hashed = sum(1 for r in records if re.fullmatch(r"[0-9a-f]{64}", r.split("  ", 1)[0]))
+    return hashed, "sha256:" + hashlib.sha256(json.dumps(records).encode()).hexdigest()
+
+
 def report(project: str, home: str, cfg: config.Config, text: str, code: int) -> Dict[str, Any]:
     """`doctor --json`'s object from the text doctor's run (`text`, `code`) and the same checks.
     Only counts, yes/no, release numbers and fixed words: never a path or a name from the
@@ -2039,6 +2120,10 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
     out["broker_config"] = _field(broker_config)
     rest = ("protected", "mode", "layers", "packs", "pinned_programs", "network_limit", "grants",
             "weakenings")
+    # the configuration report's parts that do not read phiward's config: known with a problem too
+    out["platform"] = _platform()
+    out["machine"] = _field(lambda: machine_answers(project, home))
+    out["mcp"] = _field(lambda: mcp_counts(project, home))
     if cfg.problem:
         out["config"] = "problem"
         out.update(dict.fromkeys(rest, UNKNOWN))
@@ -2118,10 +2203,13 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
                 fnp, pnf = len(found - have), len(have - found)
             else:
                 fnp = pnf = UNKNOWN
+            got = _field(lambda: _approved_programs(pins))
+            approved, fingerprint = got if isinstance(got, tuple) else (UNKNOWN, UNKNOWN)
             return {"listed": min(len(x) for x in cfg.command_lists) if cfg.command_lists
                     else "any",
                     "not_approved": len(pin.unapproved(cfg)) if cfg.command_lists else 0,
-                    "pins": pins, "found_not_pinned": fnp, "pinned_not_found": pnf}
+                    "pins": pins, "found_not_pinned": fnp, "pinned_not_found": pnf,
+                    "approved": approved, "fingerprint": fingerprint}
         out["pinned_programs"] = _field(pinned)
 
         def network() -> Dict[str, Any]:
@@ -2156,6 +2244,9 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         if out["layers"]["broker"] == "not_running":
             steps.append("start the broker: `(cd ~ && phiward broker --service --write)` in your "
                          "own terminal, or `phiward broker` in a terminal outside the agent")
+    if isinstance(out["mcp"], dict) and out["mcp"]["not_wrapped"]:
+        steps.append("wrap the MCP servers that run with your full rights, in your own "
+                     "terminal: `phiward mcp wrap --all`")
     if out["broker_config"] in ("changed", "unknown"):
         steps.append("restart the broker, so it uses the current config: `(cd ~ && phiward "
                      "broker --service --write)` in your own terminal, or stop and start "
@@ -2175,8 +2266,8 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
 def _unknown_report(code: int) -> Dict[str, Any]:
     """`doctor --json`'s object when doctor could not finish: every field UNKNOWN; `versions`
     and `report` stay objects (their values UNKNOWN, but phiward's own release)."""
-    keys = ("config", "broker_config", "protected", "mode", "layers", "packs", "pinned_programs",
-            "network_limit", "grants", "weakenings")
+    keys = ("config", "broker_config", "platform", "machine", "mcp", "protected", "mode", "layers",
+            "packs", "pinned_programs", "network_limit", "grants", "weakenings")
     return dict({"schema": SCHEMA, "kind": "doctor", "exit": code,
                  "versions": {"phiward": __version__, "plugin": UNKNOWN,
                               "claude_code": UNKNOWN}},

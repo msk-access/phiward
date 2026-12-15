@@ -7,6 +7,11 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Added
 
+- `phiward doctor --json` is also the configuration report, to file with an IRB or a security
+  review. It gains `platform`, `machine` (what this machine can do, as setup's first screen
+  says it), `mcp` (how many MCP servers are wrapped, remote, not wrapped or cannot be wrapped)
+  and, under `pinned_programs`, `approved` and a `fingerprint` of the approved programs. Still
+  no path or name from your data (docs/cli.md).
 - `[remote] roots` entries may name their host: `HOST:/path` applies to that host only, `/path`
   to every host (as before). A `run --remote` and a push need a root for that host; remote
   output is masked by every root. `setup` writes the `HOST:/path` form and offers to tie bare
