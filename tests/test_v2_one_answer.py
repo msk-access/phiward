@@ -233,6 +233,9 @@ def test_a_malformed_launcher_entry_gets_one_answer_fix_it(t, capsys, args, by_p
         assert "cannot be wrapped" in probs and "fix the entry" in probs, probs
     else:
         assert "unwrapped: other, srv" in probs, probs
+    # `doctor --json` counts the name where the report puts it
+    counts = doctor.mcp_counts(str(t / "repo"), str(t / "home"))
+    assert counts["cannot_wrap"] == (0 if offers else 1), counts
     # Claude Code says the tool is the user entry's: that one is malformed
     code, err = _hook(t, "mcp__srv__run_command", "srv")
     assert code == 2 and "phiward mcp wrap" not in err, err
