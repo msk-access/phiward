@@ -105,18 +105,17 @@ def ssh_print(ssh_config: str, host: str, verbose: bool = False, timeout: float 
         binds = _name_files(names) if confined and confine.backend() == "bwrap" else []
         argv, fds = confine.gateway_command(cmd, [scratch], [], lookups=True, binds=binds) \
             if confined else (cmd, [])
+        from phiward import run
         with open(os.path.join(names, "out"), "w+", encoding="utf-8", errors="replace") as out:
-            try:
-                r = subprocess.run(argv, stdout=out, stderr=subprocess.PIPE, text=True,
-                                   errors="replace", timeout=timeout,
-                                   env={"PATH": "/usr/bin:/bin", "TMPDIR": scratch,
-                                        "HOME": os.path.expanduser("~")},
-                                   stdin=subprocess.DEVNULL, cwd=scratch, pass_fds=fds)
-            finally:
-                for fd in fds:
-                    os.close(fd)
+            # in a process group of its own, in the broker's registry: on the timeout, a
+            # Ctrl-C or the broker's stop, a `Match exec` helper that hangs ends with ssh
+            p, (_out, err) = run.call(argv, [scratch, names], timeout, fds, stdout=out,
+                                      stderr=subprocess.PIPE, text=True, errors="replace",
+                                      env={"PATH": "/usr/bin:/bin", "TMPDIR": scratch,
+                                           "HOME": os.path.expanduser("~")},
+                                      stdin=subprocess.DEVNULL, cwd=scratch)
             out.seek(0)
-            return subprocess.CompletedProcess(argv, r.returncode, out.read(), r.stderr)
+            return subprocess.CompletedProcess(argv, p.returncode, out.read(), err)
     except (OSError, KeyError, subprocess.SubprocessError, confine.ConfineError):
         return None  # KeyError: no passwd or group entry for this process
     finally:
@@ -153,10 +152,11 @@ def shared_socket(cfg: config.Config, host: str, timeout: float = 10) -> Tuple[s
     if why:
         return "", why
     sock = os.path.realpath(sock)
+    from phiward import run
     try:
         # no config: the socket is all `-O check` needs, and a config could run commands
-        r = subprocess.run([ssh, "-F", os.devnull, "-S", sock, "-O", "check", "--", host],
-                           capture_output=True, timeout=timeout, env=env,
+        r, _got = run.call([ssh, "-F", os.devnull, "-S", sock, "-O", "check", "--", host], [],
+                           timeout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return "", START_IT.format(host=host)
@@ -186,13 +186,17 @@ def aliases(cfg: config.Config) -> List[str]:
     return sorted(set(cfg.remote_hosts) | {r.split(":", 1)[0] for r in cfg.remotes if ":" in r})
 
 
-def take_identities(cfg: Optional[config.Config]) -> None:
-    """At the broker's start: the account ssh reaches for each alias (None: forget them)."""
+def take_identities(cfg: Optional[config.Config],
+                    stopped: Callable[[], bool] = lambda: False) -> None:
+    """At the broker's start: the account ssh reaches for each alias (None: forget them).
+    Once `stopped()` (the broker was asked to stop), ssh is asked about no further alias."""
     _AT_START.clear()
     hosts = aliases(cfg) if cfg is not None else []
     for host in hosts:  # each alias is the broker's before ssh is asked: none goes unchecked
         _AT_START[host] = None
     for host in hosts:
+        if stopped():
+            break
         try:
             _AT_START[host] = ssh_identity(_ssh_file(cfg), host)
         except Exception:  # noqa: BLE001 - stays None: requests to it are refused

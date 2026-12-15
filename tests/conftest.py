@@ -262,6 +262,15 @@ def _no_broker_identities():
 
 
 @pytest.fixture(autouse=True)
+def _broker_registry_open(monkeypatch):
+    """`run.end_all` closes the broker's process registry for the rest of the process (the
+    broker exits next): each test starts with it open and empty."""
+    from phiward import run
+    monkeypatch.setattr(run, "_CLOSED", False, raising=False)
+    monkeypatch.setattr(run, "_RUNNING", {}, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_download(monkeypatch):
     """setup's download of micromamba never reaches the network in a test: the opener refuses
     (a test of the download passes an opener of its own)."""

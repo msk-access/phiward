@@ -125,6 +125,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- When the broker stops, no process group it started runs on: also a command that was still
+  starting, a pull's ssh, an `ssh -G` with the helpers its `Match exec` started, and the check
+  of a shared connection (`ssh -O check`). Nothing starts after the stop. A stop while the
+  broker starts asks ssh about no further alias. An `ssh -G` that does not answer in 10 s, or
+  that a Ctrl-C interrupts, ends with its helpers too. (A program that
+  leaves its process group is not followed: docs/threat-model.md.)
 - The broker refuses requests after `[copy] ssh_config` changes, and a request to a host that
   ssh now sends to another account than at its start (an `Include`), or for which ssh could not
   name the account (at the start or at the request), until it is restarted.

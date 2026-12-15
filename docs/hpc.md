@@ -320,7 +320,11 @@ cannot write. On Linux, ssh there reads your user name from a passwd file phiwar
 it. A `Match localnetwork` sees no network there: the broker cannot tell which account it would
 choose on your real network. Do not use it to choose the account of a host phiward reaches.
 `setup` runs it in your terminal, as your own `ssh` does. A request through the shared
-connection gives ssh no config at all: the socket is all it needs.
+connection gives ssh no config at all: the socket is all it needs. Each `ssh -G` runs in a
+process group of its own: when it does not answer in 10 s, on a Ctrl-C, or when the broker
+stops, ssh and what its `Match exec` started end together. In `setup` that group is not your
+terminal's: closing the terminal while `ssh -G` runs (at most 10 s) does not end a `Match
+exec` helper that hangs.
 
 phiward protects `[copy] ssh_config` from sessions, but not a file it includes. `phiward doctor`
 asks ssh which files it reads for each host (`ssh -G -v`). It warns about an included file, or
