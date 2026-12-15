@@ -381,6 +381,24 @@ def test_launch_refuses_a_project_that_is_no_absolute_folder():
     assert wholetool._project_problem("", {"HOME": "/h"})
 
 
+@pytest.mark.parametrize("named", ["env", "record"])
+def test_launch_refuses_a_project_inside_claude_codes_config_folder(tmp_path, named):
+    from phiward import wholetool
+    home, conf = tmp_path / "home", tmp_path / "cc"
+    (home / "proj").mkdir(parents=True)
+    (conf / "proj").mkdir(parents=True)
+    env = {"HOME": str(home), "CLAUDE_CONFIG_DIR": str(conf)}
+    if named == "record":  # a folder phiward recorded, which this shell does not name
+        (home / ".phiward").mkdir()
+        (home / ".phiward" / "claude-config-dirs").write_text(f"{conf}\n")
+        assert wholetool._project_problem(str(conf / "proj"), {"HOME": str(home)}) == \
+            wholetool.CONFIG_FOLDER_INSIDE
+        return
+    assert wholetool._project_problem(str(conf / "proj"), env) == wholetool.CONFIG_FOLDER_INSIDE
+    # the home folder as the config folder: only its login files are hidden, projects stay
+    assert wholetool._project_problem(str(home / "proj"), dict(env, CLAUDE_CONFIG_DIR=str(home))) == ""
+
+
 # --- B5: an escaped spelling of a name is masked too
 
 
@@ -709,17 +727,30 @@ def test_a_big_real_code_folder_gets_its_own_step(tree, monkeypatch):
 # --- round 15 (UX): install writes the file doctor reads
 
 
-def test_install_writes_the_user_settings_where_claude_code_reads_them(tree, monkeypatch):
+@pytest.mark.parametrize("case", ["one", "bad-record"])
+def test_install_writes_the_user_settings_where_claude_code_reads_them(tree, monkeypatch, case,
+                                                                       capsys):
     from phiward import install
-    import sys
     from helpers import Tty
     cfgdir = tree / "home" / "cfgdir"
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfgdir))
     monkeypatch.setattr(sys, "stdin", Tty())
     monkeypatch.chdir(tree / "repo")
+    if case == "bad-record":  # also with no CLAUDE_CONFIG_DIR: no settings file is written
+        rec = tree / "home" / ".phiward" / "claude-config-dirs"
+        rec.parent.mkdir(exist_ok=True)
+        rec.write_text("rel/cc\n")
+        monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+        assert install.main(["claude", "--user", "--write", "--yes"]) != 0
+        assert "claude-config-dirs" in capsys.readouterr().err
+        assert not (tree / "home" / ".claude" / "settings.json").exists()
+        return
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfgdir))
     assert install.main(["claude", "--user", "--write", "--yes"]) == 0
     assert (cfgdir / "settings.json").is_file()
     assert not (tree / "home" / ".claude" / "settings.json").exists()
+    # recorded: the gateway hides it even from a broker started without CLAUDE_CONFIG_DIR
+    from phiward import hidden
+    assert str(cfgdir) in hidden.paths({"HOME": str(tree / "home")})
 
 
 def test_the_approval_question_defaults_to_yes_only_on_a_clean_first_run(tree):

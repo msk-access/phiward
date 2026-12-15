@@ -82,7 +82,8 @@ Nothing asks the operator for a grant. A grant that is not in the user config is
 agent tool's permission mode does not change this.
 
 A gateway command cannot read credentials or traces either: the same list that `launch` hides
-(`~/.ssh`, `~/.aws`, Kerberos tickets and keytabs, histories, other tools' logins, …). A command
+(`~/.ssh`, `~/.aws`, Claude Code's config folder, Kerberos tickets and keytabs, histories,
+other tools' logins, …). A command
 that needs one is not one for the gateway. This includes settings files that may hold a token:
 `~/.Renviron` (R libraries set there are not found), pip and npm settings, `~/.m2/settings.xml`,
 `~/.ipython`, `~/.gnupg`. Pass what a script needs as arguments, or set it in the script. On

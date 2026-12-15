@@ -173,6 +173,61 @@ def test_the_config_dirs_own_account_file_is_hidden(tree, creds, monkeypatch):
     assert file_action(tree, FILE_READ, str(conf / ".claude.json")).verdict == DENY
 
 
+@pytest.mark.parametrize("where", ["outside-home", "in-home", "home", "home/", "home-link", "/"])
+def test_launch_and_the_gateway_hide_the_config_dir_wherever_it_is(tree, where):
+    home = tree / "home"
+    (tree / "home-link").symlink_to(home)
+    conf = {"outside-home": str(tree / "cfgdir"), "in-home": str(home / "myconf"),
+            "home": str(home), "home/": str(home) + "/", "home-link": str(tree / "home-link"),
+            "/": "/"}[where]
+    env = {"HOME": str(home), "CLAUDE_CONFIG_DIR": conf}
+    listed = hidden.paths(env)
+    if where in ("outside-home", "in-home"):
+        assert conf in listed
+    else:  # the home folder or above it, in any spelling: its login files, not the folder
+        assert not {str(home), conf, conf.rstrip("/") or "/"} & set(listed)
+        assert os.path.join(conf, ".credentials.json") in listed
+    # Mode A keeps the folder usable: its login files only
+    session = hidden.paths(env, session=True)
+    assert os.path.join(conf, ".credentials.json") in session and conf not in session
+
+
+@pytest.mark.parametrize("case", ["mode-a", "launched", "unwritable", "bad-line", "stale",
+                                  "control-char"])
+def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
+    # a broker started from an older login service does not know the folder: phiward keeps a
+    # record of it, which the hook writes before each tool call (not under launch)
+    from phiward.adapters import claude
+    import io
+    home, conf = tree / "home", tree / "cfgdir"
+    conf.mkdir()
+    rec = home / ".phiward" / "claude-config-dirs"
+    rec.parent.mkdir(exist_ok=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(conf))
+    if case == "launched":
+        monkeypatch.setenv("PHIWARD_LAUNCH_DEPTH", "1")
+    if case == "unwritable":
+        rec.mkdir()
+    if case == "bad-line":
+        rec.write_text("rel/cc\n")
+    if case == "stale":  # a folder that seems gone (unmounted, another node's) is kept
+        rec.write_text(f"{tree / 'gone'}\n")
+    if case == "control-char":
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", f"{conf}\n/x")
+    p = {"session_id": "s", "hook_event_name": "PreToolUse", "cwd": str(tree / "repo"),
+         "permission_mode": "default", "tool_name": "Read",
+         "tool_input": {"file_path": str(tree / "repo" / "README.md")}}
+    err = io.StringIO()
+    code = claude.main(io.StringIO(json.dumps(p)), io.StringIO(), err)
+    if case in ("unwritable", "bad-line", "control-char"):
+        assert code == 2 and "claude-config-dirs" in err.getvalue(), err.getvalue()
+        return
+    assert code == 0, err.getvalue()
+    listed = hidden.paths({"HOME": str(home)})
+    assert (str(conf) in listed) == (case != "launched")
+    assert (str(tree / "gone") in listed) == (case == "stale")
+
+
 def test_a_project_file_names_no_home_path_at_all(tree, creds, monkeypatch):
     monkeypatch.setenv("HOME", str(creds))
     w = install.wiring(config.load(str(tree / "repo")), project=True)

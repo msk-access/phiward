@@ -606,10 +606,11 @@ written.
 - **Checked in the hook,** only the entry that matches the session's project. It is not
   relaxed when there is a link on its path, when it is a place `phiward launch` refuses as a
   project (`/`, the home folder or above it, a dot-folder in it, `~/Library`, a folder that
-  holds phiward's own files), or when it is inside or above a protected path. The session's
-  start message and `phiward doctor` use the hook's own test: when a listed folder is not
-  relaxed, for these reasons or for the settings above, they say why, and give the step when
-  there is one. An entry that does not exist relaxes nothing; `phiward doctor` notes it.
+  holds phiward's own files, a folder inside Claude Code's config folder), or when it is
+  inside or above a protected path. The session's start message and `phiward doctor` use the
+  hook's own test: when a listed folder is not relaxed, for these reasons or for the settings
+  above, they say why, and give the step when there is one. An entry that does not exist
+  relaxes nothing; `phiward doctor` notes it.
 - **What stays on:** protected roots and the hidden list (the text check, `permissions.deny`
   and `denyRead`), the prompt scan, the project scan at the start of a session, the asks for
   files that run later and for writes outside the project, and the guard files. When the
@@ -759,7 +760,7 @@ or set of roots.
 | `PHIWARD_BROKER_WAIT` | Seconds a client waits for the broker to claim its request (default 10). |
 | `PHIWARD_DEV` | `1`: `launch` and `install --user --write` work from a source checkout, without phiward's check of its own installed files. For development only. |
 | `CLAUDE_PROJECT_DIR` | Set by Claude Code for hooks. Without it, the hook cannot find the project settings, so it does not treat the shell as confined. |
-| `CLAUDE_CONFIG_DIR` | Claude Code's user settings folder (default `~/.claude`). When it is set, Claude Code reads `.claude.json` (its user and local MCP servers) from it in place of `~/.claude.json`, and so do `mcp list`, `wrap`, `doctor` and the hook. It must be an absolute path: Claude Code takes a relative one in the folder it starts in, so phiward cannot tell which files it reads. With a relative value every phiward command refuses (when Claude Code loads the phiward hooks, they refuse every tool call and every prompt; `launch --report` writes no report) and `doctor` reports a PROBLEM; set the absolute path of the folder you meant. An empty value counts as unset. |
+| `CLAUDE_CONFIG_DIR` | Claude Code's user settings folder (default `~/.claude`). When it is set, Claude Code reads `.claude.json` (its user and local MCP servers) from it in place of `~/.claude.json`, and so do `mcp list`, `wrap`, `doctor` and the hook. It must be an absolute path: Claude Code takes a relative one in the folder it starts in, so phiward cannot tell which files it reads. With a relative value every phiward command refuses (when Claude Code loads the phiward hooks, they refuse every tool call and every prompt; `launch --report` writes no report) and `doctor` reports a PROBLEM; set the absolute path of the folder you meant. An empty value counts as unset. `launch` and gateway commands hide the folder (only its login files when it is the home folder or above it), and `launch` refuses a project or a `[launch] write_to` folder inside it. phiward records each folder in `~/.phiward/claude-config-dirs` (the hook, `install claude --user --write` and `launch` add it; phiward never removes one), so gateway commands hide it whatever the broker's own environment; `doctor` lists the record. To stop hiding a folder you no longer use, remove its line in your own terminal. A job or app that sets a new `CLAUDE_CONFIG_DIR` for each run adds a line each time: remove those lines when the runs are done, because at 256 lines phiward refuses (below) until you do. When the record changes, the wrapped MCP servers of sessions already running are not trusted until you restart Claude Code. When the record cannot be read or written (a line that is not an absolute folder, more than 256 folders, a home folder without file locks), `launch`, gateway commands and the hook (while `CLAUDE_CONFIG_DIR` is set) refuse, `install claude --user --write` writes no settings file when it cannot read the record (and fails after it wrote the settings when it cannot add the folder), the project scan and `doctor` report it, and a `[no_phi]` folder is not relaxed (nor one inside a recorded folder): in your own terminal, make it one absolute folder on each line, or remove it. |
 
 The broker does not pass the agent's environment to gateway commands. A command gets only
 `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_*`, `TZ` and `TERM` from the broker's own

@@ -69,17 +69,25 @@ def credentials(env: Dict[str, str], cfg: Optional[config.Config] = None,
     """What no session may read, besides the protected paths: credentials, histories, the
     Trash, Kerberos caches and keytabs, SSH keys named outside ~/.ssh, and the gateway's
     write_to folders (what the gateway writes there is unmasked).
-    `own_config=False` (Mode A): of Claude Code's own folder, only its login files."""
+    Claude Code's own folder is `$CLAUDE_CONFIG_DIR` when that is set, else `~/.claude`, and
+    each folder in phiward's record of them (`recorded`): hidden whole, or only its login files
+    when it is the home folder or above it. `own_config=False` (Mode A): of Claude Code's own
+    folder, only its login files, and the record is not read."""
     home = pathid.home(env)
     names = [c for c in CREDENTIALS if own_config or c not in OWN_CONFIG]
     out = [os.path.join(home, c) for c in names]
+    conf = pathid.claude_config_dir(env) or os.path.join(home, ".claude")
     if not own_config:
-        conf = pathid.claude_config_dir(env) or os.path.join(home, ".claude")
-        out += [os.path.join(conf, ".credentials.json"), os.path.join(conf, ".claude.json"),
-                os.path.join(home, ".claude.json"),
-                # the copies Claude Code keeps of its login file
-                os.path.join(conf, "backups"), os.path.join(home, ".claude.json.backup"),
-                os.path.join(conf, ".claude.json.backup")]
+        out += _logins(conf, home)
+    else:
+        # the copy Claude Code keeps of ~/.claude.json, which is not in a config folder
+        out.append(os.path.join(home, ".claude.json.backup"))
+        for c in [conf] + recorded(env):
+            whole = _whole(c, home)
+            # Claude Code's own folder as a whole, wherever CLAUDE_CONFIG_DIR puts it; the home
+            # folder or above it: hidden whole, it would hide everything; its login files
+            more = [os.path.normpath(c), whole] if whole else _logins(c, home)
+            out += [p for p in dict.fromkeys(more) if p not in out]
     # the broker's log holds the real exit status of gateway commands
     from phiward import service
     out.append(service.log_folder(home))
@@ -88,6 +96,144 @@ def credentials(env: Dict[str, str], cfg: Optional[config.Config] = None,
     if cfg is not None and write_to:
         out += [w for w in cfg.write_to if w not in out]
     return out
+
+
+def _logins(conf: str, home: str) -> List[str]:
+    """The login files of a Claude Code config folder, and the copies Claude Code keeps."""
+    return [os.path.join(conf, ".credentials.json"), os.path.join(conf, ".claude.json"),
+            os.path.join(home, ".claude.json"), os.path.join(conf, "backups"),
+            os.path.join(home, ".claude.json.backup"), os.path.join(conf, ".claude.json.backup")]
+
+
+def _whole(conf: str, home: str) -> str:
+    """`conf` in its canonical spelling when it is hidden whole; "" when it is the home folder
+    or above it (only its login files are hidden then)."""
+    if not home.startswith("/"):
+        return ""
+    real = pathid.canon_new(os.path.normpath(conf))
+    if _inside(pathid.fold(pathid.canon(home)), pathid.fold(real)):
+        return ""
+    return real
+
+
+def config_folders(env: Dict[str, str]) -> List[str]:
+    """Claude Code's config folders that `launch` and the gateway hide whole, in their canonical
+    spelling: `$CLAUDE_CONFIG_DIR` (else `~/.claude`) and each recorded one, unless it is the
+    home folder or above it. A relative value raises (pathid.RelativeConfigDir), a record that
+    cannot be read RecordError. `launch` refuses a project or a `[launch] write_to` folder
+    inside one: a session could not read what it writes there."""
+    home = pathid.home(env)
+    conf = pathid.claude_config_dir(env) or os.path.join(home, ".claude")
+    out = [_whole(c, home) for c in [conf] + recorded(env)]
+    return [c for c in dict.fromkeys(out) if c]
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+# phiward's record of Claude Code's config folders: a broker started from an older login service
+# has an older CLAUDE_CONFIG_DIR, or none; the record names each folder Claude Code was seen with.
+# In ~/.phiward, which no session can write (config.sandbox_denied)
+RECORD = os.path.join(".phiward", "claude-config-dirs")
+RECORD_CAP = 256
+
+
+class RecordError(OSError):
+    """The record of Claude Code's config folders cannot be read or written: what reads it
+    refuses (launch and the gateway hide what it names)."""
+
+
+def record_file(env: Dict[str, str]) -> str:
+    return os.path.join(pathid.home(env), RECORD)
+
+
+def _record_step(path: str) -> str:
+    return (f"in your own terminal, make {path} a file with one absolute folder on each line "
+            f"(at most {RECORD_CAP}), or remove it, then run `phiward doctor`")
+
+
+def recorded(env: Dict[str, str]) -> List[str]:
+    """The folders in the record (none when it is not there). Raises RecordError when it
+    cannot be read or a line is not an absolute folder."""
+    path = record_file(env)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read((1 << 20) + 1)
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RecordError(f"{path} cannot be read ({type(exc).__name__}); "
+                          f"{_record_step(path)}") from None
+    lines = [ln for ln in text.split("\n") if ln]
+    if len(text) > 1 << 20 or len(lines) > RECORD_CAP or any(
+            not ln.startswith("/") or _CONTROL.search(ln) for ln in lines):
+        raise RecordError(f"{path} holds a line that is not an absolute folder, or more than "
+                          f"{RECORD_CAP} lines; {_record_step(path)}")
+    return [os.path.normpath(ln) for ln in lines]
+
+
+def record_config_dir(env: Dict[str, str]) -> None:
+    """Add `$CLAUDE_CONFIG_DIR` of `env` to the record, when it is set and not there yet. A
+    folder is never dropped: one that seems gone may be an unmounted volume, another node's
+    local folder or an error, and may hold a login again later. Called by phiward's hook
+    (outside `launch`), `install claude --user --write` and `launch` (not for a wrapped MCP
+    server). It only ever adds a folder to hide. Raises RecordError when it cannot be written, or is not there after
+    the write (fail closed: the caller refuses)."""
+    conf = pathid.claude_config_dir(env)
+    if not conf:
+        return
+    path = record_file(env)
+    if _CONTROL.search(conf):
+        raise RecordError(f"CLAUDE_CONFIG_DIR holds a control character, so {path} cannot name "
+                          "it; set the folder's path without one")
+    line = pathid.canon_new(os.path.normpath(conf))
+    if line in recorded(env):
+        return
+    import fcntl
+    import tempfile
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        lock = os.open(path + ".lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                       0o600)
+        try:
+            import stat
+            if not stat.S_ISREG(os.fstat(lock).st_mode):
+                raise OSError("the lock is not a plain file")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            except OSError:
+                # without a lock, two writers could each drop the other's folder
+                raise RecordError(f"{path}.lock cannot be locked (the file system of the home "
+                                  "folder has no file locks): ask your admin for a home folder "
+                                  "with file locks") from None
+            have = recorded(env)
+            if line not in have:
+                have.append(line)
+            if len(have) > RECORD_CAP:
+                raise RecordError(f"{path} names {RECORD_CAP} folders; {_record_step(path)}")
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".claude-config-dirs.")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write("".join(c + "\n" for c in have))
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+        finally:
+            os.close(lock)
+    except RecordError:
+        raise
+    except (OSError, UnicodeError) as exc:
+        raise RecordError(f"{path} cannot be written ({type(exc).__name__}): check that you "
+                          "can write ~/.phiward and that it has space (the record and its "
+                          "`.lock` must be plain files), then run `phiward doctor`") from None
+    if line not in recorded(env):
+        raise RecordError(f"{path} does not hold {line} after it was written; "
+                          f"{_record_step(path)}")
 
 
 _SSH_LINE = re.compile(r"^\s*(IdentityFile|CertificateFile|Include)\s*(?:=\s*|\s+)(.*?)\s*$", re.I | re.M)

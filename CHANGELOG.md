@@ -58,6 +58,20 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   is refused or `CLAUDE_CONFIG_DIR` is relative; it does not start or crashes), and an earlier
   run's report could pass for this one. No report after the run, an exit status other than 0,
   or `needs_review: true`: stop (docs/unattended.md, `launch --help`).
+- `launch` and gateway commands hide Claude Code's config folder where `CLAUDE_CONFIG_DIR`
+  puts it, as they hide `~/.claude`. When it is the home folder or above it, they hide its
+  login files. A project or a `[launch] write_to` folder inside it is refused, and so is a
+  `[launch] write_to` folder that holds it: pick a folder outside it. phiward records each
+  such folder in `~/.phiward/claude-config-dirs` (its hook, `install claude --user --write`
+  and `launch` add it; remove a line yourself for a folder you no longer use), so gateway
+  commands hide it whatever the broker's own environment. `doctor` lists the record. When it
+  cannot be read or written, `launch`, gateway commands and install refuse, the hook refuses
+  while `CLAUDE_CONFIG_DIR` is set, the project scan warns, `doctor` fails, and a `[no_phi]` folder
+  is not relaxed (docs/configuration.md). A `[no_phi]` folder inside a recorded folder is not
+  relaxed either. A job
+  that sets a new `CLAUDE_CONFIG_DIR` for each run adds a line each time: remove them when the
+  runs are done (at 256 lines phiward refuses). `launch` and gateway commands also hide
+  `~/.claude.json.backup`.
 - `phiward setup` and `phiward pin` approve the program content they showed (one read).
 - `phiward setup` checks phiward's ssh config for the HPC short name with `ssh -G`. When it sends
   the name to another host or user than your answers, setup says so, offers to put your answers
@@ -394,6 +408,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - setup's summary said the broker "starts at every login" when the service could not be loaded.
   `phiward broker --service --write` now exits with 1 when it wrote the service but could not load
   it, and setup marks the step failed.
+
+### Security
+
+- Upgrade if you set `CLAUDE_CONFIG_DIR`. `launch` and gateway commands hid only `~/.claude`
+  and `~/.claude.json`, so a `launch` session or a gateway command could read Claude Code's
+  login in the folder `CLAUDE_CONFIG_DIR` names. They now hide that folder (see Changed).
 
 ## [0.2.0b3] - 2026-12-01
 

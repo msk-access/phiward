@@ -1145,9 +1145,12 @@ def gateway_hidden(cfg: config.Config) -> List[str]:
     """What a local gateway command may not read: the credentials and traces `launch` hides,
     from the broker's own environment (never the request's), the write_to folders aside (a
     grant writes there). Without this, `run -- cat ~/.ssh/id_x` printed the key."""
-    from phiward import hidden
+    from phiward import hidden, pathid
     import glob
-    out = hidden.paths(dict(os.environ), cfg)
+    try:
+        out = hidden.paths(dict(os.environ), cfg)
+    except (hidden.RecordError, pathid.RelativeConfigDir) as exc:  # which folders to hide is
+        raise confine.ConfineError(str(exc)) from None  # unknown: refuse, with the step
     if sys.platform == "darwin":
         return out  # the profile hides every ticket cache by its name (confine)
     # Linux: every cache of the operator's there now, with no cap; past a bound the request is
@@ -1239,7 +1242,11 @@ def _execute_remote(a: RunArgs, cwd: str, env: Dict[str, str], out: TextIO, cfg:
         out.write(f"run refused: {why}\n")
         return 2
     from phiward import remote as rmt
-    rt, why = rmt.route(cfg, a.remote, watch=True)
+    try:
+        rt, why = rmt.route(cfg, a.remote, watch=True)
+    except confine.ConfineError as exc:  # the hidden list cannot be built (hidden.RecordError)
+        out.write(f"run refused: {exc}\n")
+        return 3
     if rt is None:
         out.write(f"run refused: {why}\n")
         return 2

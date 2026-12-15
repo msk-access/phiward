@@ -46,6 +46,8 @@ from phiward import (carryover, claude_settings, config, confine, install, netpr
                      pathmatch, safeio)
 from phiward.hidden import IPC_PATHS, KRB5_CACHE_NAMES, KRB5_CACHE_PATTERNS
 from phiward.hidden import credentials as _credentials  # noqa: E402
+from phiward.hidden import RecordError, config_folders as _config_folders  # noqa: E402
+from phiward.hidden import record_config_dir as _record_config_dir  # noqa: E402
 
 USAGE = ("Run an agent tool, or one program, in phiward's kernel profile (Mode B), for example "
          "`phiward launch --tool claude`.\n"
@@ -346,6 +348,12 @@ def _project_problem(project: str, env: Dict[str, str]) -> str:
         return "it is the home folder or above it"
     if _inside(project, home) and os.path.relpath(project, home).split("/")[0].startswith("."):
         return "it is a dot-folder in the home folder"
+    try:
+        confs = _config_folders(env)
+    except RecordError as exc:
+        return str(exc)
+    if any(config._deny_inside(project, c) for c in confs):
+        return CONFIG_FOLDER_INSIDE
     for g in config.guard_files(env) + [os.path.join(home, ".phiward"),
                                         os.path.join(home, config.LEGACY_STATE),
                                         os.path.dirname(config.legacy_user_config_path(env))]:
@@ -356,6 +364,8 @@ def _project_problem(project: str, env: Dict[str, str]) -> str:
     return ""
 
 
+CONFIG_FOLDER_INSIDE = ("it is inside Claude Code's config folder (CLAUDE_CONFIG_DIR), which "
+                        "sessions cannot read; use a folder outside it")
 PATH_INSIDE = "it holds a folder on PATH (programs there run later, outside launch)"
 
 
@@ -2695,6 +2705,14 @@ def _launch(tool: str, memory: bool, rest: List[str], env: Dict[str, str], run: 
     if report and not _write_report(report, run.data(None)):
         run.say("phiward launch: the report cannot be written; nothing runs")
         return 2
+    if not server and int(env.get("PHIWARD_LAUNCH_DEPTH", "0") or 0) == 0:
+        # the operator's own CLAUDE_CONFIG_DIR, for the gateway (a broker started from an older
+        # login service does not know it); never an MCP entry's, whose env the project writes
+        try:
+            _record_config_dir(env)
+        except RecordError as exc:
+            run.say(f"phiward launch: {exc}; nothing runs")
+            return 126
     store = carryover.Store(adapter.name, _real_home(env))
     folder = tool_folder(adapter, env)
     info: Dict[str, Any] = {}

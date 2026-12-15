@@ -154,7 +154,7 @@ So, before the tool starts, `launch` reads the project for subject and sample ID
 
 | | Can | Cannot |
 |---|---|---|
-| Files | read and write the project and the [`[launch] write_to`](#more-folders-to-write) folders (user config); write its own session folder and the spool | read protected roots, patterns or derived folders (`.git`, snapshots, and on Linux other mounts of the same data); read credentials (`~/.ssh`, `~/.aws`, `~/.claude`, other agent tools' logins, browser profiles, Kerberos tickets and keytabs, SSH keys your SSH config names, research-data and registry logins), shell histories, the Trash, or the gateway's `write_to` folders; write anywhere else |
+| Files | read and write the project and the [`[launch] write_to`](#more-folders-to-write) folders (user config); write its own session folder and the spool | read protected roots, patterns or derived folders (`.git`, snapshots, and on Linux other mounts of the same data); read credentials (`~/.ssh`, `~/.aws`, `~/.claude` or `$CLAUDE_CONFIG_DIR`, other agent tools' logins, browser profiles, Kerberos tickets and keytabs, SSH keys your SSH config names, research-data and registry logins), shell histories, the Trash, or the gateway's `write_to` folders; write anywhere else |
 | Files that run later | | write, at any depth in the project and in each `[launch] write_to` folder, the `.claude`, `.vscode`, `.idea`, `.cursor`, `.gemini` and `.codex` folders (each as a whole), `.mcp.json`, `.gitmodules`, `.ripgreprc`, `.Rprofile` or `.Renviron`, or what a link inside them leads to; or git control files (hooks, config). On Linux `launch` makes `.claude`, `.vscode` and `.idea` in the project if there are none and `.mcp.json` as a `{}` placeholder; the others, a git control file missing at the start (`commondir`), and one of these made in a subfolder during the session can be made there, and the report at the end names them. In a `[launch] write_to` folder launch makes nothing; one missing at the start can be made there, and the report at the end names it. A wrapped MCP server (`--entry`) has the same profile, and cannot write the project's `.git` folders at all (on macOS also a new `.git`) |
 | Processes | run any program in the profile | read other terminals, signal processes outside, inject keystrokes, open or script other apps; on macOS also mount file systems or create launchd jobs |
 | Network | tunnels (CONNECT) to public addresses, through phiward's proxy; with `[network] limit`, only to the listed hosts ([below](#the-network)) | reach this machine's own services, its link or private ranges; use plain HTTP, UDP, or tools that ignore the proxy variables; reach outside unix sockets (the SSH agent, your shared SSH connection, docker); on Linux before 7.1, see Limits for what stays outside Claude Code's sandbox |
@@ -179,6 +179,8 @@ write_to = ["~/work/shared-results", "/data/me/scratch"]
     `~/.claude`, `~/.phiward`), in `~/Library`, or a folder that is, holds or is inside a
     `PATH` folder (files there run later, outside launch);
   - a folder that holds a phiward file (the config, its code) or is the spool;
+  - inside Claude Code's config folder (`CLAUDE_CONFIG_DIR`; the project too), which no session
+    can read;
   - a `[broker] write_to` folder, or one that holds or is inside one, or a credential;
   - `/tmp` (Linux): it holds the default Kerberos ticket cache, a credential.
 

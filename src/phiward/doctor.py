@@ -942,6 +942,15 @@ def main(argv: List[str]) -> int:
     from phiward import __version__
     print(f"phiward doctor (phiward {__version__})")
     print(f"config files: {', '.join(cfg.files) if cfg.files else 'none'}")
+    from phiward import hidden as _hid
+    record_bad = False
+    try:
+        confs = _hid.recorded(dict(os.environ))
+        if confs:  # what `launch` and the gateway hide besides the CLAUDE_CONFIG_DIR of their env
+            print(f"Claude Code config folders phiward recorded: {', '.join(confs)}")
+    except OSError as exc:  # hidden.RecordError: launch and the gateway refuse until it is fixed
+        print(f"PROBLEM: {exc}")
+        record_bad = True
     if cfg.problem:
         print(f"PROBLEM: {cfg.problem}")
         if show and cfg.problem_detail:
@@ -1285,7 +1294,7 @@ def main(argv: List[str]) -> int:
     for line in launch_report(cwd, home, cfg, version=claude_ver,
                               installed=SELFCHECK.get("installed"), show=show_paths):
         print(line)
-    return 0
+    return 1 if record_bad else 0
 
 
 def where_lines(cwd: str, home: str) -> List[str]:
@@ -1628,7 +1637,10 @@ def project_scan_lines(cfg: config.Config, project: str, show: bool) -> List[str
     masked path, line number and kinds of each file found. A finding or an error is a WARNING,
     and does not change doctor's exit status."""
     from phiward import projectscan
-    why = projectscan.place_problem(cfg, project)
+    try:
+        why = projectscan.place_problem(cfg, project)
+    except OSError as exc:  # hidden.RecordError: the record of config folders cannot be read
+        return [f"WARNING: project scan: {exc}."]
     if why:
         return ["project scan: skipped (not a project folder)"]
     r = projectscan.scan(cfg, project)
@@ -1653,8 +1665,11 @@ def project_scan_problems(cfg: config.Config, project: str) -> List[str]:
     """`--headless`: the project scan within launch's time budget; a finding or an error is a
     problem (counts and kinds only), a scan that stops at the budget is not."""
     from phiward import projectscan
-    if projectscan.place_problem(cfg, project):
-        return []
+    try:
+        if projectscan.place_problem(cfg, project):
+            return []
+    except OSError as exc:  # hidden.RecordError
+        return [f"project scan: {exc}"]
     r = projectscan.scan(cfg, project, projectscan.deadline())
     if r.error:
         return [r.error + " (run phiward doctor)"]
