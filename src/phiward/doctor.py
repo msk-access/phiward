@@ -920,6 +920,11 @@ def main(argv: List[str]) -> int:
             sys.stderr.write("doctor: --json takes no other option\n" + HELP)
             return 2
         return json_main()
+    try:
+        pathid.claude_config_dir()
+    except pathid.RelativeConfigDir as exc:  # which Claude Code config is read is unknown
+        print(f"PROBLEM: {exc}")
+        return 1
     if "--headless" in argv:
         return headless(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(),
                         pathid.home())

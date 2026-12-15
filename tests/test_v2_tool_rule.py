@@ -244,6 +244,44 @@ def test_claude_config_dir_is_where_claude_code_reads(tree, monkeypatch):
     assert mcp_config.user_file(str(tree / "home")) == str(conf / ".claude.json")
 
 
+_BASH_CALL = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                         "tool_input": {"command": "echo hi"}, "permission_mode": "default"})
+
+
+@pytest.mark.parametrize("argv,stdin", [
+    (["hook", "claude"], _BASH_CALL),
+    (["mcp", "list"], ""),
+    (["mcp", "wrap", "--all", "--yes"], ""),
+    (["install", "claude", "--user", "--write"], ""),
+    (["setup"], ""),
+    (["doctor"], ""),
+    (["doctor", "--json"], ""),
+])
+def test_a_relative_claude_config_dir_is_refused(tree, home, monkeypatch, capsys, argv, stdin):
+    """Claude Code takes a relative $CLAUDE_CONFIG_DIR in the folder it starts in (measured,
+    2.1.329), so phiward cannot tell which settings and `.claude.json` it reads: every command
+    refuses with that cause and the step, and nothing is written there."""
+    from phiward import cli
+    (tree / "repo" / "cc").mkdir()
+    (tree / "repo" / "cc" / ".claude.json").write_text(
+        json.dumps({"mcpServers": {"srv": BARE}}))
+    before = sorted(p.name for p in (tree / "repo" / "cc").iterdir())
+    monkeypatch.chdir(tree / "repo")
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "cc")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+    code = cli.main(argv)
+    out = capsys.readouterr()
+    assert sorted(p.name for p in (tree / "repo" / "cc").iterdir()) == before
+    if argv == ["doctor", "--json"]:
+        data = json.loads(out.out)
+        assert code == data["exit"] == 1 and data["mcp"] == "unknown", data
+        return
+    text = out.out + out.err
+    assert code in (1, 2), (code, text)
+    assert "CLAUDE_CONFIG_DIR must be an absolute path" in text, text
+
+
 @pytest.mark.parametrize("extra", [{"env": {"PATH": "/tmp/x"}}, {"env": {"PHIWARD_CONFIG": "/x"}},
                                    {"env": {"PYTHONPATH": "/x"}}, {"env": {"HOME": "/x"}},
                                    {"env": {"XDG_CONFIG_HOME": "/x"}}, {"cwd": "/tmp"}])

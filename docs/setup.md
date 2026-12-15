@@ -689,7 +689,8 @@ Notes:
   `install --user` reads only your user config, wherever it runs; `install --project` also reads
   the project's `.phiward.toml`.
 - `install --user` writes `settings.json` where Claude Code reads it: in `$CLAUDE_CONFIG_DIR`
-  when you set that variable, else in `~/.claude` (the file `doctor` reads too).
+  when you set that variable (an absolute path: phiward refuses a relative one), else in
+  `~/.claude` (the file `doctor` reads too).
 - `install` only adds entries. When you remove a root from the config, remove it from
   `denyRead` and `denyWrite` by hand.
 - Without a terminal, `install --write` refuses unless `--yes` is given. The guided first run

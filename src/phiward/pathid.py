@@ -379,6 +379,30 @@ def home(env=None) -> str:
     return env.get("HOME") or os.path.expanduser("~")
 
 
+class RelativeConfigDir(ValueError):
+    """$CLAUDE_CONFIG_DIR is set to a relative path: which folder Claude Code reads is unknown."""
+
+
+CONFIG_DIR_REFUSAL = (
+    "$CLAUDE_CONFIG_DIR must be an absolute path: Claude Code takes a relative one in the "
+    "folder it starts in, so phiward cannot tell which settings and MCP config it reads. Set it "
+    "to the absolute path of the folder you meant, then run this again (a Claude Code session "
+    "started with the relative path needs a new start)")
+
+
+def claude_config_dir(env=None) -> Optional[str]:
+    """Claude Code's config folder from `$CLAUDE_CONFIG_DIR` of `env` (os.environ by default):
+    None when it is unset or empty (Claude Code then uses ~/.claude and ~/.claude.json). The one
+    lookup: a relative value raises RelativeConfigDir (fail closed, never a guess)."""
+    env = os.environ if env is None else env
+    conf = env.get("CLAUDE_CONFIG_DIR")
+    if not conf:
+        return None
+    if not os.path.isabs(conf):
+        raise RelativeConfigDir(CONFIG_DIR_REFUSAL)
+    return conf
+
+
 def account_home() -> str:
     """The account's home folder from the password database (never `HOME`), in the file
     system's own spelling (links resolved, the volume's letter case); "" when it cannot be

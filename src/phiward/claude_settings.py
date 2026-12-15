@@ -43,7 +43,7 @@ import struct
 import sys
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
-from phiward import config, pathmatch
+from phiward import config, pathid, pathmatch
 
 MANAGED = ["/Library/Application Support/ClaudeCode/managed-settings.json",
            "/etc/claude-code/managed-settings.json"]
@@ -100,8 +100,7 @@ def _no_constant(name: str) -> Any:
 
 
 def user_dir(home: str, env: Optional[Mapping[str, str]] = None) -> str:
-    env = os.environ if env is None else env
-    return env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
+    return pathid.claude_config_dir(env) or os.path.join(home, ".claude")
 
 
 # what bash, zsh and tcsh read when they start (Claude Code makes its shell snapshot from bash's
