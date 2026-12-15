@@ -124,12 +124,14 @@ def test_a_connection_that_is_not_running_is_refused(tree, hpc):
     assert not hpc["sink"].exists()
 
 
+@needs_confine
 @pytest.mark.parametrize("stdin", ["stream", "none"])
 def test_a_push_whose_stream_does_not_reach_the_host_is_never_reported_sent(tree, hpc, stdin):
     """The host's receiving script runs as it would there. When ssh gives it no stdin (a
     `StdinNull yes` in the ssh config, which a push without the shared connection reads), no
     stream arrives: the script refuses, and the push says it failed, never "copy
     sent". With the stream, the file arrives."""
+    fake_visible(tree)
     there = hpc["sink"].parent / "remote"
     fake = tree / "pub" / "fake-ssh"
     fake.write_text(

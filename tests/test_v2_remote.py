@@ -391,7 +391,8 @@ def test_only_a_remote_runs_ssh_overrides_stdinnull(tree, monkeypatch, says, sha
 
 
 @needs_confine
-@pytest.mark.parametrize("says", ["", "stdinnull no\nstdinnull no"], ids=["empty", "twice"])
+@pytest.mark.parametrize("says", ["", "hostname hpc-test\nstdinnull no\nstdinnull no"],
+                         ids=["empty", "twice"])
 def test_a_remote_run_whose_ssh_gives_no_answer_is_refused(tree, monkeypatch, says):
     """Without the shared connection, a remote run asks `ssh -G` (no config) whether this ssh
     knows StdinNull. An answer that exits 0 but names no host, or names a setting twice, is no
