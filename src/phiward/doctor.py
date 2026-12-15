@@ -2120,7 +2120,8 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
     out["broker_config"] = _field(broker_config)
     rest = ("protected", "mode", "layers", "packs", "pinned_programs", "network_limit", "grants",
             "weakenings")
-    # the configuration report's parts that do not read phiward's config: known with a problem too
+    # the configuration report's parts that do not need phiward's config to load: filled with a
+    # problem too (Mode A's row may still read it, as its check does)
     out["platform"] = _platform()
     out["machine"] = _field(lambda: machine_answers(project, home))
     out["mcp"] = _field(lambda: mcp_counts(project, home))
@@ -2192,7 +2193,14 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         out["packs"] = _field(packs)
 
         def pinned() -> Dict[str, Any]:
-            if not os.path.lexists(pin.pins_path()):  # a link that leads nowhere: unreadable
+            try:  # only a file that is not there is "none": any other failure is unreadable
+                os.lstat(pin.pins_path())
+                absent = False
+            except FileNotFoundError:
+                absent = True
+            except OSError:
+                absent = False
+            if absent:
                 pins = "none"
             elif not pin.pins_readable():
                 pins = "unreadable"
@@ -2246,7 +2254,7 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
                          "own terminal, or `phiward broker` in a terminal outside the agent")
     if isinstance(out["mcp"], dict) and out["mcp"]["not_wrapped"]:
         steps.append("wrap the MCP servers that run with your full rights, in your own "
-                     "terminal: `phiward mcp wrap --all`")
+                     "terminal, in the project folder: `phiward mcp wrap --all`")
     if out["broker_config"] in ("changed", "unknown"):
         steps.append("restart the broker, so it uses the current config: `(cd ~ && phiward "
                      "broker --service --write)` in your own terminal, or stop and start "
