@@ -313,10 +313,9 @@ def plan(args: Sequence[str], cwd: str, cfg: config.Config) -> Optional[str]:
     if _is_remote(dst):
         # what a push puts on the cluster is masked in remote output only under [remote] roots
         m = _REMOTE.fullmatch(dst)
-        where = os.path.normpath(m.group(2)) if m else ""
-        if not any(where == r or where.startswith(r.rstrip("/") + "/") for r in cfg.remote_roots):
-            return ("the destination is not under [remote] roots of the user config (what lands "
-                    "there would not be masked)")
+        if not m or not config.remote_root_for(cfg, m.group(1), os.path.normpath(m.group(2))):
+            return ("the destination is not under [remote] roots of the user config for that "
+                    "host (what lands there would not be masked)")
     return None
 
 

@@ -105,6 +105,84 @@ def test_init_sets_a_project_up_and_only_adds(tree):
     assert (proj / ".gitignore").read_text().count(".claude/settings.local.json") == 1
 
 
+def test_init_does_not_replace_a_repo_config_changed_while_it_read_it(tree, monkeypatch, capsys):
+    # another writer between init's read and its write: the newer file stays
+    from phiward import init, setup_cmd
+    proj = tree / "repo"
+    monkeypatch.chdir(proj)
+    (proj / "data").mkdir()
+    cfg = proj / config.REPO_FILE
+    cfg.write_text("# FAKE-PT-0001 before\n")
+    real = setup_cmd._read_existing
+
+    def read(path):
+        got = real(path)
+        cfg.write_text("# FAKE-PT-0001 newer\n")
+        return got
+    monkeypatch.setattr(setup_cmd, "_read_existing", read)
+    init.main(["--root", "data"])  # its code also carries install's: the text and file decide
+    assert cfg.read_text() == "# FAKE-PT-0001 newer\n"
+    out = capsys.readouterr().out
+    assert "changed while init read it" in out, out
+
+
+@pytest.mark.parametrize("entry", ["init", "first-run", "pin"])
+def test_a_new_file_where_there_are_no_hard_links_is_refused_plainly(tree, monkeypatch, capsys,
+                                                                      entry):
+    # a file not there yet gets its name by a hard link (never over a file another program
+    # makes meanwhile); where the file system has none (FAT, some shares), nothing is written,
+    # and the message says why and what to do, with no traceback
+    import errno
+    from phiward import init, pin, setup_cmd
+
+    def no_link(*a, **kw):
+        raise OSError(errno.EPERM, "Operation not permitted")  # as FAT and some shares answer
+    monkeypatch.setattr(os, "link", no_link)
+    out = io.StringIO()
+    if entry == "init":
+        proj = tree / "repo"
+        (proj / "data").mkdir(exist_ok=True)
+        target = proj / config.REPO_FILE
+        monkeypatch.chdir(proj)
+        code = init.main(["--root", "data"])
+        out.write(capsys.readouterr().out)
+    elif entry == "first-run":
+        for name in ("PHIWARD_CONFIG", "PHIWARD_SPOOL"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("HOME", str(tree / "home"))
+        target = tree / "home" / ".config" / "phiward" / "config.toml"
+        code = setup_cmd.main(["--first-run", "--root", str(tree / "phi")], fout=out)
+    else:
+        Path(os.environ["PHIWARD_CONFIG"]).write_text(
+            f'[protected_paths]\nroots = ["{tree}/phi"]\n[broker]\ncommands = ["FAKE-tool"]\n')
+        monkeypatch.setattr(pin, "program_record",
+                            lambda cfg, path=None: ["a" * 64 + "  /FAKE/bin/FAKE-tool"])
+        target = Path(pin.pins_path())
+
+        class TtyIO(io.StringIO):
+            def isatty(self):
+                return True
+        out = TtyIO()  # pin asks for a yes in a terminal
+        code = pin.main([], TtyIO("\ny\n"), out)
+    text = " ".join((out.getvalue() + capsys.readouterr().err).split())
+    assert code != 0 and not target.exists(), text
+    assert f"{target}: its file system has no hard links" in text, text
+    assert "was not written" in text and f"touch {target}" in text, text
+    then = {"init": "run the same `phiward init` again",
+            "first-run": "Then run `(cd ~ && phiward setup)` in your own terminal",
+            "pin": "Then run `phiward pin` again"}[entry]
+    assert then in text, text
+    assert not [n for n in os.listdir(target.parent) if n.endswith(".tmp")]
+    if entry != "first-run":  # the step works: over an empty file, still with no hard links
+        target.touch()
+        if entry == "init":  # main's code also carries install's (refused here: no terminal)
+            init.main(["--root", "data"])
+            assert ".phiward.toml: 1 protected root(s)" in capsys.readouterr().out
+        else:
+            assert pin.main([], TtyIO("\ny\n"), TtyIO()) == 0
+        assert target.read_text(), target
+
+
 def test_init_refuses_the_home_folder(tree):
     assert ph(["init"], tree / "home").returncode == 2
 

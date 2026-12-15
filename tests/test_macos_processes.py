@@ -353,6 +353,8 @@ def _record(tree, hpc_home, monkeypatch):  # noqa: C901 - one scenario after ano
     with _Recording(started):
         assert confine.self_test() is None
         doctor.clean_start_problem()
+        # doctor's question of which files ssh reads for an alias (`ssh -G -v`, in the gateway)
+        remote.files_read(str(tree / "home" / "phiward-ssh"), "hpc-test")
         REAL_CLAUDE_VERSION()
     written += _trace([install.CLEAN_EXEC, "phiward", "--help"], dict(os.environ))
     written.append(plist_argv(service.render(str(launcher))))

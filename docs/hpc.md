@@ -75,7 +75,7 @@ Use one host name everywhere below (here `hpc`).
    [remote]
    hosts = ["hpc"]
    commands = ["squeue", "sacct", "sinfo"]
-   roots = ["/data/protected"]
+   roots = ["hpc:/data/protected"]
    ```
 
    Then run `phiward doctor`: a mistake in the file shows as a `PROBLEM`. If the broker runs
@@ -143,14 +143,9 @@ Keep phiward's ssh config outside `~/.ssh`. Its `ControlPath` must be under `~/.
 `[remote] use_shared_connection = false` turns this off: ssh then logs in itself, so a request
 can read your key or ticket and has the network. The agent still cannot choose ssh's options or
 the paths, but a bug in ssh or rsync that the other end exploits could then reach a credential.
-Both ways read your ssh config with `ssh -G` first; when it does not answer within 10 seconds
-(a slow `Match exec`, say), the request is refused, and the message names the file to check.
-A helper that the slow `Match exec` started is stopped with it. When ssh cannot start, the
-message says so. When `ssh -G` rejects the file (an option it does not know, say), the
-message gives the command to run to see ssh's error. phiward runs `ssh -G` with only `PATH` and
-`HOME` set, so write out any other `${VAR}` in phiward's ssh config. A shared connection that
-does not answer `ssh -O check` within 10 seconds is said as such: stop it (`ssh -O exit HOST`,
-or end its ssh process), then start it again.
+With the shared connection, when `ssh -G` rejects phiward's ssh config (an option it does not
+know, say), the refusal gives the command to run to see ssh's error. phiward runs `ssh -G` with
+only `PATH`, `HOME` and `TMPDIR` set, so write out any other `${VAR}` in phiward's ssh config.
 
 ## `phiward copy`
 
@@ -249,7 +244,7 @@ Your broker runs CMD on the host through your shared connection, and masks what 
 [remote]
 hosts = ["cluster"]                     # hosts the agent may name
 commands = ["squeue", "sacct", "sinfo", "wc", "du"]   # programs it may run there; empty = none
-roots = ["/data/protected"]                # protected paths on the host, masked in the output
+roots = ["cluster:/data/protected"]        # protected paths on the host, masked in the output
 ```
 
 ```bash
@@ -257,7 +252,7 @@ phiward run --remote cluster -- squeue -u yourname
 ```
 
 - Only hosts in `[remote] hosts` and programs in `[remote] commands` are allowed, and only
-  when `[remote] roots` names at least one folder. These keys
+  when `[remote] roots` names at least one folder for that host. These keys
   come from your user config only; a repo config cannot set them. The program is one bare name.
   Every word reaches the remote shell quoted, so `;`, `$()` and the like are plain text there.
   A word with `!`, a newline or another control character is refused: a csh or tcsh login
@@ -289,14 +284,57 @@ phiward run --remote cluster -- squeue -u yourname
   is not ended. Your login shell still runs the command, so its functions (`module`, say) work
   as before, and the command's stdin is empty, as before. Your login files do not get that
   empty stdin: a line in them that reads stdin (`read`, a tool that asks) waits until Ctrl-C.
-  phiward passes `StdinNull=no` to a remote run's ssh that knows it, so a `StdinNull yes` in
-  your ssh config does not end the run at once. A push keeps that setting. Its stream starts
+  Without the shared connection, ssh reads your ssh config: phiward passes `StdinNull=no` to a
+  remote run's ssh that knows it, so a `StdinNull yes` there does not end the run at once. A
+  push keeps that setting. Its stream starts
   with a fixed line, and the host refuses a push whose first line does not arrive, so a
   `StdinNull yes` that applies to a push (also under `Match command`) makes it fail, never look
   sent.
 - **Tested against a real cluster** from macOS: remote runs, a push, a pull into a protected
   folder, a refused push of `~/.ssh`, the session's own `ssh` failing, and a refusal with the
   shared connection stopped.
+
+### Remote roots and hosts
+
+A `[remote] roots` entry is `HOST:/path` (it applies to that host only) or `/path` (it applies
+to every host). `phiward setup` writes the `HOST:/path` form. A run on a host, and a push to it,
+need a root for that host. Remote output is masked by every root, whatever host it names.
+Two short names for one cluster (a login and a transfer node) are two hosts: give a root for
+each. When the config reaches two or more hosts, `phiward doctor` warns about a `/path` entry
+and names the `HOST:/path` edit. An older phiward refuses the `HOST:/path` form: update phiward
+on every machine that reads your home.
+
+### When the ssh config changes
+
+The broker refuses every request after `[copy] ssh_config` changes, and a request to a host
+that ssh now sends to another account (for example through an `Include`), or for which ssh
+cannot say which account it reaches, until you restart it.
+A shared connection that is still open keeps the account it logged in with. Close it before you
+change the host or the user (`ssh -O exit HOST`), then log in again. With `ControlPath
+~/.ssh/cm-%C` (or `%h`, `%r`) the socket's name follows the host and the user, so after the
+change `ssh -O exit HOST` looks for a new name: close the old one by its socket
+(`ssh -S OLD-SOCKET -O exit HOST`; `ls ~/.ssh` shows it, and `ssh -G HOST | grep controlpath`
+before the change names it). `setup`, `doctor` and the
+broker ask ssh with `ssh -G`, which also runs the `Match exec` commands of your ssh config. The
+broker and `doctor` run it in the gateway: no network, no unix socket (no SSH agent or shared
+connection), and no write outside a scratch folder. ssh's answer goes to files the gateway
+cannot write. On Linux, ssh there reads your user name from a passwd file phiward writes for
+it. A `Match localnetwork` sees no network there: the broker cannot tell which account it would
+choose on your real network. Do not use it to choose the account of a host phiward reaches.
+`setup` runs it in your terminal, as your own `ssh` does. A request through the shared
+connection gives ssh no config at all: the socket is all it needs.
+
+phiward protects `[copy] ssh_config` from sessions, but not a file it includes. `phiward doctor`
+asks ssh which files it reads for each host (`ssh -G -v`). It warns about an included file, or
+one an `Include` names that does not exist yet, that is not under `~/.ssh` or the folder of
+your user config (when `PHIWARD_CONFIG` is not set), that is reached through a link, or that
+another account or group can change. Such a file can run commands as you and send copies to
+another account. Move it under `~/.ssh` (mode 600) and change the `Include` line, or remove
+the `Include`. The warning names the file only with `--show-paths`, in your own terminal.
+This check is best effort against a config that runs code: a `Match exec` writes into the
+same messages of ssh that `doctor` reads. A whole line it adds only adds a file to check. When
+a line looks cut or changed, or ssh names a file that is not ASCII (it escapes the name),
+`doctor` warns that it could not check, and never takes that as fine.
 
 ## Claude Code on the login node
 

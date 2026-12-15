@@ -20,7 +20,7 @@ pins after it writes the config.
 
 import os
 import sys
-from typing import List, Optional, Sequence, TextIO
+from typing import Any, List, Optional, Sequence, TextIO
 
 from phiward import config
 
@@ -142,11 +142,18 @@ def pins_readable(env: Optional[dict] = None) -> bool:
         return False
 
 
+# write_pins' `seen` when no list was shown first: the pins file is read at the write
+READ_NOW = object()
+
+
 def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str] = (),
                drop: Sequence[str] = (), approve: bool = True,
-               programs: Optional[Sequence[str]] = None) -> int:
+               programs: Optional[Sequence[str]] = None, seen: Any = READ_NOW) -> int:
     """Pin what is found now, keep what was pinned, plus `add`, minus `drop`. `programs`: the
-    scan the operator was shown, approved as it is (no new scan); without it, a scan now."""
+    scan the operator was shown, approved as it is (no new scan); without it, a scan now.
+    `seen`: the pins file as it was when its list was shown (`safeio.snapshot`; READ_NOW: read
+    it here); a file that changed since (another `pin` or setup wrote it) is not replaced
+    (safeio.Changed)."""
     from phiward.setup_cmd import _value
     path = pins_path(env)
     items = sorted((set(pinnable(cfg)) | set(read_pins(env)) | set(add)) - set(drop))
@@ -162,7 +169,7 @@ def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str
                  f"[programs]\napproved = {_value(progs)}\n")
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     from phiward import safeio
-    safeio.write_new(path, text)
+    safeio.replace_checked(path, safeio.snapshot(path) if seen is READ_NOW else seen, text)
     return 0
 
 
@@ -186,6 +193,13 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     cfg = config.load(os.getcwd())
     if cfg.problem:
         fout.write(f"pin refused: the config cannot be used: {cfg.problem}\n")
+        return 3
+    from phiward import safeio
+    try:  # what is shown is what the write replaces
+        seen = safeio.snapshot(pins_path())
+    except OSError as exc:
+        fout.write(f"pin refused: {pins_path()} is not a plain file of yours ({exc}); remove it, "
+                   "then run `phiward pin` again\n")
         return 3
     found = set(pinnable(cfg))
     items = sorted(found | set(read_pins()))
@@ -214,7 +228,15 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     if fin.readline().strip().lower() not in ("y", "yes"):
         fout.write("Nothing was written.\n")
         return 1
-    write_pins(cfg, drop=drop, programs=progs)
+    try:
+        write_pins(cfg, drop=drop, programs=progs, seen=seen)
+    except safeio.NoHardLinks as exc:
+        fout.write(f"pin refused: {exc} Then run `phiward pin` again.\n")
+        return 3
+    except safeio.Changed:
+        fout.write(f"pin refused: {pins_path()} changed since it was shown (another `phiward pin` "
+                   "or setup wrote it). Nothing was written; run `phiward pin` again.\n")
+        return 3
     from phiward import broker
     fout.write(f"Pinned. Restart the broker so it uses them: {broker.restart_hint()}.\n")
     return 0

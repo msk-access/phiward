@@ -572,6 +572,9 @@ def config_print(path: Optional[str] = None) -> str:
     try:
         cfg = config.load("/")
         files += list(cfg.names_from) + [p for p in cfg.packs if "/" in p]
+        # the ssh config decides which account a request reaches (an Include of it is checked
+        # per request: remote.identity_problem)
+        files += [cfg.ssh_config] if cfg.ssh_config else []
     except Exception:  # noqa: BLE001 - a config that cannot be loaded is fingerprinted as text
         pass
     for f in files:
@@ -626,6 +629,11 @@ class Broker:
     def __init__(self, spool: Spool, log: TextIO, max_jobs: int = 4):
         self.spool, self.log = spool, log
         self.config_print = config_print()
+        try:  # the account of each ssh alias, as at this start (remote.identity_problem)
+            from phiward import remote
+            remote.take_identities(config.load("/"))
+        except Exception:  # noqa: BLE001 - a config that cannot load refuses every request
+            pass
         # listed programs must match what the operator approved (`phiward pin`): a program
         # replaced while the broker was stopped is not accepted by a restart
         try:

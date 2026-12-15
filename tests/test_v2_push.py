@@ -58,8 +58,9 @@ def hpc(tree, monkeypatch):
     fake.write_text(
         "#!/bin/sh\n"
         'case " $* " in\n'
-        # what `ssh -G` says on OpenSSH 8.7 and later: it knows StdinNull
-        f'  *" -G "*) echo "controlpath {sock}"; echo "stdinnull no"; exit 0;;\n'
+        # as real ssh -G: the host name and user too (the broker reads them at start)
+        f'  *" -G "*) printf "hostname hpc-test\\nuser FAKE-PT-0001\\ncontrolpath {sock}\\n"; '
+        'exit 0;;\n'
         '  *" -O "*) exit 0;;\n'
         f'  *"tar -c"*) cd {outbox} && exec tar -c -f - res;;\n'
         "esac\n"
@@ -107,43 +108,34 @@ def names_in(sink):
 
 def test_no_control_path_is_refused(tree, monkeypatch):
     from phiward import config
+    if remote._ssh() is None:
+        pytest.skip("no system ssh")  # then that is the answer, before the config
     user_cfg('\n[copy]\nremotes = ["hpc-test:/work/me"]\n')
     sock, why = remote.shared_socket(config.load(str(tree / "repo")), "hpc-test")
     # no [copy] ssh_config at all: the refusal points to the one-time HPC setup
     assert sock == "" and "ssh_config" in why and "hpc.md" in why
 
 
-@pytest.mark.parametrize("how", ["gone", "hangs"])
-def test_a_connection_that_is_not_running_is_refused(tree, hpc, monkeypatch, how):
-    """No socket: start the connection. A connection that does not answer `ssh -O check` in
-    time: said as such, and stopped before it is started again."""
-    if how == "gone":
-        hpc["srv"].close()
-        os.unlink(hpc["sock"])
-    else:
-        monkeypatch.setattr(remote, "ASK_SECONDS", 2)
-        fake = tree / "pub" / "fake-ssh"
-        fake.write_text(fake.read_text().replace('*" -O "*) exit 0;;', '*" -O "*) exec sleep 30;;'))
+def test_a_connection_that_is_not_running_is_refused(tree, hpc):
+    hpc["srv"].close()
+    os.unlink(hpc["sock"])
     code, out = push(tree, "README.md", "hpc-test:/work/me")
     assert code == 2 and "ssh -fN hpc-test" in out, out
-    if how == "hangs":
-        assert "did not answer `ssh -O check` within 2 seconds" in out, out
-        assert "ssh -O exit hpc-test" in out and "start it again" in out, out
     assert not hpc["sink"].exists()
 
 
 @pytest.mark.parametrize("stdin", ["stream", "none"])
 def test_a_push_whose_stream_does_not_reach_the_host_is_never_reported_sent(tree, hpc, stdin):
     """The host's receiving script runs as it would there. When ssh gives it no stdin (a
-    `StdinNull yes` in the ssh config, under `Match command` or anywhere `ssh -G` does not show
-    it), no stream arrives: the script refuses, and the push says it failed, never "copy
+    `StdinNull yes` in the ssh config, which a push without the shared connection reads), no
+    stream arrives: the script refuses, and the push says it failed, never "copy
     sent". With the stream, the file arrives."""
     there = hpc["sink"].parent / "remote"
     fake = tree / "pub" / "fake-ssh"
     fake.write_text(
         "#!/bin/sh\n"
         'case " $* " in\n'
-        f'  *" -G "*) echo "controlpath {hpc["sock"]}"; echo "stdinnull no"; exit 0;;\n'
+        f'  *" -G "*) echo "controlpath {hpc["sock"]}"; exit 0;;\n'
         '  *" -O "*) exit 0;;\n'
         "esac\n"
         'for a; do last=$a; done\n'  # the remote command, run here with /work/me moved
@@ -393,7 +385,9 @@ def test_a_cancelled_pull_fetches_no_further_source(tree, hpc, monkeypatch):
 
 @pytest.mark.skipif(not sys.platform.startswith("linux") or CONFINE_WHY is not None,
                     reason="Linux confinement")
-def test_linux_socket_mode_reaches_only_the_shared_connection(tree, hpc):
+@pytest.mark.parametrize("mode", ["socket", "lookups"])
+def test_linux_socket_mode_reaches_only_the_shared_connection(tree, hpc, mode):
+    # lookups (`ssh -G` for the broker): no unix socket at all
     import subprocess
     other_dir = tempfile.mkdtemp(prefix="pwo-", dir="/tmp")
     other = socket.socket(socket.AF_UNIX)
@@ -402,14 +396,15 @@ def test_linux_socket_mode_reaches_only_the_shared_connection(tree, hpc):
     code = (
         "import socket\n"
         f"for p in ({confine.LINUX_SOCKET!r}, {os.path.join(other_dir, 'agent.sock')!r}):\n"
-        "    s = socket.socket(socket.AF_UNIX)\n"
         "    try:\n"
-        "        s.connect(p); print('open', p)\n"
+        "        socket.socket(socket.AF_UNIX).connect(p); print('open', p)\n"
         "    except OSError:\n"
         "        print('refused', p)\n")
     argv, fds = confine.gateway_command([sys.executable, "-I", "-c", code], [], [], False,
                                         deny_read=[str(hpc["home"] / ".ssh")],
-                                        socket=os.path.realpath(hpc["sock"]))
+                                        socket=os.path.realpath(hpc["sock"])
+                                        if mode == "socket" else "",
+                                        lookups=mode == "lookups")
     try:
         r = subprocess.run(argv, capture_output=True, text=True, pass_fds=fds, cwd="/", timeout=30)
     finally:
@@ -417,8 +412,8 @@ def test_linux_socket_mode_reaches_only_the_shared_connection(tree, hpc):
             os.close(fd)
         other.close()
         shutil.rmtree(other_dir, ignore_errors=True)
-    assert f"open {confine.LINUX_SOCKET}" in r.stdout, r.stdout + r.stderr
-    assert "refused" in r.stdout and "agent.sock" in r.stdout.split("refused")[1], r.stdout
+    assert (f"open {confine.LINUX_SOCKET}" in r.stdout) is (mode == "socket"), r.stdout + r.stderr
+    assert "refused" in r.stdout and "agent.sock" in r.stdout.split("refused")[-1], r.stdout
 
 
 @pytest.mark.skipif(sys.platform != "darwin" or CONFINE_WHY is not None, reason="macOS confinement")

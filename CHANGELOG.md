@@ -7,6 +7,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Added
 
+- `[remote] roots` entries may name their host: `HOST:/path` applies to that host only, `/path`
+  to every host (as before). A `run --remote` and a push need a root for that host; remote
+  output is masked by every root. `setup` writes the `HOST:/path` form and offers to tie bare
+  roots to the first cluster when you add a second; `doctor` warns about a bare root when the
+  config reaches two or more hosts. An older phiward refuses the `HOST:/path` form.
+
 - A one-line installer, `install.sh`, served from each release tag:
   `sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX/install.sh)"`.
   It shows what it will do and asks once. It downloads uv's release archive and refuses it unless
@@ -33,11 +39,28 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   made by something else, or a link on its path, is refused before the config is written.
 - Setup is no longer ok when, right after it placed `~/claude-env`, the env there is not the
   one it moved or no record vouches for it (the records folder's mode, the env or its record
-  changed during the run). Before, it was ok. Setup now keeps the record of the env it moved
-  and of the env at `~/claude-env` (a later setup run may have placed it), removes the others,
-  says it made the env, and gives the step for the cause: `chmod 700 ~/.config/phiward` for the
-  folder's mode, else the `mv`. When an older record cannot be removed, the `chmod` is given
-  only when the folder's mode is the cause; otherwise the error and the file are named.
+  changed during the run). Before, it was ok. One look at `~/claude-env` decides. Setup
+  removes the other records only when the record of the env it moved vouches for it, and keeps
+  the records of envs a later setup run is still moving in from its work folder (a run writes
+  its record before it moves its env in). When another run's cleanup removed the record of
+  the env this run just moved in, setup writes it again: the env holds exactly what it names
+  (when that write fails, the step names the cause, then the `mv`: the env has no record).
+  Setup never reads `~/.phiward/claude-env-new` when another account can change it or a link
+  leads to it; it asks for its `chmod go-w`, or to move the link aside.
+  Whenever its move happened (also when the move reported an error and its env is at
+  `~/claude-env`), it says it made the env. A record
+  whose mode keeps setup from reading it is named, with its `chmod 600`, instead of the `mv`
+  of a healthy env; a record of the name a run is about to write that it cannot use is
+  written anew (a folder of that name gets its `mv`). An env with a name or a link target that
+  is not UTF-8 is refused with the `mv`; before, setup stopped with a traceback. It gives the
+  step for what is there:
+  `chmod 700 ~/.config/phiward` for the folder's mode; `phiward setup` again when
+  `~/claude-env` is gone, or holds another env setup made (it is kept), or holds an empty
+  folder; the `mv` for another env setup made for socat only when bubblewrap is needed (also
+  for `phiward setup --bubblewrap-from`, which before was ok on it and placed no bubblewrap);
+  the `rm` for the empty file Claude Code's sandbox leaves; else the `mv`. When an
+  older record cannot be removed, the `chmod` is given only when the folder's mode is the
+  cause; otherwise the error and the file are named.
 - Each line of the broker's log starts with the date as well as the time. At the broker's start,
   a log over 50 MiB moves to `broker.log.1` and the new log says so; before, it was emptied with
   no notice.
@@ -102,23 +125,47 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- The broker refuses requests after `[copy] ssh_config` changes, and a request to a host that
+  ssh now sends to another account than at its start (an `Include`), or for which ssh could not
+  name the account (at the start or at the request), until it is restarted.
+  The broker and `doctor` run `ssh -G` in the gateway (no network, no unix socket, no write
+  outside a scratch folder), so a `Match exec` in an included file cannot change files or reach
+  the network or a shared connection.
+  The check of a shared connection (`ssh -O check`) and a copy through it give ssh no config.
+  `doctor` warns about a file the ssh config includes (or names and is not there yet) that is
+  not under `~/.ssh` or the user config's folder, that is reached through a link, or that
+  another account or group can change.
+- `setup`, `phiward pin` and setup's ssh repair write a file only over the content they read and
+  showed (another writer meanwhile: nothing is written), and the ssh repair goes in place only
+  once ssh reads the answers from it. Each write is flushed to the disk before it replaces the
+  file. A file they found missing is written only while its name is still free, so a file
+  another program makes meanwhile is kept. That takes a hard link: on a file system without
+  them (FAT, some network shares), `setup`, `setup --first-run`, `phiward init` and
+  `phiward pin` write nothing, say so, and say to make an empty file there first. For
+  phiward's ssh config, setup shows the whole block to write there instead.
+- `setup` reads the cluster defaults with `ssh -G` (no own ssh_config parser), expands `$HOME` in
+  paths as the loader does, prints `Host *` after the lines to put in a file you chose, says to
+  close an open shared connection after the account changes, and asks whether to keep the copy
+  remotes of an alias that now goes to another account, or for which ssh cannot say which
+  account it went to (default no), or that were set before phiward had an ssh config
+  (default yes).
+- Without a system ssh client, `setup` says so at the HPC step: it cannot check the cluster's
+  short name, and phiward cannot reach the cluster. It names the step to install one.
+- A results folder made by another program while `setup` checked the answer is refused.
+
 - `phiward run --remote`: a command on the host now ends when its ssh goes (a cancel, a broker
   that stops), also a program that ignores SIGTERM and what it started in the command's
-  process group. The login shell still runs the command, so its functions (`module`) work. phiward
-  passes `StdinNull=no` to a remote run's ssh that knows it (OpenSSH 8.7 and later), so a
-  `StdinNull yes` in the ssh config, also one under `Match command`, does not end a run at once.
-  A push keeps the config's setting.
-  When `ssh -G` does not answer within 10 seconds, cannot start or rejects the ssh config, the
-  request is refused, with no second wait, also with `use_shared_connection = false`; the
-  refusal names the ssh config to check, says that ssh could not start, or gives the command
-  that shows ssh's error (it no longer says the config lacks a ControlPath; `ssh -G` sees only
-  `PATH` and `HOME`, so a `${VAR}` there must be written out). A shared connection that does
-  not answer `ssh -O check` in time is said as such: stop it (`ssh -O exit HOST`, or end its ssh
-  process), then start it again. An ssh that reads its config and does not end in time, or is
-  interrupted with Ctrl-C (`ssh -G`, `ssh -O check`, also in `phiward setup`), is
-  stopped with the `Match exec` helpers it started.
-- `phiward copy` to a host: a push whose stream does not reach the host (an ssh config that
-  sets `StdinNull yes` for it, also under `Match command`) fails with the setting to check.
+  process group. The login shell still runs the command, so its functions (`module`) work.
+  Without the shared connection (`use_shared_connection = false`), ssh reads the ssh config:
+  phiward passes `StdinNull=no` to a remote run's ssh that knows it (OpenSSH 8.7 and later), so
+  a `StdinNull yes` there, also one under `Match command`, does not end a run at once. A push
+  keeps the config's setting.
+  When `ssh -G` rejects the ssh config of a shared connection, the refusal gives the command
+  that shows ssh's error (it no longer says the config lacks a ControlPath). `setup` gives the
+  same command when it cannot check phiward's ssh config.
+- `phiward copy` to a host: a push whose stream does not reach the host (without the shared
+  connection, an ssh config that sets `StdinNull yes` for it, also under `Match command`) fails
+  with the setting to check.
   Before, with a `tar` that takes an empty stream for an empty archive (bsdtar), it said
   `copy sent` though nothing arrived. The stream now starts with a fixed line that the host
   checks before it unpacks.
