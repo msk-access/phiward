@@ -1,16 +1,20 @@
-"""`phiward doctor --json`: one JSON object with stable fields, the same exit status as the text
-doctor, no path or value from the user's data, "unknown" where doctor cannot decide; and doctor's
-warning when the phiward plugin's version is not the package's. Made-up trees only."""
+"""`phiward doctor --json`, also the configuration report: one JSON object with stable fields,
+the same exit status as the text doctor, no path or value from the user's data, "unknown" where
+doctor cannot decide; and doctor's warning when the phiward plugin's version is not the
+package's. Made-up trees only."""
 
 import json
 import os
+
+import pytest
 
 from helpers import protect, user_settings
 from phiward import __version__, doctor
 
 KEYS = {"schema", "kind", "exit", "versions", "config", "broker_config", "protected", "mode",
         "layers", "packs", "pinned_programs", "network_limit", "grants", "weakenings", "report",
-        "steps"}
+        "steps", "platform", "machine", "mcp"}
+MACHINE = {"mode_a", "socat", "gateway", "mode_b", "mode_b_inner", "launchers"}
 SERVER = "fake-srv-9137"
 HOST = "fake-host-4421.example"
 
@@ -55,6 +59,9 @@ def test_a_config_problem_is_exit_1_and_the_rest_unknown(tree, home, monkeypatch
     for k in ("protected", "mode", "layers", "packs", "pinned_programs", "network_limit",
               "grants", "weakenings"):
         assert data[k] == "unknown", (k, data[k])
+    # what does not read phiward's config stays known
+    assert data["platform"] in ("linux", "macos", "other")
+    assert set(data["machine"]) == MACHINE and isinstance(data["mcp"], dict), data
 
 
 def test_no_protected_paths_keeps_the_text_exit(tree, home, monkeypatch, capsys):
@@ -83,6 +90,9 @@ def test_no_path_or_name_from_the_users_data(tree, home, monkeypatch, capsys):
     data = json.loads(out)
     assert data["network_limit"] == {"shell": "allowlist", "hosts": 1, "configured": False}
     assert data["grants"]["write_to"] == 1
+    assert data["mcp"] == {"servers": 1, "wrapped": 0, "remote": 0, "not_wrapped": 1,
+                           "cannot_wrap": 0}
+    assert any("phiward mcp wrap --all" in st for st in data["steps"]), data["steps"]
 
 
 def test_a_field_doctor_cannot_decide_is_unknown(tree, home, monkeypatch, capsys):
@@ -352,6 +362,7 @@ def test_doctor_that_cannot_finish_keeps_versions_and_report_objects(tree, home,
     assert doctor.json_main() == 1
     data = json.loads(capsys.readouterr().out)
     assert set(data) == KEYS and data["config"] == "unknown"
+    assert data["platform"] == data["machine"] == data["mcp"] == "unknown"
     assert data["versions"] == {"phiward": __version__, "plugin": "unknown",
                                 "claude_code": "unknown"}
     assert data["report"] == dict.fromkeys(("problems", "warnings", "notes", "folded"),
@@ -400,3 +411,231 @@ def test_a_pin_names_the_repo_in_any_case(tree):
     lines = _lines(tree)
     assert len(lines) == 1 and "claude plugin update phiward@phiward" in lines[0], lines
     assert "extraKnownMarketplaces" not in lines[0]
+
+
+# --- the configuration report's fields: MCP wrapping, pinned programs, what the machine can do --
+
+BARE = {"command": "npx", "args": ["-y", "fake-mcp-prog"]}
+HERE = {"type": "http", "url": "http://127.0.0.1:9/mcp"}
+REMOTE = {"type": "http", "url": "https://fake-host-4421.example/mcp"}
+
+
+def _mcp_tree(tree, monkeypatch):
+    b = tree / "bin"
+    b.mkdir(exist_ok=True)
+    (b / "phiward").write_text("#!/bin/sh\n")
+    (b / "phiward").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{b}:{os.environ.get('PATH', '')}")
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    protect(tree, [], best_effort=False)
+
+
+def _launched(tree, eid):
+    return {"command": str(tree / "bin" / "phiward"),
+            "args": ["launch", "--entry", eid, "--", "npx", "srv"]}
+
+
+def _servers(tree, user, local=None, project=None):
+    data = {"mcpServers": user}
+    if local is not None:
+        data["projects"] = {str(tree / "repo"): {"mcpServers": local}}
+    (tree / "home" / ".claude.json").write_text(json.dumps(data))
+    if project is not None:
+        (tree / "repo" / ".mcp.json").write_text(json.dumps({"mcpServers": project}))
+
+
+@pytest.mark.parametrize("kind, want", [
+    ("wrapped", {"wrapped": 1}),
+    ("remote", {"remote": 1}),
+    ("bare", {"not_wrapped": 1}),
+    ("here", {"cannot_wrap": 1}),
+    ("copied", {"not_wrapped": 2}),  # two entries share one id: `wrap` gives each its own
+    ("one name, wrapped and bare", {"not_wrapped": 1}),  # user and local scope: one name
+    ("one name, remote and bare", {"not_wrapped": 1}),
+    ("runner", {"cannot_wrap": 1}),  # starts phiward through another program
+    ("changed", {"cannot_wrap": 1}),  # its `cwd` changes what runs
+    ("malformed", {"cannot_wrap": 1}),  # its `launch` has no `--` and a program after it
+    ("not an object", {}),  # no server phiward can read: nothing to count
+])
+def test_mcp_counts_each_kind_once(tree, home, monkeypatch, capsys, kind, want):
+    _mcp_tree(tree, monkeypatch)
+    w = _launched(tree, "00000000000000c1")
+    if kind == "wrapped":
+        _servers(tree, {"fake-srv-1": w})
+    elif kind == "remote":
+        _servers(tree, {"fake-srv-1": REMOTE})
+    elif kind == "bare":
+        _servers(tree, {"fake-srv-1": BARE})
+    elif kind == "here":
+        _servers(tree, {"fake-srv-1": HERE})
+    elif kind == "copied":
+        _servers(tree, {"fake-srv-1": w, "fake-srv-2": dict(w)})
+    elif kind == "one name, wrapped and bare":
+        _servers(tree, {"fake-srv-1": w}, local={"fake-srv-1": BARE})
+    elif kind == "one name, remote and bare":
+        _servers(tree, {"fake-srv-1": REMOTE}, local={"fake-srv-1": BARE})
+    elif kind == "runner":
+        _servers(tree, {"fake-srv-1": {"command": "uvx", "args": [
+            "phiward", "launch", "--entry", "00000000000000c1", "--", "npx", "srv"]}})
+    elif kind == "changed":
+        _servers(tree, {"fake-srv-1": dict(w, cwd=str(tree / "repo"))})
+    elif kind == "malformed":
+        _servers(tree, {"fake-srv-1": {"command": "phiward", "args": ["launch"]}})
+    else:
+        _servers(tree, {"fake-srv-1": "fake-mcp-prog"})
+    _code, out = _doctor(monkeypatch, tree, capsys, "--json")
+    assert "fake-srv" not in out and "fake-host" not in out and "fake-mcp-prog" not in out
+    mcp = json.loads(out)["mcp"]
+    counts = dict.fromkeys(("wrapped", "remote", "not_wrapped", "cannot_wrap"), 0)
+    counts.update(want)
+    assert mcp == dict(counts, servers=sum(counts.values())), mcp
+
+
+def test_an_mcp_file_that_cannot_be_read_is_unknown(tree, home, monkeypatch, capsys):
+    _mcp_tree(tree, monkeypatch)
+    _servers(tree, {"fake-srv-1": _launched(tree, "00000000000000c1")})
+    (tree / "repo" / ".mcp.json").write_text('{"mcpServers": {"fake-srv-2": ')
+    _code, data = _json(monkeypatch, tree, capsys)
+    assert data["mcp"] == "unknown", data["mcp"]
+
+
+def _pins(text):
+    from phiward import pin
+    with open(pin.pins_path(), "w") as fh:
+        fh.write(text)
+
+
+def _approved(records):
+    return "[programs]\napproved = " + json.dumps(records) + "\n"
+
+
+def test_the_pinned_fingerprint_follows_the_approved_list(tree, home, monkeypatch, capsys):
+    protect(tree, [], best_effort=False)
+    prog = f"{tree}/FAKE-PT-0001/bin/fake-prog"
+    a, b = f"{'a' * 64}  {prog}-a", f"{'b' * 64}  {prog}-b"
+    missing = f"missing  {prog}-c"
+
+    def report():
+        _code, out = _doctor(monkeypatch, tree, capsys, "--json")
+        assert "FAKE-PT" not in out and str(tree) not in out
+        return json.loads(out)["pinned_programs"]
+    got = report()  # no pins file
+    assert got["pins"] == "none" and got["approved"] == 0 and got["fingerprint"] is None, got
+    _pins(_approved([a, b, missing]))
+    got = report()
+    assert got["approved"] == 2, got  # records with a content hash only
+    first = got["fingerprint"]
+    assert isinstance(first, str) and first.startswith("sha256:") and len(first) == 71, first
+    _pins(_approved([missing, b, a]))
+    assert report()["fingerprint"] == first  # the order does not matter
+    _pins(_approved([a.replace("a" * 64, "c" * 64), b, missing]))
+    assert report()["fingerprint"] not in (first, None)  # one record changed
+    _pins(_approved([a, b, missing, a]))
+    got = report()
+    assert got["fingerprint"] == first and got["approved"] == 2, got  # a duplicate counts once
+    _pins(_approved([f"{a}\n{b}", missing]))
+    assert report()["fingerprint"] != first  # a record with a line break is one record
+    _pins(_approved([missing]))
+    got = report()
+    assert got["approved"] == 0 and isinstance(got["fingerprint"], str), got  # a list, not empty
+    for bad in (f'[programs]\napproved = "{a}"\n', f'[programs]\napproved = ["{a}", 7]\n',
+                "programs = 1\n"):
+        _pins(bad)
+        got = report()
+        assert got["approved"] == got["fingerprint"] == "unknown", (bad, got)
+        assert got["pins"] != "unknown" and got["listed"] == "any", (bad, got)  # known still
+    _pins("[programs\napproved = [")
+    got = report()
+    assert got["pins"] == "unreadable" and got["approved"] == got["fingerprint"] == "unknown", got
+
+
+def _row(part, answer):
+    from phiward import machine
+    return machine.Row(part, answer, f"made-up text in {PATHLIKE}", f"step: rm {PATHLIKE}")
+
+
+PATHLIKE = "/fake/FAKE-PT-0001/bwrap"
+
+
+def test_machine_answers_come_from_the_machine_rows(tree, home, monkeypatch, capsys):
+    from phiward import machine, wholetool
+    protect(tree, [], best_effort=False)
+    seen = {}
+
+    def mode_b(gw, la):
+        seen["rows"] = (gw.answer, la.answer)
+        return _row(machine.MODE_B, "yes")
+    monkeypatch.setattr(machine, "mode_a", lambda *a, **k: _row(machine.MODE_A, "no"))
+    monkeypatch.setattr(machine, "socat", lambda *a, **k: _row(machine.SOCAT, "unknown"))
+    monkeypatch.setattr(machine, "gateway", lambda: _row(machine.GATEWAY, "yes"))
+    monkeypatch.setattr(machine, "launchers", lambda: _row(machine.LAUNCHERS, "yes"))
+    monkeypatch.setattr(machine, "mode_b", mode_b)
+    monkeypatch.setattr(wholetool, "landlock_abi", lambda: wholetool.UNIX_ABI - 1)
+    _code, out = _doctor(monkeypatch, tree, capsys, "--json")
+    assert "FAKE-PT" not in out and "made-up text" not in out
+    data = json.loads(out)
+    assert data["machine"] == {"mode_a": "no", "socat": "unknown", "gateway": "yes",
+                               "mode_b": "yes", "mode_b_inner": True, "launchers": "yes"}
+    assert seen["rows"] == ("yes", "yes")  # Mode B's row is judged from the same rows
+    assert data["platform"] in ("linux", "macos", "other")
+
+    # a row that does not exist here is null; a part that fails is unknown, that part alone
+    def boom(*_a, **_k):
+        raise OSError("made-up failure")
+    monkeypatch.setattr(machine, "mode_a", lambda *a, **k: None)
+    monkeypatch.setattr(machine, "mode_b", lambda *a, **k: None)
+    monkeypatch.setattr(machine, "socat", boom)
+    _code, data = _json(monkeypatch, tree, capsys)
+    assert data["machine"] == {"mode_a": None, "socat": "unknown", "gateway": "yes",
+                               "mode_b": None, "mode_b_inner": None, "launchers": "yes"}
+
+
+def test_a_pins_link_that_leads_nowhere_is_unreadable_not_none(tree, home, monkeypatch, capsys):
+    from phiward import pin
+    protect(tree, [], best_effort=False)
+    os.symlink(str(tree / "nowhere" / "pinned.toml"), pin.pins_path())
+    _code, data = _json(monkeypatch, tree, capsys)
+    got = data["pinned_programs"]
+    assert got["pins"] == "unreadable" and got["approved"] == got["fingerprint"] == "unknown", got
+
+
+def test_an_mcp_file_that_is_a_fifo_does_not_hold_doctor(tree, home, monkeypatch, capsys):
+    import threading
+    from pathlib import Path
+    Path(os.environ["PHIWARD_CONFIG"]).write_text("[protected_paths\n")  # a config problem too
+    fifo = tree / "repo" / ".mcp.json"
+    os.mkfifo(str(fifo))
+    done = []
+    t = threading.Thread(target=lambda: done.append(_doctor(monkeypatch, tree, capsys, "--json")),
+                         daemon=True)
+    t.start()
+    t.join(20)
+    in_time = bool(done)
+    if not in_time:  # let a blocked open go, so the test ends
+        fd = os.open(str(fifo), os.O_WRONLY | os.O_NONBLOCK)
+        os.close(fd)
+        t.join(5)
+    assert in_time, "doctor --json waited on the .mcp.json FIFO"
+    data = json.loads(done[0][1])
+    assert data["config"] == "problem" and data["mcp"] == "unknown", data
+
+
+@pytest.mark.parametrize("why", ["a path through a file", "a folder that cannot be read"])
+def test_a_pins_file_that_cannot_be_looked_at_is_unreadable(tree, home, monkeypatch, capsys,
+                                                            why):
+    from phiward import pin
+    protect(tree, [], best_effort=False)
+    (tree / "a-file").write_text("")  # lstat of a path below it fails, but not as "missing"
+    where = str(tree / "a-file" / "pinned.toml")
+    monkeypatch.setattr(pin, "pins_path", lambda *a, **k: where)
+    if why == "a folder that cannot be read":  # as for mode 000, also when the tests run as root
+        lstat = os.lstat
+
+        def denied(path, *a, **k):
+            if os.fspath(path) == where:
+                raise PermissionError(13, "made-up: permission denied", where)
+            return lstat(path, *a, **k)
+        monkeypatch.setattr(os, "lstat", denied)
+    _code, data = _json(monkeypatch, tree, capsys)
+    got = data["pinned_programs"]
+    assert got["pins"] == "unreadable" and got["approved"] == got["fingerprint"] == "unknown", got

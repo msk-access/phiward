@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import CONFINE_WHY
+from helpers import CONFINE_WHY, wait_until
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 PY = sys.executable
@@ -310,11 +310,7 @@ def _request(spool, rid, body):
 
 def _wait(ok, secs=8):
     """Whether `ok()` became true within `secs` seconds."""
-    for _ in range(int(secs * 20)):
-        if ok():
-            return True
-        time.sleep(0.05)
-    return False
+    return wait_until(ok, secs)
 
 
 def _wait_gone(path, secs=8):

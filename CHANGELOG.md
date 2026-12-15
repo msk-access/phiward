@@ -7,6 +7,11 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Added
 
+- `phiward doctor --json` is also the configuration report, to file with an IRB or a security
+  review. It gains `platform`, `machine` (what this machine can do, as setup's first screen
+  says it), `mcp` (how many MCP servers are wrapped, remote, not wrapped or cannot be wrapped)
+  and, under `pinned_programs`, `approved` and a `fingerprint` of the approved programs. Still
+  no path or name from your data (docs/cli.md).
 - `[remote] roots` entries may name their host: `HOST:/path` applies to that host only, `/path`
   to every host (as before). A `run --remote` and a push need a root for that host; remote
   output is masked by every root. `setup` writes the `HOST:/path` form and offers to tie bare
@@ -133,6 +138,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   does not answer in 10 s, or that a Ctrl-C interrupts, ends with its helpers too; `setup`
   runs it in your terminal, as before. (A program that leaves its process group is not
   followed: docs/threat-model.md.)
+- An MCP entry that starts `phiward launch` but has no `--` and a program after it (for
+  example `{"command": "phiward", "args": ["launch"]}`) is no longer one `phiward mcp wrap`
+  can change. `doctor` and the hook's advice offered `wrap` for it, which `wrap` refused. Now
+  `mcp list`, `wrap`, `doctor` and the hook all say the same: fix the entry, or remove it and
+  add the server again, and `doctor --json` counts it in `mcp.cannot_wrap`. A name with an entry that `wrap` gives a new id (a copy) still gets
+  `wrap` from `doctor`, as from `list`.
 - The broker refuses requests after `[copy] ssh_config` changes, and a request to a host that
   ssh now sends to another account than at its start (an `Include`), or for which ssh could not
   name the account (at the start or at the request), until it is restarted.

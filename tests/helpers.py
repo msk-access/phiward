@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -207,6 +208,18 @@ def write_file(p, mode=0o644, text="x = 1\n"):
     p.write_text(text)
     os.chmod(p, mode)
     return p
+
+
+def wait_until(cond, seconds=60):
+    """Whether `cond()` holds within `seconds`, checked every 0.05 s. The deadline is on the
+    monotonic clock, which a change of the wall clock does not move, and `cond` is checked once
+    more after it: a wait that a sleep of the machine (a paused VM) outlasted still looks."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return bool(cond())
 
 
 def ready_line(proc, word="READY", seconds=60):

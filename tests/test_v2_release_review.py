@@ -1074,9 +1074,9 @@ def _drive_setup(tree, answers, cfg_path, extra=(), timeout=40):
     p = subprocess.Popen([sys.executable, "-c", launch, "setup", *extra],
                          cwd=str(tree / "repo"), stdin=slave, stdout=slave, stderr=slave, env=env)
     os.close(slave)
-    seen, left, end = b"", list(answers), time.time() + timeout
+    seen, left, end = b"", list(answers), time.monotonic() + timeout
     asked = 0
-    while time.time() < end:
+    while time.monotonic() < end:
         r, _, _ = select.select([master], [], [], 0.2)
         if r:
             try:

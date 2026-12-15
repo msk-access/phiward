@@ -308,10 +308,11 @@ def test_a_remote_command_ends_when_its_ssh_goes(tree, monkeypatch, login, chann
     try:
         if ssh_goes:
             # the command's child and its own last `sleep` run before the cancel: seen here
-            end = time.time() + 10
-            while len(seen) < 2 and time.time() < end:
+            end = time.monotonic() + 10
+            while len(seen) < 2 and time.monotonic() < end:
                 seen = _running(token)
                 time.sleep(0.05)
+            seen = _running(token)  # one more look after the last sleep
             assert len(seen) == 2, (seen, out.getvalue())
             cancel.set()  # the broker ends ssh: its stdin closes on the host
             cancelled_at = time.monotonic()
@@ -320,8 +321,8 @@ def test_a_remote_command_ends_when_its_ssh_goes(tree, monkeypatch, login, chann
         text = out.getvalue()
         if ssh_goes:
             assert done == [130], text
-            end = time.time() + 10
-            while any(map(_lives, seen)) and time.time() < end:
+            end = time.monotonic() + 10
+            while any(map(_lives, seen)) and time.monotonic() < end:
                 time.sleep(0.05)
             assert not any(map(_lives, seen)) and not _running(token), \
                 "the command or its child still runs\n" + _processes(seen, cancelled_at)

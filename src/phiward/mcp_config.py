@@ -272,6 +272,8 @@ def entry_state(spec: Any) -> str:
     - `wrapped`: runs under `phiward launch --entry ID --` (its own id: `entry_id`);
     - `remote`: runs nothing here;
     - `bare`: a command `wrap` can wrap;
+    - `malformed`: starts the launcher by its own name, but its `launch` has no `--` and a program
+      after it: the operator fixes the entry; `wrap` never rewrites it;
     - `runner`: starts phiward through another program (`uvx`, `env`, `uv run`, `pipx run`, Python
       with `-m phiward`): the operator edits it (`RUNNER_STEP`); `wrap` never rewrites it;
     - `changed`: wrapped, but its `cwd` or an `env` key changes what runs (the operator removes
@@ -293,8 +295,11 @@ def entry_state(spec: Any) -> str:
         return "wrapped" if entry_id(cmd) else "bare"
     if is_wrapped(cmd):
         return "changed"
-    if _launch_shaped(cmd) and os.path.basename(cmd[0]) not in LAUNCHER_NAMES:
-        return "runner"
+    if _launch_shaped(cmd):
+        if os.path.basename(cmd[0]) not in LAUNCHER_NAMES:
+            return "runner"
+        if not _well_formed(_launch_tail(cmd)):
+            return "malformed"
     return "bare"
 
 
@@ -359,7 +364,8 @@ def name_states(project: str, home: str) -> Dict[str, set]:
 
 def cannot_wrap_why(states: set) -> str:
     """Why a name whose entries `wrap` cannot change stays not wrapped, or "" when `wrap` can
-    change one of them."""
+    change one of them (a `bare` one; a `copied` one beside a `malformed` one, which needs the
+    operator's fix: `wrap` gives the copy an id of its own)."""
     if "bare" in states:
         return ""
     if "here" in states:
@@ -371,6 +377,8 @@ def cannot_wrap_why(states: set) -> str:
                 + RUNNER_STEP + ", then run `phiward mcp wrap`")
     if "changed" in states:
         return "its entry sets a `cwd` or an `env` key that changes what runs (remove it)"
+    if "malformed" in states and "copied" not in states:
+        return "has a `phiward launch` with no `--` and a program after it: " + MALFORMED_STEP
     return ""
 
 
@@ -517,6 +525,8 @@ def _exact_options(cmd: List[str]) -> bool:
 # what a `runner` entry needs (`entry_state`): the words in front of phiward mean something
 # different for each runner, so `wrap` does not guess them
 RUNNER_STEP = "edit the entry so its command is the server program itself"
+# what a `malformed` entry needs: what program it should start is not known
+MALFORMED_STEP = "fix the entry, or remove it and add the server again"
 
 
 def _launch_shaped(cmd: List[str]) -> bool:
@@ -650,9 +660,10 @@ def servers(project: str, home: str, trust_project: bool = True) -> Dict[str, Se
             if why:
                 found["\0unreadable"] = Server("\0unreadable", False)
                 # the names it may hold: read leniently, only to mark them bare
-                try:
-                    with open(path, encoding="utf-8") as fh:
-                        loose = json.loads(fh.read())
+                try:  # the same bounded read: a FIFO or a huge file is never waited on
+                    from phiward import safeio
+                    loose = json.loads(safeio.read_text(path, limit=claude_settings.JSON_LIMIT,
+                                                        follow=True))
                 except (OSError, ValueError):
                     loose = None
                 for name in _names(loose, project):
@@ -1478,9 +1489,9 @@ def entry_text(e: Entry, home: str, others: List[Entry] = ()) -> str:
                 f"cannot tell them apart; `phiward mcp wrap {name}` gives it an id of its own")
     if e.state == "runner":
         return "not wrapped: " + launcher_problem(e.spec) + f", then run `phiward mcp wrap {name}`"
+    if e.state == "malformed":
+        return f"not wrapped: {launcher_problem(e.spec)}; {MALFORMED_STEP}"
     why = launcher_problem(e.spec) if e.state == "bare" else ""
-    if why and not _well_formed(_launch_tail(_command(e.spec))):
-        return f"not wrapped: {why}; fix the entry, or remove it and add the server again"
     if why:
         return (f"not wrapped: {why}; `phiward mcp wrap {name}` writes the installed launcher's "
                 "full path")
@@ -1630,8 +1641,7 @@ def main(argv: List[str]) -> int:
                               "left as it is")
                     continue
                 cmd = _command(spec)
-                if what == "wrap" and st == "bare" and launcher_problem(spec) and \
-                        not _well_formed(_launch_tail(cmd)):
+                if what == "wrap" and st == "malformed":
                     print(f"{at}: not wrapped: {launcher_problem(spec)}; left as it is (fix the "
                           "entry)")
                     continue
