@@ -137,12 +137,6 @@ def shared_socket(cfg: config.Config, host: str, timeout: float = 10) -> Tuple[s
     r = ssh_print(_ssh_file(cfg), host, timeout=timeout)
     if r is None:
         return "", "ssh could not read its config"
-    if r.returncode != 0:  # ssh's own error may quote the config: the operator runs it to see it
-        cmd = shlex.join([ssh, "-G", "-F", _ssh_file(cfg), "--", host])
-        where = f" in {cfg.ssh_config}" if cfg.ssh_config else ""
-        return "", (f"`{cmd}` failed (exit status {r.returncode}). Run it to see ssh's error"
-                    f"{where}, fix it, then try again. phiward runs it with only PATH, HOME and "
-                    "TMPDIR set: write out any other `${VAR}` there")
     got = _one_each(r.stdout, ["controlpath"])
     if got is None:
         return "", "ssh could not read its config"
@@ -361,10 +355,18 @@ def route(cfg: config.Config, host: str, watch: bool = False) -> Tuple[Optional[
             # end of stdin as the client gone). `StdinNull=no` where this ssh knows the option
             # (OpenSSH 8.7 and later: `ssh -G` with no config names it); an older ssh refuses it
             r = ssh_print(os.devnull, host)
-            got = _one_each(r.stdout, ["stdinnull"]) if r is not None and r.returncode == 0 \
-                else None
-            if got is None:
-                return None, "ssh could not read its config"
+            if r is None:
+                return None, ("`ssh -G` could not run in phiward's gateway, or took over 10 s, so "
+                              "phiward cannot tell whether this ssh knows StdinNull. Run "
+                              "`phiward doctor` and fix what its confinement line says, then "
+                              "try again")
+            got = _one_each(r.stdout, ["hostname", "stdinnull"]) if r.returncode == 0 else None
+            if got is None or "hostname" not in got:  # no answer is never "does not know it"
+                cmd = shlex.join([ssh[0], "-G", "-F", os.devnull, "--", host])
+                return None, (f"`{cmd}` gave no answer phiward can read (exit status "
+                              f"{r.returncode}), so phiward cannot tell whether this ssh knows "
+                              "StdinNull. Check that it runs and prints a `hostname` line, then "
+                              "try again")
             if "stdinnull" in got:
                 ssh += ["-o", "StdinNull=no"]
         # the older way: ssh logs in itself, so it reads the credentials and has the network

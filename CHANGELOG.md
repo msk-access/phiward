@@ -160,9 +160,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   phiward passes `StdinNull=no` to a remote run's ssh that knows it (OpenSSH 8.7 and later), so
   a `StdinNull yes` there, also one under `Match command`, does not end a run at once. A push
   keeps the config's setting.
-  When `ssh -G` rejects the ssh config of a shared connection, the refusal gives the command
-  that shows ssh's error (it no longer says the config lacks a ControlPath). `setup` gives the
-  same command when it cannot check phiward's ssh config.
+  `setup` gives the `ssh -G` command that shows ssh's error when it cannot check phiward's ssh
+  config.
 - `phiward copy` to a host: a push whose stream does not reach the host (without the shared
   connection, an ssh config that sets `StdinNull yes` for it, also under `Match command`) fails
   with the setting to check.

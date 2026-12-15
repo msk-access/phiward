@@ -602,7 +602,8 @@ def test_remote_run_table_reads_columns(tree, monkeypatch):
              'use_shared_connection = false\n[sanitize]\ntable = true\n')
     fake = tree / "pub" / "fake-ssh"
     fake.parent.mkdir(exist_ok=True)
-    fake.write_text("#!/bin/sh\nprintf 'sample_id\\tn\\n1234567\\t7654321\\n'\n")
+    fake.write_text("#!/bin/sh\ncase \" $* \" in *\" -G \"*) echo hostname hpc-test; exit 0;; esac\n"
+                    "printf 'sample_id\\tn\\n1234567\\t7654321\\n'\n")
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(copying, "system_program", lambda name: str(fake))
     out = io.StringIO()

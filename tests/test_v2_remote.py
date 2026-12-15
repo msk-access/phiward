@@ -200,7 +200,7 @@ def _fake_sshd(tree, monkeypatch, login, channel="pipes"):
     py.write_text(_FAKE_SSHD.format(login=login, channel=channel))
     fake = tree / "pub" / "fake-ssh"
     # `ssh -G` (the config query) ends at once, as the real one does for a config it reads
-    fake.write_text(f"#!/bin/sh\ncase \" $* \" in *\" -G \"*) exit 0;; esac\n"
+    fake.write_text(f"#!/bin/sh\ncase \" $* \" in *\" -G \"*) echo hostname hpc-test; exit 0;; esac\n"
                     f"exec {sys.executable} -I {py} \"$@\"\n")
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(copying, "system_program", lambda name: str(fake))
@@ -348,6 +348,7 @@ def test_a_function_of_the_remote_login_shell_still_runs(tree, monkeypatch):
     assert code == 0 and "ran module avail\n" in out.getvalue(), out.getvalue()
 
 
+@needs_confine
 @pytest.mark.parametrize("what", ["remote-run", "copy"])
 @pytest.mark.parametrize("shared", [True, False], ids=["shared-connection", "own-login"])
 @pytest.mark.parametrize("says", ["stdinnull yes", "stdinnull no", ""],
@@ -389,36 +390,27 @@ def test_only_a_remote_runs_ssh_overrides_stdinnull(tree, monkeypatch, says, sha
     assert ("StdinNull=no" in ssh) is (what == "remote-run" and not shared and bool(says)), ssh
 
 
-def test_an_ssh_config_that_ssh_rejects_is_refused_with_the_command_to_see_why(tree, monkeypatch):
-    """`ssh -G` rejects the config of a shared connection (exits nonzero): the refusal gives the
-    command that shows ssh's error, not a ControlPath the config seems to lack, and never
-    passes ssh's error on (it may quote the config)."""
-    pub = tree / "pub"
-    pub.mkdir(exist_ok=True)
-    fake = pub / "fake-ssh"
-    fake.write_text("#!/bin/sh\n"
-                    'case " $* " in\n'
-                    '  *" -G "*) echo "line 2: Bad configuration option" >&2; exit 255;;\n'
-                    "esac\n"
-                    "exit 0\n")
+@needs_confine
+@pytest.mark.parametrize("says", ["", "stdinnull no\nstdinnull no"], ids=["empty", "twice"])
+def test_a_remote_run_whose_ssh_gives_no_answer_is_refused(tree, monkeypatch, says):
+    """Without the shared connection, a remote run asks `ssh -G` (no config) whether this ssh
+    knows StdinNull. An answer that exits 0 but names no host, or names a setting twice, is no
+    answer: the run is refused, never started as if this ssh did not know the setting."""
+    fake = tree / "pub" / "fake-ssh"
+    fake.parent.mkdir(exist_ok=True)
+    fake.write_text("#!/bin/sh\n" + (f"printf '{says}\\n'\n" if says else ""))
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(copying, "system_program", lambda name: str(fake))
-    remote_cfg(True)
-    ssh_config = pub / "ssh_config"
-    ssh_config.write_text("Host hpc-test\n  HostName hpc.invalid\n")
-    user_cfg(f'[copy]\nssh_config = "{ssh_config}"\n')
+    user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["sh"]\nroots = ["/data/protected"]\n'
+             "use_shared_connection = false\n")
     started = []
     monkeypatch.setattr(run, "run_confined", lambda cmd, *a, **k: started.append(cmd) or 0)
     out = io.StringIO()
-    code = run.execute(["--remote", "hpc-test", "--", "wc", "-l", "x"], str(tree / "repo"),
+    code = run.execute(["--remote", "hpc-test", "--", "sh", "-c", "true"], str(tree / "repo"),
                        dict(os.environ), out)
     said = out.getvalue()
     assert code == 2 and not started, said
-    assert "ControlPath" not in said, said
-    assert f"`{fake} -G -F {ssh_config} -- hpc-test` failed (exit status 255)" in said, said
-    assert f"Run it to see ssh's error in {ssh_config}" in said, said
-    assert "only PATH, HOME and TMPDIR" in said, said
-    assert "Bad configuration option" not in said, said
+    assert "gave no answer phiward can read" in said and "StdinNull" in said, said
 
 
 @needs_confine
@@ -432,7 +424,7 @@ def test_remote_output_is_masked(tree, monkeypatch):
                   "echo '42 /data/protected/P-9990001-T01/sample.bam'\n")
     wc.chmod(wc.stat().st_mode | stat.S_IXUSR)
     fake = tree / "pub" / "fake-ssh"
-    fake.write_text(f"#!/bin/sh\ncase \" $* \" in *\" -G \"*) exit 0;; esac\n"
+    fake.write_text(f"#!/bin/sh\ncase \" $* \" in *\" -G \"*) echo hostname hpc-test; exit 0;; esac\n"
                     f"for last; do :; done\nPATH={wc.parent}:$PATH exec /bin/sh -c \"$last\"\n")
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(copying, "system_program", lambda name: str(fake))
@@ -564,13 +556,15 @@ def test_a_names_file_through_a_link_or_with_two_names_is_refused(tree):
         assert run._sanitizer_options(a, str(tree / "repo"), cfg)[0] == run.NAMES_OUTSIDE
 
 
+@needs_confine
 def test_remote_roots_are_masked_before_local_entry_names(tree, monkeypatch):
     (tree / "phi" / "cohortx").mkdir()
     user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["wc"]\nroots = ["/gpfs/cohortx"]\n'
              'use_shared_connection = false\n')
     fake = tree / "pub" / "fake-ssh"
     fake.parent.mkdir(exist_ok=True)
-    fake.write_text("#!/bin/sh\necho '12 /gpfs/cohortx/P-0012345-T01-IM6/sample a.bam'\n")
+    fake.write_text("#!/bin/sh\ncase \" $* \" in *\" -G \"*) echo hostname hpc-test; exit 0;; esac\n"
+                    "echo '12 /gpfs/cohortx/P-0012345-T01-IM6/sample a.bam'\n")
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(copying, "system_program", lambda name: str(fake))
     out = io.StringIO()

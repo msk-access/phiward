@@ -143,9 +143,6 @@ Keep phiward's ssh config outside `~/.ssh`. Its `ControlPath` must be under `~/.
 `[remote] use_shared_connection = false` turns this off: ssh then logs in itself, so a request
 can read your key or ticket and has the network. The agent still cannot choose ssh's options or
 the paths, but a bug in ssh or rsync that the other end exploits could then reach a credential.
-With the shared connection, when `ssh -G` rejects phiward's ssh config (an option it does not
-know, say), the refusal gives the command to run to see ssh's error. phiward runs `ssh -G` with
-only `PATH`, `HOME` and `TMPDIR` set, so write out any other `${VAR}` in phiward's ssh config.
 
 ## `phiward copy`
 
@@ -271,8 +268,10 @@ phiward run --remote cluster -- squeue -u yourname
   printed without its path (`ls /data/protected`, `find -printf %f`) passes unless a pack, a
   pattern or a names file catches it. Do not list commands such as `ls` or `find` in
   `[remote] commands` for protected folders.
-- It uses the system `ssh` with `-F` your `[copy] ssh_config`, through the shared connection's
-  socket, with `BatchMode=yes`, no proxy or local command, no forwarding, no terminal.
+- It uses the system `ssh` through the shared connection's socket with no ssh config
+  (`-F /dev/null`: the socket is all it needs), or, with `use_shared_connection = false`, with
+  `-F` your `[copy] ssh_config`. Either way with `BatchMode=yes`, no proxy or local command, no
+  forwarding, no terminal.
 - **A run that stops early stops on the host too.** Without a terminal, sshd sends a remote
   command no signal when ssh goes, so phiward starts a small `sh` watchdog beside it: when the
   host's sshd closes the session (Ctrl-C, the broker stops), the command and what it started get
@@ -286,10 +285,9 @@ phiward run --remote cluster -- squeue -u yourname
   empty stdin: a line in them that reads stdin (`read`, a tool that asks) waits until Ctrl-C.
   Without the shared connection, ssh reads your ssh config: phiward passes `StdinNull=no` to a
   remote run's ssh that knows it, so a `StdinNull yes` there does not end the run at once. A
-  push keeps that setting. Its stream starts
-  with a fixed line, and the host refuses a push whose first line does not arrive, so a
-  `StdinNull yes` that applies to a push (also under `Match command`) makes it fail, never look
-  sent.
+  push keeps that setting. Its stream starts with a fixed line, and the host refuses a push
+  whose first line does not arrive, so a `StdinNull yes` that applies to a push (also under
+  `Match command`) makes it fail, never look sent.
 - **Tested against a real cluster** from macOS: remote runs, a push, a pull into a protected
   folder, a refused push of `~/.ssh`, the session's own `ssh` failing, and a refusal with the
   shared connection stopped.
