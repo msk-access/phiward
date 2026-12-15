@@ -181,7 +181,7 @@ usage: phiward doctor [--verbose] [--show-paths | --headless]
 | `--verbose`, `-v` | Every check on its own line, and the detail counts. |
 | `--show-paths` | Also print the protected paths (by default only their counts), and the project files the project scan found (masked, with line numbers). |
 | `--headless` | A short check before an unattended run: exit 0 when the session would be guarded. See [unattended.md](unattended.md). |
-| `--json` | The same checks as one JSON object, for a script or a status page (below). It takes no other option. |
+| `--json` | The same checks as one JSON object: the configuration report, for a reviewer, a script or a status page (below). It takes no other option. |
 | `-h`, `--help` | Show the help. |
 
 Before the sanitizer line, doctor prints two NOTEs when they apply (both need protected paths,
@@ -225,7 +225,13 @@ reports `layers.hook` as `"problem"` and gives the same step in `steps`.
 doctor's. It holds counts, yes or no, release numbers and fixed words, and never a path, a
 server name, a host or another value from your data. A field doctor cannot decide says
 `"unknown"`. A layer reads as on (`true`) only when doctor confirms it works. A new key may
-appear; a key that goes or changes its meaning raises `schema`.
+appear, also inside an object; a key that goes or changes its meaning raises `schema`.
+
+The object is also phiward's configuration report: what is on, what is protected (as counts),
+which programs are approved, how the MCP servers run and what this machine can do. To file it
+with an IRB or a security review, run it in the project folder:
+`phiward doctor --json > phiward-report.json`. Which [known limits](threat-model.md#known-limits)
+apply depends on `platform`, `mode` and `machine`.
 
 When doctor itself cannot finish, the exit status is 1. When doctor finishes but the object
 cannot be built, the exit status is doctor's. In both cases `config` and every field after it
@@ -236,14 +242,17 @@ objects in every case: their values are `"unknown"` then (but `versions.phiward`
 |---|---|
 | `schema`, `kind`, `exit` | `1`, `"doctor"`, and doctor's exit status. |
 | `versions` | `phiward`; `plugin` (the phiward plugin's release here, `null` when it is off, `"unknown"` when doctor cannot tell); `claude_code`. |
-| `config` | `"ok"`, `"problem"`, `"no_protected_paths"`, or `"unknown"` (the object could not be built, above). With `"problem"`, these fields are the string `"unknown"`: `protected`, `mode`, `layers`, `packs`, `pinned_programs`, `network_limit`, `grants`, `weakenings`. When a Claude Code settings file cannot be read, what the settings decide (`mode`, `hook`, `isolated_hook`, `plugin`, `shell_sandboxed`, `file_mentions_off`, `network_limit`) is `"unknown"`. |
+| `config` | `"ok"`, `"problem"`, `"no_protected_paths"`, or `"unknown"` (the object could not be built, above). With `"problem"`, these fields are the string `"unknown"`: `protected`, `mode`, `layers`, `packs`, `pinned_programs`, `network_limit`, `grants`, `weakenings` (`platform`, `machine` and `mcp` stay filled; `machine`'s Mode A answer may still read phiward's config, as Mode A's check does). When a Claude Code settings file cannot be read, what the settings decide (`mode`, `hook`, `isolated_hook`, `plugin`, `shell_sandboxed`, `file_mentions_off`, `network_limit`) is `"unknown"`. |
 | `broker_config` | Whether the running broker uses the current config: `"current"`, `"changed"` (it refuses every request until it restarts), `"unknown"` (an older broker, a broker on another host, or doctor cannot compute it), or `null` when no broker runs. With `"changed"` or `"unknown"`, a step says to restart the broker. |
+| `platform` | `"linux"`, `"macos"` or `"other"`. |
+| `machine` | What this machine can do, as `phiward setup`'s first screen says it: `mode_a`, `socat`, `gateway`, `mode_b`, `launchers`, each `"yes"`, `"no"` or `"unknown"`, or `null` where the check does not exist on this platform (`mode_a`, `socat` and `mode_b` are Linux only). `mode_b_inner` is yes when Mode B runs in its inner mode (a Landlock without unix-socket rules: for Claude Code, launch relies on Claude Code's own sandbox to block unix sockets), `null` when `mode_b` is not yes. `gateway` is `"unknown"` when the confinement test did not finish, where `layers.confinement_works` says no. |
+| `mcp` | The MCP servers of `.claude.json` (in `$CLAUDE_CONFIG_DIR` when that is set, else the home folder; also this project's entry) and the project's `.mcp.json`, by name (a name defined in two places counts once): `servers`, and how many are `wrapped`, `remote`, `not_wrapped` (`phiward mcp wrap` can wrap them) and `cannot_wrap` (they run with your rights and phiward cannot wrap them). `"unknown"` when one of those files cannot be read. Servers from plugins, managed settings and claude.ai connectors are not counted. The counts are the config files as they are now: a Claude Code session started before a change runs its servers as they were until it starts again. With `not_wrapped` above 0, a step says to run `phiward mcp wrap --all` in the project folder. |
 | `protected` | How many protected `roots` and `patterns`. |
 | `mode` | `"A"` (a Claude Code session wired by phiward), `"B"` (`phiward launch`), `"none"`, or `"problem"` (`hook` is `"problem"`). |
 | `layers` | Which layers are on: `hook`, `isolated_hook`, `plugin`, `shell_sandboxed`, `file_mentions_off` (yes or no); `confinement` (`"seatbelt"`, `"bwrap"` or `"none"`) and `confinement_works`; `broker` (`"running"` or `"not_running"`). `hook` is `"problem"` when phiward is wired but the hook may not run or may let a tool run: doctor reports a problem with the wiring (for example `disableAllHooks`, or a project's `env.PATH` with a hook that runs `phiward` by name), the phiward plugin is enabled with no installed copy, or Claude Code is older than 2.1.295 (no `onFailure`). It is `"unknown"` when doctor cannot read Claude Code's version. `isolated_hook` and `plugin` follow `hook` when they would be on. `plugin` is yes when the plugin is enabled and installed, also when its release is `"unknown"`. `file_mentions_off` is yes only with a Claude Code that knows the setting (2.1.299 on); `"unknown"` when doctor cannot read Claude Code's version. |
 | `packs` | The built-in packs in use (`builtin`), and how many others (`other`: pack files). |
-| `pinned_programs` | `listed` (how many programs `[broker] commands` lists, or `"any"`), `not_approved`, `pins` (`"ok"`, `"none"` or `"unreadable"`), `found_not_pinned`, `pinned_not_found`. |
-| `network_limit` | `shell` (`"allowlist"` or `"open"`), `hosts` (how many; `null` when open), `configured` (`[network] limit`). |
+| `pinned_programs` | `listed` (how many programs `[broker] commands` lists, or `"any"`), `not_approved`, `pins` (`"ok"`, `"none"` or `"unreadable"`), `found_not_pinned`, `pinned_not_found`; `approved` (how many approved programs carry a content hash) and `fingerprint` (`"sha256:"` and one hash over every approved record, each a program's content hash and path; `null` when the approved list is empty; both `"unknown"` when the pins file or its list cannot be read). The same approved programs at the same paths give the same fingerprint, so a reviewer can tell that the stored approvals are the ones reviewed. Whether the broker enforces them is `listed` and `not_approved`: with `listed` `"any"` (no `[broker] commands`), approvals are not used. The hash confirms a list a reader already has; it does not reveal one. `pins` is `"none"` only when there is no pins file; one that cannot be looked at or followed (a link that leads nowhere) is `"unreadable"`. |
+| `network_limit` | The shell's limit (Mode A): `shell` (`"allowlist"` or `"open"`), `hosts` (how many; `null` when open), `configured` (`[network] limit`). |
 | `grants` | `write_to` (how many `[broker] write_to` folders), `network` (the network grant, yes or no), `copy_remotes` (how many), `launch_write_to` (how many `[launch] write_to` folders). |
 | `weakenings` | `shell_best_effort` and `old_bubblewrap` (yes or no). |
 | `report` | How many `problems`, `warnings` and `notes` the text doctor prints, and `folded` (the Claude Code parts shown as one step). |
