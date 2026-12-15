@@ -2192,7 +2192,7 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         out["packs"] = _field(packs)
 
         def pinned() -> Dict[str, Any]:
-            if not os.path.exists(pin.pins_path()):
+            if not os.path.lexists(pin.pins_path()):  # a link that leads nowhere: unreadable
                 pins = "none"
             elif not pin.pins_readable():
                 pins = "unreadable"

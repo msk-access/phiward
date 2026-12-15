@@ -585,3 +585,33 @@ def test_machine_answers_come_from_the_machine_rows(tree, home, monkeypatch, cap
     _code, data = _json(monkeypatch, tree, capsys)
     assert data["machine"] == {"mode_a": None, "socat": "unknown", "gateway": "yes",
                                "mode_b": None, "mode_b_inner": None, "launchers": "yes"}
+
+
+def test_a_pins_link_that_leads_nowhere_is_unreadable_not_none(tree, home, monkeypatch, capsys):
+    from phiward import pin
+    protect(tree, [], best_effort=False)
+    os.symlink(str(tree / "nowhere" / "pinned.toml"), pin.pins_path())
+    _code, data = _json(monkeypatch, tree, capsys)
+    got = data["pinned_programs"]
+    assert got["pins"] == "unreadable" and got["approved"] == got["fingerprint"] == "unknown", got
+
+
+def test_an_mcp_file_that_is_a_fifo_does_not_hold_doctor(tree, home, monkeypatch, capsys):
+    import threading
+    from pathlib import Path
+    Path(os.environ["PHIWARD_CONFIG"]).write_text("[protected_paths\n")  # a config problem too
+    fifo = tree / "repo" / ".mcp.json"
+    os.mkfifo(str(fifo))
+    done = []
+    t = threading.Thread(target=lambda: done.append(_doctor(monkeypatch, tree, capsys, "--json")),
+                         daemon=True)
+    t.start()
+    t.join(20)
+    in_time = bool(done)
+    if not in_time:  # let a blocked open go, so the test ends
+        fd = os.open(str(fifo), os.O_WRONLY | os.O_NONBLOCK)
+        os.close(fd)
+        t.join(5)
+    assert in_time, "doctor --json waited on the .mcp.json FIFO"
+    data = json.loads(done[0][1])
+    assert data["config"] == "problem" and data["mcp"] == "unknown", data

@@ -650,9 +650,10 @@ def servers(project: str, home: str, trust_project: bool = True) -> Dict[str, Se
             if why:
                 found["\0unreadable"] = Server("\0unreadable", False)
                 # the names it may hold: read leniently, only to mark them bare
-                try:
-                    with open(path, encoding="utf-8") as fh:
-                        loose = json.loads(fh.read())
+                try:  # the same bounded read: a FIFO or a huge file is never waited on
+                    from phiward import safeio
+                    loose = json.loads(safeio.read_text(path, limit=claude_settings.JSON_LIMIT,
+                                                        follow=True))
                 except (OSError, ValueError):
                     loose = None
                 for name in _names(loose, project):
