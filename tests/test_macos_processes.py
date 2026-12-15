@@ -168,6 +168,8 @@ class _Spool:
     def exists(self, name):
         return False
 
+    found = exists  # a lookup that fails is never asked for here
+
 
 def _record(tree, hpc_home, monkeypatch):  # noqa: C901 - one scenario after another
     """[(argv, user tail label or "")] for each process phiward starts or writes, and the

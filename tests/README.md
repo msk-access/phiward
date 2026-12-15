@@ -74,7 +74,7 @@ says what it holds. By feature:
 | The broker's version in its status file, at doctor and `--headless` | test_broker_version |
 | The broker stops on SIGTERM and SIGHUP at any point of its loop (the handler takes no lock) | test_broker_stop |
 | The broker's config fingerprint in its status file, at doctor, `--headless` and `--json` | test_broker_config_print |
-| The gateway and the broker | test_confinement, test_round2, test_round3, test_round4, test_round5, test_v2_broker_path_writable, test_v2_speed, test_v2_probe_bugs, test_v2_release_review, test_v2_placeholder_counts, test_v2_gateway_places, test_v2_gateway_instruction_files, test_macos_gateway_profile_file, test_macos_inline_code |
+| The gateway and the broker | test_confinement, test_round2, test_round3, test_round4, test_round5, test_v2_broker_path_writable, test_v2_broker_replies, test_v2_speed, test_v2_probe_bugs, test_v2_release_review, test_v2_placeholder_counts, test_v2_gateway_places, test_v2_gateway_instruction_files, test_macos_gateway_profile_file, test_macos_inline_code |
 | HPC: remote runs and pushes; copy run from files | test_v2_remote, test_v2_push, test_macos_copy_from_files |
 | `phiward copy`: local paths resolved once; a local copy or a pull delivers no file Claude Code or git reads (a push sends some of them) | test_v2_copy_paths, test_v2_copy_instruction_files |
 | `phiward pseudonymize` (codes, the key folder hidden also when made later, the places, the messages; the kinds, gzip and BGZF, MAF, VCF, JSON, Markdown, the scan of the output; invisible marks in IDs, the warning for reused codes the sanitizer masks) | test_pseudonymize, test_pseudonymize_formats, test_pseudonymize_marks |

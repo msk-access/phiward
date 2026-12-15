@@ -10,6 +10,7 @@ import os
 import shutil
 import socket
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -96,7 +97,10 @@ def push(tree, *args):
 
 
 def names_in(sink):
-    with tarfile.open(sink) as t:
+    """The names in a push's stream, after its first line."""
+    data = sink.read_bytes()
+    assert data.startswith(remote.PUSH_LINE), data[:40]
+    with tarfile.open(fileobj=io.BytesIO(data[len(remote.PUSH_LINE):])) as t:
         return sorted(m.name for m in t.getmembers())
 
 
@@ -118,6 +122,35 @@ def test_a_connection_that_is_not_running_is_refused(tree, hpc):
     code, out = push(tree, "README.md", "hpc-test:/work/me")
     assert code == 2 and "ssh -fN hpc-test" in out, out
     assert not hpc["sink"].exists()
+
+
+@needs_confine
+@pytest.mark.parametrize("stdin", ["stream", "none"])
+def test_a_push_whose_stream_does_not_reach_the_host_is_never_reported_sent(tree, hpc, stdin):
+    """The host's receiving script runs as it would there. When ssh gives it no stdin (a
+    `StdinNull yes` in the ssh config, which a push without the shared connection reads), no
+    stream arrives: the script refuses, and the push says it failed, never "copy
+    sent". With the stream, the file arrives."""
+    fake_visible(tree)
+    there = hpc["sink"].parent / "remote"
+    fake = tree / "pub" / "fake-ssh"
+    fake.write_text(
+        "#!/bin/sh\n"
+        'case " $* " in\n'
+        f'  *" -G "*) echo "controlpath {hpc["sock"]}"; exit 0;;\n'
+        '  *" -O "*) exit 0;;\n'
+        "esac\n"
+        'for a; do last=$a; done\n'  # the remote command, run here with /work/me moved
+        f'last=$(printf "%s" "$last" | sed "s#/work/me#{there}#")\n'
+        + ('exec /bin/sh -c "$last" </dev/null\n' if stdin == "none" else
+           'exec /bin/sh -c "$last"\n'))
+    code, out = push(tree, "README.md", "hpc-test:/work/me/proj")
+    if stdin == "stream":
+        assert code == 0 and "copy sent" in out, out
+        assert (there / "proj" / "README.md").exists()
+    else:
+        assert code != 0 and "copy sent" not in out, out
+        assert "no data reached the host" in out and "StdinNull yes" in out, out
 
 
 def test_the_route_reads_no_credential_and_has_no_network(tree, hpc):
@@ -331,6 +364,27 @@ def test_a_pull_that_the_extraction_refuses_does_not_hang(tree, hpc):
     assert result["code"] != 0, result
 
 
+@needs_confine
+def test_a_cancelled_pull_fetches_no_further_source(tree, hpc, monkeypatch):
+    """The client cancelled (Ctrl-C) while the first source of a pull came in: the next source
+    is not fetched, and the request ends as cancelled (130)."""
+    fake_visible(tree)
+    started = []
+    real = subprocess.Popen
+
+    def popen(argv, *a, **k):
+        if "tar -c" in " ".join(map(str, argv)):
+            started.append(argv)
+        return real(argv, *a, **k)
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    out = io.StringIO()
+    code = copying.execute(["hpc-test:/work/me/res", "hpc-test:/work/me/res2",
+                            str(tree / "phi" / "pulled")], str(tree / "repo"),
+                           dict(os.environ), out, cancelled=lambda: bool(started))
+    assert len(started) == 1, started
+    assert code == 130, out.getvalue()
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux") or CONFINE_WHY is not None,
                     reason="Linux confinement")
 @pytest.mark.parametrize("mode", ["socket", "lookups"])
@@ -436,7 +490,7 @@ def sent_names(tree, *specs):
     buf = io.BytesIO()
     sources = remote.resolve(list(specs), str(tree / "repo"))
     remote.feeder(sources, 1 << 30, remote.Counts())(buf)
-    buf.seek(0)
+    buf.seek(len(remote.PUSH_LINE))  # the stream's first line, then the tar stream
     with tarfile.open(fileobj=buf) as t:
         return sorted(m.name for m in t.getmembers())
 

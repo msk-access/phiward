@@ -376,34 +376,45 @@ def test_b1_a_done_file_that_cannot_be_written_yet_reaches_the_waiting_client(tr
     finally:
         c.kill()
     assert c.returncode == 1 and "ENDED" in out and "exit=1" in out, (c.returncode, out)
-    time.sleep(1.5)  # the retry's "written now" line has been tried
+    # a later beat: the loop that wrote the done file has said "written now" (into the closed
+    # log) and gone on
+    answered = time.time()
+    assert _wait(lambda: os.stat(os.path.join(spool, "broker.alive")).st_mtime > answered, 30)
     assert bp.poll() is None  # the broker still runs
 
 
 @needs_confine
-def test_b1_a_heartbeat_held_up_once_does_not_stop_a_running_command(tree, broker):
+def test_b1_a_heartbeat_held_up_once_does_not_stop_a_running_command(tree, broker,
+                                                                     monkeypatch):
     """A laptop that slept, or a slow disk: the client finds the heartbeat old once. It gives the
     broker time to beat again, so the command is not cancelled and the client gets its result."""
-    import signal
+    import io
+    import threading
+    from phiward import broker as b
     spool = broker.spool
-    bp = broker()
+    broker()
     gate = tree / "gate"
-    c = _client(tree, ["sh", "-c", f"echo STARTED; while [ ! -e {gate} ]; do sleep 0.1; done"])
+    real, stale = b._alive, []
+
+    def alive(path):  # once the command runs, the heartbeat looks old to the client for 1 s
+        if _running(spool) and (not stale or time.monotonic() - stale[0] < 1.0):
+            stale.append(time.monotonic())
+            return False
+        return real(path)
+    monkeypatch.setattr(b, "_alive", alive)
+    monkeypatch.chdir(tree / "repo")
+    out, result = io.StringIO(), []
+    t = threading.Thread(target=lambda: result.append(b.client(
+        "run", ["--", "sh", "-c", f"echo STARTED; while [ ! -e {gate} ]; do sleep 0.1; done"],
+        out)), daemon=True)
+    t.start()
     try:
-        assert _wait(lambda: _running(spool))
-        # the broker is held, so the heartbeat stays old while the client looks (every 0.05 s)
-        os.kill(bp.pid, signal.SIGSTOP)
-        try:
-            old = time.time() - 60
-            os.utime(os.path.join(spool, "broker.alive"), (old, old))
-            time.sleep(1)
-        finally:
-            os.kill(bp.pid, signal.SIGCONT)
-        gate.touch()
-        out, _ = c.communicate(timeout=60)
+        # the client has looked at the old heartbeat for 1 s
+        assert _wait(lambda: stale and time.monotonic() - stale[0] >= 1.0 and real(spool))
     finally:
-        c.kill()
-    assert c.returncode == 0 and "stopped" not in out, (c.returncode, out)
+        gate.touch()
+    t.join(60)
+    assert result == [0] and "stopped" not in out.getvalue(), (result, out.getvalue())
 
 
 @needs_confine

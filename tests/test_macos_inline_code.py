@@ -42,6 +42,7 @@ ALLOWED = {
     # exceptions: the remote shell's command after ssh's `--`; the project hook, committed to
     # repositories that also run on Linux (its clean-up of the variables, CLEAN_ENV, with it)
     ("src/phiward/remote.py", "receive_script", "sh -c"): EXCEPTION,
+    ("src/phiward/run.py", "_remote_argv", "sh -c"): EXCEPTION,  # the watchdog, REMOTE_WATCH
     ("src/phiward/install.py", "PROJECT_HOOK", "sh -c"): EXCEPTION,
     ("src/phiward/install.py", "PROJECT_PROMPT_HOOK", "sh -c"): EXCEPTION,  # the same form as PROJECT_HOOK
     ("src/phiward/install.py", "PROJECT_NOTE", "sh -c"): EXCEPTION,

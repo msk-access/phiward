@@ -268,8 +268,26 @@ phiward run --remote cluster -- squeue -u yourname
   printed without its path (`ls /data/protected`, `find -printf %f`) passes unless a pack, a
   pattern or a names file catches it. Do not list commands such as `ls` or `find` in
   `[remote] commands` for protected folders.
-- It uses the system `ssh` with `-F` your `[copy] ssh_config`, through the shared connection's
-  socket, with `BatchMode=yes`, no proxy or local command, no forwarding, no terminal.
+- It uses the system `ssh` through the shared connection's socket with no ssh config
+  (`-F /dev/null`: the socket is all it needs), or, with `use_shared_connection = false`, with
+  `-F` your `[copy] ssh_config`. Either way with `BatchMode=yes`, no proxy or local command, no
+  forwarding, no terminal.
+- **A run that stops early stops on the host too.** Without a terminal, sshd sends a remote
+  command no signal when ssh goes, so phiward starts a small `sh` watchdog beside it: when the
+  host's sshd closes the session (Ctrl-C, the broker stops), the command and what it started get
+  SIGTERM, then SIGKILL a second later. When the network drops, sshd closes the session only once
+  it notices the connection is gone, which can take long: check on the host before you run the
+  command again. At the normal end of a run, the watchdog also ends a background process the
+  command left behind in its process group (`nohup x &`). A process that starts a session or a
+  process group of its own (`setsid`, `tmux`, a job `sbatch` submits, a shell with job control)
+  is not ended. Your login shell still runs the command, so its functions (`module`, say) work
+  as before, and the command's stdin is empty, as before. Your login files do not get that
+  empty stdin: a line in them that reads stdin (`read`, a tool that asks) waits until Ctrl-C.
+  Without the shared connection, ssh reads your ssh config: phiward passes `StdinNull=no` to a
+  remote run's ssh that knows it, so a `StdinNull yes` there does not end the run at once. A
+  push keeps that setting. Its stream starts with a fixed line, and the host refuses a push
+  whose first line does not arrive, so a `StdinNull yes` that applies to a push (also under
+  `Match command`) makes it fail, never look sent.
 - **Tested against a real cluster** from macOS: remote runs, a push, a pull into a protected
   folder, a refused push of `~/.ssh`, the session's own `ssh` failing, and a refusal with the
   shared connection stopped.

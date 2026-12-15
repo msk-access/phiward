@@ -153,6 +153,36 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   short name, and phiward cannot reach the cluster. It names the step to install one.
 - A results folder made by another program while `setup` checked the answer is refused.
 
+- `phiward run --remote`: a command on the host now ends when its ssh goes (a cancel, a broker
+  that stops), also a program that ignores SIGTERM and what it started in the command's
+  process group. The login shell still runs the command, so its functions (`module`) work.
+  Without the shared connection (`use_shared_connection = false`), ssh reads the ssh config:
+  phiward passes `StdinNull=no` to a remote run's ssh that knows it (OpenSSH 8.7 and later), so
+  a `StdinNull yes` there, also one under `Match command`, does not end a run at once. A push
+  keeps the config's setting.
+  `setup` gives the `ssh -G` command that shows ssh's error when it cannot check phiward's ssh
+  config.
+- `phiward copy` to a host: a push whose stream does not reach the host (without the shared
+  connection, an ssh config that sets `StdinNull yes` for it, also under `Match command`) fails
+  with the setting to check.
+  Before, with a `tar` that takes an empty stream for an empty archive (bsdtar), it said
+  `copy sent` though nothing arrived. The stream now starts with a fixed line that the host
+  checks before it unpacks.
+- The broker: a done file and a request are written whole or not at all. A reply that cannot be
+  written yet (a full disk) is kept and written once it can be, while its client waits. A broker
+  killed while a reply waits leaves the request to the next broker, which answers it as lost, so
+  the client does not wait forever. A request's trace is its output file: the hourly cleanup
+  keeps it and the cancel marker until the done file is known to be there, so a cancel still
+  stops a request that waits its turn. The cleanup never keeps a job file (the client's words):
+  as before, a request that waits more than an hour is refused at its turn.
+- The broker no longer reads a spool file that cannot be looked up (an error other than "not
+  found", such as an I/O error) as missing. A request whose cancel marker cannot be looked up is
+  refused, or its command is stopped and its result not trusted (exit 3), with the cause and the
+  next step; before, it ran on. At the start, a done file that cannot be looked up is left as
+  it is, and the request's trace outlives the hourly cleanup until the restart answers it;
+  before, it was replaced with "lost". A kept reply is dropped only when its client's
+  output file is found missing.
+- `phiward copy` from a host: a pull that was cancelled between two sources stops there.
 - setup's `~/claude-env`: a setup stopped with Ctrl-C, or killed, at any point no longer leaves
   an empty `~/claude-env` that the next setup asked you to move aside, and says it made the env
   only when a record of its own vouches for it (see Changed: one rename, records by content).

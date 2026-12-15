@@ -570,6 +570,8 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
     os.makedirs(cfg.cache_dir, mode=0o700, exist_ok=True)
     code = 0
     for spec in remote_srcs:
+        if cancelled():  # the client left: no next source is fetched
+            return 130
         m = _REMOTE.fullmatch(spec)
         assert m is not None
         scratch = tempfile.mkdtemp(prefix="pull-", dir=cfg.cache_dir)
@@ -632,7 +634,8 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
                 out.write("copy: message lines from the remote withheld (they can name files)\n")
             raw = code or c or r
             run._log(f"pull: exit {raw}")
-            code = 0 if raw == 0 else 1  # the agent sees success or failure only
+            # the agent sees success, failure or its own cancel only
+            code = 0 if raw == 0 else (130 if cancelled() else 1)
         finally:
             confine.release_profile(argv)
             safeio.remove_tree(scratch)

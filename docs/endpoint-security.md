@@ -98,8 +98,8 @@ The user also starts phiward in a terminal (`phiward launch -- claude`, `phiward
 Rarer forms, not in the list: a local copy without rsync runs `/bin/cp -R -n -- SOURCE...
 DEST`; a dry run runs `/usr/bin/true`; a git hook without `phiward` on `PATH` runs `python3 -m
 phiward git-hook NAME`; `phiward run --remote` runs `/usr/bin/sandbox-exec -f <profile>
-/usr/bin/ssh ... HOST -- WORDS` (the C3 or C8 ssh words), where WORDS are the agent's own,
-quoted for the remote shell.
+/usr/bin/ssh ... HOST -- WORDS` (the C3 or C8 ssh words; without the shared connection, with
+`-o StdinNull=no` after `-T` on OpenSSH 8.7 and later), where WORDS are the agent's own, quoted for the remote shell.
 
 G1 and L1 match any command under any file in `~/.phiward/profiles`. The account that runs
 phiward can write that folder, so a process of that account could start `sandbox-exec` there
@@ -293,6 +293,12 @@ gateway's profile, and says what is missing. It starts G2, D2, L4 and L5.
   the first value it sees). Match these rows on the image path `/usr/bin/ssh` with its parent
   `/usr/bin/sandbox-exec`, and on the fixed options exactly, in the order the shape gives them;
   the profile file, the ssh config, the socket, the host and the paths vary.
+  A remote run's ssh without the shared connection (`phiward run --remote`, above the list)
+  carries `-o StdinNull=no` after `-T`: it reads the ssh config, which may set `StdinNull yes`,
+  and without stdin a remote run would end at once.
+  An ssh older than OpenSSH 8.7 does not know the option, and there it is left out. A copy's ssh
+  (C3, C7, C8) does not carry it. A push's stream starts with a fixed line, and its remote
+  command (C7) fails when that line does not arrive.
 - R1, R2 and C7 have no regex. Their full text is longer than 256 characters, and a regex for
   its first part would also admit that text with any command after it. If you need an
   exception for them, match the exact command line instead: R1 and R2 are the same on every

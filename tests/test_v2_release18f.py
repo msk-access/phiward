@@ -258,6 +258,8 @@ def _stub_broker():
     class _Spool:
         def exists(self, name):
             return False
+
+        found = exists  # a lookup that fails is never asked for here
     b = object.__new__(broker.Broker)
     b.spool, b.log = _Spool(), io.StringIO()
     b.config_print = broker.config_print()

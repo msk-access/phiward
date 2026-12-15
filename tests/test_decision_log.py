@@ -5,6 +5,7 @@ and nothing goes elsewhere; doctor says so. The broker's own log: each line has 
 its size limit it moves to an older file and says so. Made-up trees and names only."""
 
 import base64
+import errno
 import io
 import json
 import os
@@ -83,6 +84,8 @@ def _prompt_block(tree, monkeypatch):
 class _Spool:
     def exists(self, name):
         return False
+
+    found = exists  # a lookup that fails is never asked for here
 
 
 def _broker_refusal(tree, monkeypatch):
@@ -317,8 +320,12 @@ def test_the_proxy_answers_a_refusal_before_it_writes_the_log(tree, monkeypatch)
 class _JobSpool:
     """A spool with one request (`body`), or one it cannot read (`body` None)."""
 
-    def __init__(self, body, cancelled=False):
+    path = "/made-up/spool"
+
+    def __init__(self, body, cancelled=False, unknown_from=0):
         self.body, self.cancelled = body, cancelled
+        # from this lookup of a cancel marker on (1: the first), it fails (not "not found")
+        self.unknown_from, self.lookups, self.done = unknown_from, 0, None
 
     def read_request(self, name):
         from phiward import broker
@@ -329,32 +336,55 @@ class _JobSpool:
     def exists(self, name):
         return self.cancelled and name.startswith("cancel-")
 
+    def found(self, name):
+        if name.startswith("cancel-"):
+            self.lookups += 1
+            if self.unknown_from and self.lookups >= self.unknown_from:
+                raise OSError(errno.EIO, "Input/output error")
+        return self.exists(name)
+
     def unlink(self, name):
         pass
 
     def write_new(self, name, data):
-        pass
+        self.done = json.loads(data)
 
 
 @pytest.mark.parametrize("case,want", [
     ("unreadable", [("refuse", "bad_request", None)]),
     ("cancelled", [("refuse", "cancelled", None)]),
     ("crashed", [("failed", "error", None)]),
-    ("ran", [("ran", "run", 0)])])
+    ("ran", [("ran", "run", 0)]),
+    ("cancel-unknown-before", [("failed", "error", None)]),
+    ("cancel-unknown-while", [("ran", "run", 3)])])
 def test_each_gateway_request_gets_one_entry(tree, monkeypatch, case, want):
+    """`cancel-unknown-*`: a cancel marker that cannot be looked up (an error other than not
+    found), before the command starts or while it runs, is never taken for "not cancelled": the
+    request is refused or stopped, and its output says why and what to do."""
     from phiward import broker, run
     body = {"cmd": "run", "args": ["--", "true"], "cwd": str(tree / "repo")}
-    b = broker.Broker(_JobSpool(None if case == "unreadable" else body,
-                                cancelled=case == "cancelled"), io.StringIO())
+    spool = _JobSpool(None if case == "unreadable" else body, cancelled=case == "cancelled",
+                      unknown_from={"cancel-unknown-before": 1,
+                                    "cancel-unknown-while": 2}.get(case, 0))
+    b = broker.Broker(spool, io.StringIO())
+    ran = []
     if case == "crashed":
         monkeypatch.setattr(run, "execute", lambda *a, **k: 1 / 0)
     else:
-        monkeypatch.setattr(run, "execute", lambda *a, **k: 0)
+        # the command's own checks of its cancel marker, while it runs
+        monkeypatch.setattr(run, "execute",
+                            lambda args, cwd, env, out, cancelled: ran.append(1) or
+                            (130 if cancelled() else 0))
     fd = os.open(str(tree / "out.log"), os.O_WRONLY | os.O_CREAT, 0o600)
     b.run_job("r1", fd)
     b.notes.join()
     got = [(e["decision"], e["rule"], e.get("exit")) for e in _entries(tree)]
     assert got == want
+    if case.startswith("cancel-unknown"):
+        out = (tree / "out.log").read_text()
+        assert spool.done == {"exit": 3} and ran == ([1] if case.endswith("while") else []), out
+        assert "cancel marker cannot be looked up (Input/output error)" in out, out
+        assert "restarts the broker" in out and spool.path not in out, out
 
 
 class _ClaimSpool(_JobSpool):
@@ -366,6 +396,8 @@ class _ClaimSpool(_JobSpool):
 
     def exists(self, name):
         return False
+
+    found = exists  # a lookup that fails is never asked for here
 
     def create(self, name):
         raise OSError("exists")
