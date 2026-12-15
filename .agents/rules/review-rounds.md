@@ -30,6 +30,9 @@ did not see; it is not a formality.
 A fresh reviewer (Opus or Fable) runs it before every push.
 
 - **Scope:** `git diff origin/develop...HEAD`, the whole diff, not only the last commit.
+  Commit the fixes before each pass: the diff does not show uncommitted changes. Make the
+  reviewer's copy with `cp -R`, which keeps `origin/develop`; a `git clone` of the checkout
+  may not have it.
 - Write a one-line walkthrough for each changed file.
 - For each changed hunk, read the callers and callees of every changed function (`grep -rn` the
   name in `src/` and `tests/`). Then answer each question:
@@ -47,10 +50,12 @@ A fresh reviewer (Opus or Fable) runs it before every push.
 - Run `uvx ruff check --select B,BLE,S,SIM,TRY,PERF,PL src/phiward` and read the hits on the
   changed lines only. For a changed shell script, run shellcheck in a container:
   `docker run --rm --network none -v "$PWD":/w:ro koalaman/shellcheck /w/<script>`.
-- Check each finding before it is reported: a test or a run shows it. Drop what cannot be shown.
+- Check each finding before it is reported: a test, a run, or the cited docs or source shows
+  it. Drop what cannot be shown. When the tool cannot run here, report the finding with the
+  check that is still to run.
 
-After the fixes, run the pass again on the whole diff. Repeat until a pass finds no major or
-minor finding, at most 3 passes. Code that changed after the last pass gets a pass. When the
+After the fixes, commit them and run the pass again on the whole diff. Repeat until a pass
+finds no major or minor finding, at most 3 passes. Code that changed after the last pass gets a pass. When the
 same mechanism gets a finding twice, redesign it (step 1); do not patch it a third time. When 3
 passes still leave findings, do not push: redesign, or ask the user.
 
