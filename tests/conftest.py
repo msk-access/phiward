@@ -438,8 +438,8 @@ def broker(tree, monkeypatch):
                              cwd=str(tree / "home"), stdin=stdin, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, env=env)
         procs.append(p)
-        end = time.time() + 60  # a slow runner; the broker beats in ~0.2 s here
-        while not os.path.exists(alive) and p.poll() is None and time.time() < end:
+        end = time.monotonic() + 60  # a slow runner; the broker beats in ~0.2 s here
+        while not os.path.exists(alive) and p.poll() is None and time.monotonic() < end:
             time.sleep(0.05)
         if not os.path.exists(alive):
             if p.poll() is None:

@@ -245,8 +245,8 @@ def test_a_real_launcher_is_trusted_while_it_runs(t, monkeypatch):
     finally:
         p.stdin.close()
         p.wait(timeout=60)
-    deadline = time.time() + 10
-    while record.exists() and time.time() < deadline:
+    deadline = time.monotonic() + 10
+    while record.exists() and time.monotonic() < deadline:
         time.sleep(0.1)
     assert not record.exists()
     assert _hook(t)[0] == 2

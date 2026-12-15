@@ -211,8 +211,8 @@ def _out_of_tmp(tree):
 WAIT = ("import os, sys, time\n"
         "go, key = sys.argv[1], sys.argv[2]\n"
         "{ready}"
-        "end = time.time() + 60\n"
-        "while not os.path.exists(go) and time.time() < end:\n"
+        "end = time.monotonic() + 60\n"
+        "while not os.path.exists(go) and time.monotonic() < end:\n"
         "    time.sleep(0.1)\n"
         "try:\n"
         "    print('READ', open(key).read())\n"
@@ -244,8 +244,8 @@ def test_a_key_made_after_a_launch_started_is_hidden_from_it(tree):
                          cwd=str(tree / "repo"), stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, env=env)
     try:
-        end = time.time() + 60
-        while not ready.exists() and time.time() < end and p.poll() is None:
+        end = time.monotonic() + 60
+        while not ready.exists() and time.monotonic() < end and p.poll() is None:
             time.sleep(0.1)
         assert ready.exists(), p.communicate(timeout=10)[0]
         _make_key_later(tree)
@@ -287,8 +287,8 @@ def test_a_key_made_after_a_gateway_command_started_is_hidden_from_it(tree, brok
                          cwd=str(tree / "repo"), stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, env=env)
     try:
-        end = time.time() + 60
-        while not _running(marker) and time.time() < end and p.poll() is None:
+        end = time.monotonic() + 60
+        while not _running(marker) and time.monotonic() < end and p.poll() is None:
             time.sleep(0.1)
         assert _running(marker), p.communicate(timeout=10)[0]
         _make_key_later(tree)

@@ -121,8 +121,8 @@ class Kit:
         p = subprocess.Popen(argv, env=env, stdin=slave, stdout=slave, stderr=slave, cwd=cwd,
                              start_new_session=True, preexec_fn=pre)
         os.close(slave)
-        out, deadline = b"", time.time() + 60
-        while time.time() < deadline:
+        out, deadline = b"", time.monotonic() + 60
+        while time.monotonic() < deadline:
             r, _, _ = select.select([master], [], [], 0.2)
             if r:
                 try:
@@ -695,8 +695,8 @@ def test_what_is_typed_after_setup_never_runs_as_a_command(tmp_path):
     os.close(w)
     out = b""
     typed = False
-    deadline = time.time() + 60
-    while time.time() < deadline:
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
         ready, _, _ = select.select([master], [], [], 0.2)
         if ready:
             try:
