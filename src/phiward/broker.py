@@ -39,7 +39,7 @@ a running one is stopped. A client killed by another signal writes none. Every s
 published whole: written in full under a temporary name, then renamed. A done file that cannot be
 written yet (a full disk) is kept whole in the broker's memory and tried again every second until
 it is, or until its client has left (its cancel marker, or the output file it removes as it
-leaves); at most LATE_MAX wait. The broker touches `broker.alive` every second; a client that
+leaves); then that output file and marker go too. At most LATE_MAX wait. The broker touches `broker.alive` every second; a client that
 finds it gone, or older than STALE for STALE more seconds of its own clock (a laptop that slept
 is not a broker that stopped), says so and exits 3. A broker that starts answers each request an
 earlier one left unfinished (it was killed) with {"exit": 3, "lost": true}, so a client does not
@@ -898,13 +898,16 @@ class Broker:
         written, when its client has left (its cancel marker, or the output file it removes as
         it leaves, when there was one, found missing: a client that left on a full disk could not
         write the marker), or on an error that does not clear. A lookup that fails otherwise
-        keeps the reply."""
+        keeps the reply. A reply dropped because its client left goes with what the client
+        left behind (its output file, which it may not have removed, and its marker): no done
+        file comes for them, so the hourly cleanup would keep them."""
         with self.owed_lock:
             items = list(self.owed.items())
         for rid, (reply, had_out) in items:
             if self.spool.exists(f"cancel-{rid}") or \
                     (had_out and self.spool.missing(f"out-{rid}.log")):
-                pass  # its client left
+                self.spool.unlink(f"out-{rid}.log")  # its client left
+                self.spool.unlink(f"cancel-{rid}")
             else:
                 exc = self.write_done(rid, reply)
                 if exc is None:

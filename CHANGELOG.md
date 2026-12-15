@@ -166,6 +166,14 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   version is not given). A broker removes only the status file it wrote; when another broker wrote or removed its file, it writes its own again
   at its next status write (within 2 s), as it does a status write that failed. `doctor` also names the spools that this host's
   brokers serve when none serves the shell's.
+  or another host's; at its stop, its own. The status file is one per spool and host, in
+  `~/.phiward/status/`; `doctor` and `pin` use only a status that names their spool, this host's
+  first. A broker removes only the status file it wrote, also when another broker wrote the
+  same name meanwhile. `doctor` also names the spools that this host's brokers serve when none
+  serves the shell's.
+- A client that cancels a request and cannot remove its output file (a full disk) no longer
+  leaves that file and its cancel marker in the spool: when the broker drops the reply it owed
+  that client, it removes both.
 - When the broker stops, no process group it started runs on: also a command that was still
   starting at the stop (while the broker still runs), what a command that already ended left
   in its group, a pull's ssh, an `ssh -G` with the helpers its `Match exec` started, and the
