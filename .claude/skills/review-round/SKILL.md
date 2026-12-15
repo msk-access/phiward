@@ -1,6 +1,6 @@
 ---
 name: review-round
-description: "For work on phiward's own code: run a review round (plan, review of the plan, red tests, fix, checks, fresh review) and brief a reviewer by the invariants to check, with made-up data and experiments in a Linux container."
+description: "For work on phiward's own code: run a review round (plan at the source, review of the plan, red tests, fix, checks, the diff pass until clean) and brief a reviewer by the invariants and the review rules, with made-up data and experiments in a Linux container."
 ---
 
 # review-round
@@ -17,12 +17,18 @@ The round and the rules of work are in
 3. **The invariants**, numbered, each in one sentence. Ask: for each, does it hold; if not, a test
    that shows it, and the smallest change at the source.
 4. **Ordinary use that must keep working** (the documented examples).
-5. **Rules of work:** copy the list "Rules of work for every reviewer and every experiment"
+5. **For a review of a diff:** copy "The diff pass" and "Review rules" from
+   `.agents/rules/review-rounds.md` into the brief, whole. The scope is the whole diff
+   (`git diff origin/develop...HEAD`), not the last commit.
+6. **Rules of work:** copy the list "Rules of work for every reviewer and every experiment"
    from `.agents/rules/review-rounds.md` into the brief, whole.
-6. **Output:** a review file (per invariant: holds or not, file:line, the test, its result, the
+7. **Output:** a review file (per invariant: holds or not, file:line, the test, its result, the
    fix), a test file, and a short summary that says plainly whether the invariants hold.
 
 ## After it
 
+- Fix each finding at the source, then run the diff pass again on the whole diff. Stop when a
+  pass is clean, at most 3 passes. When 3 passes still leave findings, do not push: redesign,
+  or ask the user.
 - Turn each repro test into a regression test that asserts the fixed behaviour.
 - Remove the reviewer's scratch copies and anything it planted.
