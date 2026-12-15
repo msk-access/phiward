@@ -30,8 +30,9 @@ did not see; it is not a formality.
 A fresh reviewer (Opus or Fable) runs it before every push.
 
 - **Scope:** the whole diff, not only the last commit. Commit the fixes before each pass: the
-  diff does not show uncommitted changes. In the checkout, fetch the base first
-  (`git fetch origin develop`), so a stale base adds no unrelated changes. Then take
+  diff does not show uncommitted changes. In the checkout, fetch the base into its ref first
+  (`git fetch origin +develop:refs/remotes/origin/develop`), so a stale base adds no unrelated
+  changes; a plain `git fetch origin develop` can leave `origin/develop` old or missing. Then take
   `BASE=$(git merge-base origin/develop HEAD)` and `HEAD_SHA=$(git rev-parse HEAD)`. If either
   is empty, stop: an empty base makes `git diff` compare HEAD with itself and show nothing. Put
   both shas in the reviewer's brief. The reviewer makes its copy with
