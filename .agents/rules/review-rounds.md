@@ -30,10 +30,14 @@ did not see; it is not a formality.
 A fresh reviewer (Opus or Fable) runs it before every push.
 
 - **Scope:** the whole diff, not only the last commit. Commit the fixes before each pass: the
-  diff does not show uncommitted changes. Fetch the base first (`git fetch origin develop`), so
-  a stale base adds no unrelated changes, and take `BASE=$(git merge-base origin/develop HEAD)`.
-  Make the reviewer's copy with `git clone --branch <branch> <checkout> <copy>` and review
-  `git diff $BASE..HEAD` in it.
+  diff does not show uncommitted changes. In the checkout, fetch the base first
+  (`git fetch origin develop`), so a stale base adds no unrelated changes. Then take
+  `BASE=$(git merge-base origin/develop HEAD)` and `HEAD_SHA=$(git rev-parse HEAD)`. If either
+  is empty, stop: an empty base makes `git diff` compare HEAD with itself and show nothing. Put
+  both shas in the reviewer's brief. The reviewer makes its copy with
+  `git clone <checkout> <copy>` and `git -C <copy> checkout --detach <HEAD_SHA>`, and reviews
+  `git diff <BASE>..<HEAD_SHA>` in it. It does not compute the shas again: in the copy,
+  `origin` is the checkout, not the project.
 - Write a one-line walkthrough for each changed file.
 - For each changed hunk, read the callers and callees of every changed function (`grep -rn` the
   name in `src/` and `tests/`). Then answer each question:
