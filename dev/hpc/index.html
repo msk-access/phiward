@@ -1825,8 +1825,26 @@ is refused. A copy between two remotes is refused.</p>
   printed without its path (<code>ls /data/protected</code>, <code>find -printf %f</code>) passes unless a pack, a
   pattern or a names file catches it. Do not list commands such as <code>ls</code> or <code>find</code> in
   <code>[remote] commands</code> for protected folders.</li>
-<li>It uses the system <code>ssh</code> with <code>-F</code> your <code>[copy] ssh_config</code>, through the shared connection's
-  socket, with <code>BatchMode=yes</code>, no proxy or local command, no forwarding, no terminal.</li>
+<li>It uses the system <code>ssh</code> through the shared connection's socket with no ssh config
+  (<code>-F /dev/null</code>: the socket is all it needs), or, with <code>use_shared_connection = false</code>, with
+  <code>-F</code> your <code>[copy] ssh_config</code>. Either way with <code>BatchMode=yes</code>, no proxy or local command, no
+  forwarding, no terminal.</li>
+<li><strong>A run that stops early stops on the host too.</strong> Without a terminal, sshd sends a remote
+  command no signal when ssh goes, so phiward starts a small <code>sh</code> watchdog beside it: when the
+  host's sshd closes the session (Ctrl-C, the broker stops), the command and what it started get
+  SIGTERM, then SIGKILL a second later. When the network drops, sshd closes the session only once
+  it notices the connection is gone, which can take long: check on the host before you run the
+  command again. At the normal end of a run, the watchdog also ends a background process the
+  command left behind in its process group (<code>nohup x &amp;</code>). A process that starts a session or a
+  process group of its own (<code>setsid</code>, <code>tmux</code>, a job <code>sbatch</code> submits, a shell with job control)
+  is not ended. Your login shell still runs the command, so its functions (<code>module</code>, say) work
+  as before, and the command's stdin is empty, as before. Your login files do not get that
+  empty stdin: a line in them that reads stdin (<code>read</code>, a tool that asks) waits until Ctrl-C.
+  Without the shared connection, ssh reads your ssh config: phiward passes <code>StdinNull=no</code> to a
+  remote run's ssh that knows it, so a <code>StdinNull yes</code> there does not end the run at once. A
+  push keeps that setting. Its stream starts with a fixed line, and the host refuses a push
+  whose first line does not arrive, so a <code>StdinNull yes</code> that applies to a push (also under
+  <code>Match command</code>) makes it fail, never look sent.</li>
 <li><strong>Tested against a real cluster</strong> from macOS: remote runs, a push, a pull into a protected
   folder, a refused push of <code>~/.ssh</code>, the session's own <code>ssh</code> failing, and a refusal with the
   shared connection stopped.</li>
