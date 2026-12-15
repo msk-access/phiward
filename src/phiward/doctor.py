@@ -2294,6 +2294,13 @@ def json_main() -> int:
     and one JSON object is printed instead."""
     import contextlib
     import io
+    try:
+        pathid.claude_config_dir()
+    except pathid.RelativeConfigDir as exc:  # every other step would be refused for this cause
+        data = _unknown_report(1)
+        data["steps"] = [str(exc)]
+        print(json.dumps(data, indent=2))
+        return 1
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
