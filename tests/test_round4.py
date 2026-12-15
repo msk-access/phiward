@@ -16,6 +16,7 @@ import pytest
 
 from phiward import config, confine
 from helpers import SETUP_LAUNCH, answer, confinement, needs_confine
+from helpers import wait_until as _wait
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 PY = sys.executable
@@ -286,16 +287,16 @@ def test_bug7_the_queue_has_a_bound(tree, broker, monkeypatch):
     # slow runner (a fixed 20 s wait saw 1 of the 2 refusals on a busy macOS runner).
     first = _request(broker.spool, ["--", "sh", "-c", "echo STARTED; sleep 600"])
     out = Path(broker.spool, f"out-{first}.log")
-    end = time.time() + 60
-    while time.time() < end and not (out.exists() and "STARTED" in out.read_text()):
+    end = time.monotonic() + 60
+    while time.monotonic() < end and not (out.exists() and "STARTED" in out.read_text()):
         time.sleep(0.05)
     assert "STARTED" in out.read_text()
     rids = [_request(broker.spool, ["--", "true"]) for _ in range(b.QUEUE_PER_JOB + 2)]
     try:
         # every request is claimed (no req- file left) and both refusals are done; a queued
         # one waits for the slot (the broker claims in directory order, not in send order)
-        end = time.time() + 120
-        while time.time() < end:
+        end = time.monotonic() + 120
+        while time.monotonic() < end:
             done = [r for r in rids if Path(broker.spool, f"done-{r}.json").exists()]
             if len(done) >= 2 and not any(Path(broker.spool, f"req-{r}.json").exists()
                                           for r in rids):
@@ -317,15 +318,6 @@ def _client(tree, args):
     return subprocess.Popen([PY, "-c", LAUNCH, "run", "--"] + args, cwd=str(tree / "repo"),
                             env=dict(os.environ, PYTHONPATH=SRC), stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-
-
-def _wait(cond, seconds=60):
-    end = time.time() + seconds
-    while time.time() < end:
-        if cond():
-            return True
-        time.sleep(0.05)
-    return False
 
 
 def _running(spool, word="STARTED"):
@@ -520,8 +512,8 @@ def _drive(tree, answers, cfg_path, timeout=30):
     seen = b""
     left = list(answers)
     asked = 0
-    end = time.time() + timeout
-    while time.time() < end:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
         r, _, _ = select.select([master], [], [], 0.2)
         if r:
             try:

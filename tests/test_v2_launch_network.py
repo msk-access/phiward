@@ -215,8 +215,8 @@ def ask(proxy, authority, token=TOKEN, extra=b"", method="CONNECT", read_more=Fa
             head += _auth(token) + "\r\n"
         c.sendall(head.encode() + b"\r\n" + extra)
         data = b""
-        deadline = time.time() + 5
-        while time.time() < deadline:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
             try:
                 d = c.recv(4096)
             except (socket.timeout, ConnectionResetError):  # a reset is a refusal too
