@@ -804,7 +804,8 @@ def test_a_finished_ssh_gets_no_signal_after_it_is_reaped(tree, hpc, monkeypatch
 
     def popen(argv, *a, **k):
         p = real(argv, *a, **k)
-        if sys.executable not in " ".join(map(str, argv)):  # a pull's extractor is a run
+        # a pull's extractor is a run; on Linux every confined argv names sys.executable
+        if remote.EXTRACTOR not in map(str, argv):
             started.append(p)
         return p
 
