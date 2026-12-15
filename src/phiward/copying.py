@@ -623,7 +623,7 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
                 except subprocess.TimeoutExpired:
                     run.end(ssh)
                     r = ssh.wait()
-                run.end(ssh)  # what it left behind ends too; it leaves the broker's registry
+                run.end(ssh)  # it leaves the broker's registry
             t.join(timeout=10)
             if errs:
                 # the remote tar names members relative to the pulled folder; no count either

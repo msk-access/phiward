@@ -143,8 +143,9 @@ def _log(msg: str) -> None:
 
 # the processes the broker started that may still run: process group -> (the process, the
 # folders that go with it: scratch, which may hold copies of protected data). `start`
-# registers each in the same step as it starts, under the lock; `end_all` closes the registry
-# under it: nothing starts after that, and nothing that started is missed
+# registers each under the lock once it started, and ends it there if the registry closed
+# meanwhile; `end_all` closes the registry under it: nothing started runs on after that, and
+# the stop does not wait for a start (one still starting when the broker exits is not followed)
 _RUNNING: Dict[int, Tuple["subprocess.Popen", Tuple[str, ...]]] = {}
 _RUNNING_LOCK = threading.Lock()
 _CLOSED = False
@@ -188,8 +189,10 @@ def _put_back(held: Optional[Tuple[object, List[int]]]) -> bool:
 def start(argv: Sequence[str], folders: Sequence[str], fds: Sequence[int] = (),
           **popen: object) -> "subprocess.Popen":
     """Start `argv` in a process group of its own and register it, with `folders` (`end_all`
-    removes them), in one step under the registry's lock; `fds` are passed to it, and closed
-    here. Refused (Stopping) once the broker stops: nothing starts. A Ctrl-C in the main
+    removes them), under the registry's lock; `fds` are passed to it, and closed here. Refused
+    (Stopping) once the broker stops: nothing starts, and a process that started while the
+    broker stopped is ended (the lock is not held while it starts: a start that stalls does
+    not hold up the stop). A Ctrl-C in the main
     thread while it starts is held, then raised again once the process is known; on any
     exception after the start its group is ended first: no group runs without a pid that
     ends it. The caller calls `end` when it is done with the process."""
@@ -198,19 +201,21 @@ def start(argv: Sequence[str], folders: Sequence[str], fds: Sequence[int] = (),
     try:
         try:
             held = _hold_sigint()
+            if _CLOSED:
+                raise Stopping("the broker is stopping")
+            proc = subprocess.Popen(list(argv), start_new_session=True, close_fds=True,
+                                    pass_fds=tuple(fds), **popen)  # type: ignore[call-overload]
             with _RUNNING_LOCK:
-                if _CLOSED:
+                if _CLOSED:  # the broker stopped while it started: it ends here
                     raise Stopping("the broker is stopping")
-                proc = subprocess.Popen(list(argv), start_new_session=True, close_fds=True,
-                                        pass_fds=tuple(fds), **popen)  # type: ignore[call-overload]
                 _RUNNING[proc.pid] = (proc, tuple(folders))
         finally:
-            came = _put_back(held)
             for fd in fds:
                 try:
                     os.close(fd)
                 except OSError:
                     pass
+            came = _put_back(held)
             if came:
                 signal.raise_signal(signal.SIGINT)  # as it came, to its own handler
     except BaseException:
@@ -231,10 +236,12 @@ def _kill(proc: "subprocess.Popen") -> None:
 
 
 def end(proc: "subprocess.Popen") -> None:
-    """Kill the process group of `proc` and take it out of the registry (its own entry only):
-    the caller is done with it and removes its folders itself."""
+    """Kill the process group of `proc`, unless it was reaped (its number may then be
+    another's), and take it out of the registry (its own entry only): the caller is done with
+    it and removes its folders itself."""
     with _RUNNING_LOCK:
-        _kill(proc)
+        if proc.returncode is None:
+            _kill(proc)
         if _RUNNING.get(proc.pid, (None,))[0] is proc:
             del _RUNNING[proc.pid]
 
@@ -262,7 +269,7 @@ def _reap(proc: "subprocess.Popen") -> None:
 
 def call(argv: Sequence[str], folders: Sequence[str], timeout: float, fds: Sequence[int] = (),
          **popen: object) -> "Tuple[subprocess.Popen, Tuple[object, object]]":
-    """`start`, then `communicate(timeout=timeout)`, then its group is ended (`end`): the
+    """`start`, then `communicate(timeout=timeout)`, then it leaves the registry (`end`): the
     process and what it gave. On the timeout or any interruption (Ctrl-C, from the start on:
     held in between), the group is ended and the process reaped before it is raised: a helper
     of the process that hangs ends with it."""
@@ -282,7 +289,7 @@ def call(argv: Sequence[str], folders: Sequence[str], timeout: float, fds: Seque
         raise
     finally:
         if proc is not None:
-            end(proc)  # also what it left behind, after a normal end
+            end(proc)  # it leaves the registry
     return proc, got
 
 
@@ -297,7 +304,8 @@ def end_all() -> None:
             _CLOSED = True
             running = list(_RUNNING.values())
             for proc, _folders in running:
-                _kill(proc)
+                if proc.returncode is None:  # reaped: its number may be another's now
+                    _kill(proc)
         for _proc, folders in running:
             for folder in folders:
                 safeio.remove_tree(folder)
@@ -508,7 +516,8 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
             code = proc.wait()
         finally:
             done.set()
-            end(proc)  # nothing it started outlives it
+            _kill(proc)  # nothing it started outlives it (macOS has no die-with-parent)
+            end(proc)
             if hold_stdin:
                 try:
                     proc.stdin.close()  # type: ignore[union-attr]

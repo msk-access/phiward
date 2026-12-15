@@ -26,7 +26,7 @@ import subprocess
 import tarfile
 import tempfile
 from dataclasses import dataclass
-from typing import BinaryIO, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, BinaryIO, Callable, Dict, List, Optional, Sequence, Tuple
 
 from phiward import config, confine, pathid, safeio
 
@@ -107,15 +107,23 @@ def ssh_print(ssh_config: str, host: str, verbose: bool = False, timeout: float 
             if confined else (cmd, [])
         from phiward import run
         with open(os.path.join(names, "out"), "w+", encoding="utf-8", errors="replace") as out:
-            # in a process group of its own, in the broker's registry: on the timeout, a
-            # Ctrl-C or the broker's stop, a `Match exec` helper that hangs ends with ssh
-            p, (_out, err) = run.call(argv, [scratch, names], timeout, fds, stdout=out,
-                                      stderr=subprocess.PIPE, text=True, errors="replace",
-                                      env={"PATH": "/usr/bin:/bin", "TMPDIR": scratch,
-                                           "HOME": os.path.expanduser("~")},
-                                      stdin=subprocess.DEVNULL, cwd=scratch)
+            how: Dict[str, Any] = {
+                "stdout": out, "stderr": subprocess.PIPE, "text": True, "errors": "replace",
+                "env": {"PATH": "/usr/bin:/bin", "TMPDIR": scratch,
+                        "HOME": os.path.expanduser("~")},
+                "stdin": subprocess.DEVNULL, "cwd": scratch}
+            if confined:
+                # in a process group of its own, in the broker's registry: on the timeout, a
+                # Ctrl-C or the broker's stop, a `Match exec` helper that hangs ends with ssh
+                p, (_out, err) = run.call(argv, [scratch, names], timeout, fds, **how)
+                code = p.returncode
+            else:
+                # setup: in the operator's terminal, its process group and session, as their
+                # own ssh: a `Match exec` sees the terminal, and its Ctrl-C or hangup ends it
+                r = subprocess.run(argv, timeout=timeout, **how)
+                code, err = r.returncode, r.stderr
             out.seek(0)
-            return subprocess.CompletedProcess(argv, p.returncode, out.read(), err)
+            return subprocess.CompletedProcess(argv, code, out.read(), err)
     except (OSError, KeyError, subprocess.SubprocessError, confine.ConfineError):
         return None  # KeyError: no passwd or group entry for this process
     finally:

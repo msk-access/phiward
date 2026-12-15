@@ -739,9 +739,9 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
     def popen(argv, *a, **k):
         p = real(argv, *a, **k)
         if what == "run" and f"sleep {word}" in " ".join(map(str, argv)):
-            # started, not returned yet: until the stop is done, or (when the stop waits for
-            # this start) 2 s
-            stopped.wait(2)
+            # started, not returned yet (a start can stall: a cwd on a hung file system):
+            # until the stop is done. The stop does not wait for a start
+            stopped.wait(30)
         if what == "cancelled" and f"sleep {word}" in " ".join(map(str, argv)):
             real_wait = p.wait
 
@@ -792,11 +792,66 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
 
 
 @needs_confine
+@pytest.mark.parametrize("what", ["pull", "ssh-G", "ssh-O", "stop"])
+def test_a_finished_ssh_gets_no_signal_after_it_is_reaped(tree, hpc, monkeypatch, what):
+    """Once a pull's ssh, an `ssh -G` or an `ssh -O check` has ended and been reaped, its
+    process group number is free and may soon be another's: phiward sends it no signal, also
+    not when the broker stops before the request takes it out of the registry ("stop")."""
+    fake_visible(tree)
+    cfg = config.load(str(tree / "repo"))
+    started = []
+    real, real_killpg = subprocess.Popen, os.killpg
+
+    def popen(argv, *a, **k):
+        p = real(argv, *a, **k)
+        if sys.executable not in " ".join(map(str, argv)):  # a pull's extractor is a run
+            started.append(p)
+        return p
+
+    late = []
+
+    def killpg(pgid, sig):
+        late.extend(p.args for p in started if p.pid == pgid and p.returncode is not None)
+        return real_killpg(pgid, sig)
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(os, "killpg", killpg)
+    out = io.StringIO()
+    if what == "pull":
+        code = copying.execute(["hpc-test:/work/me/res", str(tree / "phi" / "p")],
+                               str(tree / "repo"), dict(os.environ), out)
+        assert code == 0, out.getvalue()
+    elif what == "ssh-G":
+        assert remote.ssh_print(str(tree / "home" / "phiward-ssh"), "hpc-test") is not None
+    elif what == "ssh-O":
+        remote.shared_socket(cfg, "hpc-test")
+    else:
+        run.start(["/bin/sleep", "0"], []).wait()  # ended and reaped, not yet taken out
+        run.end_all()
+    assert started, "no ssh ran"
+    assert late == [], f"{what}: a signal to a reaped process group: {late}"
+
+
+def test_setups_ssh_g_runs_in_the_terminals_own_process_group(tree, hpc):
+    """setup asks `ssh -G` as the operator's own ssh would: in the terminal's process group
+    and session (a `Match exec` that uses the terminal sees it; a Ctrl-C or a closed terminal
+    reaches ssh and its helpers), not in a group of its own as the broker's queries run."""
+    fake = tree / "pub" / "fake-ssh"
+    text = fake.read_text()
+    assert '*" -G "*) printf' in text
+    seen = tree / "pgid-seen"
+    fake.write_text(text.replace('*" -G "*) printf',
+                                 f'*" -G "*) ps -o pgid= -p $$ > {seen}; printf'))
+    got = remote.ssh_identity(str(tree / "home" / "phiward-ssh"), "hpc-test", confined=False)
+    assert got is not None
+    assert int(seen.read_text().strip()) == os.getpgrp()
+
+
+@needs_confine
 @pytest.mark.parametrize("how", ["timeout", "ctrl-c"])
 def test_an_ssh_g_that_hangs_or_is_interrupted_ends_with_its_helper(tree, hpc, monkeypatch,
                                                                     how):
     """`ssh -G` reads the ssh config, whose `Match exec` may start a helper that hangs. On the
-    query's timeout, or a Ctrl-C while ssh starts (setup runs it in the operator's terminal),
+    query's timeout, or a Ctrl-C while ssh starts (doctor runs it in the operator's terminal),
     ssh and the helper end, and the call returns at once."""
     fake_visible(tree)
     word = {"timeout": "627.1", "ctrl-c": "629.1"}[how]
