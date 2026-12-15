@@ -55,9 +55,9 @@ A fresh reviewer (Opus or Fable) runs it before every push.
   check that is still to run.
 
 After the fixes, commit them and run the pass again on the whole diff. Repeat until a pass
-finds no major or minor finding, at most 3 passes. Code that changed after the last pass gets a pass. When the
-same mechanism gets a finding twice, redesign it (step 1); do not patch it a third time. When 3
-passes still leave findings, do not push: redesign, or ask the user.
+finds no major or minor finding, at most 3 passes. Code that changed after the last pass gets a
+pass. When the same mechanism gets a finding twice, redesign it (step 1); do not patch it a
+third time. When 3 passes still leave findings, do not push: redesign, or ask the user.
 
 ## Review rules
 
