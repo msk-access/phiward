@@ -1650,7 +1650,10 @@ phiward: keep protected data out of them, or reach it through the gateway (<code
 </code></pre></div>
 <p><code>launch</code> passes the arguments after <code>--</code> to the tool and needs no terminal. Give the tool its login
 in <code>CLAUDE_CODE_OAUTH_TOKEN</code> or <code>ANTHROPIC_API_KEY</code> (the agent can read it).</p>
-<p><code>--report</code> writes a JSON file whenever <code>launch</code> ends, also when nothing could run. A report that
+<p><code>--report</code> writes a JSON file whenever <code>launch</code> ends, also when nothing could run, except when
+<code>launch</code> refuses before it can check the report's place (the place is refused, or
+<code>CLAUDE_CONFIG_DIR</code> is a relative path): then nothing is written and the exit status is 2. So a
+script checks the exit status first: an earlier report at that path is not this run's. A report that
 says <code>needs_review: true</code> is written before the tool starts, so a crash or a signal leaves one too.
 Give a file path outside every place the session can write (the project, the spool, the temp folder,
 <code>~/.phiward</code>, in any spelling). It must not be a file that controls the guards (phiward's config or

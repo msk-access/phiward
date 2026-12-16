@@ -2663,7 +2663,8 @@ contributor (it can be committed) and puts the personal part into <code>.claude/
   <code>install --user</code> reads only your user config, wherever it runs; <code>install --project</code> also reads
   the project's <code>.phiward.toml</code>.</li>
 <li><code>install --user</code> writes <code>settings.json</code> where Claude Code reads it: in <code>$CLAUDE_CONFIG_DIR</code>
-  when you set that variable, else in <code>~/.claude</code> (the file <code>doctor</code> reads too).</li>
+  when you set that variable (an absolute path: phiward refuses a relative one), else in
+  <code>~/.claude</code> (the file <code>doctor</code> reads too).</li>
 <li><code>install</code> only adds entries. When you remove a root from the config, remove it from
   <code>denyRead</code> and <code>denyWrite</code> by hand.</li>
 <li>Without a terminal, <code>install --write</code> refuses unless <code>--yes</code> is given. The guided first run

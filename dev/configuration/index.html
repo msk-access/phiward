@@ -2824,7 +2824,7 @@ or set of roots.</p>
 </tr>
 <tr>
 <td><code>CLAUDE_CONFIG_DIR</code></td>
-<td>Claude Code's user settings folder (default <code>~/.claude</code>). When it is set, Claude Code reads <code>.claude.json</code> (its user and local MCP servers) from it in place of <code>~/.claude.json</code>, and so do <code>mcp list</code>, <code>wrap</code>, <code>doctor</code> and the hook.</td>
+<td>Claude Code's user settings folder (default <code>~/.claude</code>). When it is set, Claude Code reads <code>.claude.json</code> (its user and local MCP servers) from it in place of <code>~/.claude.json</code>, and so do <code>mcp list</code>, <code>wrap</code>, <code>doctor</code> and the hook. It must be an absolute path: Claude Code takes a relative one in the folder it starts in, so phiward cannot tell which files it reads. With a relative value every phiward command refuses (when Claude Code loads the phiward hooks, they refuse every tool call and every prompt; <code>launch --report</code> writes no report) and <code>doctor</code> reports a PROBLEM; set the absolute path of the folder you meant. An empty value counts as unset.</td>
 </tr>
 </tbody>
 </table>
