@@ -6,6 +6,7 @@ ssh, and otherwise records what it receives. It also tries to read a fake key, w
 profile must refuse. The real push and pull against a cluster are checked by hand."""
 
 import io
+import json
 import os
 import shutil
 import signal
@@ -783,6 +784,8 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
         assert not stopper.is_alive(), "the stop did not end"
         assert _wait_for(lambda: not _running(word), 3), \
             f"{what}: a process outlived the broker's stop"
+        if what == "run":  # its start ends it, then removes its scratch
+            worker.join(15)
         left = [n for n in (os.listdir(cfg.cache_dir) if os.path.isdir(cfg.cache_dir) else [])
                 if n.startswith(run.SCRATCH_PREFIXES)]
         assert left == [], f"{what}: scratch left after the stop: {left}"
@@ -958,11 +961,22 @@ def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypat
             handlers[signal.SIGTERM](signal.SIGTERM, None)
             return real_gateway(*a, **k)
         monkeypatch.setattr(remote.confine, "gateway_command", gateway_command)
+    # another broker (its own spool, the same home and cache) serves on: a broker stopped in
+    # its start leaves its status and its scratch alone
+    from phiward import config
+    other = json.dumps({"v": 1, "pid": os.getppid(), "spool": "/FAKE-other-spool"})
+    os.makedirs(os.path.dirname(config.status_path()), mode=0o700, exist_ok=True)
+    Path(config.status_path()).write_text(other)
+    os.chmod(config.status_path(), 0o600)
+    live = Path(config.cache_dir()) / "run-FAKE-other"
+    live.mkdir(parents=True)
     began = time.monotonic()
     try:
         assert broker.main([]) == 0
         took = time.monotonic() - began
         assert len(asked) == (1 if when == "asking" else 0) and took < 15, (len(asked), took)
         assert _wait_for(lambda: not _running(word), 3), "a query's helper still runs"
+        assert Path(config.status_path()).read_text() == other, "another broker's status went"
+        assert live.is_dir(), "another broker's scratch went"
     finally:
         _kill(word)

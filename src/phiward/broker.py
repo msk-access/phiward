@@ -700,6 +700,10 @@ class Broker:
             pass
 
     def serve(self) -> int:
+        # stopped in its start: it serves nothing, so it sweeps nothing (the sweep below takes
+        # every scratch folder in the cache, also another broker's)
+        if self.stopping:
+            return 0
         last_gc = last_beat = last_status = 0.0
         from phiward import run as run_mod
         if run_mod.sweep_scratch(config.cache_dir()):
@@ -1077,6 +1081,14 @@ def write_status(last: Optional[Dict[str, Any]] = None,
 
 
 def remove_status() -> None:
+    """Remove the status file when this broker wrote it: another broker (its own spool, the
+    same home) may serve on, also when this one stopped in its start."""
+    import socket as _socket
+    from phiward import procinfo
+    st, me = _read_status_file(), procinfo.info(os.getpid())
+    if (me is None or (st.get("pid"), st.get("start"), st.get("host"))
+            != (os.getpid(), me[1], _socket.gethostname())):
+        return
     try:
         os.unlink(config.status_path())
     except OSError:
