@@ -146,10 +146,15 @@ def _log(msg: str) -> None:
 # the processes the broker started that may still run: process group -> (the process, the
 # folders that go with it: scratch, which may hold copies of protected data). `start`
 # registers each under the lock once it started, and ends it there if the registry closed
-# meanwhile; `end_all` closes the registry under it: nothing started runs on after that, and
-# the stop does not wait for a start (one still starting when the broker exits is not followed)
+# meanwhile; `end_all` closes the registry under it: nothing started runs on after that. The
+# stop waits START_GRACE seconds at most for starts under way (`_STARTING`): the broker may
+# exit before such a start could end its process (one still starting after that is not
+# followed; on Linux the gateway ends with the broker)
 _RUNNING: Dict[int, Tuple["subprocess.Popen", Tuple[str, ...]]] = {}
 _RUNNING_LOCK = threading.Lock()
+_STARTED = threading.Condition(_RUNNING_LOCK)
+_STARTING = 0
+START_GRACE = 5.0
 _CLOSED = False
 SCRATCH_PREFIXES = ("run-", "pull-")
 # after its command ends, a request reads what is already in the pipe for at most this long: a
@@ -193,18 +198,23 @@ def start(argv: Sequence[str], folders: Sequence[str], fds: Sequence[int] = (),
     """Start `argv` in a process group of its own and register it, with `folders` (`end_all`
     removes them), under the registry's lock; `fds` are passed to it, and closed here. Refused
     (Stopping) once the broker stops: nothing starts, and a process that started while the
-    broker stopped is ended (the lock is not held while it starts: a start that stalls does
-    not hold up the stop). A Ctrl-C in the main
+    broker stopped is ended (the lock is not held while it starts: a start that stalls holds
+    up the stop START_GRACE seconds at most). A Ctrl-C in the main
     thread while it starts is held, then raised again once the process is known; on any
     exception after the start its group is ended first: no group runs without a pid that
     ends it. The caller calls `end` when it is done with the process."""
+    global _STARTING
     proc: Optional[subprocess.Popen] = None
     held = None
+    counted = False
     try:
         try:
             held = _hold_sigint()
-            if _CLOSED:
-                raise Stopping("the broker is stopping")
+            with _RUNNING_LOCK:
+                if _CLOSED:
+                    raise Stopping("the broker is stopping")
+                _STARTING += 1  # a stop waits for it (START_GRACE)
+                counted = True
             proc = subprocess.Popen(list(argv), start_new_session=True, close_fds=True,
                                     pass_fds=tuple(fds), **popen)  # type: ignore[call-overload]
             with _RUNNING_LOCK:
@@ -225,6 +235,11 @@ def start(argv: Sequence[str], folders: Sequence[str], fds: Sequence[int] = (),
             end(proc)
             _reap(proc)
         raise
+    finally:
+        if counted:  # after a stop's `end` above: the stop waited for that
+            with _RUNNING_LOCK:
+                _STARTING -= 1
+                _STARTED.notify_all()
     return proc
 
 
@@ -350,7 +365,8 @@ def close() -> None:
 
 
 def end_all() -> None:
-    """The broker stops: the registry closes (nothing starts after this), every registered
+    """The broker stops: the registry closes (nothing starts after this), starts under way
+    are waited for (START_GRACE seconds at most: each ends its own process), every registered
     process group is killed and its folders removed. A Ctrl-C meanwhile is dropped: the broker
     is stopping already, and the rest of the stop still runs."""
     global _CLOSED
@@ -358,6 +374,9 @@ def end_all() -> None:
     try:
         with _RUNNING_LOCK:
             _CLOSED = True
+            # a start under way ends its process itself (the registry is closed), unless the
+            # broker exits first: wait for it, a while at most
+            _STARTED.wait_for(lambda: _STARTING == 0, START_GRACE)
             running = list(_RUNNING.values())
             for proc, _folders in running:
                 # also once it ended: what it started may run on in its group (its request

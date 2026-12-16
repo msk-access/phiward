@@ -714,16 +714,17 @@ def _kill(word):
 
 
 @needs_confine
-@pytest.mark.parametrize("what", ["run", "cancelled", "ended", "pull", "ssh-G", "ssh-O"])
+@pytest.mark.parametrize("what", ["run", "starting", "cancelled", "ended", "pull", "ssh-G", "ssh-O"])
 def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what):
     """The broker stops (`run.end_all`, then it exits) while a request's process starts or
-    runs: a command whose start has not returned yet, a cancelled command whose request has
+    runs: a command whose start has not returned yet (one that returns soon is waited for: the
+    broker may exit before its start could end it), a cancelled command whose request has
     not ended yet, a command that ended (not reaped yet: nothing reaps it before its group
     ends) while what it started in its group runs on, a pull's ssh, an `ssh -G` whose config runs a helper, the `ssh -O check` of the shared
     connection. Each process ends with the stop, the requests' scratch folders are removed,
     and nothing starts after it."""
     fake_visible(tree)
-    word = {"run": "623.1", "cancelled": "613.1", "ended": "611.1", "pull": "619.1",
+    word = {"run": "623.1", "starting": "625.1", "cancelled": "613.1", "ended": "611.1", "pull": "619.1",
             "ssh-G": "621.1", "ssh-O": "617.1"}[what]
     fake = tree / "pub" / "fake-ssh"
     if what == "pull":
@@ -744,6 +745,8 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
             # started, not returned yet (a start can stall: a cwd on a hung file system):
             # until the stop is done. The stop does not wait for a start
             stopped.wait(30)
+        if what == "starting" and f"sleep {word}" in " ".join(map(str, argv)):
+            time.sleep(1)  # started; its start returns in a second, after the stop began
         if what == "cancelled" and f"sleep {word}" in " ".join(map(str, argv)):
             held.append(p)
         return p
@@ -757,7 +760,7 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
     monkeypatch.setattr(run, "exited", exited)
     monkeypatch.setattr(subprocess, "Popen", popen)
     out = io.StringIO()
-    if what in ("run", "cancelled"):
+    if what in ("run", "starting", "cancelled"):
         work = lambda: run.run_confined(["/bin/sleep", word], cfg, Sanitizer.from_config(cfg),
                                         [], False, out, cancelled=cancel.is_set)
     elif what == "ended":  # the request has not taken it out of the registry yet
@@ -785,6 +788,8 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
         stopper.start()
         stopper.join(10)
         assert not stopper.is_alive(), "the stop did not end"
+        if what == "starting":  # the broker exits now: nothing else would end it
+            assert not _running(word), "a process whose start was under way outlived the stop"
         assert _wait_for(lambda: not _running(word), 3), \
             f"{what}: a process outlived the broker's stop"
         if what == "run":  # its start ends it, then removes its scratch

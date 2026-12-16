@@ -268,6 +268,7 @@ def _broker_registry_open(monkeypatch):
     from phiward import run
     monkeypatch.setattr(run, "_CLOSED", False, raising=False)
     monkeypatch.setattr(run, "_RUNNING", {}, raising=False)
+    monkeypatch.setattr(run, "_STARTING", 0, raising=False)
 
 
 @pytest.fixture(autouse=True)
