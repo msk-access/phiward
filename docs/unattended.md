@@ -202,17 +202,18 @@ in `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` (the agent can read it).
 
 `--report` writes a JSON file when `launch` ends, also when nothing could run. Some ends write
 none: `launch` refuses before it can check the report's place (the place is refused, or
-`CLAUDE_CONFIG_DIR` is a relative path; the exit status is 2), `launch` does not start or is
-killed, or the file cannot be written. A report an earlier run left at that path would then look
-like this run's. So remove it before each run, and stop when that fails (`rm -f ... || exit 1`, as
-above), or give each run a new path. No report after the run means this run wrote none: stop, and
-read what `launch` printed. A report that
-says `needs_review: true` is written before the tool starts, so a crash or a signal leaves one too.
+`CLAUDE_CONFIG_DIR` is a relative path; the exit status is 2), `launch` does not start, crashes or
+is killed before the tool starts, or the file cannot be written. A report an earlier run left at
+that path would then look like this run's. So remove it before each run, and stop when that fails
+(`rm -f ... || exit 1`, as above), or give each run a new path. No report after the run means this
+run wrote none: stop, and read what `launch` printed. A report that says `needs_review: true` is
+written before the tool starts, so a crash or a signal after that leaves one too.
 Give a file path outside every place the session can write (the project, the spool, the temp folder,
 `~/.phiward`, in any spelling). It must not be a file that controls the guards (phiward's config or
 code, Claude Code's settings, a hidden credential). Otherwise nothing runs. The file is written new
-and moved into place, so nothing the session left at that path is opened. For `launch` inside `launch` it is written with `exit: null` before the tool
-takes over the process (the outer `launch` reports the run). It holds:
+and moved into place, so nothing the session left at that path is opened. For `launch` inside
+`launch` it is written with `exit: null` before the tool takes over the process (the outer `launch`
+reports the run). It holds:
 
 - `exit`: the tool's exit status;
 - `ran`: whether the tool started;

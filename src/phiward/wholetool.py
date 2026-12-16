@@ -61,12 +61,12 @@ Options:
                 nobody watching (`-- claude -p ...`): exit, ran, needs_review (true when the
                 tool did not run, or the session changed instructions, files that run later,
                 settings or git control files), project_changed (counts by kind) and the lines
-                launch printed. Written on every exit after launch checks FILE's place, as a
-                new file moved into place. FILE must be outside every place the session can
-                write (the project, the spool, the temp folder, ~/.phiward); otherwise
-                nothing runs. Some ends write no report (a refusal before that check, a
-                crash): remove FILE before each run (rm -f FILE), so an earlier run's report
-                cannot pass for this one, and stop when no report is there.
+                launch printed. Written when launch ends after it checks FILE's place (not
+                after a crash or a kill), as a new file moved into place. FILE must be
+                outside every place the session can write (the project, the spool, the temp
+                folder, ~/.phiward); otherwise nothing runs. A refusal before that check
+                writes no report either: remove FILE before each run (rm -f FILE), so an
+                earlier run's report cannot pass for this one, and stop when none is there.
   --entry ID    written by `phiward mcp wrap` into a wrapped MCP server's entry: the
                 server's profile (also keeps the project's .git folders read-only as a
                 whole). Not for you to type.
