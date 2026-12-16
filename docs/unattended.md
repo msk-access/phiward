@@ -205,9 +205,11 @@ none: `launch` refuses before it can check the report's place (the place is refu
 `CLAUDE_CONFIG_DIR` is a relative path; the exit status is 2), `launch` does not start, crashes or
 is killed before the tool starts, or the file cannot be written. A report an earlier run left at
 that path would then look like this run's. So remove it before each run, and stop when that fails
-(`rm -f ... || exit 1`, as above), or give each run a new path. No report after the run means this
-run wrote none: stop, and read what `launch` printed. A report that says `needs_review: true` is
-written before the tool starts, so a crash or a signal after that leaves one too.
+(`rm -f ... || exit 1`, as above), or give each run a new path. Runs that may overlap each need a
+path of their own: removing the file does not keep two runs that share a path apart. No report
+after the run means this run wrote none: stop, and read what `launch` printed. A report that says
+`needs_review: true` is written before the tool starts, so a crash or a signal after that leaves one
+too.
 Give a file path outside every place the session can write (the project, the spool, the temp folder,
 `~/.phiward`, in any spelling). It must not be a file that controls the guards (phiward's config or
 code, Claude Code's settings, a hidden credential). Otherwise nothing runs. The file is written new

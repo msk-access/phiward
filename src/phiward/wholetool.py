@@ -66,8 +66,9 @@ Options:
                 outside every place the session can write (the project, the spool, the temp
                 folder, ~/.phiward); otherwise nothing runs. A refusal before that check
                 writes no report either: remove FILE before each run (rm -f FILE, and stop
-                when that fails), so an earlier run's report cannot pass for this one. Stop
-                when no report is there or launch exits with a status other than 0.
+                when that fails), so an earlier run's report cannot pass for this one; runs
+                that may overlap each need their own FILE. Stop when no report is there,
+                when launch exits with a status other than 0, or when needs_review is true.
   --entry ID    written by `phiward mcp wrap` into a wrapped MCP server's entry: the
                 server's profile (also keeps the project's .git folders read-only as a
                 whole). Not for you to type.
