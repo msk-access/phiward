@@ -65,8 +65,9 @@ Options:
                 after a crash or a kill), as a new file moved into place. FILE must be
                 outside every place the session can write (the project, the spool, the temp
                 folder, ~/.phiward); otherwise nothing runs. A refusal before that check
-                writes no report either: remove FILE before each run (rm -f FILE), so an
-                earlier run's report cannot pass for this one, and stop when none is there.
+                writes no report either: remove FILE before each run (rm -f FILE, and stop
+                when that fails), so an earlier run's report cannot pass for this one. Stop
+                when no report is there or launch exits with a status other than 0.
   --entry ID    written by `phiward mcp wrap` into a wrapped MCP server's entry: the
                 server's profile (also keeps the project's .git folders read-only as a
                 whole). Not for you to type.

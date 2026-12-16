@@ -227,7 +227,9 @@ reports the run). It holds:
 - `git_control_changed`: the git control files that changed (Linux);
 - `notes`: every line `launch` printed at the end.
 
-A script should stop, and a person should read the notes, when `needs_review` is true. Accept
+A script should stop, and a person should read the notes, when `launch` exits with a status other
+than 0 or when `needs_review` is true. A tool that fails without changing a flagged file leaves
+`needs_review: false`, so check the exit status too; the report still has the details. Accept
 nothing from quarantine without reading it (`phiward carryover show`).
 
 ## Risks that grow when nobody watches
