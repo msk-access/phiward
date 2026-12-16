@@ -1062,11 +1062,14 @@ def _status(fingerprint: Optional[str] = None) -> Dict[str, Any]:
             "roots": cfg.user_roots, "patterns": cfg.user_patterns,
             "path": command_env().get("PATH", ""),
             # the config fingerprint the broker took at start (config_print): a hash only
-            "config_print": fingerprint}
+            "config_print": fingerprint, "owner": _OWNER}
 
 
-# the status file this broker wrote last, as (device, inode): the only one it removes
-_WROTE: Optional[Tuple[int, int]] = None
+# this broker's mark in the status file it writes (a random word, the same for its life), and
+# whether it wrote one: it removes only a status file that carries its mark (an inode number
+# may be reused by another broker's file)
+_OWNER = secrets.token_hex(16)
+_WROTE = False
 
 
 def write_status(last: Optional[Dict[str, Any]] = None,
@@ -1080,21 +1083,23 @@ def write_status(last: Optional[Dict[str, Any]] = None,
     path = config.status_path()
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        _WROTE = safeio.write_new(path, json.dumps(status))
+        safeio.write_new(path, json.dumps(status))
+        _WROTE = True
     except OSError:
         pass
     return status
 
 
 def remove_status() -> None:
-    """Remove the status file this broker wrote, and only that file: it is moved aside first (a
-    rename is atomic), then removed when it is the file written, or put back when it is not
-    (another broker wrote the same name since: two containers with one host name and one
-    home folder). A newer file in its place meanwhile wins."""
+    """Remove the status file this broker wrote, and only a file that carries its mark: it is
+    moved aside first (a rename is atomic), then removed when it is this broker's, or put back
+    when it is not (another broker wrote the same name since: two containers with one host name
+    and one home folder). A newer file in its place meanwhile wins. A reader may find no file
+    while it is aside."""
     global _WROTE
-    if _WROTE is None:
+    if not _WROTE:
         return
-    mine, _WROTE = _WROTE, None
+    _WROTE = False
     path = config.status_path()
     aside = f"{path}.{secrets.token_hex(8)}.gone"
     try:
@@ -1102,14 +1107,14 @@ def remove_status() -> None:
     except OSError:
         return
     try:
-        st = os.lstat(aside)
-        if (st.st_dev, st.st_ino) != mine:
+        if _owner_of(aside) != _OWNER:
             try:
                 os.link(aside, path)  # back, unless a newer file is there already
             except FileExistsError:
                 pass
-            except OSError:  # no hard links here: back by a rename
-                os.rename(aside, path)
+            except OSError:  # no hard links here: back by a rename, only into a free name
+                if not os.path.lexists(path):
+                    os.rename(aside, path)
     except OSError:
         pass
     finally:
@@ -1117,6 +1122,22 @@ def remove_status() -> None:
             os.unlink(aside)
         except OSError:
             pass
+
+
+def _owner_of(path: str) -> Optional[str]:
+    """The mark of the broker that wrote the status file at `path` (never through a link)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        data = json.loads(os.read(fd, MAX_REQUEST).decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(fd)
+    owner = data.get("owner") if isinstance(data, dict) else None
+    return owner if isinstance(owner, str) else None
 
 
 def _serving(spool: str) -> Tuple[str, Dict[str, Any]]:
@@ -1246,9 +1267,10 @@ def other_spools(spool: str) -> List[str]:
     check PHIWARD_SPOOL on both sides."""
     out = [s for s in (other_spool(spool),) if s]
     folder = config.status_dir()
+    mine = f"broker-{config.host_word()}-"
     try:
         names = sorted(n for n in os.listdir(folder)
-                       if n.startswith("broker-") and n.endswith(".json"))
+                       if n.startswith(mine) and n.endswith(".json"))
     except OSError:
         names = []
     for n in names:
@@ -1393,6 +1415,8 @@ def main(argv: List[str]) -> int:
         run_mod.end_all()  # running requests end with the broker, their scratch removed
         if broker is not None:
             broker.drain()
-        run_mod.release_scratch()
+        if not run_mod.release_scratch() and broker is not None:
+            broker.say("part of this broker's scratch folder could not be removed; the next "
+                       "broker start on this host removes it")
         spool.unlink("broker.alive")
         remove_status()

@@ -456,12 +456,19 @@ def sandbox_denied(env: Optional[Dict[str, str]] = None, account_home: bool = Tr
 
 
 def host_word(host: Optional[str] = None) -> str:
-    """This host's name (or `host`) as one word for a file name: letters, digits, `.`, `_` and
-    `-` kept, anything else `_`, at most 64 characters."""
+    """This host's name (or `host`) as one word for a file name: the name itself when it has
+    only letters, digits, `.`, `_` and `-` and at most 64 of them; else those characters kept,
+    any other `_`, cut to 48, then `~` and 8 hex digits of the name's hash."""
     if host is None:
         import socket
         host = socket.gethostname()
-    return re.sub(r"[^A-Za-z0-9._-]", "_", host)[:64] or "_"
+    word = re.sub(r"[^A-Za-z0-9._-]", "_", host)
+    if word != host or len(word) > 64 or not word:
+        # two names never meet in one word: a rewritten one ends in `~` and a hash of the name
+        import hashlib
+        h = hashlib.sha256(host.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+        word = f"{word[:48]}~{h}"
+    return word
 
 
 def status_dir(env: Optional[Dict[str, str]] = None) -> str:

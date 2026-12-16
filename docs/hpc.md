@@ -417,6 +417,9 @@ Brokers on several nodes may share your home folder and its cache. Each uses a s
 and a status file of its own, and removes only its own. A broker that was killed leaves its
 scratch folder: the next broker on that node removes it. `doctor` lists the scratch folders of
 brokers on other nodes; remove one by hand only when no broker runs on that node any more.
+The broker holds its scratch folder by a lock (`flock`), so the cache must be on a file system
+that takes one (Lustre: mounted with `-o flock`); where it cannot, the broker does not start and
+says why. Point `XDG_CACHE_HOME` at a local folder of the node if needed.
 
 A probe of Claude Code's sandbox engine (`@anthropic-ai/sandbox-runtime` 0.0.81) on a RHEL 8
 login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:

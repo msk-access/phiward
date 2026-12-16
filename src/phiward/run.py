@@ -329,37 +329,41 @@ _SCRATCH: Optional[Tuple[str, int]] = None
 
 
 def _owned_name(name: str) -> Optional[str]:
-    """The host word of a broker's scratch folder name, or None."""
-    m = re.fullmatch(r"b-(.+)-[0-9a-f]{16}", name)
+    """The host word of a broker's scratch folder name (`b-<host>-<16 hex>`, or `.new-<host>-...`
+    while a start makes it), or None."""
+    m = re.fullmatch(r"b-(.+)-[0-9a-f]{16}", name) or re.fullmatch(r"\.new-(.+)-[^-]+", name)
     return m.group(1) if m else None
 
 
-def _lock_free(folder: str) -> Optional[int]:
-    """The descriptor of the lock of a broker's scratch `folder`, taken: its broker has ended.
-    None when it is held (its broker runs) or cannot be told (no lock file, not a plain file
-    of this user, a link): such a folder is left."""
+def _lock_state(folder: str) -> Tuple[str, Optional[int]]:
+    """Whether the broker that owns scratch `folder` has ended: ("free", the descriptor of its
+    lock, now taken), ("held", None) while it runs, or ("unknown", None) when it cannot be told
+    (no lock file, not a plain file of this user, a link, or a file system where the lock cannot
+    be taken: an NFS client wants it open for writing, Lustre without `flock` refuses it)."""
+    import errno
     import fcntl
     try:
         fd = os.open(os.path.join(folder, OWNER_LOCK),
-                     os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+                     os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
     except OSError:
-        return None
+        return "unknown", None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
             raise OSError("not a lock of this user")
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    except OSError as exc:
         os.close(fd)
-        return None
-    return fd
+        return ("held" if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN) else "unknown"), None
+    return "free", fd
 
 
 def sweep_scratch(cache: str) -> int:
     """At the broker's start: remove the scratch folders of brokers of this host that ended
-    without removing theirs (killed, or the machine stopped): those whose lock is free. Never
-    another host's (a lock there may not reach here), a running broker's, or one that cannot be
-    told; folders only, never through a link. How many were removed."""
+    without removing theirs (killed, or the machine stopped), also one a killed start left half
+    made: those whose lock is free. Never another host's (a lock there may not reach here), a
+    running broker's, or one whose owner cannot be told; folders only, never through a link.
+    How many were removed."""
     me = config.host_word()
     n = 0
     try:
@@ -369,7 +373,7 @@ def sweep_scratch(cache: str) -> int:
     for e in entries:
         if _owned_name(e.name) != me or not e.is_dir(follow_symlinks=False):
             continue
-        fd = _lock_free(e.path)
+        state, fd = _lock_state(e.path)
         if fd is None:
             continue
         try:
@@ -415,15 +419,16 @@ def own_scratch(cache: str) -> int:
     return n
 
 
-def release_scratch() -> None:
+def release_scratch() -> bool:
     """At the broker's stop, after its requests ended (`end_all`): its own scratch folder goes,
-    then its lock."""
+    then its lock. False when part of the folder stayed (the next start on this host removes
+    it)."""
     global _SCRATCH
     if _SCRATCH is None:
-        return
+        return True
     (folder, fd), _SCRATCH = _SCRATCH, None
     try:
-        safeio.remove_tree(folder)
+        return safeio.remove_tree(folder)
     finally:
         os.close(fd)
 
@@ -439,8 +444,8 @@ def scratch_root() -> str:
 def left_scratch(cache: str) -> List[Tuple[str, str]]:
     """For doctor: the scratch folders in `cache` that no running broker of this host owns and
     no broker start removes, as (path, where it came from): an older phiward's (at the top of
-    the cache), another host's broker's, and one a start left half made. A broker's own of this
-    host whose lock is free is removed at the next broker start on this host: listed too, as
+    the cache), another host's broker's, and one of this host whose owner cannot be told. One
+    of this host whose lock is free is removed at the next broker start here: listed too, as
     is. Nothing is removed here."""
     me = config.host_word()
     out: List[Tuple[str, str]] = []
@@ -454,16 +459,18 @@ def left_scratch(cache: str) -> List[Tuple[str, str]]:
         host = _owned_name(e.name)
         if e.name.startswith(SCRATCH_PREFIXES):
             out.append((e.path, "an older phiward's broker"))
-        elif e.name.startswith(".new-"):
-            out.append((e.path, "a broker start that did not finish"))
         elif host is not None and host != me:
             out.append((e.path, f"a broker on the host {host}"))
         elif host == me:
-            fd = _lock_free(e.path)
+            state, fd = _lock_state(e.path)
             if fd is not None:
                 os.close(fd)
+            if state == "free":
                 out.append((e.path, "a broker of this host that was killed (the next broker "
                                     "start here removes it)"))
+            elif state == "unknown":
+                out.append((e.path, "a broker of this host whose lock cannot be checked here, "
+                                    "so its owner cannot be told"))
     return out
 
 

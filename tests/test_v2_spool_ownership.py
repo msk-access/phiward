@@ -152,8 +152,7 @@ def test_a_stopping_broker_removes_only_the_status_it_wrote(tree, monkeypatch, t
     brokermod.write_status()
     path = config.status_path()
     theirs = json.dumps({"v": 1, "pid": 1, "host": "FAKE-other", "spool": "/FAKE-spool"})
-    from phiward import procinfo
-    real_info, real_lstat = procinfo.info, os.lstat
+    real_open = os.open
     once = []
 
     def write_theirs():
@@ -162,22 +161,32 @@ def test_a_stopping_broker_removes_only_the_status_it_wrote(tree, monkeypatch, t
             Path(path).write_text(theirs)
             os.chmod(path, 0o600)
 
-    def info(pid):  # this broker looks at what is there: the other one writes now
-        got = real_info(pid)
-        write_theirs()
-        return got
-
-    def lstat(p, *a, **k):
-        got = real_lstat(p, *a, **k)
+    def look(p, *a, **k):  # this broker looks at the file it took: the other one writes now
+        fd = real_open(p, *a, **k)
         if os.path.basename(str(p)).startswith("broker"):
             write_theirs()
-        return got
+        return fd
     with monkeypatch.context() as mp:
-        mp.setattr(procinfo, "info", info)
-        mp.setattr(os, "lstat", lstat)
+        mp.setattr(os, "open", look)
         brokermod.remove_status()
     assert once, "the other broker never wrote"
     assert Path(path).read_text() == theirs, "the other broker's newer status went"
+
+
+def test_a_stopping_broker_leaves_a_status_another_broker_wrote_before(tree, monkeypatch,
+                                                                       tmp_path):
+    """The other broker replaced this one's status file earlier: at this one's stop the file
+    stays, also when the file system gave it the inode number this one's file had."""
+    monkeypatch.setenv("PHIWARD_SPOOL", str(tmp_path / "spool"))
+    brokermod.write_status()
+    path = config.status_path()
+    theirs = json.dumps({"v": 1, "pid": 1, "host": "FAKE-other", "spool": "/FAKE-spool",
+                         "owner": "0" * 32})
+    with open(path, "w") as fh:  # in this one's inode: as a reused inode number looks
+        fh.write(theirs)
+    brokermod.remove_status()
+    assert Path(path).read_text() == theirs, "the other broker's status went"
+    assert os.listdir(os.path.dirname(path)) == [os.path.basename(path)]
 
 
 def _owned(cache, host, held):
@@ -200,17 +209,21 @@ def test_a_broker_start_removes_only_a_stopped_brokers_scratch_of_this_host(tree
     host's (a lock there may not reach here) and an older phiward's (at the top of the cache:
     no owner to ask), and removes its own at its stop. Doctor names what is left, with the
     step that removes it."""
-    import socket
     cache = config.cache_dir()
     os.makedirs(cache, mode=0o700, exist_ok=True)
-    dead, _ = _owned(cache, socket.gethostname(), held=False)
-    live, fd = _owned(cache, socket.gethostname(), held=True)
+    dead, _ = _owned(cache, config.host_word(), held=False)
+    live, fd = _owned(cache, config.host_word(), held=True)
+    # a start killed before its folder got its name: its lock is free too
+    half = Path(cache) / f".new-{config.host_word()}-FAKE"
+    half.mkdir()
+    (half / run.OWNER_LOCK).write_text("")
     elsewhere, _ = _owned(cache, "FAKE-node9", held=False)
     old = Path(cache) / "run-FAKE-old"
     old.mkdir()
     try:
         assert _second_broker(monkeypatch, str(tmp_path / "spool"), "ready") == 0
         assert not dead.exists(), "a killed broker's scratch is left"
+        assert not half.exists(), "a killed start's half-made scratch is left"
         assert live.is_dir() and elsewhere.is_dir() and old.is_dir()
         assert sorted(n for n in os.listdir(cache) if n.startswith("b-")) == \
             sorted([live.name, elsewhere.name]), "the broker left its own scratch folder"
@@ -235,3 +248,19 @@ def test_without_its_broker_no_command_runs_or_makes_scratch(tree):
                             False, out)
     assert code != 0 and "FAKE-x" not in out.getvalue(), out.getvalue()
     assert not os.path.isdir(cfg.cache_dir) or _scratch_folders(cfg.cache_dir) == set()
+
+
+def test_a_lock_that_cannot_be_checked_keeps_the_folder_and_doctor_names_it(tree, monkeypatch):
+    """A file system where the lock cannot be taken or tested (an NFS client that refuses it,
+    Lustre without `flock`): the folder of a broker of this host is not removed, as its owner
+    cannot be told, and doctor names it."""
+    import errno
+    cache = config.cache_dir()
+    os.makedirs(cache, mode=0o700, exist_ok=True)
+    left, _ = _owned(cache, config.host_word(), held=False)
+
+    def flock(fd, op):
+        raise OSError(errno.EBADF, "FAKE: no lock on this file system")
+    monkeypatch.setattr(fcntl, "flock", flock)
+    assert run.sweep_scratch(cache) == 0 and left.is_dir()
+    assert str(left) in [p for p, _why in run.left_scratch(cache)]
