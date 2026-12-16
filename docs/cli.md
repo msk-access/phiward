@@ -331,7 +331,7 @@ usage: phiward launch [--tool NAME] [--memory] [--report FILE] [--entry ID] [--]
 |---|---|
 | `--tool NAME` | The agent tool: `claude`, or `generic` (the default). |
 | `--memory` | Turn Claude Code's auto memory on. |
-| `--report FILE` | Write a JSON report there when launch ends, for a run with nobody watching. |
+| `--report FILE` | Write a JSON report there when launch ends, for a run with nobody watching. Remove FILE before each run: a refusal before launch checks its place writes none ([unattended.md](unattended.md#mode-b-with-nobody-watching)). |
 | `--entry ID` | Written by `phiward mcp wrap` into a wrapped server's entry. Not for you to type. |
 | `--` | End the options. PROGRAM and its arguments follow. |
 | `-h`, `--help` | Show the help. |

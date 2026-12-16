@@ -63,7 +63,9 @@ Options:
                 settings or git control files), project_changed (counts by kind) and the lines
                 launch printed. Written on every exit, as a new file moved into place. FILE
                 must be outside every place the session can write (the project, the spool,
-                the temp folder, ~/.phiward); otherwise nothing runs.
+                the temp folder, ~/.phiward); otherwise nothing runs. A refusal before
+                launch checks FILE's place writes no report: remove FILE before each run
+                (rm -f FILE), so an earlier run's report never passes for this one.
   --entry ID    written by `phiward mcp wrap` into a wrapped MCP server's entry: the
                 server's profile (also keeps the project's .git folders read-only as a
                 whole). Not for you to type.
