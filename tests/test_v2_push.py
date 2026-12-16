@@ -399,6 +399,34 @@ def test_a_cancelled_copy_starts_no_further_step(tree, hpc, monkeypatch, what):
         assert not (tree / "phi" / "c" / "FAKE-PT-0001.bam").exists()
 
 
+@needs_confine
+def test_a_cancelled_pull_ends_while_the_remote_sends_nothing(tree, hpc):
+    """The remote sends nothing (a stalled connection) and the client cancels: the pull ends at
+    once as cancelled, and its ssh ends with it."""
+    fake_visible(tree)
+    word = "651.1"
+    fake = tree / "pub" / "fake-ssh"
+    fake.write_text(fake.read_text().replace("exec tar -c -f - res;;", f"exec sleep {word};;"))
+    out, got, cancel = io.StringIO(), [], []
+
+    def cancelled():  # once the remote runs; a cancel marker stays
+        if not cancel and _running(word):
+            cancel.append(1)
+        return bool(cancel)
+    work = threading.Thread(target=lambda: got.append(copying.execute(
+        ["hpc-test:/work/me/res", str(tree / "phi" / "p")], str(tree / "repo"),
+        dict(os.environ), out, cancelled=cancelled)), daemon=True)
+    try:
+        work.start()
+        work.join(15)
+        assert not work.is_alive(), "the cancelled pull waits for the remote"
+        assert got == [130], out.getvalue()
+        assert _wait_for(lambda: not _running(word), 3), "its ssh runs on"
+    finally:
+        _kill(word)
+        work.join(30)
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux") or CONFINE_WHY is not None,
                     reason="Linux confinement")
 @pytest.mark.parametrize("mode", ["socket", "lookups"])

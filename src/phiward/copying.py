@@ -554,7 +554,6 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
     at its destination inside a protected path, reads no credential, and has no network at
     all. Only the system
     ssh touches the socket."""
-    import shutil
     import tempfile
     from phiward import confine, run, remote as rmt
     dest = os.path.normpath(os.path.join(cwd, os.path.expanduser(dst)))
@@ -605,27 +604,26 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
             t = threading.Thread(target=read_errors, daemon=True)
             t.start()
 
-            # the stream, from ssh's output into the extractor
-            def relay(stdin, ssh: subprocess.Popen = ssh) -> None:
-                assert ssh.stdout is not None
-                shutil.copyfileobj(ssh.stdout, stdin, 1 << 20)
-
+            # the stream: ssh's output is the extractor's input, with no thread of the broker
+            # in between (one would wait on a remote that sends nothing, also after a cancel)
             extract = [sys.executable, "-I", rmt.EXTRACTOR, dest]
+            c: Optional[int] = None
             try:
                 c = run.run_confined(extract, cfg, san, [place], False, out, label="copy",
                                      env=dict(env, PATH="/usr/bin:/bin"), cwd=cwd,
                                      cancelled=cancelled, deny_read=run.gateway_hidden(cfg),
-                                     stdin_feed=relay, quiet=True)
+                                     stdin=ssh.stdout, quiet=True)
             finally:
-                # the extraction ended (done, refused a write, cancelled): ssh must not wait on
-                # a pipe nobody reads. It is our own child, in its own
-                # session: its process group is ours to end
+                # the extraction ended. Done: ssh ends on its own; else (refused a write,
+                # cancelled) nobody reads its output any more. It is our own child, in its own
+                # session, not reaped yet: its process group is ours to end
+                if c == 0:
+                    run.exited(ssh, 5)
+                run.end(ssh)  # what it left in its group ends too; it leaves the registry
                 try:
                     ssh.stdout.close()  # type: ignore[union-attr]
                 except OSError:
                     pass
-                run.exited(ssh, 5)  # not reaped yet: its group is still its own to end
-                run.end(ssh)  # what it left in its group ends too; it leaves the registry
                 try:
                     r: Optional[int] = ssh.wait(timeout=5)
                 except subprocess.TimeoutExpired:  # not reaped: a failure

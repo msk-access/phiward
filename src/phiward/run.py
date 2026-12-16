@@ -639,9 +639,12 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
                  quiet: bool = False,
                  in_scratch: bool = False,
                  report_placeholders: bool = False,
-                 hold_stdin: bool = False) -> int:
+                 hold_stdin: bool = False,
+                 stdin: Optional[BinaryIO] = None) -> int:
     """Run `cmd` in the gateway profile and write its masked output to `out`. `stdin_feed`, when
     given, writes the command's input from the broker (a push's tar stream) in a thread.
+    `stdin`, when given, is the command's input itself (a pull's ssh output, read by the
+    command with no thread of the broker in between).
     `hold_stdin` gives the command a stdin that stays open, with nothing in it, until the command
     ends (a remote run: its ssh's stdin closing stops the command on the host, REMOTE_WATCH)."""
     try:
@@ -669,8 +672,8 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
             # the write end of a held stdin is not inherited (close_fds, and Python's own
             # non-inheritable pipes): no other command keeps it open
             proc = start(argv, [scratch], fds,
-                         stdin=subprocess.PIPE if stdin_feed or hold_stdin
-                         else subprocess.DEVNULL,
+                         stdin=stdin if stdin is not None else
+                         subprocess.PIPE if stdin_feed or hold_stdin else subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd)
         except OSError:  # also Stopping: the broker stops
             out.write(f"{label} failed: the command could not start\n")

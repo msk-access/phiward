@@ -171,6 +171,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   first. A broker removes only the status file it wrote, also when another broker wrote the
   same name meanwhile. `doctor` also names the spools that this host's brokers serve when none
   serves the shell's.
+- A cancel ends a request at once and leaves the right trace at every step: a pull whose remote
+  sends nothing ends when the client cancels (it waited for the remote); a local copy starts
+  no further step after a cancel; and the cancel marker is looked up only by the request's own
+  thread, so a lookup that fails cannot come after the request's result was decided.
 - A broker whose output does not go to `broker.log` (for example one with its own spool, in
   the same home as the login service's) no longer moves that log to `broker.log.1` when it is
   full: only the broker that writes it does.
