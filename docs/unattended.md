@@ -199,7 +199,10 @@ phiward launch --tool claude --report ~/phiward-runs/run.json -- claude -p "coun
 `launch` passes the arguments after `--` to the tool and needs no terminal. Give the tool its login
 in `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` (the agent can read it).
 
-`--report` writes a JSON file whenever `launch` ends, also when nothing could run. A report that
+`--report` writes a JSON file whenever `launch` ends, also when nothing could run, except when
+`launch` refuses before it can check the report's place (the place is refused, or
+`CLAUDE_CONFIG_DIR` is a relative path): then nothing is written and the exit status is 2. So a
+script checks the exit status first: an earlier report at that path is not this run's. A report that
 says `needs_review: true` is written before the tool starts, so a crash or a signal leaves one too.
 Give a file path outside every place the session can write (the project, the spool, the temp folder,
 `~/.phiward`, in any spelling). It must not be a file that controls the guards (phiward's config or

@@ -39,9 +39,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - A relative `CLAUDE_CONFIG_DIR` is refused. Claude Code takes it in the folder it starts in, so
   phiward could read another `settings.json` or `.claude.json` than Claude Code does (and
   `doctor` could send you to wrap servers in another file). Now every phiward command refuses
-  with this cause: the hooks (every tool call and every prompt), `mcp`, `install`, `setup`, `launch`, `run`,
-  `copy`, the git hooks and the broker. `doctor` reports a PROBLEM (`--json`: exit 1, `mcp`
-  is `"unknown"`). If you use a relative path, set the absolute path of the folder you meant.
+  with this cause: the hooks (when Claude Code loads them: every tool call and every prompt),
+  `mcp`, `install`, `setup`, `launch`, `run`, `copy`, the git hooks and the broker. `doctor` reports a PROBLEM (`--json`: exit 1, `mcp`
+  is `"unknown"`). `launch --report` then writes no report: a script checks the exit status
+  first. If you use a relative path, set the absolute path of the folder you meant.
   An empty value still counts as unset.
 - `phiward setup` and `phiward pin` approve the program content they showed (one read).
 - `phiward setup` checks phiward's ssh config for the HPC short name with `ssh -G`. When it sends
