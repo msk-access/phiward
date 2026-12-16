@@ -1507,7 +1507,7 @@ because the hook then refuses shell commands other than gateway calls.</p>
 </tr>
 <tr>
 <td>The agent reads untrusted input (web pages, other people's files)</td>
-<td>Run it under Mode B: <code>phiward launch --tool claude --report ~/phiward-runs/run.json -- claude -p "..."</code>. Read the report.</td>
+<td>Run it under Mode B with a report (<a href="#mode-b-with-nobody-watching">Mode B with nobody watching</a>). Read the report.</td>
 <td>The whole tool in phiward's kernel profile.</td>
 </tr>
 <tr>
@@ -1646,21 +1646,27 @@ environment (the agent may be able to change files there).</p>
 <p>The app's own code, and the tools you write into it, run as you and are not guarded by
 phiward: keep protected data out of them, or reach it through the gateway (<code>phiward run</code>).</p>
 <h2 id="mode-b-with-nobody-watching">Mode B with nobody watching<a class="headerlink" href="#mode-b-with-nobody-watching" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>launch<span class="w"> </span>--tool<span class="w"> </span>claude<span class="w"> </span>--report<span class="w"> </span>~/phiward-runs/run.json<span class="w"> </span>--<span class="w"> </span>claude<span class="w"> </span>-p<span class="w"> </span><span class="s2">"count the reads per sample"</span>
+<div class="highlight"><pre><span></span><code>rm<span class="w"> </span>-f<span class="w"> </span>~/phiward-runs/run.json<span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="nb">exit</span><span class="w"> </span><span class="m">1</span>
+phiward<span class="w"> </span>launch<span class="w"> </span>--tool<span class="w"> </span>claude<span class="w"> </span>--report<span class="w"> </span>~/phiward-runs/run.json<span class="w"> </span>--<span class="w"> </span>claude<span class="w"> </span>-p<span class="w"> </span><span class="s2">"count the reads per sample"</span>
 </code></pre></div>
 <p><code>launch</code> passes the arguments after <code>--</code> to the tool and needs no terminal. Give the tool its login
 in <code>CLAUDE_CODE_OAUTH_TOKEN</code> or <code>ANTHROPIC_API_KEY</code> (the agent can read it).</p>
-<p><code>--report</code> writes a JSON file whenever <code>launch</code> ends, also when nothing could run, except when
-<code>launch</code> refuses before it can check the report's place (the place is refused, or
-<code>CLAUDE_CONFIG_DIR</code> is a relative path): then nothing is written and the exit status is 2. So a
-script checks the exit status first: an earlier report at that path is not this run's. A report that
-says <code>needs_review: true</code> is written before the tool starts, so a crash or a signal leaves one too.
+<p><code>--report</code> writes a JSON file when <code>launch</code> ends, also when nothing could run. Some ends write
+none: <code>launch</code> refuses before it can check the report's place (the place is refused, or
+<code>CLAUDE_CONFIG_DIR</code> is a relative path; the exit status is 2), <code>launch</code> does not start, crashes or
+is killed before the tool starts, or the file cannot be written. A report an earlier run left at
+that path would then look like this run's. So remove it before each run, and stop when that fails
+(<code>rm -f ... || exit 1</code>, as above), or give each run a new path. Runs that may overlap each need a
+path of their own: removing the file does not keep two runs that share a path apart. No report
+after the run means this run wrote none: stop, and read what <code>launch</code> printed. A report that says
+<code>needs_review: true</code> is written before the tool starts, so a crash or a signal after that leaves one
+too.
 Give a file path outside every place the session can write (the project, the spool, the temp folder,
 <code>~/.phiward</code>, in any spelling). It must not be a file that controls the guards (phiward's config or
 code, Claude Code's settings, a hidden credential). Otherwise nothing runs. The file is written new
-and moved into place, so nothing the session left at that path is opened. When the place is refused,
-nothing is written. For <code>launch</code> inside <code>launch</code> it is written with <code>exit: null</code> before the tool
-takes over the process (the outer <code>launch</code> reports the run). It holds:</p>
+and moved into place, so nothing the session left at that path is opened. For <code>launch</code> inside
+<code>launch</code> it is written with <code>exit: null</code> before the tool takes over the process (the outer <code>launch</code>
+reports the run). It holds:</p>
 <ul>
 <li><code>exit</code>: the tool's exit status;</li>
 <li><code>ran</code>: whether the tool started;</li>
@@ -1674,7 +1680,9 @@ takes over the process (the outer <code>launch</code> reports the run). It holds
 <li><code>git_control_changed</code>: the git control files that changed (Linux);</li>
 <li><code>notes</code>: every line <code>launch</code> printed at the end.</li>
 </ul>
-<p>A script should stop, and a person should read the notes, when <code>needs_review</code> is true. Accept
+<p>A script should stop, and a person should read the notes, when <code>launch</code> exits with a status other
+than 0 or when <code>needs_review</code> is true. A tool that fails without changing a flagged file leaves
+<code>needs_review: false</code>, so check the exit status too; the report still has the details. Accept
 nothing from quarantine without reading it (<code>phiward carryover show</code>).</p>
 <h2 id="risks-that-grow-when-nobody-watches">Risks that grow when nobody watches<a class="headerlink" href="#risks-that-grow-when-nobody-watches" title="Permanent link">&para;</a></h2>
 <ul>
