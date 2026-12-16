@@ -714,16 +714,16 @@ def _kill(word):
 
 
 @needs_confine
-@pytest.mark.parametrize("what", ["run", "cancelled", "reaped", "pull", "ssh-G", "ssh-O"])
+@pytest.mark.parametrize("what", ["run", "cancelled", "ended", "pull", "ssh-G", "ssh-O"])
 def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what):
     """The broker stops (`run.end_all`, then it exits) while a request's process starts or
     runs: a command whose start has not returned yet, a cancelled command whose request has
-    not ended yet, a command that ended and was reaped while what it started in its group runs
-    on, a pull's ssh, an `ssh -G` whose config runs a helper, the `ssh -O check` of the shared
+    not ended yet, a command that ended (not reaped yet: nothing reaps it before its group
+    ends) while what it started in its group runs on, a pull's ssh, an `ssh -G` whose config runs a helper, the `ssh -O check` of the shared
     connection. Each process ends with the stop, the requests' scratch folders are removed,
     and nothing starts after it."""
     fake_visible(tree)
-    word = {"run": "623.1", "cancelled": "613.1", "reaped": "611.1", "pull": "619.1",
+    word = {"run": "623.1", "cancelled": "613.1", "ended": "611.1", "pull": "619.1",
             "ssh-G": "621.1", "ssh-O": "617.1"}[what]
     fake = tree / "pub" / "fake-ssh"
     if what == "pull":
@@ -745,21 +745,24 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
             # until the stop is done. The stop does not wait for a start
             stopped.wait(30)
         if what == "cancelled" and f"sleep {word}" in " ".join(map(str, argv)):
-            real_wait = p.wait
-
-            def wait(timeout=None):  # the request has not ended when the broker stops
-                release.wait(30)
-                return real_wait(timeout)
-            p.wait = wait
+            held.append(p)
         return p
+    held: list = []
+    real_exited = run.exited
+
+    def exited(p, timeout):  # a cancelled request has not ended when the broker stops
+        if p in held and real_exited(p, 0):
+            release.wait(30)
+        return real_exited(p, timeout)
+    monkeypatch.setattr(run, "exited", exited)
     monkeypatch.setattr(subprocess, "Popen", popen)
     out = io.StringIO()
     if what in ("run", "cancelled"):
         work = lambda: run.run_confined(["/bin/sleep", word], cfg, Sanitizer.from_config(cfg),
                                         [], False, out, cancelled=cancel.is_set)
-    elif what == "reaped":  # the request has not taken it out of the registry yet
-        work = lambda: run.start(["/bin/sh", "-c", f"sleep {word} >/dev/null 2>&1 &"],
-                                 []).wait()
+    elif what == "ended":  # the request has not taken it out of the registry yet
+        work = lambda: run.exited(run.start(["/bin/sh", "-c", f"sleep {word} >/dev/null 2>&1 &"],
+                                            []), 10)
     elif what == "pull":
         work = lambda: copying.execute(["hpc-test:/work/me/res", str(tree / "phi" / "p")],
                                        str(tree / "repo"), dict(os.environ), out)
@@ -776,8 +779,8 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
         if what == "cancelled":
             cancel.set()  # the request's cancel ends the command first
             assert _wait_for(lambda: not _running(word), 5), "the cancel did not end it"
-        if what == "reaped":
-            worker.join(5)  # its leader is reaped before the stop
+        if what == "ended":
+            worker.join(5)  # its leader has ended before the stop
             assert not worker.is_alive()
         stopper.start()
         stopper.join(10)
@@ -839,6 +842,67 @@ def test_a_finished_ssh_gets_no_signal_after_it_is_reaped(tree, hpc, monkeypatch
                    for p in started), "no ssh -O check ran"
     assert started, "no ssh ran"
     assert late == [], f"{what}: a signal to a reaped process group: {late}"
+
+
+@needs_confine
+@pytest.mark.parametrize("what", ["run", "pull", "ssh-G", "ssh-G-ctrl-c"])
+def test_what_a_process_leaves_in_its_group_ends_with_it(tree, hpc, monkeypatch, what):
+    """A command, a pull's ssh or an `ssh -G` ends, but a helper it started runs on in its
+    process group (as a `Match exec` command can). The helper ends with it: also when the
+    query is interrupted (Ctrl-C) after ssh ended while the helper still holds its output."""
+    fake_visible(tree)
+    word = {"run": "641.1", "pull": "643.1", "ssh-G": "645.1", "ssh-G-ctrl-c": "647.1"}[what]
+    fake = tree / "pub" / "fake-ssh"
+    text = fake.read_text()
+    if what == "pull":
+        fake.write_text(text.replace(
+            "exec tar -c -f - res;;",
+            f"{{ sleep {word} >/dev/null 2>&1 & }}; sleep 0.5; exec tar -c -f - res;;"))
+    elif what == "ssh-G":  # it answers once the helper runs
+        fake.write_text(text.replace('*" -G "*) printf',
+                                     f'*" -G "*) sleep {word} >/dev/null 2>&1 & sleep 0.5; printf'))
+    elif what == "ssh-G-ctrl-c":  # the helper keeps ssh's error output open
+        fake.write_text(text.replace('*" -G "*) printf', f'*" -G "*) sleep {word} & printf'))
+    cfg = config.load(str(tree / "repo"))
+    out = io.StringIO()
+    handler = signal.getsignal(signal.SIGINT)
+    try:
+        if what == "run":
+            cmd = ["/bin/sh", "-c", f"sleep {word} >/dev/null 2>&1 & sleep 0.5"]
+            code = run.run_confined(cmd, cfg, Sanitizer.from_config(cfg), [], False, out)
+            assert code == 0, out.getvalue()
+        elif what == "pull":
+            code = copying.execute(["hpc-test:/work/me/res", str(tree / "phi" / "p")],
+                                   str(tree / "repo"), dict(os.environ), out)
+            assert code == 0, out.getvalue()
+        elif what == "ssh-G":
+            assert remote.ssh_print(str(tree / "home" / "phiward-ssh"), "hpc-test") is not None
+        else:
+            # a Ctrl-C once ssh has answered and ended, if the query still waits then (for
+            # its error output, which the helper holds): either way the helper ends
+            asking, gate = [True], threading.Lock()
+
+            def interrupt():
+                if _wait_for(lambda: _running(word), 20):
+                    time.sleep(0.5)
+                    with gate:
+                        if asking[0]:
+                            os.kill(os.getpid(), signal.SIGINT)
+            threading.Thread(target=interrupt, daemon=True).start()
+            try:
+                try:
+                    remote.ssh_print(str(tree / "home" / "phiward-ssh"), "hpc-test",
+                                     timeout=600)
+                finally:
+                    with gate:
+                        asking[0] = False
+                time.sleep(0.2)  # a Ctrl-C sent just before is handled here
+            except KeyboardInterrupt:
+                pass
+            assert signal.getsignal(signal.SIGINT) is handler  # put back
+        assert _wait_for(lambda: not _running(word), 3), f"{what}: its helper runs on"
+    finally:
+        _kill(word)
 
 
 @pytest.mark.parametrize("who", ["setup", pytest.param("doctor", marks=needs_confine)])

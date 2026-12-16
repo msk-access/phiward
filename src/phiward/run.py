@@ -23,8 +23,10 @@ confines CMD on the remote side: the list of commands is what limits its effects
 output is masked like local output, plus the paths under `[remote] roots`.
 """
 
+import errno
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -226,6 +228,34 @@ def start(argv: Sequence[str], folders: Sequence[str], fds: Sequence[int] = (),
     return proc
 
 
+def exited(proc: "subprocess.Popen", timeout: Optional[float]) -> bool:
+    """Whether the process `proc` has ended, waiting at most `timeout` seconds for it (None:
+    until it does). It is not reaped here: until `end` and a reap, its number, which is also
+    its process group's, stays its own, so a kill by that number reaches only its group."""
+    if proc.returncode is not None:
+        return True
+    if hasattr(select, "kqueue"):  # macOS
+        kq = select.kqueue()
+        try:
+            ev = select.kevent(proc.pid, filter=select.KQ_FILTER_PROC,
+                               flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                               fflags=select.KQ_NOTE_EXIT)
+            got = kq.control([ev], 1, timeout)
+        finally:
+            kq.close()
+        if not got:
+            return False
+        if got[0].flags & select.KQ_EV_ERROR and got[0].data != errno.ESRCH:
+            raise OSError(got[0].data, os.strerror(got[0].data))
+        return True  # its exit, or ESRCH: it had ended before the watch began
+    until = None if timeout is None else time.monotonic() + timeout
+    while os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is None:
+        if until is not None and time.monotonic() >= until:
+            return False
+        time.sleep(0.05 if until is None else max(0.0, min(0.05, until - time.monotonic())))
+    return True
+
+
 def _kill(proc: "subprocess.Popen") -> None:
     """Kill the process group of `proc`: what it started and left behind, too. It stays in
     the registry: its folders are still in use (a cancel)."""
@@ -236,9 +266,10 @@ def _kill(proc: "subprocess.Popen") -> None:
 
 
 def end(proc: "subprocess.Popen") -> None:
-    """Kill the process group of `proc`, unless it was reaped (its number may then be
-    another's), and take it out of the registry (its own entry only): the caller is done with
-    it and removes its folders itself."""
+    """Kill the process group of `proc` and take it out of the registry (its own entry only):
+    the caller is done with it, reaps it, and removes its folders itself. A process is reaped
+    only after this (`exited` waits without reaping), so its number is still its group's; the
+    test below keeps a second `end` from sending it a signal."""
     with _RUNNING_LOCK:
         if proc.returncode is None:
             _kill(proc)
@@ -269,10 +300,12 @@ def _reap(proc: "subprocess.Popen") -> None:
 
 def call(argv: Sequence[str], folders: Sequence[str], timeout: float, fds: Sequence[int] = (),
          **popen: object) -> "Tuple[subprocess.Popen, Tuple[object, object]]":
-    """`start`, then `communicate(timeout=timeout)`, then it leaves the registry (`end`): the
-    process and what it gave. On the timeout or any interruption (Ctrl-C, from the start on:
-    held in between), the group is ended and the process reaped before it is raised: a helper
-    of the process that hangs ends with it."""
+    """`start`, wait `timeout` seconds at most for it to end, then end its group (`end`): what
+    it left in its group ends too. The process and what it gave on its pipes (None for a stream
+    that is not a pipe). On the timeout, or when its pipes stay open after that (a process
+    that left its group holds them), TimeoutExpired; on any interruption (Ctrl-C, from the
+    start on: held in between) it is raised: either way the group was ended and the process
+    reaped first."""
     held = _hold_sigint()
     proc: Optional[subprocess.Popen] = None
     try:
@@ -281,16 +314,32 @@ def call(argv: Sequence[str], folders: Sequence[str], timeout: float, fds: Seque
         finally:
             if _put_back(held):
                 signal.raise_signal(signal.SIGINT)
-        got = proc.communicate(timeout=timeout)
+        streams = [proc.stdout, proc.stderr]
+        got: List[object] = [None, None]
+        readers = []
+        for i, f in enumerate(streams):
+            if f is not None:
+                t = threading.Thread(target=lambda i=i, f=f: got.__setitem__(i, f.read()),
+                                     daemon=True)
+                t.start()
+                readers.append(t)
+        if not exited(proc, timeout):
+            raise subprocess.TimeoutExpired(list(argv), timeout)
+        end(proc)  # also what it left behind in its group
+        for t in readers:
+            t.join(5)
+            if t.is_alive():
+                raise subprocess.TimeoutExpired(list(argv), timeout)
+        proc.wait()
     except BaseException:
         if proc is not None:
             end(proc)
-            _reap(proc)
+            try:  # not `_reap`: a reader thread may still read its pipes
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
         raise
-    finally:
-        if proc is not None:
-            end(proc)  # it leaves the registry
-    return proc, got
+    return proc, (got[0], got[1])
 
 
 def close() -> None:
@@ -311,9 +360,11 @@ def end_all() -> None:
             _CLOSED = True
             running = list(_RUNNING.values())
             for proc, _folders in running:
-                # also once reaped: what it started may run on in its group (its request ends
-                # it later, which a stop does not wait for)
-                _kill(proc)
+                # also once it ended: what it started may run on in its group (its request
+                # ends it later, which a stop does not wait for). Never once reaped: its
+                # number may be another's (nothing reaps it before `end`)
+                if proc.returncode is None:
+                    _kill(proc)
         for _proc, folders in running:
             for folder in folders:
                 safeio.remove_tree(folder)
@@ -525,7 +576,7 @@ def _raw_lines(proc: "subprocess.Popen[bytes]", stop: Callable[[], bool]
     while True:
         if stop():
             return
-        if not ended and proc.poll() is not None:
+        if not ended and exited(proc, 0):
             ended = time.monotonic()
         r, _w, _x = select.select([fd], [], [], 0.05 if ended else 0.2)
         data, eof = b"", False
@@ -605,7 +656,6 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
         except OSError:  # also Stopping: the broker stops
             out.write(f"{label} failed: the command could not start\n")
             return 127
-        done = threading.Event()
         feed_failed: List[str] = []
         if stdin_feed is not None:
             def feed() -> None:
@@ -623,13 +673,6 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
             feeder_thread = threading.Thread(target=feed, daemon=True)
             feeder_thread.start()
 
-        def watch() -> None:
-            while not done.wait(0.5):
-                if cancelled():
-                    _kill(proc)  # the request ends it, and its scratch, when it is done
-                    return
-
-        threading.Thread(target=watch, daemon=True).start()
         assert proc.stdout is not None
         lines = changed = 0
         last, repeats, shown, withheld = None, 0, 0, 0
@@ -699,16 +742,22 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
             if withheld:
                 out.write(f"[more lines withheld: the output is longer than {cap} lines; write "
                           "results to a file in a granted folder and print a summary]\n")
-            code = proc.wait()
+            # this thread alone asks whether it was cancelled: once this returns, no lookup
+            # of the cancel marker is still under way. A command killed once is not asked again
+            killed = False
+            while not exited(proc, 0.2):
+                if not killed and cancelled():
+                    _kill(proc)  # its group; the request ends it, and its scratch, below
+                    killed = True
         finally:
-            done.set()
-            _kill(proc)  # nothing it started outlives it (macOS has no die-with-parent)
-            end(proc)
+            end(proc)  # nothing it started outlives it (macOS has no die-with-parent)
             if hold_stdin:
                 try:
                     proc.stdin.close()  # type: ignore[union-attr]
                 except OSError:
                     pass
+            _reap(proc)
+        code = proc.returncode if proc.returncode is not None else 1  # not reaped: a failure
         if stdin_feed is not None:
             feeder_thread.join(timeout=30)
             if feed_failed:

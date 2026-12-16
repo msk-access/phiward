@@ -181,10 +181,11 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   the broker starts asks ssh about no further alias. An `ssh -G` of the
   broker that does not answer in 10 s, or that a Ctrl-C interrupts, ends with its helpers too;
   `doctor` and `setup` run it in your terminal, so a Ctrl-C or a closed terminal ends it and
-  its helpers (after 10 s with no answer, only ssh ends, as before). (A program that leaves
-  its process group is not followed: docs/threat-model.md. On macOS, a process that a
-  `Match exec` command leaves running after `ssh -G` has answered is not followed either:
-  docs/hpc.md.)
+  its helpers (after 10 s with no answer, only ssh ends, as before). When a command, a pull's
+  ssh or an `ssh -G` of the broker ends, what it left running in its process group ends with
+  it, and phiward never signals a process group by a number that may be another's: a process
+  is reaped only after its group was ended. (A program that leaves its process group is not
+  followed: docs/threat-model.md.)
 - An MCP entry that starts `phiward launch` but has no `--` and a program after it (for
   example `{"command": "phiward", "args": ["launch"]}`) is no longer one `phiward mcp wrap`
   can change. `doctor` and the hook's advice offered `wrap` for it, which `wrap` refused. Now

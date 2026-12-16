@@ -621,12 +621,12 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
                     ssh.stdout.close()  # type: ignore[union-attr]
                 except OSError:
                     pass
+                run.exited(ssh, 5)  # not reaped yet: its group is still its own to end
+                run.end(ssh)  # what it left in its group ends too; it leaves the registry
                 try:
-                    r = ssh.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    run.end(ssh)
-                    r = ssh.wait()
-                run.end(ssh)  # it leaves the broker's registry
+                    r: Optional[int] = ssh.wait(timeout=5)
+                except subprocess.TimeoutExpired:  # not reaped: a failure
+                    r = None
             t.join(timeout=10)
             if errs:
                 # the remote tar names members relative to the pulled folder; no count either
