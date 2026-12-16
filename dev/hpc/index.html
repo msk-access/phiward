@@ -1874,7 +1874,15 @@ cannot write. On Linux, ssh there reads your user name from a passwd file phiwar
 it. A <code>Match localnetwork</code> sees no network there: the broker cannot tell which account it would
 choose on your real network. Do not use it to choose the account of a host phiward reaches.
 <code>setup</code> runs it in your terminal, as your own <code>ssh</code> does. A request through the shared
-connection gives ssh no config at all: the socket is all it needs.</p>
+connection gives ssh no config at all: the socket is all it needs. Each <code>ssh -G</code> of the
+broker runs in a process group of its own: when it does not answer in 10 s, on a Ctrl-C, or
+when the broker stops, ssh and what its <code>Match exec</code> started end together. In <code>doctor</code> and
+<code>setup</code> it runs in your terminal's process group, as your own <code>ssh</code> does: a Ctrl-C or a closed
+terminal ends ssh and what its <code>Match exec</code> started. After 10 s with no answer, only ssh ends
+(on Linux, doctor's gateway ends with it, and so does what its <code>Match exec</code> started).
+A known limit on macOS: a <code>Match exec</code> command that leaves a process running in the background
+after <code>ssh -G</code> has answered keeps it running. The broker's stop does not end it. On Linux the
+gateway's own process namespace ends it when ssh ends.</p>
 <p>phiward protects <code>[copy] ssh_config</code> from sessions, but not a file it includes. <code>phiward doctor</code>
 asks ssh which files it reads for each host (<code>ssh -G -v</code>). It warns about an included file, or
 one an <code>Include</code> names that does not exist yet, that is not under <code>~/.ssh</code> or the folder of

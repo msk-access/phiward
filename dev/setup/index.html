@@ -2890,7 +2890,7 @@ the output. Stop it with Ctrl-C. Only one broker runs at a time.</p>
   job wait; past that, a request is refused as busy.</li>
 <li>It keeps its spool folder at <code>~/.phiward-spool</code> (or <code>$PHIWARD_SPOOL</code>), and its
   status file at <code>~/.phiward/broker.json</code>. When the broker stops, it removes the status
-  file.</li>
+  file if it wrote it (another broker with its own spool may have written it since).</li>
 <li>It makes the spool folder with mode 0700. It refuses to start when the folder is a link, is
   not yours, or has another mode, and it stops when the folder is moved.</li>
 </ul>
