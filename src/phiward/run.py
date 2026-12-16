@@ -293,6 +293,13 @@ def call(argv: Sequence[str], folders: Sequence[str], timeout: float, fds: Seque
     return proc, got
 
 
+def close() -> None:
+    """The broker is stopping: nothing starts after this (`start` refuses, and ends one that
+    was starting). Takes no lock: the stop signals' handler calls it."""
+    global _CLOSED
+    _CLOSED = True
+
+
 def end_all() -> None:
     """The broker stops: the registry closes (nothing starts after this), every registered
     process group is killed and its folders removed. A Ctrl-C meanwhile is dropped: the broker

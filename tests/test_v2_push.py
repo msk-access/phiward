@@ -835,19 +835,34 @@ def test_a_finished_ssh_gets_no_signal_after_it_is_reaped(tree, hpc, monkeypatch
     assert late == [], f"{what}: a signal to a reaped process group: {late}"
 
 
-def test_setups_ssh_g_runs_in_the_terminals_own_process_group(tree, hpc):
-    """setup asks `ssh -G` as the operator's own ssh would: in the terminal's process group
-    and session (a `Match exec` that uses the terminal sees it; a Ctrl-C or a closed terminal
-    reaches ssh and its helpers), not in a group of its own as the broker's queries run."""
-    fake = tree / "pub" / "fake-ssh"
-    text = fake.read_text()
-    assert '*" -G "*) printf' in text
-    seen = tree / "pgid-seen"
-    fake.write_text(text.replace('*" -G "*) printf',
-                                 f'*" -G "*) ps -o pgid= -p $$ > {seen}; printf'))
-    got = remote.ssh_identity(str(tree / "home" / "phiward-ssh"), "hpc-test", confined=False)
-    assert got is not None
-    assert int(seen.read_text().strip()) == os.getpgrp()
+@pytest.mark.parametrize("who", ["setup", pytest.param("doctor", marks=needs_confine)])
+def test_a_closed_terminal_ends_the_ssh_g_of_setup_and_doctor(tree, hpc, who):
+    """setup and doctor ask `ssh -G` as the operator's own ssh would, in the terminal: when the
+    terminal closes (a hangup to its process group) while a `Match exec` helper hangs, ssh and
+    the helper end with it. The broker's queries run in groups of their own instead."""
+    if who == "doctor":
+        fake_visible(tree)
+    word = {"setup": "631.1", "doctor": "633.1"}[who]
+    _hang_ssh_g(tree, word)
+    ask = ("remote.ssh_identity(cfg, 'hpc-test', timeout=600, confined=False)" if who == "setup"
+           else "remote.files_read(cfg, 'hpc-test', timeout=600)")
+    script = (f"from phiward import copying, remote\n"
+              f"copying.system_program = lambda n: {str(tree / 'pub' / 'fake-ssh')!r} "
+              f"if n == 'ssh' else '/bin/' + n\n"
+              f"cfg = {str(tree / 'home' / 'phiward-ssh')!r}\n{ask}\n")
+    # the terminal: a process group of its own, as a shell's job is
+    term = subprocess.Popen([sys.executable, "-c", script], start_new_session=True,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert _wait_for(lambda: _running(word), 30), "the helper never ran"
+        os.killpg(term.pid, signal.SIGHUP)
+        term.wait(10)
+        assert _wait_for(lambda: not _running(word), 5), f"{who}: the helper outlived the terminal"
+    finally:
+        if term.poll() is None:  # reaped: its number may be another's now
+            os.killpg(term.pid, signal.SIGKILL)
+            term.wait(10)
+        _kill(word)
 
 
 @needs_confine
@@ -855,7 +870,7 @@ def test_setups_ssh_g_runs_in_the_terminals_own_process_group(tree, hpc):
 def test_an_ssh_g_that_hangs_or_is_interrupted_ends_with_its_helper(tree, hpc, monkeypatch,
                                                                     how):
     """`ssh -G` reads the ssh config, whose `Match exec` may start a helper that hangs. On the
-    query's timeout, or a Ctrl-C while ssh starts (doctor runs it in the operator's terminal),
+    query's timeout, or a Ctrl-C while ssh starts (a broker run in the foreground),
     ssh and the helper end, and the call returns at once."""
     fake_visible(tree)
     word = {"timeout": "627.1", "ctrl-c": "629.1"}[how]
@@ -892,10 +907,12 @@ def test_an_ssh_g_that_hangs_or_is_interrupted_ends_with_its_helper(tree, hpc, m
 
 
 @needs_confine
-def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypatch):
+@pytest.mark.parametrize("when", ["asking", "about-to-ask"])
+def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypatch, when):
     """The broker's start asks `ssh -G` which account each alias reaches. A stop (SIGTERM)
-    meanwhile asks no further alias: the broker stops within one query's time limit (a
-    service manager kills it soon after a stop), and no query's helper runs on."""
+    meanwhile, while a query runs or just before one starts, asks no further alias: the
+    broker stops within one query's time limit (a service manager kills it soon after a
+    stop), and no query's helper runs on."""
     fake_visible(tree)
     word = "611.1"
     _hang_ssh_g(tree, word)
@@ -932,12 +949,20 @@ def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypat
     def stop_once_asked():
         if _wait_for(lambda: _running(word), 20):
             handlers[signal.SIGTERM](signal.SIGTERM, None)
-    threading.Thread(target=stop_once_asked, daemon=True).start()
+    if when == "asking":
+        threading.Thread(target=stop_once_asked, daemon=True).start()
+    else:  # the stop comes after the start looked for one, before ssh starts
+        real_gateway = remote.confine.gateway_command
+
+        def gateway_command(*a, **k):
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+            return real_gateway(*a, **k)
+        monkeypatch.setattr(remote.confine, "gateway_command", gateway_command)
     began = time.monotonic()
     try:
         assert broker.main([]) == 0
         took = time.monotonic() - began
-        assert len(asked) == 1 and took < 15, (len(asked), took)
+        assert len(asked) == (1 if when == "asking" else 0) and took < 15, (len(asked), took)
         assert _wait_for(lambda: not _running(word), 3), "a query's helper still runs"
     finally:
         _kill(word)

@@ -1262,11 +1262,13 @@ def main(argv: List[str]) -> int:
     moved = _rotate_log()
     # the stop signals are the broker's before it starts: its start asks ssh (`ssh -G` for
     # each alias), and what that starts ends with end_all below
+    from phiward import run as run_mod
     stop: List[int] = []
     broker: Optional[Broker] = None
 
     def on_stop(*_: object) -> None:  # takes no lock (test_broker_stop)
         stop.append(1)
+        run_mod.close()  # nothing starts after the stop, also not a query about to start
         if broker is not None:
             broker.stopping = True
     for sig in (signal.SIGTERM, signal.SIGHUP):
@@ -1282,7 +1284,6 @@ def main(argv: List[str]) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
-        from phiward import run as run_mod
         run_mod.end_all()  # running requests end with the broker, their scratch removed
         if broker is not None:
             broker.drain()

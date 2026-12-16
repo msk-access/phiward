@@ -85,11 +85,13 @@ def _one_each(text: str, keys: Sequence[str]) -> Optional[Dict[str, str]]:
 
 
 def ssh_print(ssh_config: str, host: str, verbose: bool = False, timeout: float = 10,
-              confined: bool = True) -> Optional["subprocess.CompletedProcess[str]"]:
+              confined: bool = True, terminal: bool = False
+              ) -> Optional["subprocess.CompletedProcess[str]"]:
     """`ssh -G` for `host` with the file `ssh_config` (`-v`: also the files it reads), run in
     the gateway with no network and no write outside a scratch folder: a `Match exec` of the
     config, or of a file it includes, runs there too. None when ssh or the gateway cannot.
-    `confined=False` only for setup, which runs in the operator's terminal as their own ssh."""
+    `confined=False` only for setup, which runs in the operator's terminal as their own ssh.
+    `terminal`: in the caller's process group (doctor; setup always), not the broker's."""
     ssh = _ssh()
     if ssh is None:
         return None
@@ -112,15 +114,21 @@ def ssh_print(ssh_config: str, host: str, verbose: bool = False, timeout: float 
                 "env": {"PATH": "/usr/bin:/bin", "TMPDIR": scratch,
                         "HOME": os.path.expanduser("~")},
                 "stdin": subprocess.DEVNULL, "cwd": scratch}
-            if confined:
-                # in a process group of its own, in the broker's registry: on the timeout, a
-                # Ctrl-C or the broker's stop, a `Match exec` helper that hangs ends with ssh
+            if confined and not terminal:
+                # the broker's: in a process group of its own, in its registry: on the timeout,
+                # a Ctrl-C or the broker's stop, a `Match exec` helper that hangs ends with ssh
                 p, (_out, err) = run.call(argv, [scratch, names], timeout, fds, **how)
                 code = p.returncode
             else:
-                # setup: in the operator's terminal, its process group and session, as their
-                # own ssh: a `Match exec` sees the terminal, and its Ctrl-C or hangup ends it
-                r = subprocess.run(argv, timeout=timeout, **how)
+                # setup's and doctor's: in the operator's terminal, its process group and
+                # session, as their own ssh: the terminal's Ctrl-C or hangup ends ssh and a
+                # `Match exec` helper (on Linux the gateway's own session ends with its parent)
+                try:
+                    r = subprocess.run(argv, timeout=timeout, close_fds=True,
+                                       pass_fds=tuple(fds), **how)
+                finally:
+                    for fd in fds:
+                        os.close(fd)
                 code, err = r.returncode, r.stderr
             out.seek(0)
             return subprocess.CompletedProcess(argv, code, out.read(), err)
@@ -236,7 +244,7 @@ def files_read(ssh_config: str, host: str, timeout: float = 10) -> Optional[List
     """The files ssh reads for `host` with the file `ssh_config` (its Include files too) and the
     Include patterns that match no file yet, as ssh itself names them (`ssh -G -v`), or None
     when ssh cannot say, or when something else (a `Match exec`) wrote into what it says."""
-    r = ssh_print(ssh_config, host, verbose=True, timeout=timeout)
+    r = ssh_print(ssh_config, host, verbose=True, timeout=timeout, terminal=True)  # doctor's
     if r is None or r.returncode != 0 or "Unable to expand" in r.stderr:  # an Include it could not read
         return None
     mark = "debug1: Reading configuration data "  # ssh's own lines start so
