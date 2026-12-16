@@ -134,13 +134,16 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   starting at the stop (while the broker still runs), what a command that already ended left
   in its group, a pull's ssh, an `ssh -G` with the helpers its `Match exec` started, and the
   check of a shared connection (`ssh -O check`). Nothing starts after the stop. A stop while
-  the broker starts asks ssh about no further alias, and that broker then leaves alone the
-  status file and the scratch folders of another broker that shares its home or cache. A
-  broker removes the status file at its stop only when it wrote it. An `ssh -G` of the broker
-  that does not answer in 10 s, or that a Ctrl-C interrupts, ends with its helpers too;
+  the broker starts asks ssh about no further alias. A stop that comes before the broker
+  begins to serve also leaves alone the status file and the scratch folders of another broker
+  that shares its home or cache; one that comes just after can still reach its start-up sweep.
+  A broker removes the status file at its stop only when it wrote it. An `ssh -G` of the
+  broker that does not answer in 10 s, or that a Ctrl-C interrupts, ends with its helpers too;
   `doctor` and `setup` run it in your terminal, so a Ctrl-C or a closed terminal ends it and
   its helpers (after 10 s with no answer, only ssh ends, as before). (A program that leaves
-  its process group is not followed: docs/threat-model.md.)
+  its process group is not followed: docs/threat-model.md. On macOS, a process that a
+  `Match exec` command leaves running after `ssh -G` has answered is not followed either:
+  docs/hpc.md.)
 - An MCP entry that starts `phiward launch` but has no `--` and a program after it (for
   example `{"command": "phiward", "args": ["launch"]}`) is no longer one `phiward mcp wrap`
   can change. `doctor` and the hook's advice offered `wrap` for it, which `wrap` refused. Now

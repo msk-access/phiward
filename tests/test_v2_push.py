@@ -833,7 +833,10 @@ def test_a_finished_ssh_gets_no_signal_after_it_is_reaped(tree, hpc, monkeypatch
     elif what == "ssh-G":
         assert remote.ssh_print(str(tree / "home" / "phiward-ssh"), "hpc-test") is not None
     else:
-        remote.shared_socket(cfg, "hpc-test")
+        sock, why = remote.shared_socket(cfg, "hpc-test")
+        assert sock and not why, why
+        assert any("-O" in map(str, p.args) and "check" in map(str, p.args)
+                   for p in started), "no ssh -O check ran"
     assert started, "no ssh ran"
     assert late == [], f"{what}: a signal to a reaped process group: {late}"
 
