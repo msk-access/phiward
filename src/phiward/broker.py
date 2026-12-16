@@ -1022,8 +1022,10 @@ class Broker:
 
 def _rotate_log() -> str:
     """The login service appends to its log file: over 50 MiB (and not a link) it moves to
-    broker.log.1, replacing the older one, so it never fills the disk. When this broker's stderr
-    is that file, stderr goes on in a new broker.log. The line to say when the log moved, or "".
+    broker.log.1, replacing the older one, so it never fills the disk, and this broker's stderr
+    goes on in a new broker.log. Only a broker whose stderr is that file moves it: another one
+    (its own spool, the same home) would move the log of the broker that writes it. The line to
+    say when the log moved, or "".
     """
     from phiward import service
     logf = os.path.join(service.log_folder(), "broker.log")
@@ -1031,25 +1033,22 @@ def _rotate_log() -> str:
         st = os.lstat(logf)
         if not stat.S_ISREG(st.st_mode) or st.st_size <= 50 * 1024 * 1024:
             return ""
-        try:
-            err = os.fstat(2)
-            mine = (err.st_dev, err.st_ino) == (st.st_dev, st.st_ino)
-        except OSError:
-            mine = False
+        err = os.fstat(2)
+        if (err.st_dev, err.st_ino) != (st.st_dev, st.st_ino):
+            return ""  # not this broker's log
         os.replace(logf, logf + ".1")
     except OSError:
         return ""
     said = "the log reached 50 MiB; its earlier lines are in broker.log.1"
-    if mine:
-        try:
-            sys.stderr.flush()
-            fd = os.open(logf, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
-                         | getattr(os, "O_CLOEXEC", 0), 0o600)
-            os.dup2(fd, 2)
-            os.close(fd)
-        except OSError:
-            said = ("the log reached 50 MiB and moved to broker.log.1; a new broker.log cannot "
-                    "be opened, so this broker goes on writing to broker.log.1")
+    try:
+        sys.stderr.flush()
+        fd = os.open(logf, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+                     | getattr(os, "O_CLOEXEC", 0), 0o600)
+        os.dup2(fd, 2)
+        os.close(fd)
+    except OSError:
+        said = ("the log reached 50 MiB and moved to broker.log.1; a new broker.log cannot "
+                "be opened, so this broker goes on writing to broker.log.1")
     return said
 
 

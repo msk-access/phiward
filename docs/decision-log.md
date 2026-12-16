@@ -110,8 +110,9 @@ jq -r '"\(.layer) \(.decision) \(.rule)"' ~/Library/Logs/phiward/decisions.jsonl
 
 The broker also keeps its own text log, `broker.log`, in the same folder. Each line starts with
 `[broker YYYY-MM-DD HH:MM:SS]`. It holds the real exit status and the counts of each request,
-never a path or a word of the request. When it is over 50 MiB at the broker's start, it moves
-to `broker.log.1` (replacing the older one), and the first line of the new log says so.
+never a path or a word of the request. When it is over 50 MiB at the start of the broker that
+writes it (the login service's), it moves to `broker.log.1` (replacing the older one), and the
+first line of the new log says so. A broker started another way leaves it alone.
 
 ## A second source: Claude Code's OpenTelemetry export
 
