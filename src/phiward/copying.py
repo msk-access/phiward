@@ -453,6 +453,9 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
         steps = ([(mkdir, "copy (make the folder)")] if mkdir else []) + \
             [(cmd, "copy (dry run, nothing copied)" if dry_run else "copy")]
         for step, label in steps:
+            if cancelled():  # cancelled while a step ran: the next one does not start
+                out.write("copy stopped: cancelled\n")
+                return 130
             code = run.run_confined(step, cfg, san, [place], False, out, label=label, env=env,
                                     cwd=cwd, cancelled=cancelled,
                                     deny_read=run.gateway_hidden(cfg))

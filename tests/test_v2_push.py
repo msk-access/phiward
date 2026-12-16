@@ -370,24 +370,33 @@ def test_a_pull_that_the_extraction_refuses_does_not_hang(tree, hpc):
 
 
 @needs_confine
-def test_a_cancelled_pull_fetches_no_further_source(tree, hpc, monkeypatch):
-    """The client cancelled (Ctrl-C) while the first source of a pull came in: the next source
-    is not fetched, and the request ends as cancelled (130)."""
+@pytest.mark.parametrize("what", ["pull", "local"])
+def test_a_cancelled_copy_starts_no_further_step(tree, hpc, monkeypatch, what):
+    """The client cancelled (Ctrl-C) while the first step of a copy ran (a pull's first source
+    came in, a local copy made its folder): the next step does not start, and the request ends
+    as cancelled (130)."""
     fake_visible(tree)
     started = []
     real = subprocess.Popen
+    steps = ("tar -c",) if what == "pull" else ("/mkdir ", "/cp ", "rsync")
 
     def popen(argv, *a, **k):
-        if "tar -c" in " ".join(map(str, argv)):
-            started.append(argv)
+        line = " ".join(map(str, argv))
+        if any(w in line for w in steps):
+            started.append(line)
         return real(argv, *a, **k)
     monkeypatch.setattr(subprocess, "Popen", popen)
     out = io.StringIO()
-    code = copying.execute(["hpc-test:/work/me/res", "hpc-test:/work/me/res2",
-                            str(tree / "phi" / "pulled")], str(tree / "repo"),
-                           dict(os.environ), out, cancelled=lambda: bool(started))
+    if what == "pull":
+        argv = ["hpc-test:/work/me/res", "hpc-test:/work/me/res2", str(tree / "phi" / "pulled")]
+    else:
+        argv = [str(tree / "phi" / "FAKE-PT-0001.bam"), str(tree / "phi" / "c") + "/"]
+    code = copying.execute(argv, str(tree / "repo"), dict(os.environ), out,
+                           cancelled=lambda: bool(started))
     assert len(started) == 1, started
     assert code == 130, out.getvalue()
+    if what == "local":
+        assert not (tree / "phi" / "c" / "FAKE-PT-0001.bam").exists()
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux") or CONFINE_WHY is not None,
