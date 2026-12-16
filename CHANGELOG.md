@@ -41,9 +41,15 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `doctor` could send you to wrap servers in another file). Now every phiward command refuses
   with this cause: the hooks (when Claude Code loads them: every tool call and every prompt),
   `mcp`, `install`, `setup`, `launch`, `run`, `copy`, the git hooks and the broker. `doctor` reports a PROBLEM (`--json`: exit 1, `mcp`
-  is `"unknown"`). `launch --report` then writes no report: a script checks the exit status
-  first. If you use a relative path, set the absolute path of the folder you meant.
+  is `"unknown"`). `launch --report` then writes no report (remove the old one before each
+  run, below). If you use a relative path, set the absolute path of the folder you meant.
   An empty value still counts as unset.
+- A script that runs `launch --report FILE` removes FILE before each run (`rm -f FILE`, and
+  stops when that fails), or gives each run a new path (runs that may overlap each need one).
+  Some ends write no report (`launch` refuses before it can check the report's place, the place
+  is refused or `CLAUDE_CONFIG_DIR` is relative; it does not start or crashes), and an earlier
+  run's report could pass for this one. No report after the run, an exit status other than 0,
+  or `needs_review: true`: stop (docs/unattended.md, `launch --help`).
 - `phiward setup` and `phiward pin` approve the program content they showed (one read).
 - `phiward setup` checks phiward's ssh config for the HPC short name with `ssh -G`. When it sends
   the name to another host or user than your answers, setup says so, offers to put your answers
