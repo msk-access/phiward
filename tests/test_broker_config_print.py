@@ -76,18 +76,23 @@ def test_the_status_file_holds_the_fingerprint_a_hash_only(tree):
 
 
 def test_the_broker_writes_the_fingerprint_it_took_at_start(tree, monkeypatch):
-    seen = []
-    monkeypatch.setattr(broker, "write_status",
-                        lambda last=None, fingerprint=None: seen.append(fingerprint) or {})
     b = broker.Broker.__new__(broker.Broker)
+    real = broker.write_status
+
+    def write_status(last=None, fingerprint=None):
+        got = real(last, fingerprint)
+        b.stopping = True  # a stop signal comes now: the loop never starts
+        return got
+    monkeypatch.setattr(broker, "write_status", write_status)
     b.config_print = "ab" * 32
-    b.stopping = True  # a stop signal came: the loop never starts
+    b.stopping = False  # a broker stopped before it serves writes no status (test_v2_push)
     b.max_jobs = 0
     b.log = open(os.devnull, "w")
     b.spool = None
     b.ready_line = lambda: ""
     b.serve()
-    assert seen == ["ab" * 32]
+    with open(config.status_path(), encoding="utf-8") as fh:
+        assert json.load(fh)["config_print"] == "ab" * 32
 
 
 def test_the_reader_keeps_only_a_hash(tree):

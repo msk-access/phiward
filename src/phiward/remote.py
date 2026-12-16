@@ -26,7 +26,7 @@ import subprocess
 import tarfile
 import tempfile
 from dataclasses import dataclass
-from typing import BinaryIO, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, BinaryIO, Callable, Dict, List, Optional, Sequence, Tuple
 
 from phiward import config, confine, pathid, safeio
 
@@ -85,11 +85,13 @@ def _one_each(text: str, keys: Sequence[str]) -> Optional[Dict[str, str]]:
 
 
 def ssh_print(ssh_config: str, host: str, verbose: bool = False, timeout: float = 10,
-              confined: bool = True) -> Optional["subprocess.CompletedProcess[str]"]:
+              confined: bool = True, terminal: bool = False
+              ) -> Optional["subprocess.CompletedProcess[str]"]:
     """`ssh -G` for `host` with the file `ssh_config` (`-v`: also the files it reads), run in
     the gateway with no network and no write outside a scratch folder: a `Match exec` of the
     config, or of a file it includes, runs there too. None when ssh or the gateway cannot.
-    `confined=False` only for setup, which runs in the operator's terminal as their own ssh."""
+    `confined=False` only for setup, which runs in the operator's terminal as their own ssh.
+    `terminal`: in the caller's process group (doctor; setup always), not the broker's."""
     ssh = _ssh()
     if ssh is None:
         return None
@@ -105,18 +107,31 @@ def ssh_print(ssh_config: str, host: str, verbose: bool = False, timeout: float 
         binds = _name_files(names) if confined and confine.backend() == "bwrap" else []
         argv, fds = confine.gateway_command(cmd, [scratch], [], lookups=True, binds=binds) \
             if confined else (cmd, [])
+        from phiward import run
         with open(os.path.join(names, "out"), "w+", encoding="utf-8", errors="replace") as out:
-            try:
-                r = subprocess.run(argv, stdout=out, stderr=subprocess.PIPE, text=True,
-                                   errors="replace", timeout=timeout,
-                                   env={"PATH": "/usr/bin:/bin", "TMPDIR": scratch,
-                                        "HOME": os.path.expanduser("~")},
-                                   stdin=subprocess.DEVNULL, cwd=scratch, pass_fds=fds)
-            finally:
-                for fd in fds:
-                    os.close(fd)
+            how: Dict[str, Any] = {
+                "stdout": out, "stderr": subprocess.PIPE, "text": True, "errors": "replace",
+                "env": {"PATH": "/usr/bin:/bin", "TMPDIR": scratch,
+                        "HOME": os.path.expanduser("~")},
+                "stdin": subprocess.DEVNULL, "cwd": scratch}
+            if confined and not terminal:
+                # the broker's: in a process group of its own, in its registry: on the timeout,
+                # a Ctrl-C or the broker's stop, a `Match exec` helper that hangs ends with ssh
+                p, (_out, err) = run.call(argv, [scratch, names], timeout, fds, **how)
+                code = p.returncode
+            else:
+                # setup's and doctor's: in the operator's terminal, its process group and
+                # session, as their own ssh: the terminal's Ctrl-C or hangup ends ssh and a
+                # `Match exec` helper (on Linux the gateway's own session ends with its parent)
+                try:
+                    r = subprocess.run(argv, timeout=timeout, close_fds=True,
+                                       pass_fds=tuple(fds), **how)
+                finally:
+                    for fd in fds:
+                        os.close(fd)
+                code, err = r.returncode, r.stderr
             out.seek(0)
-            return subprocess.CompletedProcess(argv, r.returncode, out.read(), r.stderr)
+            return subprocess.CompletedProcess(argv, code, out.read(), err)
     except (OSError, KeyError, subprocess.SubprocessError, confine.ConfineError):
         return None  # KeyError: no passwd or group entry for this process
     finally:
@@ -153,10 +168,11 @@ def shared_socket(cfg: config.Config, host: str, timeout: float = 10) -> Tuple[s
     if why:
         return "", why
     sock = os.path.realpath(sock)
+    from phiward import run
     try:
         # no config: the socket is all `-O check` needs, and a config could run commands
-        r = subprocess.run([ssh, "-F", os.devnull, "-S", sock, "-O", "check", "--", host],
-                           capture_output=True, timeout=timeout, env=env,
+        r, _got = run.call([ssh, "-F", os.devnull, "-S", sock, "-O", "check", "--", host], [],
+                           timeout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return "", START_IT.format(host=host)
@@ -186,13 +202,17 @@ def aliases(cfg: config.Config) -> List[str]:
     return sorted(set(cfg.remote_hosts) | {r.split(":", 1)[0] for r in cfg.remotes if ":" in r})
 
 
-def take_identities(cfg: Optional[config.Config]) -> None:
-    """At the broker's start: the account ssh reaches for each alias (None: forget them)."""
+def take_identities(cfg: Optional[config.Config],
+                    stopped: Callable[[], bool] = lambda: False) -> None:
+    """At the broker's start: the account ssh reaches for each alias (None: forget them).
+    Once `stopped()` (the broker was asked to stop), ssh is asked about no further alias."""
     _AT_START.clear()
     hosts = aliases(cfg) if cfg is not None else []
     for host in hosts:  # each alias is the broker's before ssh is asked: none goes unchecked
         _AT_START[host] = None
     for host in hosts:
+        if stopped():
+            break
         try:
             _AT_START[host] = ssh_identity(_ssh_file(cfg), host)
         except Exception:  # noqa: BLE001 - stays None: requests to it are refused
@@ -224,7 +244,7 @@ def files_read(ssh_config: str, host: str, timeout: float = 10) -> Optional[List
     """The files ssh reads for `host` with the file `ssh_config` (its Include files too) and the
     Include patterns that match no file yet, as ssh itself names them (`ssh -G -v`), or None
     when ssh cannot say, or when something else (a `Match exec`) wrote into what it says."""
-    r = ssh_print(ssh_config, host, verbose=True, timeout=timeout)
+    r = ssh_print(ssh_config, host, verbose=True, timeout=timeout, terminal=True)  # doctor's
     if r is None or r.returncode != 0 or "Unable to expand" in r.stderr:  # an Include it could not read
         return None
     mark = "debug1: Reading configuration data "  # ssh's own lines start so

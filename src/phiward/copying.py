@@ -582,13 +582,12 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
                 [], rt.net, deny_read=rt.deny_read, socket=rt.socket, allow_read=rt.allow_read)
             errs: List[str] = []
             try:
-                ssh = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE, env=dict(env, TMPDIR=scratch),
-                                       cwd="/", start_new_session=True, close_fds=True,
-                                       pass_fds=fds)
-            finally:
-                for fd in fds:
-                    os.close(fd)
+                ssh = run.start(argv, [scratch], fds, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                env=dict(env, TMPDIR=scratch), cwd="/")
+            except OSError:  # also run.Stopping: the broker stops
+                out.write("copy failed: the command could not start\n")
+                return 127
 
             def read_errors(ssh: subprocess.Popen = ssh, errs: List[str] = errs) -> None:
                 assert ssh.stderr is not None
@@ -622,12 +621,9 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
                 try:
                     r = ssh.wait(timeout=5)
                 except subprocess.TimeoutExpired:
-                    import signal
-                    try:
-                        os.killpg(ssh.pid, signal.SIGKILL)
-                    except OSError:
-                        pass
+                    run.end(ssh)
                     r = ssh.wait()
+                run.end(ssh)  # it leaves the broker's registry
             t.join(timeout=10)
             if errs:
                 # the remote tar names members relative to the pulled folder; no count either

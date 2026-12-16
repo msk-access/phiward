@@ -320,7 +320,15 @@ cannot write. On Linux, ssh there reads your user name from a passwd file phiwar
 it. A `Match localnetwork` sees no network there: the broker cannot tell which account it would
 choose on your real network. Do not use it to choose the account of a host phiward reaches.
 `setup` runs it in your terminal, as your own `ssh` does. A request through the shared
-connection gives ssh no config at all: the socket is all it needs.
+connection gives ssh no config at all: the socket is all it needs. Each `ssh -G` of the
+broker runs in a process group of its own: when it does not answer in 10 s, on a Ctrl-C, or
+when the broker stops, ssh and what its `Match exec` started end together. In `doctor` and
+`setup` it runs in your terminal's process group, as your own `ssh` does: a Ctrl-C or a closed
+terminal ends ssh and what its `Match exec` started. After 10 s with no answer, only ssh ends
+(on Linux, doctor's gateway ends with it, and so does what its `Match exec` started).
+A known limit on macOS: a `Match exec` command that leaves a process running in the background
+after `ssh -G` has answered keeps it running. The broker's stop does not end it. On Linux the
+gateway's own process namespace ends it when ssh ends.
 
 phiward protects `[copy] ssh_config` from sessions, but not a file it includes. `phiward doctor`
 asks ssh which files it reads for each host (`ssh -G -v`). It warns about an included file, or

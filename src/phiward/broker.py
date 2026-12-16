@@ -63,7 +63,7 @@ import stat
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional, Set, TextIO, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, TextIO, Tuple
 
 from phiward import config, decisionlog, safeio
 
@@ -626,12 +626,13 @@ GATEWAY_REFUSED = ("refused: the gateway cannot run on this host: %s. Reach this
 
 
 class Broker:
-    def __init__(self, spool: Spool, log: TextIO, max_jobs: int = 4):
+    def __init__(self, spool: Spool, log: TextIO, max_jobs: int = 4,
+                 stopped: Callable[[], bool] = lambda: False):
         self.spool, self.log = spool, log
         self.config_print = config_print()
         try:  # the account of each ssh alias, as at this start (remote.identity_problem)
             from phiward import remote
-            remote.take_identities(config.load("/"))
+            remote.take_identities(config.load("/"), stopped)
         except Exception:  # noqa: BLE001 - a config that cannot load refuses every request
             pass
         # listed programs must match what the operator approved (`phiward pin`): a program
@@ -699,6 +700,10 @@ class Broker:
             pass
 
     def serve(self) -> int:
+        # stopped in its start: it serves nothing, so it sweeps nothing (the sweep below takes
+        # every scratch folder in the cache, also another broker's)
+        if self.stopping:
+            return 0
         last_gc = last_beat = last_status = 0.0
         from phiward import run as run_mod
         if run_mod.sweep_scratch(config.cache_dir()):
@@ -1076,6 +1081,14 @@ def write_status(last: Optional[Dict[str, Any]] = None,
 
 
 def remove_status() -> None:
+    """Remove the status file when this broker wrote it: another broker (its own spool, the
+    same home) may serve on, also when this one stopped in its start."""
+    import socket as _socket
+    from phiward import procinfo
+    st, me = _read_status_file(), procinfo.info(os.getpid())
+    if (me is None or (st.get("pid"), st.get("start"), st.get("host"))
+            != (os.getpid(), me[1], _socket.gethostname())):
+        return
     try:
         os.unlink(config.status_path())
     except OSError:
@@ -1259,19 +1272,32 @@ def main(argv: List[str]) -> int:
                          "the lock file cannot be used\n"))
         return 3
     moved = _rotate_log()
-    broker = Broker(spool, sys.stderr, max_jobs)
-    if moved:
-        broker.say(moved)
-    broker.answer_lost()  # with the lock held: no other broker finishes these
+    # the stop signals are the broker's before it starts: its start asks ssh (`ssh -G` for
+    # each alias), and what that starts ends with end_all below
+    from phiward import run as run_mod
+    stop: List[int] = []
+    broker: Optional[Broker] = None
+
+    def on_stop(*_: object) -> None:  # takes no lock (test_broker_stop)
+        stop.append(1)
+        run_mod.close()  # nothing starts after the stop, also not a query about to start
+        if broker is not None:
+            broker.stopping = True
     for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda *_: setattr(broker, "stopping", True))
+        signal.signal(sig, on_stop)
     try:
+        broker = Broker(spool, sys.stderr, max_jobs, stopped=lambda: bool(stop))
+        if stop:
+            broker.stopping = True
+        if moved:
+            broker.say(moved)
+        broker.answer_lost()  # with the lock held: no other broker finishes these
         return broker.serve()
     except KeyboardInterrupt:
         return 0
     finally:
-        from phiward import run as run_mod
         run_mod.end_all()  # running requests end with the broker, their scratch removed
-        broker.drain()
+        if broker is not None:
+            broker.drain()
         spool.unlink("broker.alive")
         remove_status()

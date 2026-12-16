@@ -6,19 +6,24 @@ ssh, and otherwise records what it receives. It also tries to read a fake key, w
 profile must refuse. The real push and pull against a cluster are checked by hand."""
 
 import io
+import json
 import os
 import shutil
+import signal
 import socket
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
-from phiward import confine, copying, remote, run
+from phiward import config, confine, copying, remote, run
+from phiward.sanitize import Sanitizer
 from helpers import CONFINE_WHY, needs_confine
 
 
@@ -658,3 +663,323 @@ def test_a_folder_inside_a_login_folder_given_as_its_contents_is_pushed(tree, hp
           "sub/.ssh/authorized_keys")
     code, out = push(tree, "--dry-run", spec, "hpc-test:/work/me/proj")
     assert code == 0 and "would send" in out, out
+
+
+# --- no process the broker starts outlives it ------------------------------------------------
+
+def _running(word):
+    """The pids of the processes that run (a zombie, not reaped yet, does not) with `word` in
+    their command line: each test's sleep has a number of its own."""
+    if os.path.isdir("/proc/self"):
+        out = []
+        for d in os.listdir("/proc"):
+            try:
+                with open(f"/proc/{d}/cmdline", "rb") as fh:
+                    line = fh.read().replace(b"\0", b" ").decode("utf-8", "replace")
+                with open(f"/proc/{d}/stat") as fh:
+                    state = fh.read().rsplit(")", 1)[1].split()[0]
+            except (OSError, IndexError):
+                continue
+            if word in line and state != "Z":
+                out.append(int(d))
+        return out
+    r = subprocess.run(["ps", "-A", "-o", "pid=,stat=,command="], capture_output=True,
+                       text=True)
+    return [int(w[0]) for w in (line.split(None, 2) for line in r.stdout.splitlines())
+            if len(w) == 3 and word in w[2] and not w[1].startswith("Z")]
+
+
+def _wait_for(check, seconds):
+    end = time.monotonic() + seconds
+    while not check() and time.monotonic() < end:
+        time.sleep(0.05)
+    return check()
+
+
+def _hang_ssh_g(tree, word):
+    """The fake ssh's `ssh -G` starts a helper that hangs (`sleep <word>`), as a `Match exec`
+    of the config can, and waits for it."""
+    fake = tree / "pub" / "fake-ssh"
+    text = fake.read_text()
+    assert '*" -G "*) printf' in text
+    fake.write_text(text.replace('*" -G "*) printf', f'*" -G "*) sleep {word} & wait; printf'))
+
+
+def _kill(word):
+    for pid in _running(word):  # what a failed run left
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+@needs_confine
+@pytest.mark.parametrize("what", ["run", "cancelled", "reaped", "pull", "ssh-G", "ssh-O"])
+def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what):
+    """The broker stops (`run.end_all`, then it exits) while a request's process starts or
+    runs: a command whose start has not returned yet, a cancelled command whose request has
+    not ended yet, a command that ended and was reaped while what it started in its group runs
+    on, a pull's ssh, an `ssh -G` whose config runs a helper, the `ssh -O check` of the shared
+    connection. Each process ends with the stop, the requests' scratch folders are removed,
+    and nothing starts after it."""
+    fake_visible(tree)
+    word = {"run": "623.1", "cancelled": "613.1", "reaped": "611.1", "pull": "619.1",
+            "ssh-G": "621.1", "ssh-O": "617.1"}[what]
+    fake = tree / "pub" / "fake-ssh"
+    if what == "pull":
+        fake.write_text(fake.read_text().replace("exec tar -c -f - res;;",
+                                                 f"exec sleep {word};;"))
+    elif what == "ssh-G":
+        _hang_ssh_g(tree, word)
+    elif what == "ssh-O":
+        fake.write_text(fake.read_text().replace('*" -O "*) exit 0;;',
+                                                 f'*" -O "*) exec sleep {word};;'))
+    cfg = config.load(str(tree / "repo"))
+    real = subprocess.Popen
+    stopped, cancel, release = threading.Event(), threading.Event(), threading.Event()
+
+    def popen(argv, *a, **k):
+        p = real(argv, *a, **k)
+        if what == "run" and f"sleep {word}" in " ".join(map(str, argv)):
+            # started, not returned yet (a start can stall: a cwd on a hung file system):
+            # until the stop is done. The stop does not wait for a start
+            stopped.wait(30)
+        if what == "cancelled" and f"sleep {word}" in " ".join(map(str, argv)):
+            real_wait = p.wait
+
+            def wait(timeout=None):  # the request has not ended when the broker stops
+                release.wait(30)
+                return real_wait(timeout)
+            p.wait = wait
+        return p
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    out = io.StringIO()
+    if what in ("run", "cancelled"):
+        work = lambda: run.run_confined(["/bin/sleep", word], cfg, Sanitizer.from_config(cfg),
+                                        [], False, out, cancelled=cancel.is_set)
+    elif what == "reaped":  # the request has not taken it out of the registry yet
+        work = lambda: run.start(["/bin/sh", "-c", f"sleep {word} >/dev/null 2>&1 &"],
+                                 []).wait()
+    elif what == "pull":
+        work = lambda: copying.execute(["hpc-test:/work/me/res", str(tree / "phi" / "p")],
+                                       str(tree / "repo"), dict(os.environ), out)
+    elif what == "ssh-G":
+        work = lambda: remote.ssh_print(str(tree / "home" / "phiward-ssh"), "hpc-test",
+                                        timeout=600)
+    else:
+        work = lambda: remote.shared_socket(cfg, "hpc-test", timeout=600)
+    worker = threading.Thread(target=work, daemon=True)
+    stopper = threading.Thread(target=lambda: (run.end_all(), stopped.set()), daemon=True)
+    try:
+        worker.start()
+        assert _wait_for(lambda: _running(word), 30), f"{what}: never ran; " + out.getvalue()
+        if what == "cancelled":
+            cancel.set()  # the request's cancel ends the command first
+            assert _wait_for(lambda: not _running(word), 5), "the cancel did not end it"
+        if what == "reaped":
+            worker.join(5)  # its leader is reaped before the stop
+            assert not worker.is_alive()
+        stopper.start()
+        stopper.join(10)
+        assert not stopper.is_alive(), "the stop did not end"
+        assert _wait_for(lambda: not _running(word), 3), \
+            f"{what}: a process outlived the broker's stop"
+        if what == "run":  # its start ends it, then removes its scratch
+            worker.join(15)
+        left = [n for n in (os.listdir(cfg.cache_dir) if os.path.isdir(cfg.cache_dir) else [])
+                if n.startswith(run.SCRATCH_PREFIXES)]
+        assert left == [], f"{what}: scratch left after the stop: {left}"
+        release.set()
+        worker.join(15)
+        # a start after the stop is refused: nothing runs
+        later = io.StringIO()
+        code = run.run_confined(["/bin/echo", "FAKE-later"], cfg, Sanitizer.from_config(cfg),
+                                [], False, later)
+        assert code == 127 and "FAKE-later" not in later.getvalue(), later.getvalue()
+    finally:
+        release.set()
+        _kill(word)
+
+
+@needs_confine
+@pytest.mark.parametrize("what", ["pull", "ssh-G", "ssh-O"])
+def test_a_finished_ssh_gets_no_signal_after_it_is_reaped(tree, hpc, monkeypatch, what):
+    """Once a pull's ssh, an `ssh -G` or an `ssh -O check` has ended and been reaped, its
+    process group number is free and may soon be another's: phiward sends it no signal."""
+    fake_visible(tree)
+    cfg = config.load(str(tree / "repo"))
+    started = []
+    real, real_killpg = subprocess.Popen, os.killpg
+
+    def popen(argv, *a, **k):
+        p = real(argv, *a, **k)
+        # a pull's extractor is a run; on Linux every confined argv names sys.executable
+        if remote.EXTRACTOR not in map(str, argv):
+            started.append(p)
+        return p
+
+    late = []
+
+    def killpg(pgid, sig):
+        late.extend(p.args for p in started if p.pid == pgid and p.returncode is not None)
+        return real_killpg(pgid, sig)
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(os, "killpg", killpg)
+    out = io.StringIO()
+    if what == "pull":
+        code = copying.execute(["hpc-test:/work/me/res", str(tree / "phi" / "p")],
+                               str(tree / "repo"), dict(os.environ), out)
+        assert code == 0, out.getvalue()
+    elif what == "ssh-G":
+        assert remote.ssh_print(str(tree / "home" / "phiward-ssh"), "hpc-test") is not None
+    else:
+        sock, why = remote.shared_socket(cfg, "hpc-test")
+        assert sock and not why, why
+        assert any("-O" in map(str, p.args) and "check" in map(str, p.args)
+                   for p in started), "no ssh -O check ran"
+    assert started, "no ssh ran"
+    assert late == [], f"{what}: a signal to a reaped process group: {late}"
+
+
+@pytest.mark.parametrize("who", ["setup", pytest.param("doctor", marks=needs_confine)])
+def test_a_closed_terminal_ends_the_ssh_g_of_setup_and_doctor(tree, hpc, who):
+    """setup and doctor ask `ssh -G` as the operator's own ssh would, in the terminal: when the
+    terminal closes (a hangup to its process group) while a `Match exec` helper hangs, ssh and
+    the helper end with it. The broker's queries run in groups of their own instead."""
+    if who == "doctor":
+        fake_visible(tree)
+    word = {"setup": "631.1", "doctor": "633.1"}[who]
+    _hang_ssh_g(tree, word)
+    ask = ("remote.ssh_identity(cfg, 'hpc-test', timeout=600, confined=False)" if who == "setup"
+           else "remote.files_read(cfg, 'hpc-test', timeout=600)")
+    script = (f"from phiward import copying, remote\n"
+              f"copying.system_program = lambda n: {str(tree / 'pub' / 'fake-ssh')!r} "
+              f"if n == 'ssh' else '/bin/' + n\n"
+              f"cfg = {str(tree / 'home' / 'phiward-ssh')!r}\n{ask}\n")
+    # the terminal: a process group of its own, as a shell's job is
+    term = subprocess.Popen([sys.executable, "-c", script], start_new_session=True,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert _wait_for(lambda: _running(word), 30), "the helper never ran"
+        os.killpg(term.pid, signal.SIGHUP)
+        term.wait(10)
+        assert _wait_for(lambda: not _running(word), 5), f"{who}: the helper outlived the terminal"
+    finally:
+        if term.poll() is None:  # reaped: its number may be another's now
+            os.killpg(term.pid, signal.SIGKILL)
+            term.wait(10)
+        _kill(word)
+
+
+@needs_confine
+@pytest.mark.parametrize("how", ["timeout", "ctrl-c"])
+def test_an_ssh_g_that_hangs_or_is_interrupted_ends_with_its_helper(tree, hpc, monkeypatch,
+                                                                    how):
+    """`ssh -G` reads the ssh config, whose `Match exec` may start a helper that hangs. On the
+    query's timeout, or a Ctrl-C while ssh starts (a broker run in the foreground),
+    ssh and the helper end, and the call returns at once."""
+    fake_visible(tree)
+    word = {"timeout": "627.1", "ctrl-c": "629.1"}[how]
+    _hang_ssh_g(tree, word)
+    real = subprocess.Popen
+
+    def popen(argv, *a, **k):
+        p = real(argv, *a, **k)
+        if "-G" in argv:
+            assert _wait_for(lambda: _running(word), 10), "the helper never ran"
+            if how == "ctrl-c":
+                os.kill(os.getpid(), signal.SIGINT)
+                time.sleep(0.5)  # Python runs the handler here, before Popen returns
+        return p
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    ssh_cfg = str(tree / "home" / "phiward-ssh")
+    handler = signal.getsignal(signal.SIGINT)
+    try:
+        if how == "ctrl-c":
+            with pytest.raises(KeyboardInterrupt):
+                remote.ssh_print(ssh_cfg, "hpc-test", timeout=600)
+            assert signal.getsignal(signal.SIGINT) is handler  # put back
+        else:
+            got = []
+            t = threading.Thread(target=lambda: got.append(
+                remote.ssh_print(ssh_cfg, "hpc-test", timeout=1)), daemon=True)
+            t.start()
+            t.join(15)
+            assert not t.is_alive(), "the query waits for its helper"
+            assert got == [None], got
+        assert _wait_for(lambda: not _running(word), 3), "the query's helper still runs"
+    finally:
+        _kill(word)
+
+
+@needs_confine
+@pytest.mark.parametrize("when", ["asking", "about-to-ask"])
+def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypatch, when):
+    """The broker's start asks `ssh -G` which account each alias reaches. A stop (SIGTERM)
+    meanwhile, while a query runs or just before one starts, asks no further alias: the
+    broker stops within one query's time limit (a service manager kills it soon after a
+    stop), and no query's helper runs on."""
+    fake_visible(tree)
+    word = "611.1"
+    _hang_ssh_g(tree, word)
+    cfg = Path(os.environ["PHIWARD_CONFIG"])
+    text = cfg.read_text()
+    assert 'remotes = ["hpc-test:/work/me"]' in text
+    cfg.write_text(text.replace('remotes = ["hpc-test:/work/me"]',
+                                'remotes = ["hpc-test:/work/me", "hpc-two:/work/me"]'))
+    from phiward import broker
+    handlers = {}
+    real_signal = signal.signal
+
+    def install(sig, handler):  # the stop signals are recorded, every other one installed
+        if sig in (signal.SIGTERM, signal.SIGHUP):
+            handlers[sig] = handler
+            return signal.SIG_DFL
+        return real_signal(sig, handler)
+    monkeypatch.setattr(broker.signal, "signal", install)
+    real_serve = broker.Broker.serve
+
+    def serve(self):
+        self.max_jobs = 0  # no worker threads left behind in this process
+        return real_serve(self)
+    monkeypatch.setattr(broker.Broker, "serve", serve)
+    asked = []
+    real = subprocess.Popen
+
+    def popen(argv, *a, **k):
+        if "-G" in argv:
+            asked.append(argv)
+        return real(argv, *a, **k)
+    monkeypatch.setattr(subprocess, "Popen", popen)
+
+    def stop_once_asked():
+        if _wait_for(lambda: _running(word), 20):
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+    if when == "asking":
+        threading.Thread(target=stop_once_asked, daemon=True).start()
+    else:  # the stop comes after the start looked for one, before ssh starts
+        real_gateway = remote.confine.gateway_command
+
+        def gateway_command(*a, **k):
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+            return real_gateway(*a, **k)
+        monkeypatch.setattr(remote.confine, "gateway_command", gateway_command)
+    # another broker (its own spool, the same home and cache) serves on: a broker stopped in
+    # its start leaves its status and its scratch alone
+    from phiward import config
+    other = json.dumps({"v": 1, "pid": os.getppid(), "spool": "/FAKE-other-spool"})
+    os.makedirs(os.path.dirname(config.status_path()), mode=0o700, exist_ok=True)
+    Path(config.status_path()).write_text(other)
+    os.chmod(config.status_path(), 0o600)
+    live = Path(config.cache_dir()) / "run-FAKE-other"
+    live.mkdir(parents=True)
+    began = time.monotonic()
+    try:
+        assert broker.main([]) == 0
+        took = time.monotonic() - began
+        assert len(asked) == (1 if when == "asking" else 0) and took < 15, (len(asked), took)
+        assert _wait_for(lambda: not _running(word), 3), "a query's helper still runs"
+        assert Path(config.status_path()).read_text() == other, "another broker's status went"
+        assert live.is_dir(), "another broker's scratch went"
+    finally:
+        _kill(word)
