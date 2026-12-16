@@ -28,7 +28,8 @@ All of it is in the user's home folder, written by the user's own account:
   of running commands (`profiles/`, one file per command, removed when it ends), records of
   running launchers, the broker's status and backups.
 - **The spool** `~/.phiward-spool/`: requests from the agent to the broker, and their output.
-- **Scratch folders** in `~/.cache/phiward/`: one per gateway command, removed when it ends.
+- **Scratch folders** in `~/.cache/phiward/`: one per gateway command, removed when it ends,
+  inside one folder per running broker, removed when the broker stops.
 - **The user config** `~/.config/phiward/config.toml`, and `~/.config/phiward/claude-settings.json`.
 - **Claude Code's settings** `~/.claude/settings.json`: the hook entries and the sandbox settings.
 - **The login service** `~/Library/LaunchAgents/org.phiward.broker.plist`, if the user sets it up,

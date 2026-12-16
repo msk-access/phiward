@@ -455,9 +455,38 @@ def sandbox_denied(env: Optional[Dict[str, str]] = None, account_home: bool = Tr
         os.path.join(h, ".local", "share", "claude"), os.path.join(h, ".local", "bin", "claude"))]
 
 
-def status_path(env: Optional[Dict[str, str]] = None) -> str:
-    """The broker's status file: next to the default spool, never inside a spool (the agent can
-    write a spool)."""
+def host_word(host: Optional[str] = None) -> str:
+    """This host's name (or `host`) as one word for a file name: letters, digits, `.`, `_` and
+    `-` kept, anything else `_`, at most 64 characters."""
+    if host is None:
+        import socket
+        host = socket.gethostname()
+    return re.sub(r"[^A-Za-z0-9._-]", "_", host)[:64] or "_"
+
+
+def status_dir(env: Optional[Dict[str, str]] = None) -> str:
+    """The brokers' status files: in `~/.phiward`, never inside a spool (the agent can write a
+    spool)."""
+    env = os.environ if env is None else env
+    return os.path.join(pathid.home(env), ".phiward", "status")
+
+
+def spool_key(env: Optional[Dict[str, str]] = None) -> str:
+    """The spool of `env` as 16 hex digits: its path as `spool_dir` gives it (no look at the
+    disk: doctor on another host of a cluster finds the same key)."""
+    import hashlib
+    raw = spool_dir(env).encode("utf-8", "surrogateescape")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def status_path(env: Optional[Dict[str, str]] = None, host: Optional[str] = None) -> str:
+    """The status file of the broker of this host (or `host`) that serves the spool of `env`:
+    one per spool and host, so a broker writes and removes only its own."""
+    return os.path.join(status_dir(env), f"broker-{host_word(host)}-{spool_key(env)}.json")
+
+
+def legacy_status_path(env: Optional[Dict[str, str]] = None) -> str:
+    """The one status file of a broker before 0.2.0: read only, while such a broker runs."""
     env = os.environ if env is None else env
     return os.path.join(pathid.home(env), ".phiward", "broker.json")
 
@@ -503,9 +532,11 @@ def shell_prefix_path(env: Optional[Dict[str, str]] = None) -> str:
 
 def make_state_dirs(home: str) -> None:
     """phiward's own folders that the sandbox must protect from the first session on (bubblewrap
-    covers only paths that exist): `~/.phiward/launched` and `~/.phiward/backups`, private."""
+    covers only paths that exist): `~/.phiward/launched`, `~/.phiward/backups` and
+    `~/.phiward/status`, private."""
     base = os.path.join(home, ".phiward")
-    for d in (base, os.path.join(base, "launched"), os.path.join(base, "backups")):
+    for d in (base, os.path.join(base, "launched"), os.path.join(base, "backups"),
+              os.path.join(base, "status")):
         try:
             os.mkdir(d, 0o700)
         except FileExistsError:
@@ -517,7 +548,7 @@ def make_state_dirs(home: str) -> None:
 def guard_files(env: Optional[Dict[str, str]] = None) -> List[str]:
     """Files and folders that the agent must not change, or the guard turns itself off: the user
     config (its folder too, when it is the default place), the phiward code and the
-    broker's status file."""
+    brokers' status files."""
     env = os.environ if env is None else env
     out = []
     user = user_config_path(env)
@@ -527,7 +558,9 @@ def guard_files(env: Optional[Dict[str, str]] = None) -> List[str]:
     if not env.get("PHIWARD_CONFIG"):
         out.append(os.path.dirname(user))
     out.append(os.path.dirname(os.path.abspath(__file__)))
-    out.append(status_path(env))
+    # the brokers' status files, whatever spool a session names, and an older broker's file
+    out.append(status_dir(env))
+    out.append(legacy_status_path(env))
     # what runs phiward: its interpreter's prefix (the venv or tool folder), the launcher,
     # and the user site folder, which Python reads at start
     import sys

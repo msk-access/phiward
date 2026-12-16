@@ -1,0 +1,237 @@
+"""Two brokers may share a home folder and a cache while each serves its own spool
+(`PHIWARD_SPOOL`); on a cluster the home and the cache may be shared across hosts too. A broker
+removes and rewrites only what it owns: its own scratch folder (held by a lock for its whole
+life) and its own status file (one per spool and host). What it cannot tie to itself it leaves,
+and doctor names it with the step that removes it."""
+
+import fcntl
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from phiward import broker as brokermod, config, run
+from phiward.sanitize import Sanitizer
+from helpers import needs_confine
+from test_v2_push import _kill, _running, _wait_for
+
+
+def _scratch_folders(cache):
+    """Every request's scratch folder in the cache, at either depth phiward used."""
+    out = set()
+    for top, dirs, _ in os.walk(cache):
+        for d in dirs:
+            if d.startswith(run.SCRATCH_PREFIXES):
+                out.add(os.path.join(top, d))
+        if top != str(cache):
+            dirs[:] = []
+    return out
+
+
+def _second_broker(monkeypatch, spool, when):
+    """Run a second broker in this process with its own `spool`, and stop it (SIGTERM, as its
+    service manager does) `when`: as it is built (cancelled), in its start (answering what an
+    earlier broker left), or once it said it is ready (a normal stop). The patches end with it."""
+    with monkeypatch.context() as mp:
+        mp.setenv("PHIWARD_SPOOL", spool)
+        handlers = {}
+        real_signal = signal.signal
+
+        def install(sig, handler):  # the stop signals are recorded, every other one installed
+            if sig in (signal.SIGTERM, signal.SIGHUP):
+                handlers[sig] = handler
+                return signal.SIG_DFL
+            return real_signal(sig, handler)
+        mp.setattr(brokermod.signal, "signal", install)
+
+        def term():
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+        B = brokermod.Broker
+        real_init, real_lost, real_say, real_serve = B.__init__, B.answer_lost, B.say, B.serve
+
+        def init(self, *a, **k):
+            if when == "cancelled":
+                term()
+            real_init(self, *a, **k)
+
+        def answer_lost(self):
+            if when == "in-start":
+                term()
+            return real_lost(self)
+
+        def say(self, msg):
+            if when == "ready" and msg == self.ready_line():
+                term()
+            return real_say(self, msg)
+
+        def serve(self):
+            self.max_jobs = 0  # no worker threads left behind in this process
+            return real_serve(self)
+        mp.setattr(B, "__init__", init)
+        mp.setattr(B, "answer_lost", answer_lost)
+        mp.setattr(B, "say", say)
+        mp.setattr(B, "serve", serve)
+        return brokermod.main([])
+
+
+@needs_confine
+@pytest.mark.parametrize("when", ["cancelled", "in-start", "ready"])
+def test_a_second_broker_leaves_the_first_ones_scratch_and_status(tree, broker, monkeypatch,
+                                                                   tmp_path, when):
+    """Broker A runs a request; broker B (the same home and cache, its own spool) starts and
+    stops: cancelled as it is built, stopped in its start, or stopped normally. A's request
+    and its scratch folder go on, and doctor and pin still read A's own status for A's spool,
+    never B's."""
+    spool_a = broker.spool
+    word = {"cancelled": "641.1", "in-start": "643.1", "ready": "647.1"}[when]
+    client = subprocess.Popen([sys.executable, "-m", "phiward", "run", "--", "/bin/sleep", word],
+                              cwd=str(tree / "repo"), stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL)
+    try:
+        assert _wait_for(lambda: _running(word), 30), "A's request never ran"
+        live = _scratch_folders(config.cache_dir())
+        assert live, "A's request has no scratch folder"
+        assert brokermod.running(spool_a) == "here"
+        seen = brokermod.read_status(spool_a)
+        assert seen.get("spool") == spool_a
+        spool_b = str(tmp_path / "spool-b")
+        _second_broker(monkeypatch, spool_b, when)
+        gone = [d for d in live if not os.path.isdir(d)]
+        assert gone == [], f"{when}: B removed A's live scratch: {gone}"
+        assert _running(word), f"{when}: A's request ended with B's stop"
+        assert brokermod.running(spool_a) == "here", f"{when}: A's status went"
+        assert brokermod.read_status(spool_a) == seen, f"{when}: A's status changed"
+        assert brokermod.read_status(spool_b) == {}, f"{when}: a status for B's spool"
+    finally:
+        client.terminate()
+        client.wait(30)
+        _kill(word)
+
+
+def _status_files():
+    return sorted(str(p) for p in (Path(os.environ["HOME"]) / ".phiward").rglob("*.json"))
+
+
+def test_a_status_is_read_only_for_its_own_spool_and_host(tree, monkeypatch, tmp_path):
+    """Spools at one path on two hosts of a cluster (a node's own /tmp, one home folder): each
+    host's broker writes a status of its own, and a reader on one host takes its own host's,
+    never the other host's PATH and roots. A status that names another spool is never used
+    for this one."""
+    import socket
+    spool = tmp_path / "spool"
+    spool.mkdir(mode=0o700)
+    monkeypatch.setenv("PHIWARD_SPOOL", str(spool))
+    (spool / "broker.alive").write_text("")  # a fresh heartbeat in this host's spool
+    real = socket.gethostname()
+    with monkeypatch.context() as mp:
+        mp.setattr(socket, "gethostname", lambda: "FAKE-node2")
+        brokermod.write_status()
+    # no broker of this host: a spool shared by the hosts, served from the other one
+    assert brokermod.read_status(str(spool)).get("host") == "FAKE-node2"
+    brokermod.write_status()
+    assert len(_status_files()) == 2, "one host's status replaced the other's"
+    mine = brokermod.read_status(str(spool))
+    assert mine.get("host") == real and brokermod.running(str(spool)) == "here", mine
+    for f in _status_files():  # a status that names another spool is not this spool's
+        data = json.loads(Path(f).read_text())
+        data["spool"] = str(tmp_path / "FAKE-other-spool")
+        Path(f).write_text(json.dumps(data))
+    assert brokermod.read_status(str(spool)) == {} and brokermod.running(str(spool)) == ""
+
+
+def test_a_stopping_broker_removes_only_the_status_it_wrote(tree, monkeypatch, tmp_path):
+    """Another broker writes the same status file while this one removes its own (two
+    containers with one host name and one home folder may name one file): the newer status
+    stays."""
+    monkeypatch.setenv("PHIWARD_SPOOL", str(tmp_path / "spool"))
+    brokermod.write_status()
+    path = config.status_path()
+    theirs = json.dumps({"v": 1, "pid": 1, "host": "FAKE-other", "spool": "/FAKE-spool"})
+    from phiward import procinfo
+    real_info, real_lstat = procinfo.info, os.lstat
+    once = []
+
+    def write_theirs():
+        if not once:
+            once.append(1)
+            Path(path).write_text(theirs)
+            os.chmod(path, 0o600)
+
+    def info(pid):  # this broker looks at what is there: the other one writes now
+        got = real_info(pid)
+        write_theirs()
+        return got
+
+    def lstat(p, *a, **k):
+        got = real_lstat(p, *a, **k)
+        if os.path.basename(str(p)).startswith("broker"):
+            write_theirs()
+        return got
+    with monkeypatch.context() as mp:
+        mp.setattr(procinfo, "info", info)
+        mp.setattr(os, "lstat", lstat)
+        brokermod.remove_status()
+    assert once, "the other broker never wrote"
+    assert Path(path).read_text() == theirs, "the other broker's newer status went"
+
+
+def _owned(cache, host, held):
+    """A broker's scratch folder of `host`, with a request's folder in it; `held`: its owner
+    still runs (the lock is held, here by this test's open file)."""
+    d = Path(cache) / f"b-{host}-{os.urandom(8).hex()}"
+    (d / "run-FAKE").mkdir(parents=True, mode=0o700)
+    fd = os.open(str(d / "owner.lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+    if held:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return d, fd
+    os.close(fd)
+    return d, None
+
+
+def test_a_broker_start_removes_only_a_stopped_brokers_scratch_of_this_host(tree, monkeypatch,
+                                                                            tmp_path, capsys):
+    """At its start a broker removes the scratch folders that a broker of this host left when
+    it was killed (its lock is free). It leaves a running broker's (its lock is held), another
+    host's (a lock there may not reach here) and an older phiward's (at the top of the cache:
+    no owner to ask), and removes its own at its stop. Doctor names what is left, with the
+    step that removes it."""
+    import socket
+    cache = config.cache_dir()
+    os.makedirs(cache, mode=0o700, exist_ok=True)
+    dead, _ = _owned(cache, socket.gethostname(), held=False)
+    live, fd = _owned(cache, socket.gethostname(), held=True)
+    elsewhere, _ = _owned(cache, "FAKE-node9", held=False)
+    old = Path(cache) / "run-FAKE-old"
+    old.mkdir()
+    try:
+        assert _second_broker(monkeypatch, str(tmp_path / "spool"), "ready") == 0
+        assert not dead.exists(), "a killed broker's scratch is left"
+        assert live.is_dir() and elsewhere.is_dir() and old.is_dir()
+        assert sorted(n for n in os.listdir(cache) if n.startswith("b-")) == \
+            sorted([live.name, elsewhere.name]), "the broker left its own scratch folder"
+        from phiward import doctor
+        capsys.readouterr()
+        doctor.main([])
+        out = capsys.readouterr().out
+        assert str(old) in out and "FAKE-node9" in out, out
+        assert live.name not in out, "a running broker's scratch is not left over"
+        assert old.is_dir() and elsewhere.is_dir(), "doctor removed what it reports"
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.no_broker_scratch
+def test_without_its_broker_no_command_runs_or_makes_scratch(tree):
+    """Only the broker runs commands, in the scratch folder it owns: without one, a command is
+    refused and no folder is made in the cache."""
+    cfg = config.load(str(tree / "repo"))
+    out = io.StringIO()
+    code = run.run_confined(["/bin/echo", "FAKE-x"], cfg, Sanitizer.from_config(cfg), [],
+                            False, out)
+    assert code != 0 and "FAKE-x" not in out.getvalue(), out.getvalue()
+    assert not os.path.isdir(cfg.cache_dir) or _scratch_folders(cfg.cache_dir) == set()

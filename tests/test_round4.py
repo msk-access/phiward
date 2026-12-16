@@ -183,7 +183,9 @@ def test_bug4_the_status_file_is_not_in_the_spool(tree, monkeypatch):
     monkeypatch.delenv("PHIWARD_SPOOL", raising=False)
     st = config.status_path()
     assert os.path.dirname(st) != config.spool_dir()
-    assert st in config.guard_files()
+    # every broker's status file, whatever its spool, is in one guarded folder
+    assert os.path.dirname(st) == config.status_dir() in config.guard_files()
+    assert config.legacy_status_path() in config.guard_files()
 
 
 @needs_confine

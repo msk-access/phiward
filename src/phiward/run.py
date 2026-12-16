@@ -321,19 +321,150 @@ def end_all() -> None:
         _put_back(held)
 
 
+# the broker's own scratch folder in the cache, `b-<host>-<16 hex>`, and the descriptor of the
+# lock on its OWNER_LOCK, held for the broker's whole life (`own_scratch`): the lock, not a pid
+# or a name, says the folder is in use (a container may share a host name, not a pid space)
+OWNER_LOCK = "owner.lock"
+_SCRATCH: Optional[Tuple[str, int]] = None
+
+
+def _owned_name(name: str) -> Optional[str]:
+    """The host word of a broker's scratch folder name, or None."""
+    m = re.fullmatch(r"b-(.+)-[0-9a-f]{16}", name)
+    return m.group(1) if m else None
+
+
+def _lock_free(folder: str) -> Optional[int]:
+    """The descriptor of the lock of a broker's scratch `folder`, taken: its broker has ended.
+    None when it is held (its broker runs) or cannot be told (no lock file, not a plain file
+    of this user, a link): such a folder is left."""
+    import fcntl
+    try:
+        fd = os.open(os.path.join(folder, OWNER_LOCK),
+                     os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            raise OSError("not a lock of this user")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
 def sweep_scratch(cache: str) -> int:
-    """At the broker's start: remove scratch folders that an earlier broker left (it was killed,
-    or the machine stopped). Folders only, never through a link. How many were removed."""
+    """At the broker's start: remove the scratch folders of brokers of this host that ended
+    without removing theirs (killed, or the machine stopped): those whose lock is free. Never
+    another host's (a lock there may not reach here), a running broker's, or one that cannot be
+    told; folders only, never through a link. How many were removed."""
+    me = config.host_word()
     n = 0
     try:
         entries = list(os.scandir(cache))
     except OSError:
         return 0
     for e in entries:
-        if e.name.startswith(SCRATCH_PREFIXES) and e.is_dir(follow_symlinks=False):
+        if _owned_name(e.name) != me or not e.is_dir(follow_symlinks=False):
+            continue
+        fd = _lock_free(e.path)
+        if fd is None:
+            continue
+        try:
             safeio.remove_tree(e.path)
             n += 1
+        finally:
+            os.close(fd)
     return n
+
+
+def _claim(cache: str) -> Tuple[str, int]:
+    """A new scratch folder of this broker in `cache`, and its lock, held. It is made under a
+    hidden name and gets its `b-` name only once the lock is held: a sweep never sees it
+    free."""
+    import fcntl
+    import secrets
+    word = config.host_word()
+    tmp = tempfile.mkdtemp(prefix=f".new-{word}-", dir=cache)
+    try:
+        fd = os.open(os.path.join(tmp, OWNER_LOCK), os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                     | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            folder = os.path.join(cache, f"b-{word}-{secrets.token_hex(8)}")
+            os.rename(tmp, folder)  # a `b-` folder is never empty: no other is replaced
+        except BaseException:
+            os.close(fd)
+            raise
+    except BaseException:
+        safeio.remove_tree(tmp)
+        raise
+    return folder, fd
+
+
+def own_scratch(cache: str) -> int:
+    """At the broker's start, once, with its spool's lock held: remove what ended brokers of
+    this host left (`sweep_scratch`), then make this broker's own scratch folder, where every
+    request's scratch goes (`scratch_root`). How many were removed; OSError when the folder
+    cannot be made (the broker does not start)."""
+    global _SCRATCH
+    n = sweep_scratch(cache)
+    _SCRATCH = _claim(cache)
+    return n
+
+
+def release_scratch() -> None:
+    """At the broker's stop, after its requests ended (`end_all`): its own scratch folder goes,
+    then its lock."""
+    global _SCRATCH
+    if _SCRATCH is None:
+        return
+    (folder, fd), _SCRATCH = _SCRATCH, None
+    try:
+        safeio.remove_tree(folder)
+    finally:
+        os.close(fd)
+
+
+def scratch_root() -> str:
+    """The running broker's own scratch folder. OSError without one: only the broker runs
+    commands, and a request never makes a folder elsewhere in the cache."""
+    if _SCRATCH is None:
+        raise OSError("no scratch folder: only a running broker runs commands")
+    return _SCRATCH[0]
+
+
+def left_scratch(cache: str) -> List[Tuple[str, str]]:
+    """For doctor: the scratch folders in `cache` that no running broker of this host owns and
+    no broker start removes, as (path, where it came from): an older phiward's (at the top of
+    the cache), another host's broker's, and one a start left half made. A broker's own of this
+    host whose lock is free is removed at the next broker start on this host: listed too, as
+    is. Nothing is removed here."""
+    me = config.host_word()
+    out: List[Tuple[str, str]] = []
+    try:
+        entries = sorted(os.scandir(cache), key=lambda e: e.name)
+    except OSError:
+        return out
+    for e in entries:
+        if not e.is_dir(follow_symlinks=False):
+            continue
+        host = _owned_name(e.name)
+        if e.name.startswith(SCRATCH_PREFIXES):
+            out.append((e.path, "an older phiward's broker"))
+        elif e.name.startswith(".new-"):
+            out.append((e.path, "a broker start that did not finish"))
+        elif host is not None and host != me:
+            out.append((e.path, f"a broker on the host {host}"))
+        elif host == me:
+            fd = _lock_free(e.path)
+            if fd is not None:
+                os.close(fd)
+                out.append((e.path, "a broker of this host that was killed (the next broker "
+                                    "start here removes it)"))
+    return out
 
 
 def _raw_lines(proc: "subprocess.Popen[bytes]", stop: Callable[[], bool]
@@ -399,8 +530,11 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
     given, writes the command's input from the broker (a push's tar stream) in a thread.
     `hold_stdin` gives the command a stdin that stays open, with nothing in it, until the command
     ends (a remote run: its ssh's stdin closing stops the command on the host, REMOTE_WATCH)."""
-    os.makedirs(cfg.cache_dir, mode=0o700, exist_ok=True)
-    scratch = tempfile.mkdtemp(prefix="run-", dir=cfg.cache_dir)
+    try:
+        scratch = tempfile.mkdtemp(prefix="run-", dir=scratch_root())
+    except OSError:  # no broker's scratch folder: nothing starts
+        out.write(f"{label} failed: the command could not start\n")
+        return 127
     argv: List[str] = []
     try:
         # the gateway writes only its scratch folder and the places granted for this request

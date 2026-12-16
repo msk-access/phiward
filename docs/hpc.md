@@ -413,6 +413,11 @@ that the bare `phiward` below is found. Then:
    exclude commands or add writable folders.
 4. Start the broker in a terminal of its own on the node, and run `phiward doctor`.
 
+Brokers on several nodes may share your home folder and its cache. Each uses a scratch folder
+and a status file of its own, and removes only its own. A broker that was killed leaves its
+scratch folder: the next broker on that node removes it. `doctor` lists the scratch folders of
+brokers on other nodes; remove one by hand only when no broker runs on that node any more.
+
 A probe of Claude Code's sandbox engine (`@anthropic-ai/sandbox-runtime` 0.0.81) on a RHEL 8
 login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:
 

@@ -10,7 +10,7 @@ import errno
 import os
 import shlex
 import stat
-from typing import Callable, Optional, Union
+from typing import Callable, Optional, Tuple, Union
 
 LIMIT = 16 * 1024 * 1024
 
@@ -107,17 +107,20 @@ def _unlink_quietly(path: str) -> None:
         pass
 
 
-def write_new(path: str, text: str, mode: int = 0o600) -> None:
+def write_new(path: str, text: str, mode: int = 0o600) -> Tuple[int, int]:
     """Write `text` to `path` in place of what is there: through a fresh name that is never
     followed as a link, flushed to the disk, and only when the file moved into place is the
     one written. On any failure the fresh name is removed. For the operator's own folders: a
-    folder the agent can write needs dir_fd-based writes (broker.Spool)."""
+    folder the agent can write needs dir_fd-based writes (broker.Spool). The written file's
+    (device, inode), to know it again (broker.remove_status)."""
     tmp = _temp_beside(path, text.encode("utf-8"), mode)
     try:
+        st = os.lstat(tmp)
         os.replace(tmp, path)
     except BaseException:
         _unlink_quietly(tmp)
         raise
+    return st.st_dev, st.st_ino
 
 
 def replace_checked(path: str, seen: Optional[bytes], text: Union[str, bytes],

@@ -1008,8 +1008,7 @@ def main(argv: List[str]) -> int:
           ("WARNING: broker: NOT RUNNING: gateway calls (phiward run|copy) fail until the operator "
                         "starts `phiward broker` in a terminal outside the agent, or its login "
                         "service (`(cd ~ && phiward broker --service --write)`)"))
-    elsewhere = None if broker._alive(spool) else broker.other_spool(spool)
-    if elsewhere:
+    for elsewhere in ([] if broker._alive(spool) else broker.other_spools(spool)):
         print(f"WARNING: a broker is running with the spool {elsewhere}; this shell uses {spool} "
               "(check PHIWARD_SPOOL on both sides)")
     from phiward import service
@@ -1042,7 +1041,7 @@ def main(argv: List[str]) -> int:
     state = broker.config_state(st, where) if where else ""
     if state in broker.CONFIG_PROBLEM:
         print(("WARNING: " if state == "changed" else "NOTE: ") + broker.CONFIG_PROBLEM[state])
-    for line in broker_path_lines(cfg, st) + decisionlog.doctor_lines():
+    for line in broker_path_lines(cfg, st) + scratch_lines(cfg) + decisionlog.doctor_lines():
         print(line)
     from phiward import fsinfo, pin
     if cfg.has_protected_paths:
@@ -1327,6 +1326,21 @@ def relation_line(rel: str) -> str:
             "except gateway calls (phiward run|copy). Run the agent in a project folder." +
             (" Grep and Glob from this folder are refused too: give them a subfolder that holds "
              "no protected folder." if rel == paths.ABOVE else ""))
+
+
+def scratch_lines(cfg: config.Config) -> List[str]:
+    """Scratch folders in the cache that no broker start removes (an older phiward's, another
+    host's broker's, a start that did not finish) or that wait for the next start here. They
+    may hold copies of protected data; doctor never removes them, it says how."""
+    from phiward import run
+    left = run.left_scratch(cfg.cache_dir)
+    if not left:
+        return []
+    out = [f"NOTE: {len(left)} scratch folder(s) in the cache are no running broker's of this "
+           "host (they may hold copies of protected data). Once no broker that uses this "
+           "cache runs where each came from, remove it with `rm -rf FOLDER`:"]
+    out += [f"  {path}: {why}" for path, why in left]
+    return out
 
 
 def broker_path_lines(cfg: config.Config, status: Dict[str, Any]) -> List[str]:
