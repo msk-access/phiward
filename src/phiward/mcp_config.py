@@ -1,6 +1,7 @@
 """The MCP servers Claude Code may start here, read from its config files: the user's
-`.claude.json` (in `$CLAUDE_CONFIG_DIR` when that is set, else the home folder; top level, and
-this project's entry for local scope) and the project's `.mcp.json`. A server is **wrapped**
+`.claude.json` (in `$CLAUDE_CONFIG_DIR` when that is set; a relative one is refused,
+`pathid.claude_config_dir`; else the home folder; top level, and this project's entry for
+local scope) and the project's `.mcp.json`. A server is **wrapped**
 when its command runs it under `phiward launch [OPTIONS] -- ...` and nothing in its entry
 changes what runs (`env` PATH, HOME, PHIWARD_*, ...; a `cwd`): then it runs in phiward's kernel
 profile, and its tools are confined. A remote server (`type` http, sse or ws, and no
@@ -59,9 +60,7 @@ _ENV_PREFIXES = ("PHIWARD_", "XDG_", "PYTHON", "LD_", "DYLD_")
 
 def user_file(home: str, env: Optional[Dict[str, str]] = None) -> str:
     """The `.claude.json` Claude Code reads: in `$CLAUDE_CONFIG_DIR` when that is set."""
-    env = os.environ if env is None else env
-    conf = env.get("CLAUDE_CONFIG_DIR")
-    return os.path.join(conf, ".claude.json") if conf else os.path.join(home, ".claude.json")
+    return os.path.join(pathid.claude_config_dir(env) or home, ".claude.json")
 
 
 def _command(spec: dict) -> List[str]:

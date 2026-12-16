@@ -920,6 +920,11 @@ def main(argv: List[str]) -> int:
             sys.stderr.write("doctor: --json takes no other option\n" + HELP)
             return 2
         return json_main()
+    try:
+        pathid.claude_config_dir()
+    except pathid.RelativeConfigDir as exc:  # which Claude Code config is read is unknown
+        print(f"PROBLEM: {exc}")
+        return 1
     if "--headless" in argv:
         return headless(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(),
                         pathid.home())
@@ -2289,6 +2294,13 @@ def json_main() -> int:
     and one JSON object is printed instead."""
     import contextlib
     import io
+    try:
+        pathid.claude_config_dir()
+    except pathid.RelativeConfigDir as exc:  # every other step would be refused for this cause
+        data = _unknown_report(1)
+        data["steps"] = [str(exc)]
+        print(json.dumps(data, indent=2))
+        return 1
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):

@@ -74,7 +74,7 @@ def credentials(env: Dict[str, str], cfg: Optional[config.Config] = None,
     names = [c for c in CREDENTIALS if own_config or c not in OWN_CONFIG]
     out = [os.path.join(home, c) for c in names]
     if not own_config:
-        conf = env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
+        conf = pathid.claude_config_dir(env) or os.path.join(home, ".claude")
         out += [os.path.join(conf, ".credentials.json"), os.path.join(conf, ".claude.json"),
                 os.path.join(home, ".claude.json"),
                 # the copies Claude Code keeps of its login file

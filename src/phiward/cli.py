@@ -65,6 +65,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(USAGE, end="")
         return 0 if args else 2
     cmd, rest = args[0], args[1:]
+    if cmd != "doctor":  # doctor reports it itself (a PROBLEM line; `--json`: "unknown")
+        from phiward import pathid
+        try:
+            pathid.claude_config_dir()
+        except pathid.RelativeConfigDir as exc:  # which Claude Code config is read is unknown
+            print(f"phiward: {exc}", file=sys.stderr)
+            return 2
     if cmd == "hook":
         from phiward.adapters import run_hook
         return run_hook(rest)
