@@ -232,7 +232,8 @@ gets its real name only once it is whole. So a pull that is killed partway (a ca
 stop) leaves no partial file under the real name, and the next pull writes that file again. It
 leaves the hidden file, which no later pull removes: delete it yourself when no pull runs. The
 protected folder must be on a file system with hard links: on one that refuses them (exFAT,
-for one), each file fails.
+for one), each file fails. A share that a Mac mounts over SMB may refuse them too: pull into a
+folder on the Mac's own disk, then copy the files to the share.
 
 A remote path may hold only letters, digits and `. _ + - /`, so it is one plain word for the
 remote shell. An argument with a `:` before its first `/` is remote, as rsync reads it: write a
