@@ -486,10 +486,27 @@ def spool_key(env: Optional[Dict[str, str]] = None) -> str:
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
+def status_word(host: Optional[str] = None) -> str:
+    """This host (or `host`) in a status file name: `host_word`, and for this host, on Linux,
+    `+` and the number of this process's PID namespace. Two containers with one host name and
+    one home folder then keep a status file each, and a reader finds its own container's (a
+    pid in another namespace is not a process it can check)."""
+    word = host_word(host)
+    if host is None:
+        try:
+            m = re.fullmatch(r"pid:\[(\d+)\]", os.readlink("/proc/self/ns/pid"))
+        except OSError:
+            m = None  # not Linux, or no /proc: one status file per host, as before
+        if m:
+            word += "+" + m.group(1)
+    return word
+
+
 def status_path(env: Optional[Dict[str, str]] = None, host: Optional[str] = None) -> str:
     """The status file of the broker of this host (or `host`) that serves the spool of `env`:
-    one per spool and host, so a broker writes and removes only its own."""
-    return os.path.join(status_dir(env), f"broker-{host_word(host)}-{spool_key(env)}.json")
+    one per spool and host (and PID namespace: `status_word`), so a broker writes and removes
+    only its own."""
+    return os.path.join(status_dir(env), f"broker-{status_word(host)}-{spool_key(env)}.json")
 
 
 def legacy_status_path(env: Optional[Dict[str, str]] = None) -> str:

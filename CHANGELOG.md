@@ -165,7 +165,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   another host)", whose version and config doctor cannot check (`--headless` then says the
   version is not given). A broker removes only the status file it wrote; when another broker wrote or removed its file, it writes its own again
   at its next status write (within 2 s), as it does a status write that failed. A broker stopped
-  in its start, before its first status write, writes no status, so it replaces or removes none. `doctor` also names the spools
+  in its start, before its first status write, writes no status, so it replaces or removes none.
+  On Linux a status file's name also has the broker's PID namespace, so brokers in two
+  containers with one host name and one home folder keep one each, and doctor does not take the
+  other container's broker for one on another host. `doctor` also names the spools
   that this host's brokers serve when none serves the shell's.
 - A cancel ends a request at once and leaves the right trace at every step: a pull whose remote
   sends nothing ends when the client cancels (it waited for the remote); a local copy starts

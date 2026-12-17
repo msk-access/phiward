@@ -1154,13 +1154,16 @@ def _serving(spool: str) -> Tuple[str, Dict[str, Any]]:
         got = procinfo.info(pid)
         if got is not None and got[1] == st.get("start"):
             return "here", st
-    mine = os.path.basename(config.status_path(env))
     tail = f"-{config.spool_key(env)}.json"
+    # this host's own files, also another container's (its word, `+` and a PID namespace: a
+    # host word never has `+`), are not another host's
+    here = re.compile(re.escape(config.host_word()) + r"(\+\d+)?")
     try:
         names = os.listdir(config.status_dir(env))
     except OSError:
         names = []
-    if any(n.startswith("broker-") and n.endswith(tail) and n != mine for n in names):
+    if any(n.startswith("broker-") and n.endswith(tail) and
+           not here.fullmatch(n[len("broker-"):-len(tail)]) for n in names):
         return "on another host", {}
     return "", {}
 
@@ -1240,7 +1243,7 @@ def other_spools(spool: str) -> List[str]:
     check PHIWARD_SPOOL on both sides."""
     out = [s for s in (other_spool(spool),) if s]
     folder = config.status_dir()
-    mine = f"broker-{config.host_word()}-"
+    mine = f"broker-{config.status_word()}-"
     try:
         names = sorted(n for n in os.listdir(folder)
                        if n.startswith(mine) and n.endswith(".json"))

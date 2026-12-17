@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+import socket as socket_mod
+
 from phiward import broker as brokermod, config, run
 from phiward.sanitize import Sanitizer
 from helpers import needs_confine
@@ -176,6 +178,40 @@ def test_a_status_is_read_only_for_its_own_spool_and_host(tree, monkeypatch, tmp
     assert brokermod.running(str(spool)) == "on another host"
     os.unlink(spool / "broker.alive")
     assert brokermod.running(str(spool)) == ""
+
+
+def test_brokers_in_two_containers_keep_a_status_file_each(tree, monkeypatch, tmp_path):
+    """Two containers with one host name, one home folder and one spool path, each with its
+    own spool folder (and its own PID namespace, on Linux): each broker writes a status file
+    of its own, so neither replaces or removes the other's, and the other container's broker
+    is not taken for one on another host."""
+    spool = tmp_path / "spool"
+    spool.mkdir(mode=0o700)
+    monkeypatch.setenv("PHIWARD_SPOOL", str(spool))
+    real = os.readlink
+    ns = {"now": "pid:[4026531001]"}
+
+    def readlink(path, *a, **k):
+        return ns["now"] if path == "/proc/self/ns/pid" else real(path, *a, **k)
+    monkeypatch.setattr(os, "readlink", readlink)
+    brokermod.write_status()  # container 1's broker
+    ours = config.status_path()
+    ns["now"] = "pid:[4026531002]"  # container 2: its broker writes, then stops
+    theirs = config.status_path()
+    assert theirs != ours, "the two containers share one status file"
+    Path(theirs).write_text(json.dumps({"v": 1, "pid": 1, "host": "FAKE-other",
+                                        "spool": str(spool), "owner": "0" * 32}))
+    (spool / "broker.alive").write_text("")  # its heartbeat (one spool path, its own folder)
+    assert brokermod.running(str(spool)) == "", "the other container's broker counted"
+    ns["now"] = "pid:[4026531001]"
+    assert brokermod._owner_of(ours) == brokermod._OWNER, "the other container replaced it"
+    assert brokermod.running(str(spool)) == "here"
+    # a host whose name starts with this one's (node1, node1-a) is still another host
+    os.unlink(ours)
+    monkeypatch.setattr(socket_mod, "gethostname", lambda: "FAKE-node1")
+    other = config.status_path(host="FAKE-node1-a")
+    os.rename(theirs, other)
+    assert brokermod.running(str(spool)) == "on another host", "node1-a taken for this host"
 
 
 def test_a_broker_writes_its_status_again_when_another_one_replaced_it(tree, monkeypatch,
