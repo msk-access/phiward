@@ -1650,8 +1650,10 @@ jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'"\(.layer)
 <h2 id="the-brokers-log">The broker's log<a class="headerlink" href="#the-brokers-log" title="Permanent link">&para;</a></h2>
 <p>The broker also keeps its own text log, <code>broker.log</code>, in the same folder. Each line starts with
 <code>[broker YYYY-MM-DD HH:MM:SS]</code>. It holds the real exit status and the counts of each request,
-never a path or a word of the request. When it is over 50 MiB at the broker's start, it moves
-to <code>broker.log.1</code> (replacing the older one), and the first line of the new log says so.</p>
+never a path or a word of the request. When it is over 50 MiB at the start of a broker whose
+output (stderr) goes to that file (the login service's, or one you started that way), it moves
+to <code>broker.log.1</code> (replacing the older one), and the first line of the new log says so. A broker
+whose output goes elsewhere leaves it alone.</p>
 <h2 id="a-second-source-claude-codes-opentelemetry-export">A second source: Claude Code's OpenTelemetry export<a class="headerlink" href="#a-second-source-claude-codes-opentelemetry-export" title="Permanent link">&para;</a></h2>
 <p>Claude Code can export its own events with OpenTelemetry
 (<a href="https://code.claude.com/docs/en/monitoring-usage">its monitoring page</a>). Its

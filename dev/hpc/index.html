@@ -1880,9 +1880,9 @@ when the broker stops, ssh and what its <code>Match exec</code> started end toge
 <code>setup</code> it runs in your terminal's process group, as your own <code>ssh</code> does: a Ctrl-C or a closed
 terminal ends ssh and what its <code>Match exec</code> started. After 10 s with no answer, only ssh ends
 (on Linux, doctor's gateway ends with it, and so does what its <code>Match exec</code> started).
-A known limit on macOS: a <code>Match exec</code> command that leaves a process running in the background
-after <code>ssh -G</code> has answered keeps it running. The broker's stop does not end it. On Linux the
-gateway's own process namespace ends it when ssh ends.</p>
+When the broker's <code>ssh -G</code> ends, a process its <code>Match exec</code> left in the background in ssh's
+process group ends with it. In <code>doctor</code> and <code>setup</code>, as with your own <code>ssh</code>, such a process
+runs on in your terminal's group (on Linux, doctor's gateway ends it when ssh ends).</p>
 <p>phiward protects <code>[copy] ssh_config</code> from sessions, but not a file it includes. <code>phiward doctor</code>
 asks ssh which files it reads for each host (<code>ssh -G -v</code>). It warns about an included file, or
 one an <code>Include</code> names that does not exist yet, that is not under <code>~/.ssh</code> or the folder of

@@ -2404,7 +2404,8 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
   removes its scratch folder. A process that leaves the group (<code>setsid</code>, a daemon) keeps running on
   macOS until it exits, in the gateway profile: it can read protected data, but has no network, no
   write place (its scratch is removed) and no way to send output back. On Linux the PID namespace
-  ends it with the request.</p>
+  ends it with the request. A stop of the broker waits 5 s at most for a command that is still
+  starting; on macOS one whose start takes longer (a hung file system) is not followed.</p>
 </li>
 <li>
 <p><a id="known-pseudonymized-tables"></a><strong>Pseudonymized tables (<code>phiward pseudonymize</code>).</strong> The codes replace only the columns you name;

@@ -2162,8 +2162,8 @@ anything: the broker's log has the reason.</p>
 <td>Ask the operator to change or remove that <code>StdinNull yes</code> in <code>[copy] ssh_config</code> (ssh uses the first value it finds), then push again.</td>
 </tr>
 <tr>
-<td><code>run stopped: cancelled</code></td>
-<td>The client was interrupted (Ctrl-C). The command is stopped, or never starts if it still waited for a slot.</td>
+<td><code>run stopped: cancelled</code> (<code>copy</code> for a copy)</td>
+<td>The client was interrupted (Ctrl-C). The command is stopped, or never starts if it still waited for a slot; a copy's next step does not start.</td>
 <td>None.</td>
 </tr>
 <tr>
@@ -2178,7 +2178,7 @@ anything: the broker's log has the reason.</p>
 </tr>
 <tr>
 <td><code>run refused: the broker cannot tell whether this request was cancelled</code> (or <code>run ended: ...</code>; <code>copy</code> for a copy)</td>
-<td>The broker could not look up the request's cancel marker (an error other than "not found", given in brackets). It does not take that for "not cancelled": the command never starts, or is stopped (a step of a copy that already runs may finish), and its result is not trusted (exit 3).</td>
+<td>The broker could not look up the request's cancel marker (an error other than "not found", given in brackets). It does not take that for "not cancelled": the command never starts, or is stopped (a copy's next step does not start either), and its result is not trusted (exit 3).</td>
 <td>The operator checks the spool folder and its disk, and restarts the broker.</td>
 </tr>
 <tr>
