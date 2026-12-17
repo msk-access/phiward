@@ -166,31 +166,58 @@ class Stopping(OSError):
     """The broker is stopping: nothing starts."""
 
 
+# the main thread's holds (`_hold_sigint`), the innermost last: what came while each was held,
+# a Ctrl-C (1) or the broker's stop while it starts (2, `interrupt`)
+_HOLDS: List[List[int]] = []
+
+
 def _hold_sigint() -> Optional[Tuple[object, List[int]]]:
-    """In the main thread, when SIGINT has a Python handler: a Ctrl-C from now on is recorded
-    (in the list returned with the old handler), not raised, until `_put_back`. Else None:
-    Python runs handlers in the main thread only, and a default or ignored SIGINT is not
-    phiward's to hold."""
+    """In the main thread: a Ctrl-C (when SIGINT has a Python handler) and the broker's stop
+    while it starts (`interrupt`) are from now on recorded, in the list returned with the old
+    handler, not raised, until `_put_back`. Else None: Python runs handlers in the main
+    thread only, and a default or ignored SIGINT is not phiward's to hold."""
     if threading.current_thread() is not threading.main_thread():
         return None
     old = signal.getsignal(signal.SIGINT)
-    if not callable(old):
-        return None
     came: List[int] = []
-    signal.signal(signal.SIGINT, lambda *_: came.append(1))
+    _HOLDS.append(came)
+    try:
+        if callable(old):
+            signal.signal(signal.SIGINT, lambda *_: came.append(1))
+    except BaseException:
+        _HOLDS.pop()
+        raise
     return old, came
 
 
 def _put_back(held: Optional[Tuple[object, List[int]]]) -> bool:
-    """The handler `_hold_sigint` replaced is back; whether a Ctrl-C came meanwhile."""
+    """The handler `_hold_sigint` replaced is back; whether a Ctrl-C came meanwhile. A stop of
+    the broker that came meanwhile is raised here (KeyboardInterrupt): the process is known."""
     if held is None:
         return False
     try:
-        signal.signal(signal.SIGINT, held[0])  # type: ignore[arg-type]
-    except BaseException:  # another signal's handler raised before the swap
-        signal.signal(signal.SIGINT, held[0])  # type: ignore[arg-type]
-        raise
-    return bool(held[1])
+        if callable(held[0]):
+            try:
+                signal.signal(signal.SIGINT, held[0])  # type: ignore[arg-type]
+            except BaseException:  # another signal's handler raised before the swap
+                signal.signal(signal.SIGINT, held[0])  # type: ignore[arg-type]
+                raise
+    finally:
+        if _HOLDS and _HOLDS[-1] is held[1]:
+            _HOLDS.pop()
+    if 2 in held[1]:
+        raise KeyboardInterrupt
+    return 1 in held[1]
+
+
+def interrupt() -> None:
+    """For the broker's stop handler (the main thread) while the broker starts: its start ends
+    there (KeyboardInterrupt), at once, or, while the main thread starts a process, once that
+    process is known, so that it ends too (`_put_back`)."""
+    if _HOLDS:
+        _HOLDS[-1].append(2)
+        return
+    raise KeyboardInterrupt
 
 
 def start(argv: Sequence[str], folders: Sequence[str], fds: Sequence[int] = (),

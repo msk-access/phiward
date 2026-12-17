@@ -202,17 +202,14 @@ def aliases(cfg: config.Config) -> List[str]:
     return sorted(set(cfg.remote_hosts) | {r.split(":", 1)[0] for r in cfg.remotes if ":" in r})
 
 
-def take_identities(cfg: Optional[config.Config],
-                    stopped: Callable[[], bool] = lambda: False) -> None:
-    """At the broker's start: the account ssh reaches for each alias (None: forget them).
-    Once `stopped()` (the broker was asked to stop), ssh is asked about no further alias."""
+def take_identities(cfg: Optional[config.Config]) -> None:
+    """At the broker's start: the account ssh reaches for each alias (None: forget them). A
+    stop meanwhile ends the broker's start here (KeyboardInterrupt): no further alias."""
     _AT_START.clear()
     hosts = aliases(cfg) if cfg is not None else []
     for host in hosts:  # each alias is the broker's before ssh is asked: none goes unchecked
         _AT_START[host] = None
     for host in hosts:
-        if stopped():
-            break
         try:
             _AT_START[host] = ssh_identity(_ssh_file(cfg), host)
         except Exception:  # noqa: BLE001 - stays None: requests to it are refused

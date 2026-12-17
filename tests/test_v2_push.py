@@ -1019,12 +1019,14 @@ def test_an_ssh_g_that_hangs_or_is_interrupted_ends_with_its_helper(tree, hpc, m
 
 
 @needs_confine
-@pytest.mark.parametrize("when", ["asking", "about-to-ask"])
+@pytest.mark.parametrize("when", ["asking", "about-to-ask", "starting-ssh", "checking"])
 def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypatch, when):
-    """The broker's start asks `ssh -G` which account each alias reaches. A stop (SIGTERM)
-    meanwhile, while a query runs or just before one starts, asks no further alias: the
-    broker stops within one query's time limit (a service manager kills it soon after a
-    stop), and no query's helper runs on."""
+    """The broker's start asks `ssh -G` which account each alias reaches, then checks the
+    config. A stop (SIGTERM) meanwhile, while a query runs, just before one starts, while ssh
+    starts, or while a check waits on a stalled file system, ends the start there: no further
+    alias is asked, nothing is checked after the stop, the broker stops within one query's
+    time limit (a service manager kills it soon after a stop), and no query's helper runs
+    on."""
     fake_visible(tree)
     word = "611.1"
     _hang_ssh_g(tree, word)
@@ -1037,12 +1039,21 @@ def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypat
     handlers = {}
     real_signal = signal.signal
 
-    def install(sig, handler):  # the stop signals are recorded, every other one installed
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+
+    def install(sig, handler):  # the stop signals are recorded too (put back at the end)
         if sig in (signal.SIGTERM, signal.SIGHUP):
             handlers[sig] = handler
-            return signal.SIG_DFL
         return real_signal(sig, handler)
     monkeypatch.setattr(broker.signal, "signal", install)
+    from phiward import phicheck
+    checked = []
+
+    def check(*a, **k):  # a check that waits on a stalled file system
+        checked.append(1)
+        time.sleep(30)
+        raise AssertionError("a stop does not end a stalled check")
+    monkeypatch.setattr(phicheck, "check", check)
     real_serve = broker.Broker.serve
 
     def serve(self):
@@ -1055,15 +1066,20 @@ def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypat
     def popen(argv, *a, **k):
         if "-G" in argv:
             asked.append(argv)
+            if when == "starting-ssh":  # as a signal that comes while ssh starts
+                handlers[signal.SIGTERM](signal.SIGTERM, None)
         return real(argv, *a, **k)
     monkeypatch.setattr(subprocess, "Popen", popen)
 
-    def stop_once_asked():
-        if _wait_for(lambda: _running(word), 20):
-            handlers[signal.SIGTERM](signal.SIGTERM, None)
+    def stop_once(ready):  # a real SIGTERM: Python runs its handler in the main thread
+        if _wait_for(ready, 20):
+            os.kill(os.getpid(), signal.SIGTERM)
     if when == "asking":
-        threading.Thread(target=stop_once_asked, daemon=True).start()
-    else:  # the stop comes after the start looked for one, before ssh starts
+        threading.Thread(target=stop_once, args=(lambda: _running(word),), daemon=True).start()
+    elif when == "checking":
+        monkeypatch.setattr(remote, "ssh_identity", lambda *a, **k: None)
+        threading.Thread(target=stop_once, args=(lambda: checked,), daemon=True).start()
+    elif when == "about-to-ask":  # the stop comes after the start looked for one, before ssh
         real_gateway = remote.confine.gateway_command
 
         def gateway_command(*a, **k):
@@ -1087,10 +1103,14 @@ def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypat
     try:
         assert broker.main([]) == 0
         took = time.monotonic() - began
-        assert len(asked) == (1 if when == "asking" else 0) and took < 15, (len(asked), took)
+        n = {"asking": 1, "starting-ssh": 1}.get(when, 0)
+        assert len(asked) == n and took < 15, (len(asked), took)
+        assert checked == ([1] if when == "checking" else []), "a check ran after the stop"
         assert _wait_for(lambda: not _running(word), 3), "a query's helper still runs"
         assert Path(theirs).read_text() == other, "another broker's status went"
         assert (live / "run-FAKE-other").is_dir(), "another broker's scratch went"
     finally:
+        for sig, old in before.items():
+            real_signal(sig, old)
         os.close(lock)
         _kill(word)

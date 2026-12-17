@@ -70,7 +70,7 @@ import stat
 import sys
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Set, TextIO, Tuple
+from typing import Any, Dict, List, Optional, Set, TextIO, Tuple
 
 from phiward import config, decisionlog, safeio
 
@@ -633,13 +633,12 @@ GATEWAY_REFUSED = ("refused: the gateway cannot run on this host: %s. Reach this
 
 
 class Broker:
-    def __init__(self, spool: Spool, log: TextIO, max_jobs: int = 4,
-                 stopped: Callable[[], bool] = lambda: False):
+    def __init__(self, spool: Spool, log: TextIO, max_jobs: int = 4):
         self.spool, self.log = spool, log
         self.config_print = config_print()
         try:  # the account of each ssh alias, as at this start (remote.identity_problem)
             from phiward import remote
-            remote.take_identities(config.load("/"), stopped)
+            remote.take_identities(config.load("/"))
         except Exception:  # noqa: BLE001 - a config that cannot load refuses every request
             pass
         # listed programs must match what the operator approved (`phiward pin`): a program
@@ -1347,19 +1346,23 @@ def main(argv: List[str]) -> int:
         return 3
     moved = _rotate_log()
     # the stop signals are the broker's before it starts: its start asks ssh (`ssh -G` for
-    # each alias), and what that starts ends with end_all below
+    # each alias) and checks the config, and a stop meanwhile ends that start (the first stop
+    # raises KeyboardInterrupt, as a Ctrl-C does); what it started ends with end_all below
     from phiward import run as run_mod
     stop: List[int] = []
     broker: Optional[Broker] = None
+    starting = [True]  # until the finally below
 
     def on_stop(*_: object) -> None:  # takes no lock (test_broker_stop)
         stop.append(1)
         run_mod.close()  # nothing starts after the stop, also not a query about to start
         if broker is not None:
             broker.stopping = True
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, on_stop)
+        elif starting[0] and len(stop) == 1:
+            run_mod.interrupt()
     try:
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, on_stop)
         # this broker's own scratch folder, and the ones this host's killed brokers left go:
         # it holds the spool's lock, and each scratch folder's own lock says whose it is
         try:
@@ -1368,8 +1371,8 @@ def main(argv: List[str]) -> int:
             sys.stderr.write(f"phiward broker: its scratch folder in {cache} cannot be made "
                              f"({_why(exc)})\n")
             return 3
-        broker = Broker(spool, sys.stderr, max_jobs, stopped=lambda: bool(stop))
-        if stop:
+        broker = Broker(spool, sys.stderr, max_jobs)
+        if stop:  # a stop the start did not raise
             broker.stopping = True
         if moved:
             broker.say(moved)
@@ -1380,6 +1383,7 @@ def main(argv: List[str]) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
+        starting[0] = False
         run_mod.end_all()  # running requests end with the broker, their scratch removed
         if broker is not None:
             broker.drain()
