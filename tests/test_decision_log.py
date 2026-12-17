@@ -492,7 +492,7 @@ def test_a_full_broker_log_moves_to_the_older_file_and_says_so(tree, monkeypatch
             if os.path.exists(alive) or p.poll() is not None:
                 break
             time.sleep(0.05)
-        assert p.poll() is None
+        assert p.poll() is None and os.path.exists(alive), "the broker did not start"
     finally:
         p.terminate()
         said = (p.communicate(timeout=60)[1] or b"").decode()

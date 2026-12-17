@@ -617,17 +617,19 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
                 # the extraction ended. Done: ssh ends on its own; else (refused a write,
                 # cancelled) nobody reads its output any more. It is our own child, in its own
                 # session, not reaped yet: its process group is ours to end
-                if c == 0:
-                    run.exited(ssh, 5)
-                run.end(ssh)  # what it left in its group ends too; it leaves the registry
                 try:
-                    ssh.stdout.close()  # type: ignore[union-attr]
-                except OSError:
-                    pass
-                try:
-                    r: Optional[int] = ssh.wait(timeout=5)
-                except subprocess.TimeoutExpired:  # not reaped: a failure
-                    r = None
+                    if c == 0:
+                        run.exited(ssh, 5)
+                finally:  # also when that check fails: the copy then fails, and ssh ends
+                    run.end(ssh)  # what it left in its group ends too; it leaves the registry
+                    try:
+                        ssh.stdout.close()  # type: ignore[union-attr]
+                    except OSError:
+                        pass
+                    try:
+                        r: Optional[int] = ssh.wait(timeout=5)
+                    except subprocess.TimeoutExpired:  # not reaped: a failure
+                        r = None
             t.join(timeout=10)
             if errs:
                 # the remote tar names members relative to the pulled folder; no count either

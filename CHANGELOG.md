@@ -175,9 +175,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   full: only the broker that writes it does.
 - A client that cancels a request and cannot remove its output file (a full disk) no longer
   leaves that file and its cancel marker in the spool: when the broker drops the reply it owed
-  that client, it removes both.
+  that client, it removes both, and tries again while one stays.
 - When the broker stops, no process group it started runs on: also a command that was still
-  starting at the stop (the stop waits for its start 5 s at most), what a command that
+  starting at the stop (the stop waits for its start 5 s at most; what already runs ends at
+  once), what a command that
   already ended left in its group, a pull's ssh, an `ssh -G` with the helpers its `Match exec`
   started, and the check of a shared connection (`ssh -O check`). Nothing starts after the stop. A stop while
   the broker starts ends that start, as a Ctrl-C does: ssh is asked about no further alias,
@@ -187,7 +188,7 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `doctor` and `setup` run it in your terminal, so a Ctrl-C or a closed terminal ends it and
   its helpers (after 10 s with no answer, only ssh ends, as before). When a command, a pull's
   ssh or an `ssh -G` of the broker ends, what it left running in its process group ends with
-  it, and phiward never signals a process group by a number that may be another's: a process
+  it (a pull's ssh also when the check whether it ended fails), and phiward never signals a process group by a number that may be another's: a process
   is reaped only after its group was ended. (A program that leaves its process group is not
   followed: docs/threat-model.md.)
 - An MCP entry that starts `phiward launch` but has no `--` and a program after it (for

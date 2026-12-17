@@ -672,7 +672,7 @@ class Broker:
         # each reply that could not be written yet (a full disk): id -> the whole reply and
         # whether its output file was made, which the main loop tries again, so no worker waits
         # on the disk
-        self.owed: Dict[str, Tuple[Dict[str, Any], bool]] = {}
+        self.owed: Dict[str, Tuple[Optional[Dict[str, Any]], bool]] = {}
         self.owed_lock = threading.Lock()
 
     def note(self, decision: str, rule: str, exit: Optional[int] = None) -> None:
@@ -899,14 +899,20 @@ class Broker:
         write the marker), or on an error that does not clear. A lookup that fails otherwise
         keeps the reply. A reply dropped because its client left goes with what the client
         left behind (its output file, which it may not have removed, and its marker): no done
-        file comes for them, so the hourly cleanup would keep them."""
+        file comes for them, so the hourly cleanup would keep them. Until both are known to be
+        gone, the entry stays, without its reply (None): only their removal is tried again."""
         with self.owed_lock:
             items = list(self.owed.items())
         for rid, (reply, had_out) in items:
-            if self.spool.exists(f"cancel-{rid}") or \
+            if reply is None or self.spool.exists(f"cancel-{rid}") or \
                     (had_out and self.spool.missing(f"out-{rid}.log")):
-                self.spool.unlink(f"out-{rid}.log")  # its client left
-                self.spool.unlink(f"cancel-{rid}")
+                names = (f"out-{rid}.log", f"cancel-{rid}")  # its client left
+                for name in names:
+                    self.spool.unlink(name)
+                if not all(self.spool.missing(name) for name in names):
+                    with self.owed_lock:
+                        self.owed[rid] = (None, had_out)
+                    continue
             else:
                 exc = self.write_done(rid, reply)
                 if exc is None:

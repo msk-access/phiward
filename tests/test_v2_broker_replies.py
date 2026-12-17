@@ -139,12 +139,14 @@ def test_a_reply_that_cannot_be_written_yet_is_written_whole_later(tree, spool, 
 
 
 @root_ignores_modes
-@pytest.mark.parametrize("left", ["cancel-marker", "no-marker", "while-written", "while-run"])
-def test_a_reply_whose_client_left_is_not_tried_again(tree, spool, left):
+@pytest.mark.parametrize("left", ["cancel-marker", "no-marker", "while-written", "while-run",
+                                  "unlink-fails"])
+def test_a_reply_whose_client_left_is_not_tried_again(tree, spool, monkeypatch, left):
     """The client left: its cancel marker, or, when the full disk took no marker, the output
     file it removes as it leaves, also while the command ran or the broker failed to write the
     reply. The reply is dropped with what the client left behind (its output file, which it
-    could not remove, and its marker): no done file comes, so the cleanup would keep them."""
+    could not remove, and its marker): no done file comes, so the cleanup would keep them.
+    `unlink-fails`: a removal that fails once is tried again, the reply still not."""
     log = io.StringIO()
     b = broker.Broker(spool, log)
     out = os.path.join(spool.path, f"out-{RID}.log")
@@ -166,10 +168,19 @@ def test_a_reply_whose_client_left_is_not_tried_again(tree, spool, left):
             b.finish(RID, {"exit": 7})
         finally:
             clear()
-        if left == "cancel-marker":
+        if left in ("cancel-marker", "unlink-fails"):
             open(os.path.join(spool.path, f"cancel-{RID}"), "w").close()
         elif left == "no-marker":
             os.unlink(out)
+    if left == "unlink-fails":
+        real_unlink = os.unlink
+
+        def unlink(name, *a, **k):  # the spool folder is briefly not writable
+            if name == f"out-{RID}.log":
+                monkeypatch.setattr(os, "unlink", real_unlink)
+                raise OSError(errno.EACCES, "Permission denied")
+            return real_unlink(name, *a, **k)
+        monkeypatch.setattr(os, "unlink", unlink)
     b.retry_late()
     b.retry_late()
     assert not os.path.exists(os.path.join(spool.path, f"done-{RID}.json"))

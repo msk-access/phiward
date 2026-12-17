@@ -5,6 +5,7 @@ A fake ssh stands in for the real one: it answers `-G` (the control socket) and 
 ssh, and otherwise records what it receives. It also tries to read a fake key, which the
 profile must refuse. The real push and pull against a cluster are checked by hand."""
 
+import errno
 import io
 import json
 import os
@@ -372,9 +373,9 @@ def test_a_pull_that_the_extraction_refuses_does_not_hang(tree, hpc):
 @needs_confine
 @pytest.mark.parametrize("what", ["pull", "local"])
 def test_a_cancelled_copy_starts_no_further_step(tree, hpc, monkeypatch, what):
-    """The client cancelled (Ctrl-C) while the first step of a copy ran (a pull's first source
-    came in, a local copy made its folder): the next step does not start, and the request ends
-    as cancelled (130)."""
+    """The client cancelled (Ctrl-C) once the first step of a copy had ended well (a pull's
+    first source came in, a local copy made its folder): the next step does not start, and the
+    request ends as cancelled (130)."""
     fake_visible(tree)
     started = []
     real = subprocess.Popen
@@ -386,14 +387,22 @@ def test_a_cancelled_copy_starts_no_further_step(tree, hpc, monkeypatch, what):
             started.append(line)
         return real(argv, *a, **k)
     monkeypatch.setattr(subprocess, "Popen", popen)
+    ended = []  # the cancel comes once the first step has ended (0), not while it runs
+    real_run = run.run_confined
+
+    def run_confined(*a, **k):
+        code = real_run(*a, **k)
+        ended.append(code)
+        return code
+    monkeypatch.setattr(run, "run_confined", run_confined)
     out = io.StringIO()
     if what == "pull":
         argv = ["hpc-test:/work/me/res", "hpc-test:/work/me/res2", str(tree / "phi" / "pulled")]
     else:
         argv = [str(tree / "phi" / "FAKE-PT-0001.bam"), str(tree / "phi" / "c") + "/"]
     code = copying.execute(argv, str(tree / "repo"), dict(os.environ), out,
-                           cancelled=lambda: bool(started))
-    assert len(started) == 1, started
+                           cancelled=lambda: bool(ended))
+    assert ended == [0] and len(started) == 1, (ended, started)
     assert code == 130, out.getvalue()
     if what == "local":
         assert not (tree / "phi" / "c" / "FAKE-PT-0001.bam").exists()
@@ -425,6 +434,37 @@ def test_a_cancelled_pull_ends_while_the_remote_sends_nothing(tree, hpc):
     finally:
         _kill(word)
         work.join(30)
+
+
+def test_a_pull_whose_exit_check_fails_still_ends_its_ssh(tree, hpc, monkeypatch):
+    """The extraction succeeded, then the check whether ssh ended fails (no free descriptor
+    for it): ssh's process group still ends, with what the remote side left in it, and ssh
+    leaves the registry. The copy is not reported as done."""
+    fake_visible(tree)
+    word = "653.1" + TAG
+    fake = tree / "pub" / "fake-ssh"
+    fake.write_text(fake.read_text().replace(
+        "exec tar -c -f - res;;",
+        f"{{ sleep {word} >/dev/null 2>&1 & }}; sleep 0.5; exec tar -c -f - res;;"))
+    real = run.exited
+
+    def exited(proc, timeout):  # the pull's own check of ssh (the extractor's use 0 or 0.2)
+        if timeout == 5:
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real(proc, timeout)
+    monkeypatch.setattr(run, "exited", exited)
+    out = io.StringIO()
+    try:
+        try:
+            code = copying.execute(["hpc-test:/work/me/res", str(tree / "phi" / "p")],
+                                   str(tree / "repo"), dict(os.environ), out)
+        except OSError:
+            code = None
+        assert code != 0, out.getvalue()
+        assert _wait_for(lambda: not _running(word), 3), "what ssh left in its group runs on"
+        assert not run._RUNNING, "ssh stays in the registry"
+    finally:
+        _kill(word)
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux") or CONFINE_WHY is not None,
@@ -846,8 +886,8 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
             assert not _running(word), "a process whose start was under way outlived the stop"
         assert _wait_for(lambda: not _running(word), 3), \
             f"{what}: a process outlived the broker's stop"
-        if what == "run":  # its start ends it, then removes its scratch
-            worker.join(15)
+        if what in ("run", "starting"):  # its start ends it, then its request removes its
+            worker.join(15)  # scratch
         left = [n for n in os.listdir(run.scratch_root())  # where a request's scratch goes
                 if n.startswith(run.SCRATCH_PREFIXES)]
         assert left == [], f"{what}: scratch left after the stop: {left}"
@@ -861,6 +901,38 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
     finally:
         release.set()
         _kill(word)
+
+
+def test_a_stop_ends_what_runs_at_once_while_a_start_stalls(monkeypatch):
+    """A start stalls (its Popen has not returned) when the broker stops: the stop waits for
+    it a while, but what already runs ends at once, not after that wait."""
+    word, late = "655.1" + TAG, "657.1" + TAG
+    first = run.start(["/bin/sleep", word], [])
+    real, gate = subprocess.Popen, threading.Event()
+
+    def popen(argv, *a, **k):
+        p = real(argv, *a, **k)
+        if late in argv:
+            gate.wait(10)  # started; its start returns once the gate opens
+        return p
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    stalled = threading.Thread(target=lambda: run.start(["/bin/sleep", late], []), daemon=True)
+    stopper = threading.Thread(target=run.end_all, daemon=True)
+    try:
+        stalled.start()
+        assert _wait_for(lambda: run._STARTING == 1, 10), "the second start never began"
+        stopper.start()
+        assert run.exited(first, 2), "what ran waited for the stalled start"
+        gate.set()
+        stopper.join(10)
+        stalled.join(10)
+        assert _wait_for(lambda: not _running(late), 3), "the stalled start's process runs on"
+    finally:
+        gate.set()
+        run.end(first)
+        first.wait(5)
+        _kill(word)
+        _kill(late)
 
 
 @needs_confine

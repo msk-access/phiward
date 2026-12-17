@@ -392,23 +392,27 @@ def close() -> None:
 
 
 def end_all() -> None:
-    """The broker stops: the registry closes (nothing starts after this), starts under way
-    are waited for (START_GRACE seconds at most: each ends its own process), every registered
-    process group is killed and its folders removed. A Ctrl-C meanwhile is dropped: the broker
+    """The broker stops: the registry closes (nothing starts after this), every registered
+    process group is killed at once, starts under way are waited for (START_GRACE seconds at
+    most: each ends its own process), what they registered is killed too, and the folders
+    are removed. A Ctrl-C meanwhile is dropped: the broker
     is stopping already, and the rest of the stop still runs."""
     global _CLOSED
     held = _hold_sigint()
     try:
         with _RUNNING_LOCK:
             _CLOSED = True
-            # a start under way ends its process itself (the registry is closed), unless the
-            # broker exits first: wait for it, a while at most
-            _STARTED.wait_for(lambda: _STARTING == 0, START_GRACE)
-            running = list(_RUNNING.values())
-            for proc, _folders in running:
+            # what runs ends at once; a start under way ends its process itself (the
+            # registry is closed), unless the broker exits first: wait for it, a while at most
+            for proc, _folders in _RUNNING.values():
                 # also once it ended: what it started may run on in its group (its request
                 # ends it later, which a stop does not wait for). Never once reaped: its
                 # number may be another's (nothing reaps it before `end`)
+                if proc.returncode is None:
+                    _kill(proc)
+            _STARTED.wait_for(lambda: _STARTING == 0, START_GRACE)
+            running = list(_RUNNING.values())
+            for proc, _folders in running:  # one a start registered meanwhile
                 if proc.returncode is None:
                     _kill(proc)
         for _proc, folders in running:
