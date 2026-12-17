@@ -16,6 +16,10 @@ decision, newest at the top of its section. Public text: no names, hosts or path
      reports). One sentence in the docs names the limit.
   3. Later: rare, and the fix is large or adds a mechanism. It goes to the follow-up list.
 
+  An unsafe result is class 1 however rare: protected data or a path reaches the model, a guard
+  fails open, or data is lost (for example, a broker removes another broker's live folder).
+  Classes 2 and 3 hold only findings whose result is safe.
+
   A review finding in class 2 or 3 does not hold a pull request: it becomes the docs sentence or
   a follow-up entry. When a review round finds a regression caused by the pull request's own
   fixes, merge what passed review and move the rest to a new pull request.

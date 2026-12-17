@@ -64,6 +64,8 @@ After the fixes, commit them and run the pass again on the whole diff. Repeat un
 finds no major or minor finding, at most 3 passes. Code that changed after the last pass gets a
 pass. When the same mechanism gets a finding twice, redesign it (step 1); do not patch it a
 third time. When 3 passes still leave findings, do not push: redesign, or ask the user.
+A finding in class 2 or 3 ([.agents/decisions.md](../decisions.md), "Each finding gets a class")
+does not count against a clean pass once it is written as its docs sentence or follow-up entry.
 
 ## Review rules
 
