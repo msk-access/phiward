@@ -1077,7 +1077,7 @@ def write_status(last: Optional[Dict[str, Any]] = None,
     """Write this broker's status file (its spool's and host's: `config.status_path`) when the
     status differs from `last`, or the file is not the one it wrote (another broker of the same
     name wrote or removed it: two containers with one host name and one home folder); return
-    what is in force."""
+    what the file holds now (`last` when the write failed, so the next one tries again)."""
     global _WROTE
     status = _status(fingerprint)
     path = config.status_path()
@@ -1088,7 +1088,7 @@ def write_status(last: Optional[Dict[str, Any]] = None,
         safeio.write_new(path, json.dumps(status))
         _WROTE = True
     except OSError:
-        pass
+        return last  # not written: the next status write tries again
     return status
 
 

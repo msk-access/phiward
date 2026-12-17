@@ -40,7 +40,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   this release that was killed) are no longer removed when a broker starts: no running broker
   can tell whether they are in use. `doctor` counts them, with the folders of brokers on other
   hosts, and says how to remove them (stop the older broker, then `rm -rf` each); `doctor
-  --show-paths`, in your own terminal, names them. The broker's
+  --show-paths`, in your own terminal, names them, as it names the spools of its warning that a
+  broker runs with another spool than the shell's. The broker's
   status file moved from `~/.phiward/broker.json` to `~/.phiward/status/`; settings written
   before deny all of `~/.phiward` already, so nothing needs rewriting.
 - A relative `CLAUDE_CONFIG_DIR` is refused. Claude Code takes it in the folder it starts in, so
@@ -163,7 +164,7 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   no broker of this host, and another host's status file for the spool, shows as "running (on
   another host)", whose version and config doctor cannot check (`--headless` then says the
   version is not given). A broker removes only the status file it wrote; when another broker wrote or removed its file, it writes its own again
-  at its next status write (within 2 s). `doctor` also names the spools that this host's
+  at its next status write (within 2 s), as it does a status write that failed. `doctor` also names the spools that this host's
   brokers serve when none serves the shell's.
 - When the broker stops, no process group it started runs on: also a command that was still
   starting at the stop (while the broker still runs), what a command that already ended left

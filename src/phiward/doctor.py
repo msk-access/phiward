@@ -1010,7 +1010,9 @@ def main(argv: List[str]) -> int:
                         "service (`(cd ~ && phiward broker --service --write)`)"))
     for elsewhere in ([] if broker._alive(spool) else broker.other_spools(spool)):
         print(f"WARNING: a broker is running with the spool {elsewhere}; this shell uses {spool} "
-              "(check PHIWARD_SPOOL on both sides)")
+              "(check PHIWARD_SPOOL on both sides)" if show else
+              "WARNING: a broker is running with another spool than this shell's (check "
+              "PHIWARD_SPOOL on both sides; `--show-paths` in your own terminal names them)")
     from phiward import service
     dropped = service.dropped_path_entries(os.environ.get("PATH", ""))
     if dropped:

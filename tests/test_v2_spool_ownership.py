@@ -173,6 +173,17 @@ def test_a_broker_writes_its_status_again_when_another_one_replaced_it(tree, mon
     os.unlink(path)  # the other one removed the file it wrote
     brokermod.write_status(last)
     assert brokermod._owner_of(path) == brokermod._OWNER
+    # a changed status whose write fails (a full disk) is written at the next status write
+    old = json.loads(Path(path).read_text())
+    with monkeypatch.context() as mp:
+        def fail(*a, **k):
+            raise OSError(28, "FAKE: no space left")
+        mp.setattr(brokermod.safeio, "write_new", fail)
+        got = brokermod.write_status(last, "FAKE-print")
+    assert json.loads(Path(path).read_text()) == old
+    brokermod.write_status(got, "FAKE-print")
+    assert json.loads(Path(path).read_text()).get("config_print") == "FAKE-print", \
+        "the failed write was never made again"
 
 
 @pytest.mark.parametrize("killed", [False, True])
