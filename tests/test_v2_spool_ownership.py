@@ -264,3 +264,44 @@ def test_a_lock_that_cannot_be_checked_keeps_the_folder_and_doctor_names_it(tree
     monkeypatch.setattr(fcntl, "flock", flock)
     assert run.sweep_scratch(cache) == 0 and left.is_dir()
     assert str(left) in [p for p, _why in run.left_scratch(cache)]
+
+
+def test_a_killed_brokers_folder_is_removed_where_a_lock_needs_a_writable_file(tree,
+                                                                               monkeypatch):
+    """An NFS client takes an exclusive lock only on a file open for writing: the check of a
+    killed broker's lock opens it so, and its folder is removed."""
+    import errno
+    cache = config.cache_dir()
+    os.makedirs(cache, mode=0o700, exist_ok=True)
+    dead, _ = _owned(cache, config.host_word(), held=False)
+    real = fcntl.flock
+
+    def flock(fd, op):
+        if op & fcntl.LOCK_EX and fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY:
+            raise OSError(errno.EBADF, "FAKE: NFS wants it open for writing")
+        return real(fd, op)
+    monkeypatch.setattr(fcntl, "flock", flock)
+    assert run.sweep_scratch(cache) == 1 and not dead.exists()
+
+
+def test_a_broker_start_never_removes_the_folder_another_start_is_making(tree, monkeypatch):
+    """Two brokers of this host (their own spools) start at once: one's sweep runs while the
+    other makes its scratch folder. The folder being made is never free to take, so it stays
+    and that broker starts."""
+    cache = config.cache_dir()
+    os.makedirs(cache, mode=0o700, exist_ok=True)
+    real = fcntl.flock
+    swept = []
+
+    def flock(fd, op):
+        if not swept:  # the other broker's sweep, just before this one takes its lock
+            swept.append(None)
+            swept[0] = run.sweep_scratch(cache)
+        return real(fd, op)
+    monkeypatch.setattr(fcntl, "flock", flock)
+    run.own_scratch(cache)
+    try:
+        assert swept == [0], "the other start removed the folder being made"
+        assert os.path.isdir(run.scratch_root())
+    finally:
+        assert run.release_scratch()

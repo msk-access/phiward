@@ -385,18 +385,19 @@ def sweep_scratch(cache: str) -> int:
 
 
 def _claim(cache: str) -> Tuple[str, int]:
-    """A new scratch folder of this broker in `cache`, and its lock, held. It is made under a
-    hidden name and gets its `b-` name only once the lock is held: a sweep never sees it
-    free."""
+    """A new scratch folder of this broker in `cache`, and its lock, held. The lock file gets
+    its name only once it is locked, and the folder its `b-` name after that: a sweep (another
+    broker of this host starting) finds no lock file, or a held one, never a free one."""
     import fcntl
     import secrets
     word = config.host_word()
     tmp = tempfile.mkdtemp(prefix=f".new-{word}-", dir=cache)
     try:
-        fd = os.open(os.path.join(tmp, OWNER_LOCK), os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        fd = os.open(os.path.join(tmp, OWNER_LOCK + ".new"), os.O_RDWR | os.O_CREAT | os.O_EXCL
                      | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.rename(os.path.join(tmp, OWNER_LOCK + ".new"), os.path.join(tmp, OWNER_LOCK))
             folder = os.path.join(cache, f"b-{word}-{secrets.token_hex(8)}")
             os.rename(tmp, folder)  # a `b-` folder is never empty: no other is replaced
         except BaseException:
@@ -465,7 +466,10 @@ def left_scratch(cache: str) -> List[Tuple[str, str]]:
             state, fd = _lock_state(e.path)
             if fd is not None:
                 os.close(fd)
-            if state == "free":
+            if state == "unknown" and e.name.startswith(".new-") and not os.path.lexists(
+                    os.path.join(e.path, OWNER_LOCK)):
+                out.append((e.path, "a broker start of this host that did not finish"))
+            elif state == "free":
                 out.append((e.path, "a broker of this host that was killed (the next broker "
                                     "start here removes it)"))
             elif state == "unknown":

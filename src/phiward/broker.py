@@ -1113,6 +1113,8 @@ def remove_status() -> None:
             except FileExistsError:
                 pass
             except OSError:  # no hard links here: back by a rename, only into a free name
+                # (a file written between the look and the rename is replaced: the standard
+                # library has no portable rename that never replaces)
                 if not os.path.lexists(path):
                     os.rename(aside, path)
     except OSError:
