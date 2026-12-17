@@ -414,7 +414,10 @@ that the bare `phiward` below is found. Then:
 4. Start the broker in a terminal of its own on the node, and run `phiward doctor`.
 
 Brokers on several nodes may share your home folder and its cache. Each uses a scratch folder
-and a status file of its own, and removes only its own. A broker that was killed leaves its
+and a status file of its own, and removes only its own. `doctor` reads only the status of this
+node's broker: a broker that serves the spool from another node shows as "running (on another
+host)", and doctor cannot check its version or config there (`doctor --headless` is not ready
+on that node). Run the agent on the broker's node. A broker that was killed leaves its
 scratch folder: the next broker on that node removes it. `doctor` counts the scratch folders of
 brokers on other nodes (`doctor --show-paths` names them); remove one by hand only when no broker runs on that node any more.
 The broker holds its scratch folder by a lock (`flock`), so the cache must be on a file system

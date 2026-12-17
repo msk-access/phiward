@@ -917,7 +917,7 @@ the output. Stop it with Ctrl-C. Only one broker runs at a time.
   job wait; past that, a request is refused as busy.
 - It keeps its spool folder at `~/.phiward-spool` (or `$PHIWARD_SPOOL`), and its
   status file in `~/.phiward/status/`, one per spool and host. When the broker stops, it
-  removes only the status file it wrote (a `.lock` file beside it stays).
+  removes only the status file it wrote.
 - It keeps the scratch folders of its commands in a folder of its own in `~/.cache/phiward`
   (`b-<host>-<random>`), which it holds by a lock while it runs and removes when it stops. At its
   start it removes the folders of brokers of this host that were killed. Brokers with their own

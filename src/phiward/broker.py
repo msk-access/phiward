@@ -1075,71 +1075,37 @@ _WROTE = False
 def write_status(last: Optional[Dict[str, Any]] = None,
                  fingerprint: Optional[str] = None) -> Dict[str, Any]:
     """Write this broker's status file (its spool's and host's: `config.status_path`) when the
-    status differs from `last`; return what is in force. It holds the file's lock meanwhile
-    (`_status_lock`); where no lock can be taken it writes all the same."""
+    status differs from `last`, or the file is not the one it wrote (another broker of the same
+    name wrote or removed it: two containers with one host name and one home folder); return
+    what is in force."""
     global _WROTE
     status = _status(fingerprint)
-    if status == last:
-        return status
     path = config.status_path()
+    if status == last and _owner_of(path) == _OWNER:
+        return status
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        lock = None
-        try:
-            lock = _status_lock(path)
-            safeio.write_new(path, json.dumps(status))
-            _WROTE = True
-        finally:
-            if lock is not None:
-                os.close(lock)
+        safeio.write_new(path, json.dumps(status))
+        _WROTE = True
     except OSError:
         pass
     return status
 
 
-def _status_lock(path: str) -> Optional[int]:
-    """The lock of the status file at `path` (the file `<path>.lock` beside it, kept), taken: a
-    broker holds it while it writes the file, and while it checks and removes it, so of two
-    brokers that name one file (two containers with one host name and one home folder) one
-    never removes what the other wrote. None where it cannot be taken (no locks on this file
-    system)."""
-    import fcntl
-    try:
-        fd = os.open(f"{path}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
-                     | getattr(os, "O_CLOEXEC", 0), 0o600)
-    except OSError:
-        return None
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-    except OSError:
-        os.close(fd)
-        return None
-    except BaseException:  # a Ctrl-C: no lock is left held (the stop would wait on it)
-        os.close(fd)
-        raise
-    return fd
-
-
 def remove_status() -> None:
-    """Remove the status file this broker wrote, and only a file that carries its mark, checked
-    and removed with the file's lock held (`_status_lock`): a file another broker wrote stays,
-    also one it writes meanwhile. Where no lock can be taken the file stays (a reader checks
-    the process it names)."""
+    """Remove the status file this broker wrote, and only a file that carries its mark: a file
+    another broker wrote stays. One that another broker writes between the look and the
+    removal goes, and that broker writes it again at its next status write (`write_status`)."""
     global _WROTE
     if not _WROTE:
         return
     _WROTE = False
     path = config.status_path()
-    lock = _status_lock(path)
-    if lock is None:
-        return
     try:
         if _owner_of(path) == _OWNER:
             os.unlink(path)
     except OSError:
         pass
-    finally:
-        os.close(lock)
 
 
 def _owner_of(path: str) -> Optional[str]:
@@ -1159,62 +1125,44 @@ def _owner_of(path: str) -> Optional[str]:
 
 
 def _serving(spool: str) -> Tuple[str, Dict[str, Any]]:
-    """Where the broker that serves `spool` runs ("here", "on HOST" or "") and what it wrote
-    about itself. The heartbeat alone is in the spool, which the agent writes, so it is not
-    enough: a status file must name `spool` and, for "here", a live process of this machine
-    with the start time it wrote. This host's own file first; else another host's for the
-    spool (a spool shared by the hosts of a cluster: there only the heartbeat can tell) or an
-    older broker's single file: the newest of these, the last broker that took the spool's
-    lock."""
+    """Where the broker that serves `spool` runs ("here", "on another host" or "") and what it
+    wrote about itself. The heartbeat alone is in the spool, which the agent writes, so it is not
+    enough: for "here", this host's status file (or an older broker's single file) must name
+    `spool` and a live process of this machine with the start time it wrote. A fresh heartbeat
+    with no such broker is a broker on another host (a spool shared by the hosts of a cluster)
+    only when another host's status file for the spool is there: by its name, never what is in
+    it, as another host's broker may serve another spool at the same path (a node's own /tmp)."""
     if not _alive(spool):
         return "", {}
     import socket as _socket
     from phiward import procinfo
     me = _socket.gethostname()
     env = dict(os.environ, PHIWARD_SPOOL=spool)
-
-    def ours(st: Dict[str, Any]) -> bool:
-        return isinstance(st.get("spool"), str) and \
-            os.path.abspath(st["spool"]) == os.path.abspath(spool)
-
-    def where(st: Dict[str, Any]) -> str:
-        pid, start, host = st.get("pid"), st.get("start"), st.get("host")
-        if isinstance(host, str) and host and host != me:
-            return f"on {host}"
-        if not isinstance(pid, int) or isinstance(pid, bool):
-            return ""
+    for path in (config.status_path(env), config.legacy_status_path(env)):
+        st = _read_status_file(path)
+        pid, spooled = st.get("pid"), st.get("spool")
+        if not isinstance(spooled, str) or os.path.abspath(spooled) != os.path.abspath(spool) \
+                or st.get("host") != me or not isinstance(pid, int) or isinstance(pid, bool):
+            continue
         got = procinfo.info(pid)
-        return "here" if got is not None and got[1] == start else ""
-    own = config.status_path(env)
-    st = _read_status_file(own)
-    if ours(st) and st.get("host") == me and where(st) == "here":
-        return "here", st
-    folder, key = config.status_dir(env), config.spool_key(env)
+        if got is not None and got[1] == st.get("start"):
+            return "here", st
+    mine = os.path.basename(config.status_path(env))
+    tail = f"-{config.spool_key(env)}.json"
     try:
-        names = [n for n in os.listdir(folder) if n.endswith(f"-{key}.json")
-                 and n.startswith("broker-") and os.path.join(folder, n) != own]
+        names = os.listdir(config.status_dir(env))
     except OSError:
         names = []
-
-    def mtime(p: str) -> float:
-        try:
-            return os.lstat(p).st_mtime
-        except OSError:
-            return 0.0
-    legacy = config.legacy_status_path(env)
-    for p in sorted([os.path.join(folder, n) for n in names] + [legacy], key=mtime,
-                    reverse=True):
-        st = _read_status_file(p)
-        if ours(st) and (p == legacy or st.get("host") != me) and where(st):
-            return where(st), st
+    if any(n.startswith("broker-") and n.endswith(tail) and n != mine for n in names):
+        return "on another host", {}
     return "", {}
 
 
 def running(spool: Optional[str] = None) -> str:
     """Whether a broker serves `spool`, for doctor and pin (not the client, whose sandbox may not
-    see the broker's process): "here" when its status file names a live process of this
-    machine with the start time it wrote, "on HOST" when it names another machine (a shared
-    home folder on a cluster: there only the heartbeat can tell), "" otherwise (`_serving`)."""
+    see the broker's process): "here" when this host's status file names a live process of
+    this machine with the start time it wrote, "on another host" when the heartbeat and another
+    host's status file for the spool say so, "" otherwise (`_serving`)."""
     return _serving(spool or config.spool_dir())[0]
 
 
@@ -1231,7 +1179,8 @@ def version_problem(status: Dict[str, Any]) -> str:
     from phiward import __version__
     if status.get("version") == __version__:
         return ""
-    theirs = status.get("version") or "not given (an older broker, or its status cannot be read)"
+    theirs = status.get("version") or ("not given (an older broker, a broker on another host, "
+                                       "or its status cannot be read)")
     return (f"the running broker's phiward version is {theirs}, this one's is {__version__}: "
             "after an upgrade the broker runs the old code until it restarts. Restart it: "
             "`(cd ~ && phiward broker --service --write)`, or stop and start `phiward broker`")

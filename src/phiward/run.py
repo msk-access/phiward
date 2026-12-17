@@ -491,7 +491,7 @@ def left_scratch(cache: str) -> List[Tuple[str, str]]:
         if e.name.startswith(SCRATCH_PREFIXES):
             out.append((e.path, "an older phiward's broker"))
         elif host is not None and host != me:
-            out.append((e.path, f"a broker on the host {host}"))
+            out.append((e.path, "a broker on another host"))  # its name is in the path
         elif host == me:
             state, fd = _lock_state(e.path)
             if fd is not None:

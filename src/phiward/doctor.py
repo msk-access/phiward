@@ -972,7 +972,7 @@ def main(argv: List[str]) -> int:
               "`(cd ~ && phiward setup)` (it writes the config, wires Claude Code and starts the "
               "broker); then run `phiward doctor` again.")
         from phiward import broker as _broker
-        if not _broker.read_status(config.spool_dir()):
+        if not _broker.running(config.spool_dir()):
             # setup cannot fix phiward's own install: its WARNINGs still show
             for line in install_lines() + plugin_version_lines(
                     os.environ.get("CLAUDE_PROJECT_DIR") or cwd, home):

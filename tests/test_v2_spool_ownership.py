@@ -122,28 +122,28 @@ def _status_files():
 
 def test_a_status_is_read_only_for_its_own_spool_and_host(tree, monkeypatch, tmp_path):
     """Spools at one path on two hosts of a cluster (a node's own /tmp, one home folder): each
-    host's broker writes a status of its own, and a reader on one host takes its own host's,
-    never the other host's PATH and roots. A status that names another spool is never used
-    for this one."""
+    host's broker writes a status of its own, and a reader takes only its own host's, never
+    another host's PATH, roots or version (that broker may serve another spool at the same
+    path). A fresh heartbeat with no broker of this host is a broker on another host only when
+    another host's status file for the spool is there (its name, never what is in it): the
+    heartbeat alone is in the spool, which the agent writes. A status that names another spool
+    is never used for this one."""
     import socket
     spool = tmp_path / "spool"
     spool.mkdir(mode=0o700)
     monkeypatch.setenv("PHIWARD_SPOOL", str(spool))
     (spool / "broker.alive").write_text("")  # a fresh heartbeat in this host's spool
     real = socket.gethostname()
+    assert brokermod.running(str(spool)) == "", "a heartbeat alone counted as a broker"
     with monkeypatch.context() as mp:
         mp.setattr(socket, "gethostname", lambda: "FAKE-node2")
         brokermod.write_status()
-    # no broker of this host: a spool shared by the hosts, served from the other one
-    assert brokermod.read_status(str(spool)).get("host") == "FAKE-node2"
-    # an older phiward's broker took the spool on a third host since: its single status file is
-    # newer, and it is the one that serves
+    # an older phiward's broker on a third host: its single status file is not read either
     legacy = Path(config.legacy_status_path())
     legacy.write_text(json.dumps({"v": 1, "pid": 1, "host": "FAKE-node3", "spool": str(spool)}))
     os.chmod(legacy, 0o600)
-    node2 = Path(config.status_path(host="FAKE-node2"))
-    os.utime(node2, (node2.stat().st_mtime - 60,) * 2)
-    assert brokermod.read_status(str(spool)).get("host") == "FAKE-node3"
+    assert brokermod.running(str(spool)) == "on another host"
+    assert brokermod.read_status(str(spool)) == {}, "another host's status was read"
     legacy.unlink()
     brokermod.write_status()
     assert len(_status_files()) == 2, "one host's status replaced the other's"
@@ -153,39 +153,26 @@ def test_a_status_is_read_only_for_its_own_spool_and_host(tree, monkeypatch, tmp
         data = json.loads(Path(f).read_text())
         data["spool"] = str(tmp_path / "FAKE-other-spool")
         Path(f).write_text(json.dumps(data))
-    assert brokermod.read_status(str(spool)) == {} and brokermod.running(str(spool)) == ""
+    assert brokermod.read_status(str(spool)) == {}
+    assert brokermod.running(str(spool)) == "on another host"
+    os.unlink(spool / "broker.alive")
+    assert brokermod.running(str(spool)) == ""
 
 
-def test_a_stopping_broker_removes_only_the_status_it_wrote(tree, monkeypatch, tmp_path):
-    """Another broker writes the same status file while this one checks and removes its own
-    (two containers with one host name and one home folder name one file): the other one waits,
-    and its newer status stays."""
+def test_a_broker_writes_its_status_again_when_another_one_replaced_it(tree, monkeypatch,
+                                                                       tmp_path):
+    """Another broker wrote the same status file (it started and stopped: two containers with
+    one host name and one home folder): this one writes its own again at its next status
+    write, also when its status did not change."""
     monkeypatch.setenv("PHIWARD_SPOOL", str(tmp_path / "spool"))
-    brokermod.write_status()
+    last = brokermod.write_status()
     path = config.status_path()
-    real = brokermod._owner_of
-    other = []
-
-    def check(p):  # this broker has looked: the other one writes now
-        got = real(p)
-        if not other:
-            other.append(subprocess.Popen(
-                [sys.executable, "-c", "from phiward import broker; broker.write_status()"],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
-            try:
-                other[0].wait(3)
-            except subprocess.TimeoutExpired:
-                pass  # it waits for this broker
-        return got
-    with monkeypatch.context() as mp:
-        mp.setattr(brokermod, "_owner_of", check)
-        brokermod.remove_status()
-    assert other, "the other broker never wrote"
-    said = other[0].communicate(timeout=30)[0].decode(errors="replace")
-    assert other[0].returncode == 0, said
-    theirs = real(path)
-    assert theirs and theirs != brokermod._OWNER, \
-        f"the other broker's newer status went: {os.listdir(os.path.dirname(path))} {said}"
+    Path(path).write_text(json.dumps({"v": 1, "pid": 1, "host": "FAKE-other", "owner": "0" * 32}))
+    brokermod.write_status(last)
+    assert brokermod._owner_of(path) == brokermod._OWNER
+    os.unlink(path)  # the other one removed the file it wrote
+    brokermod.write_status(last)
+    assert brokermod._owner_of(path) == brokermod._OWNER
 
 
 @pytest.mark.parametrize("killed", [False, True])
@@ -210,8 +197,7 @@ def test_a_stopping_broker_leaves_a_status_another_broker_wrote_before(tree, mon
     else:
         brokermod.remove_status()
     assert Path(path).read_text() == theirs, "the other broker's status went"
-    name = os.path.basename(path)
-    assert set(os.listdir(os.path.dirname(path))) <= {name, name + ".lock"}
+    assert os.listdir(os.path.dirname(path)) == [os.path.basename(path)]
 
 
 def _owned(cache, host, held):
@@ -256,9 +242,14 @@ def test_a_broker_start_removes_only_a_stopped_brokers_scratch_of_this_host(tree
         capsys.readouterr()
         doctor.main([])
         out = capsys.readouterr().out
-        assert "2 scratch folder(s)" in out and "FAKE-node9" in out, out
+        assert "2 scratch folder(s)" in out and "a broker on another host" in out, out
+        assert "FAKE-node9" not in out, "a host name without --show-paths"
         assert str(old) not in out and elsewhere.name not in out, "a path without --show-paths"
-        shown = "\n".join(doctor.scratch_lines(config.load("/"), show=True))
+        from helpers import Tty
+        with monkeypatch.context() as mp:
+            mp.setattr(sys, "stdin", Tty())
+            doctor.main(["--show-paths"])
+        shown = capsys.readouterr().out
         assert str(old) in shown and str(elsewhere) in shown, shown
         assert live.name not in out + shown, "a running broker's scratch is not left over"
         assert old.is_dir() and elsewhere.is_dir(), "doctor removed what it reports"
@@ -312,12 +303,18 @@ def test_a_killed_brokers_folder_is_removed_where_a_lock_needs_a_writable_file(t
     assert run.sweep_scratch(cache) == 1 and not dead.exists()
 
 
-def test_a_removal_that_stops_part_way_is_finished_by_the_next_start(tree, monkeypatch):
+def test_a_removal_that_stops_part_way_is_finished_by_the_next_start(tree, monkeypatch,
+                                                                     tmp_path):
     """A broker of this host is killed while it removes a scratch folder (or a file in it cannot
-    be removed yet): the folder keeps its lock file until the rest is gone, so the next start
-    still knows it as this host's and finishes the removal."""
+    be removed yet): the folder keeps its lock file until the rest is gone, so the next broker
+    start still knows it as this host's and finishes the removal."""
     cache = config.cache_dir()
     os.makedirs(cache, mode=0o700, exist_ok=True)
+    starts = []
+
+    def start():  # a broker with a spool of its own each time
+        starts.append(None)
+        assert _second_broker(monkeypatch, str(tmp_path / f"spool{len(starts)}"), "ready") == 0
     real = os.unlink
 
     def unlink(p, *a, **k):
@@ -329,29 +326,32 @@ def test_a_removal_that_stops_part_way_is_finished_by_the_next_start(tree, monke
         (dead / "run-FAKE" / "FAKE-PT-0001.txt").write_text("FAKE")
         with monkeypatch.context() as mp:
             mp.setattr(os, "unlink", unlink)
-            assert run.sweep_scratch(cache) == 0, "a part-way removal counted as done"
+            start()
         assert (dead / run.OWNER_LOCK).exists(), "the lock went before the rest"
-        assert run.sweep_scratch(cache) == 1 and not dead.exists()
+        start()
+        assert not dead.exists(), "the next start left the rest"
     # a file made in the folder while it is removed (a killed command not gone yet)
     late, _ = _owned(cache, config.host_word(), held=False)
     real_remove = run.safeio.remove_tree
 
     def remove(p):
         got = real_remove(p)
-        (late / "FAKE-PT-0001.late").write_text("FAKE")
+        if late.is_dir():
+            (late / "FAKE-PT-0001.late").write_text("FAKE")
         return got
     with monkeypatch.context() as mp:
         mp.setattr(run.safeio, "remove_tree", remove)
-        assert run.sweep_scratch(cache) == 0
+        start()
     assert (late / run.OWNER_LOCK).exists(), "the lock went before the rest"
-    assert run.sweep_scratch(cache) == 1 and not late.exists()
+    start()
+    assert not late.exists()
     # a removal killed between its lock file and the folder: the empty folder goes; an empty
     # folder of a start being made stays
     empty = Path(cache) / f"b-{config.host_word()}-{'0' * 16}"
     empty.mkdir()
     making = Path(cache) / f".new-{config.host_word()}-FAKE"
     making.mkdir()
-    run.sweep_scratch(cache)
+    start()
     assert not empty.exists() and making.is_dir()
 
 
