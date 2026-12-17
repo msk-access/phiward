@@ -166,11 +166,6 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   version is not given). A broker removes only the status file it wrote; when another broker wrote or removed its file, it writes its own again
   at its next status write (within 2 s), as it does a status write that failed. `doctor` also names the spools that this host's
   brokers serve when none serves the shell's.
-  or another host's; at its stop, its own. The status file is one per spool and host, in
-  `~/.phiward/status/`; `doctor` and `pin` use only a status that names their spool, this host's
-  first. A broker removes only the status file it wrote, also when another broker wrote the
-  same name meanwhile. `doctor` also names the spools that this host's brokers serve when none
-  serves the shell's.
 - A cancel ends a request at once and leaves the right trace at every step: a pull whose remote
   sends nothing ends when the client cancels (it waited for the remote); a local copy starts
   no further step after a cancel; and the cancel marker is looked up only by the request's own
@@ -183,8 +178,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   that client, it removes both.
 - When the broker stops, no process group it started runs on: also a command that was still
   starting at the stop (the stop waits for its start 5 s at most), what a command that
-  already ended left in its group, a pull's ssh, an `ssh -G` with the helpers its `Match exec` started, and the
-  check of a shared connection (`ssh -O check`). Nothing starts after the stop. A stop while
+  already ended left in its group, a pull's ssh, an `ssh -G` with the helpers its `Match exec`
+  started, and the check of a shared connection (`ssh -O check`). Nothing starts after the stop. A stop while
   the broker starts ends that start, as a Ctrl-C does: ssh is asked about no further alias,
   and the config is not checked further, also when a check waits on a slow file system (one
   that does not return at all still holds the stop). An `ssh -G` of the
