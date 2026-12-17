@@ -231,8 +231,8 @@ Each file is written under a hidden name of its own (`.phiward-part-` and a rand
 gets its real name only once it is whole. So a pull that is killed partway (a cancel, a broker
 stop) leaves no partial file under the real name, and the next pull writes that file again. It
 leaves the hidden file, which no later pull removes: delete it yourself when no pull runs. The
-protected folder must be on a file system with hard links: on one without them (exFAT, some
-SMB shares), each file fails.
+protected folder must be on a file system with hard links: on one that refuses them (exFAT,
+for one), each file fails.
 
 A remote path may hold only letters, digits and `. _ + - /`, so it is one plain word for the
 remote shell. An argument with a `:` before its first `/` is remote, as rsync reads it: write a

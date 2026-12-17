@@ -155,8 +155,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - A pull that is killed partway (a cancel, a broker stop) no longer leaves a partial file
   under its real name, which the next pull kept as if it were whole. Each file is written under
   a hidden name (`.phiward-part-…`) and linked to its name once whole. The hidden file of a
-  killed pull stays. A protected folder on a file system without hard links (exFAT, some SMB
-  shares) now fails each file of a pull (docs/hpc.md).
+  killed pull stays. A protected folder on a file system that refuses hard links (exFAT, for
+  one) now fails each file of a pull (docs/hpc.md).
 - Two brokers that share a home folder and a cache, each with its own spool (`PHIWARD_SPOOL`),
   no longer remove or rewrite each other's state, however a broker stops (as it starts, or
   later). Each broker owns a scratch folder in the cache, `b-<host>-<random>`, by a lock it holds
