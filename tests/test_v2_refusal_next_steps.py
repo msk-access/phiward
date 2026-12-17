@@ -329,6 +329,50 @@ def test_the_session_note_says_when_the_project_scan_could_not_run(tree, monkeyp
     assert "project scan" not in session_note.note(cfg, str(tree / "repo"))
 
 
+def test_an_extractor_killed_partway_leaves_no_file_the_next_pull_keeps(tree):
+    """The extractor is killed (SIGKILL: a cancel, a broker stop) while it writes a file: no
+    cleanup of its own runs. Nothing stays under that file's name, so the next pull writes the
+    whole file instead of keeping a partial one as if it were whole."""
+    import io
+    import signal
+    import subprocess
+    import sys
+    import tarfile
+    import time
+    from phiward import remote
+    dest = tree / "phi" / "pulled"
+    dest.mkdir()
+    data = os.urandom(3 * 1024 * 1024)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        info = tarfile.TarInfo("FAKE-PT-0001.bin")
+        info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
+    stream = buf.getvalue()
+    p = subprocess.Popen([sys.executable, "-I", remote.EXTRACTOR, str(dest)],
+                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    try:
+        p.stdin.write(stream[:2 * 1024 * 1024])  # the rest never comes: the stream stalls
+        p.stdin.flush()
+        until = time.monotonic() + 20
+        while time.monotonic() < until and \
+                not any(e.stat().st_size for e in os.scandir(dest) if e.is_file()):
+            time.sleep(0.05)
+        assert any(e.stat().st_size for e in os.scandir(dest)), "nothing was written"
+    finally:
+        p.send_signal(signal.SIGKILL)
+        p.wait(10)
+        p.stdin.close()
+    assert not (dest / "FAKE-PT-0001.bin").exists(), "a partial file stays under its name"
+    again = _extract(dest, [("FAKE-PT-0001.bin", data)])
+    assert again.returncode == 0 and b"kept 0 existing" in again.stdout, again
+    assert (dest / "FAKE-PT-0001.bin").read_bytes() == data
+    # what the killed pull left is only its hidden file
+    left = [n for n in os.listdir(dest) if n != "FAKE-PT-0001.bin"]
+    assert len(left) == 1 and left[0].startswith(".phiward-part-"), left
+
+
 def _extract(dest, members, max_file=None, cut=None):
     """Run the pull's extractor on a made-up tar stream of `members` (name, bytes). `max_file`:
     a file-size limit for the extractor (RLIMIT_FSIZE, SIGXFSZ ignored), so a write past it
