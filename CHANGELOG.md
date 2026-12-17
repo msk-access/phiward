@@ -191,7 +191,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   ssh or an `ssh -G` of the broker ends, what it left running in its process group ends with
   it (a pull's ssh also when the check whether it ended fails), and phiward never signals a process group by a number that may be another's: a process
   is reaped only after its group was ended. (A program that leaves its process group is not
-  followed: docs/threat-model.md.)
+  followed: docs/threat-model.md. On macOS, a broker that has run out of file descriptors ends a
+  running command, which then fails, as it cannot watch it.)
 - An MCP entry that starts `phiward launch` but has no `--` and a program after it (for
   example `{"command": "phiward", "args": ["launch"]}`) is no longer one `phiward mcp wrap`
   can change. `doctor` and the hook's advice offered `wrap` for it, which `wrap` refused. Now
