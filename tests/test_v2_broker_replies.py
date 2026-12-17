@@ -143,7 +143,8 @@ def test_a_reply_that_cannot_be_written_yet_is_written_whole_later(tree, spool, 
 def test_a_reply_whose_client_left_is_not_tried_again(tree, spool, left):
     """The client left: its cancel marker, or, when the full disk took no marker, the output
     file it removes as it leaves, also while the command ran or the broker failed to write the
-    reply."""
+    reply. The reply is dropped with what the client left behind (its output file, which it
+    could not remove, and its marker): no done file comes, so the cleanup would keep them."""
     log = io.StringIO()
     b = broker.Broker(spool, log)
     out = os.path.join(spool.path, f"out-{RID}.log")
@@ -173,6 +174,7 @@ def test_a_reply_whose_client_left_is_not_tried_again(tree, spool, left):
     b.retry_late()
     assert not os.path.exists(os.path.join(spool.path, f"done-{RID}.json"))
     assert "written now" not in log.getvalue()
+    assert not {f"out-{RID}.log", f"cancel-{RID}"} & set(_names(spool))
 
 
 @root_ignores_modes
@@ -434,11 +436,40 @@ def test_the_hourly_cleanup_keeps_what_a_queued_request_needs(tree, spool, monke
 
 
 @needs_confine
+def test_no_cancel_lookup_outlives_the_request(tree, spool, monkeypatch):
+    """Only the thread that runs a request looks up its cancel marker: when the request ends,
+    no lookup is still under way that could fail after its result was decided (and send its
+    process group a kill after it ended)."""
+    out, others = io.StringIO(), []
+    real = os.stat
+    ended = threading.Event()
+
+    def stat(name, *a, **k):
+        if name == f"cancel-{RID}" and threading.current_thread() is not runner:
+            others.append(1)
+            ended.wait(5)  # a lookup still under way when the request ends, then it fails
+            raise OSError(errno.EIO, "Input/output error")
+        return real(name, *a, **k)
+    b = broker.Broker(spool, io.StringIO())
+    body = {"cmd": "run", "args": ["--", "sh", "-c", "sleep 1.5"], "cwd": str(tree / "repo")}
+    got = []
+    runner = threading.Thread(target=lambda: got.append(b.execute(RID, body, out)), daemon=True)
+    monkeypatch.setattr(os, "stat", stat)
+    try:
+        runner.start()
+        runner.join(20)
+    finally:
+        ended.set()
+        monkeypatch.setattr(os, "stat", real)
+    assert got == [0] and others == [], (got, others, out.getvalue())
+
+
+@needs_confine
 def test_a_cancel_marker_that_cannot_be_looked_up_once_stops_the_command(tree, spool,
                                                                           monkeypatch):
-    """While a command runs, its output reader and its watch both check the cancel marker. One
-    lookup that fails (an error other than not found), seen by the reader alone, still stops the
-    command: a later lookup that works does not make it "not cancelled" again."""
+    """While a command runs, the thread that runs it checks the cancel marker. One lookup that
+    fails (an error other than not found) still stops the command: a later lookup that works
+    does not make it "not cancelled" again."""
     out, failed = io.StringIO(), []
     real = os.stat
     me = threading.current_thread

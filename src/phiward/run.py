@@ -23,8 +23,10 @@ confines CMD on the remote side: the list of commands is what limits its effects
 output is masked like local output, plus the paths under `[remote] roots`.
 """
 
+import errno
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -144,10 +146,15 @@ def _log(msg: str) -> None:
 # the processes the broker started that may still run: process group -> (the process, the
 # folders that go with it: scratch, which may hold copies of protected data). `start`
 # registers each under the lock once it started, and ends it there if the registry closed
-# meanwhile; `end_all` closes the registry under it: nothing started runs on after that, and
-# the stop does not wait for a start (one still starting when the broker exits is not followed)
+# meanwhile; `end_all` closes the registry under it: nothing started runs on after that. The
+# stop waits START_GRACE seconds at most for starts under way (`_STARTING`): the broker may
+# exit before such a start could end its process (one still starting after that is not
+# followed; on Linux the gateway ends with the broker)
 _RUNNING: Dict[int, Tuple["subprocess.Popen", Tuple[str, ...]]] = {}
 _RUNNING_LOCK = threading.Lock()
+_STARTED = threading.Condition(_RUNNING_LOCK)
+_STARTING = 0
+START_GRACE = 5.0
 _CLOSED = False
 SCRATCH_PREFIXES = ("run-", "pull-")
 # after its command ends, a request reads what is already in the pipe for at most this long: a
@@ -159,31 +166,58 @@ class Stopping(OSError):
     """The broker is stopping: nothing starts."""
 
 
+# the main thread's holds (`_hold_sigint`), the innermost last: what came while each was held,
+# a Ctrl-C (1) or the broker's stop while it starts (2, `interrupt`)
+_HOLDS: List[List[int]] = []
+
+
 def _hold_sigint() -> Optional[Tuple[object, List[int]]]:
-    """In the main thread, when SIGINT has a Python handler: a Ctrl-C from now on is recorded
-    (in the list returned with the old handler), not raised, until `_put_back`. Else None:
-    Python runs handlers in the main thread only, and a default or ignored SIGINT is not
-    phiward's to hold."""
+    """In the main thread: a Ctrl-C (when SIGINT has a Python handler) and the broker's stop
+    while it starts (`interrupt`) are from now on recorded, in the list returned with the old
+    handler, not raised, until `_put_back`. A default or ignored SIGINT is not phiward's to
+    swap. In another thread None: Python runs handlers in the main thread only."""
     if threading.current_thread() is not threading.main_thread():
         return None
     old = signal.getsignal(signal.SIGINT)
-    if not callable(old):
-        return None
     came: List[int] = []
-    signal.signal(signal.SIGINT, lambda *_: came.append(1))
+    _HOLDS.append(came)
+    try:
+        if callable(old):
+            signal.signal(signal.SIGINT, lambda *_: came.append(1))
+    except BaseException:
+        _HOLDS.pop()
+        raise
     return old, came
 
 
 def _put_back(held: Optional[Tuple[object, List[int]]]) -> bool:
-    """The handler `_hold_sigint` replaced is back; whether a Ctrl-C came meanwhile."""
+    """The handler `_hold_sigint` replaced is back; whether a Ctrl-C came meanwhile. A stop of
+    the broker that came meanwhile is raised here (KeyboardInterrupt): the process is known."""
     if held is None:
         return False
     try:
-        signal.signal(signal.SIGINT, held[0])  # type: ignore[arg-type]
-    except BaseException:  # another signal's handler raised before the swap
-        signal.signal(signal.SIGINT, held[0])  # type: ignore[arg-type]
-        raise
-    return bool(held[1])
+        if callable(held[0]):
+            try:
+                signal.signal(signal.SIGINT, held[0])  # type: ignore[arg-type]
+            except BaseException:  # another signal's handler raised before the swap
+                signal.signal(signal.SIGINT, held[0])  # type: ignore[arg-type]
+                raise
+    finally:
+        if _HOLDS and _HOLDS[-1] is held[1]:
+            _HOLDS.pop()
+    if 2 in held[1]:
+        raise KeyboardInterrupt
+    return 1 in held[1]
+
+
+def interrupt() -> None:
+    """For the broker's stop handler (the main thread) while the broker starts: its start ends
+    there (KeyboardInterrupt), at once, or, while the main thread starts a process, once that
+    process is known, so that it ends too (`_put_back`)."""
+    if _HOLDS:
+        _HOLDS[-1].append(2)
+        return
+    raise KeyboardInterrupt
 
 
 def start(argv: Sequence[str], folders: Sequence[str], fds: Sequence[int] = (),
@@ -191,18 +225,23 @@ def start(argv: Sequence[str], folders: Sequence[str], fds: Sequence[int] = (),
     """Start `argv` in a process group of its own and register it, with `folders` (`end_all`
     removes them), under the registry's lock; `fds` are passed to it, and closed here. Refused
     (Stopping) once the broker stops: nothing starts, and a process that started while the
-    broker stopped is ended (the lock is not held while it starts: a start that stalls does
-    not hold up the stop). A Ctrl-C in the main
+    broker stopped is ended (the lock is not held while it starts: a start that stalls holds
+    up the stop START_GRACE seconds at most). A Ctrl-C in the main
     thread while it starts is held, then raised again once the process is known; on any
     exception after the start its group is ended first: no group runs without a pid that
     ends it. The caller calls `end` when it is done with the process."""
+    global _STARTING
     proc: Optional[subprocess.Popen] = None
     held = None
+    counted = False
     try:
         try:
             held = _hold_sigint()
-            if _CLOSED:
-                raise Stopping("the broker is stopping")
+            with _RUNNING_LOCK:
+                if _CLOSED:
+                    raise Stopping("the broker is stopping")
+                _STARTING += 1  # a stop waits for it (START_GRACE)
+                counted = True
             proc = subprocess.Popen(list(argv), start_new_session=True, close_fds=True,
                                     pass_fds=tuple(fds), **popen)  # type: ignore[call-overload]
             with _RUNNING_LOCK:
@@ -223,7 +262,40 @@ def start(argv: Sequence[str], folders: Sequence[str], fds: Sequence[int] = (),
             end(proc)
             _reap(proc)
         raise
+    finally:
+        if counted:  # after a stop's `end` above: the stop waited for that
+            with _RUNNING_LOCK:
+                _STARTING -= 1
+                _STARTED.notify_all()
     return proc
+
+
+def exited(proc: "subprocess.Popen", timeout: Optional[float]) -> bool:
+    """Whether the process `proc` has ended, waiting at most `timeout` seconds for it (None:
+    until it does). It is not reaped here: until `end` and a reap, its number, which is also
+    its process group's, stays its own, so a kill by that number reaches only its group."""
+    if proc.returncode is not None:
+        return True
+    if hasattr(select, "kqueue"):  # macOS
+        kq = select.kqueue()
+        try:
+            ev = select.kevent(proc.pid, filter=select.KQ_FILTER_PROC,
+                               flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                               fflags=select.KQ_NOTE_EXIT)
+            got = kq.control([ev], 1, timeout)
+        finally:
+            kq.close()
+        if not got:
+            return False
+        if got[0].flags & select.KQ_EV_ERROR and got[0].data != errno.ESRCH:
+            raise OSError(got[0].data, os.strerror(got[0].data))
+        return True  # its exit, or ESRCH: it had ended before the watch began
+    until = None if timeout is None else time.monotonic() + timeout
+    while os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is None:
+        if until is not None and time.monotonic() >= until:
+            return False
+        time.sleep(0.05 if until is None else max(0.0, min(0.05, until - time.monotonic())))
+    return True
 
 
 def _kill(proc: "subprocess.Popen") -> None:
@@ -236,9 +308,10 @@ def _kill(proc: "subprocess.Popen") -> None:
 
 
 def end(proc: "subprocess.Popen") -> None:
-    """Kill the process group of `proc`, unless it was reaped (its number may then be
-    another's), and take it out of the registry (its own entry only): the caller is done with
-    it and removes its folders itself."""
+    """Kill the process group of `proc` and take it out of the registry (its own entry only):
+    the caller is done with it, reaps it, and removes its folders itself. A process is reaped
+    only after this (`exited` waits without reaping), so its number is still its group's: a
+    second `end` before the reap reaches only that group, and none after it sends a signal."""
     with _RUNNING_LOCK:
         if proc.returncode is None:
             _kill(proc)
@@ -269,10 +342,12 @@ def _reap(proc: "subprocess.Popen") -> None:
 
 def call(argv: Sequence[str], folders: Sequence[str], timeout: float, fds: Sequence[int] = (),
          **popen: object) -> "Tuple[subprocess.Popen, Tuple[object, object]]":
-    """`start`, then `communicate(timeout=timeout)`, then it leaves the registry (`end`): the
-    process and what it gave. On the timeout or any interruption (Ctrl-C, from the start on:
-    held in between), the group is ended and the process reaped before it is raised: a helper
-    of the process that hangs ends with it."""
+    """`start`, wait `timeout` seconds at most for it to end, then end its group (`end`): what
+    it left in its group ends too. The process and what it gave on its pipes (None for a stream
+    that is not a pipe). On the timeout, or when its pipes stay open after that (a process
+    that left its group holds them), TimeoutExpired; on any interruption (Ctrl-C, from the
+    start on: held in between) it is raised: either way the group was ended and the process
+    reaped first."""
     held = _hold_sigint()
     proc: Optional[subprocess.Popen] = None
     try:
@@ -281,16 +356,32 @@ def call(argv: Sequence[str], folders: Sequence[str], timeout: float, fds: Seque
         finally:
             if _put_back(held):
                 signal.raise_signal(signal.SIGINT)
-        got = proc.communicate(timeout=timeout)
+        streams = [proc.stdout, proc.stderr]
+        got: List[object] = [None, None]
+        readers = []
+        for i, f in enumerate(streams):
+            if f is not None:
+                t = threading.Thread(target=lambda i=i, f=f: got.__setitem__(i, f.read()),
+                                     daemon=True)
+                t.start()
+                readers.append(t)
+        if not exited(proc, timeout):
+            raise subprocess.TimeoutExpired(list(argv), timeout)
+        end(proc)  # also what it left behind in its group
+        for t in readers:
+            t.join(5)
+            if t.is_alive():
+                raise subprocess.TimeoutExpired(list(argv), timeout)
+        proc.wait()
     except BaseException:
         if proc is not None:
             end(proc)
-            _reap(proc)
+            try:  # not `_reap`: a reader thread may still read its pipes
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
         raise
-    finally:
-        if proc is not None:
-            end(proc)  # it leaves the registry
-    return proc, got
+    return proc, (got[0], got[1])
 
 
 def close() -> None:
@@ -302,18 +393,28 @@ def close() -> None:
 
 def end_all() -> None:
     """The broker stops: the registry closes (nothing starts after this), every registered
-    process group is killed and its folders removed. A Ctrl-C meanwhile is dropped: the broker
+    process group is killed at once, starts under way are waited for (START_GRACE seconds at
+    most: each ends its own process), what they registered is killed too, and the folders
+    are removed. A Ctrl-C meanwhile is dropped: the broker
     is stopping already, and the rest of the stop still runs."""
     global _CLOSED
     held = _hold_sigint()
     try:
         with _RUNNING_LOCK:
             _CLOSED = True
+            # what runs ends at once; a start under way ends its process itself (the
+            # registry is closed), unless the broker exits first: wait for it, a while at most
+            for proc, _folders in _RUNNING.values():
+                # also once it ended: what it started may run on in its group (its request
+                # ends it later, which a stop does not wait for). Never once reaped: its
+                # number may be another's (nothing reaps it before `end`)
+                if proc.returncode is None:
+                    _kill(proc)
+            _STARTED.wait_for(lambda: _STARTING == 0, START_GRACE)
             running = list(_RUNNING.values())
-            for proc, _folders in running:
-                # also once reaped: what it started may run on in its group (its request ends
-                # it later, which a stop does not wait for)
-                _kill(proc)
+            for proc, _folders in running:  # one a start registered meanwhile
+                if proc.returncode is None:
+                    _kill(proc)
         for _proc, folders in running:
             for folder in folders:
                 safeio.remove_tree(folder)
@@ -525,7 +626,7 @@ def _raw_lines(proc: "subprocess.Popen[bytes]", stop: Callable[[], bool]
     while True:
         if stop():
             return
-        if not ended and proc.poll() is not None:
+        if not ended and exited(proc, 0):
             ended = time.monotonic()
         r, _w, _x = select.select([fd], [], [], 0.05 if ended else 0.2)
         data, eof = b"", False
@@ -569,9 +670,12 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
                  quiet: bool = False,
                  in_scratch: bool = False,
                  report_placeholders: bool = False,
-                 hold_stdin: bool = False) -> int:
+                 hold_stdin: bool = False,
+                 stdin: Optional[BinaryIO] = None) -> int:
     """Run `cmd` in the gateway profile and write its masked output to `out`. `stdin_feed`, when
     given, writes the command's input from the broker (a push's tar stream) in a thread.
+    `stdin`, when given, is the command's input itself (a pull's ssh output, read by the
+    command with no thread of the broker in between).
     `hold_stdin` gives the command a stdin that stays open, with nothing in it, until the command
     ends (a remote run: its ssh's stdin closing stops the command on the host, REMOTE_WATCH)."""
     try:
@@ -599,13 +703,12 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
             # the write end of a held stdin is not inherited (close_fds, and Python's own
             # non-inheritable pipes): no other command keeps it open
             proc = start(argv, [scratch], fds,
-                         stdin=subprocess.PIPE if stdin_feed or hold_stdin
-                         else subprocess.DEVNULL,
+                         stdin=stdin if stdin is not None else
+                         subprocess.PIPE if stdin_feed or hold_stdin else subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd)
         except OSError:  # also Stopping: the broker stops
             out.write(f"{label} failed: the command could not start\n")
             return 127
-        done = threading.Event()
         feed_failed: List[str] = []
         if stdin_feed is not None:
             def feed() -> None:
@@ -623,13 +726,6 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
             feeder_thread = threading.Thread(target=feed, daemon=True)
             feeder_thread.start()
 
-        def watch() -> None:
-            while not done.wait(0.5):
-                if cancelled():
-                    _kill(proc)  # the request ends it, and its scratch, when it is done
-                    return
-
-        threading.Thread(target=watch, daemon=True).start()
         assert proc.stdout is not None
         lines = changed = 0
         last, repeats, shown, withheld = None, 0, 0, 0
@@ -699,16 +795,22 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
             if withheld:
                 out.write(f"[more lines withheld: the output is longer than {cap} lines; write "
                           "results to a file in a granted folder and print a summary]\n")
-            code = proc.wait()
+            # this thread alone asks whether it was cancelled: once this returns, no lookup
+            # of the cancel marker is still under way. A command killed once is not asked again
+            killed = False
+            while not exited(proc, 0.2):
+                if not killed and cancelled():
+                    _kill(proc)  # its group; the request ends it, and its scratch, below
+                    killed = True
         finally:
-            done.set()
-            _kill(proc)  # nothing it started outlives it (macOS has no die-with-parent)
-            end(proc)
+            end(proc)  # nothing it started outlives it (macOS has no die-with-parent)
             if hold_stdin:
                 try:
                     proc.stdin.close()  # type: ignore[union-attr]
                 except OSError:
                     pass
+            _reap(proc)
+        code = proc.returncode if proc.returncode is not None else 1  # not reaped: a failure
         if stdin_feed is not None:
             feeder_thread.join(timeout=30)
             if feed_failed:

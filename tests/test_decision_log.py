@@ -470,6 +470,9 @@ def test_a_line_left_without_its_end_does_not_swallow_the_next_entry(tree):
 @pytest.mark.parametrize("stderr_is_the_log", [False, True], ids=["pipe", "login-service"])
 def test_a_full_broker_log_moves_to_the_older_file_and_says_so(tree, monkeypatch,
                                                                stderr_is_the_log):
+    """The broker that writes broker.log (the login service's) moves it to broker.log.1 when it
+    is full, and says so. Another broker (its own spool, the same home: its output goes
+    elsewhere) leaves that log alone: it is not its own to move."""
     spool = tempfile.mkdtemp(prefix="ags-", dir="/tmp")
     os.rmdir(spool)
     monkeypatch.setenv("PHIWARD_SPOOL", spool)
@@ -489,7 +492,7 @@ def test_a_full_broker_log_moves_to_the_older_file_and_says_so(tree, monkeypatch
             if os.path.exists(alive) or p.poll() is not None:
                 break
             time.sleep(0.05)
-        assert p.poll() is None
+        assert p.poll() is None and os.path.exists(alive), "the broker did not start"
     finally:
         p.terminate()
         said = (p.communicate(timeout=60)[1] or b"").decode()
@@ -497,6 +500,10 @@ def test_a_full_broker_log_moves_to_the_older_file_and_says_so(tree, monkeypatch
             err.close()
         shutil.rmtree(spool, ignore_errors=True)
     older = logf.with_name("broker.log.1")
+    if not stderr_is_the_log:
+        assert not older.exists() and logf.stat().st_size == 50 * 1024 * 1024 + 1
+        assert "broker.log" not in said, said
+        return
     assert older.stat().st_size == 50 * 1024 * 1024 + 1
     if stderr_is_the_log:
         said = logf.read_text()

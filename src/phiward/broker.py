@@ -39,11 +39,11 @@ a running one is stopped. A client killed by another signal writes none. Every s
 published whole: written in full under a temporary name, then renamed. A done file that cannot be
 written yet (a full disk) is kept whole in the broker's memory and tried again every second until
 it is, or until its client has left (its cancel marker, or the output file it removes as it
-leaves); at most LATE_MAX wait. The broker touches `broker.alive` every second; a client that
-finds it gone, or older than STALE for STALE more seconds of its own clock (a laptop that slept
-is not a broker that stopped), says so and exits 3. A broker that starts answers each request an
-earlier one left unfinished (it was killed) with {"exit": 3, "lost": true}, so a client does not
-wait for it forever. A request's trace is its output file: the hourly cleanup of old spool
+leaves); then that output file and marker go too. At most LATE_MAX wait. The broker touches
+`broker.alive` every second; a client that finds it gone, or older than STALE for STALE more
+seconds of its own clock (a laptop that slept is not a broker that stopped), says so and exits
+3. A broker that starts answers each request an earlier one left unfinished (it was killed) with
+{"exit": 3, "lost": true}, so a client does not wait for it forever. A request's trace is its output file: the hourly cleanup of old spool
 files keeps it and its cancel marker until its done file is known to be there, however long it
 is quiet, and never keeps a job file (the client's words). A broker killed while a done file
 waits leaves that request to the next one, which answers it as lost. At most `QUEUE_PER_JOB`
@@ -70,7 +70,7 @@ import stat
 import sys
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Set, TextIO, Tuple
+from typing import Any, Dict, List, Optional, Set, TextIO, Tuple
 
 from phiward import config, decisionlog, safeio
 
@@ -633,13 +633,12 @@ GATEWAY_REFUSED = ("refused: the gateway cannot run on this host: %s. Reach this
 
 
 class Broker:
-    def __init__(self, spool: Spool, log: TextIO, max_jobs: int = 4,
-                 stopped: Callable[[], bool] = lambda: False):
+    def __init__(self, spool: Spool, log: TextIO, max_jobs: int = 4):
         self.spool, self.log = spool, log
         self.config_print = config_print()
         try:  # the account of each ssh alias, as at this start (remote.identity_problem)
             from phiward import remote
-            remote.take_identities(config.load("/"), stopped)
+            remote.take_identities(config.load("/"))
         except Exception:  # noqa: BLE001 - a config that cannot load refuses every request
             pass
         # listed programs must match what the operator approved (`phiward pin`): a program
@@ -898,13 +897,18 @@ class Broker:
         written, when its client has left (its cancel marker, or the output file it removes as
         it leaves, when there was one, found missing: a client that left on a full disk could not
         write the marker), or on an error that does not clear. A lookup that fails otherwise
-        keeps the reply."""
+        keeps the reply. A reply dropped because its client left goes with what the client
+        left behind (its output file, which it may not have removed, and its marker): no done
+        file comes for them, so the hourly cleanup would keep them. They are removed once: a
+        removal that fails (a spool briefly not writable) leaves that file, as the entry goes
+        (its id may come again, from another request, whose files are not this one's)."""
         with self.owed_lock:
             items = list(self.owed.items())
         for rid, (reply, had_out) in items:
             if self.spool.exists(f"cancel-{rid}") or \
                     (had_out and self.spool.missing(f"out-{rid}.log")):
-                pass  # its client left
+                self.spool.unlink(f"out-{rid}.log")  # its client left
+                self.spool.unlink(f"cancel-{rid}")
             else:
                 exc = self.write_done(rid, reply)
                 if exc is None:
@@ -1019,8 +1023,10 @@ class Broker:
 
 def _rotate_log() -> str:
     """The login service appends to its log file: over 50 MiB (and not a link) it moves to
-    broker.log.1, replacing the older one, so it never fills the disk. When this broker's stderr
-    is that file, stderr goes on in a new broker.log. The line to say when the log moved, or "".
+    broker.log.1, replacing the older one, so it never fills the disk, and this broker's stderr
+    goes on in a new broker.log. Only a broker whose stderr is that file moves it: another one
+    (its own spool, the same home) would move the log of the broker that writes it. The line to
+    say when the log moved, or "".
     """
     from phiward import service
     logf = os.path.join(service.log_folder(), "broker.log")
@@ -1028,25 +1034,22 @@ def _rotate_log() -> str:
         st = os.lstat(logf)
         if not stat.S_ISREG(st.st_mode) or st.st_size <= 50 * 1024 * 1024:
             return ""
-        try:
-            err = os.fstat(2)
-            mine = (err.st_dev, err.st_ino) == (st.st_dev, st.st_ino)
-        except OSError:
-            mine = False
+        err = os.fstat(2)
+        if (err.st_dev, err.st_ino) != (st.st_dev, st.st_ino):
+            return ""  # not this broker's log
         os.replace(logf, logf + ".1")
     except OSError:
         return ""
     said = "the log reached 50 MiB; its earlier lines are in broker.log.1"
-    if mine:
-        try:
-            sys.stderr.flush()
-            fd = os.open(logf, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
-                         | getattr(os, "O_CLOEXEC", 0), 0o600)
-            os.dup2(fd, 2)
-            os.close(fd)
-        except OSError:
-            said = ("the log reached 50 MiB and moved to broker.log.1; a new broker.log cannot "
-                    "be opened, so this broker goes on writing to broker.log.1")
+    try:
+        sys.stderr.flush()
+        fd = os.open(logf, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+                     | getattr(os, "O_CLOEXEC", 0), 0o600)
+        os.dup2(fd, 2)
+        os.close(fd)
+    except OSError:
+        said = ("the log reached 50 MiB and moved to broker.log.1; a new broker.log cannot "
+                "be opened, so this broker goes on writing to broker.log.1")
     return said
 
 
@@ -1345,39 +1348,47 @@ def main(argv: List[str]) -> int:
         return 3
     moved = _rotate_log()
     # the stop signals are the broker's before it starts: its start asks ssh (`ssh -G` for
-    # each alias), and what that starts ends with end_all below
+    # each alias) and checks the config, and a stop meanwhile ends that start (the first stop
+    # raises KeyboardInterrupt, as a Ctrl-C does); what it started ends with end_all below
     from phiward import run as run_mod
     stop: List[int] = []
     broker: Optional[Broker] = None
+    starting = [True]  # until the finally below
 
     def on_stop(*_: object) -> None:  # takes no lock (test_broker_stop)
         stop.append(1)
         run_mod.close()  # nothing starts after the stop, also not a query about to start
         if broker is not None:
             broker.stopping = True
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, on_stop)
+        elif starting[0] and len(stop) == 1:
+            run_mod.interrupt()
     try:
-        # this broker's own scratch folder, and the ones this host's killed brokers left go:
-        # it holds the spool's lock, and each scratch folder's own lock says whose it is
         try:
-            swept = run_mod.own_scratch(cache)
-        except OSError as exc:
-            sys.stderr.write(f"phiward broker: its scratch folder in {cache} cannot be made "
-                             f"({_why(exc)})\n")
-            return 3
-        broker = Broker(spool, sys.stderr, max_jobs, stopped=lambda: bool(stop))
-        if stop:
-            broker.stopping = True
-        if moved:
-            broker.say(moved)
-        if swept:
-            broker.say("removed scratch folders that earlier brokers of this host left")
-        broker.answer_lost()  # with the lock held: no other broker finishes these
-        return broker.serve()
+            for sig in (signal.SIGTERM, signal.SIGHUP):
+                signal.signal(sig, on_stop)
+            # this broker's own scratch folder, and the ones this host's killed brokers left go:
+            # it holds the spool's lock, and each scratch folder's own lock says whose it is
+            try:
+                swept = run_mod.own_scratch(cache)
+            except OSError as exc:
+                sys.stderr.write(f"phiward broker: its scratch folder in {cache} cannot be made "
+                                 f"({_why(exc)})\n")
+                return 3
+            broker = Broker(spool, sys.stderr, max_jobs)
+            if stop:  # a stop the start did not raise
+                broker.stopping = True
+            if moved:
+                broker.say(moved)
+            if swept:
+                broker.say("removed scratch folders that earlier brokers of this host left")
+            broker.answer_lost()  # with the lock held: no other broker finishes these
+            return broker.serve()
+        finally:  # before the body is left: a stop from here on only records
+            starting[0] = False
     except KeyboardInterrupt:
         return 0
     finally:
+        starting[0] = False
         run_mod.end_all()  # running requests end with the broker, their scratch removed
         if broker is not None:
             broker.drain()

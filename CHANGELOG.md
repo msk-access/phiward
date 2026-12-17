@@ -166,17 +166,33 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   version is not given). A broker removes only the status file it wrote; when another broker wrote or removed its file, it writes its own again
   at its next status write (within 2 s), as it does a status write that failed. `doctor` also names the spools that this host's
   brokers serve when none serves the shell's.
+- A cancel ends a request at once and leaves the right trace at every step: a pull whose remote
+  sends nothing ends when the client cancels (it waited for the remote); a local copy starts
+  no further step after a cancel; and the cancel marker is looked up only by the request's own
+  thread, so a lookup that fails cannot come after the request's result was decided.
+- A broker whose output does not go to `broker.log` (for example one with its own spool, in
+  the same home as the login service's) no longer moves that log to `broker.log.1` when it is
+  full: only the broker that writes it does.
+- A client that cancels a request and cannot remove its output file (a full disk) no longer
+  leaves that file and its cancel marker in the spool: when the broker drops the reply it owed
+  that client, it removes both. (A removal that fails, on a spool that is briefly not
+  writable, leaves that file in the spool, which the agent cannot read.)
 - When the broker stops, no process group it started runs on: also a command that was still
-  starting at the stop (while the broker still runs), what a command that already ended left
-  in its group, a pull's ssh, an `ssh -G` with the helpers its `Match exec` started, and the
-  check of a shared connection (`ssh -O check`). Nothing starts after the stop. A stop while
-  the broker starts asks ssh about no further alias. An `ssh -G` of the
+  starting at the stop (the stop waits for its start 5 s at most; what already runs ends at
+  once), what a command that
+  already ended left in its group, a pull's ssh, an `ssh -G` with the helpers its `Match exec`
+  started, and the check of a shared connection (`ssh -O check`). Nothing starts after the stop. A stop while
+  the broker starts ends that start, as a Ctrl-C does: ssh is asked about no further alias,
+  and the config is not checked further, also when a check waits on a slow file system (one
+  that does not return at all still holds the stop). An `ssh -G` of the
   broker that does not answer in 10 s, or that a Ctrl-C interrupts, ends with its helpers too;
   `doctor` and `setup` run it in your terminal, so a Ctrl-C or a closed terminal ends it and
-  its helpers (after 10 s with no answer, only ssh ends, as before). (A program that leaves
-  its process group is not followed: docs/threat-model.md. On macOS, a process that a
-  `Match exec` command leaves running after `ssh -G` has answered is not followed either:
-  docs/hpc.md.)
+  its helpers (after 10 s with no answer, only ssh ends, as before). When a command, a pull's
+  ssh or an `ssh -G` of the broker ends, what it left running in its process group ends with
+  it (a pull's ssh also when the check whether it ended fails), and phiward never signals a process group by a number that may be another's: a process
+  is reaped only after its group was ended. (A program that leaves its process group is not
+  followed: docs/threat-model.md. On macOS, a broker that has run out of file descriptors ends a
+  running command, which then fails, as it cannot watch it.)
 - An MCP entry that starts `phiward launch` but has no `--` and a program after it (for
   example `{"command": "phiward", "args": ["launch"]}`) is no longer one `phiward mcp wrap`
   can change. `doctor` and the hook's advice offered `wrap` for it, which `wrap` refused. Now

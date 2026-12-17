@@ -5,6 +5,7 @@ A fake ssh stands in for the real one: it answers `-G` (the control socket) and 
 ssh, and otherwise records what it receives. It also tries to read a fake key, which the
 profile must refuse. The real push and pull against a cluster are checked by hand."""
 
+import errno
 import io
 import json
 import os
@@ -370,24 +371,101 @@ def test_a_pull_that_the_extraction_refuses_does_not_hang(tree, hpc):
 
 
 @needs_confine
-def test_a_cancelled_pull_fetches_no_further_source(tree, hpc, monkeypatch):
-    """The client cancelled (Ctrl-C) while the first source of a pull came in: the next source
-    is not fetched, and the request ends as cancelled (130)."""
+@pytest.mark.parametrize("what", ["pull", "local"])
+def test_a_cancelled_copy_starts_no_further_step(tree, hpc, monkeypatch, what):
+    """The client cancelled (Ctrl-C) once the first step of a copy had ended well (a pull's
+    first source came in, a local copy made its folder): the next step does not start, and the
+    request ends as cancelled (130)."""
     fake_visible(tree)
     started = []
     real = subprocess.Popen
+    steps = ("tar -c",) if what == "pull" else ("/mkdir ", "/cp ", "rsync")
 
     def popen(argv, *a, **k):
-        if "tar -c" in " ".join(map(str, argv)):
-            started.append(argv)
+        line = " ".join(map(str, argv))
+        if any(w in line for w in steps):
+            started.append(line)
         return real(argv, *a, **k)
     monkeypatch.setattr(subprocess, "Popen", popen)
+    ended = []  # the cancel comes once the first step has ended (0), not while it runs
+    real_run = run.run_confined
+
+    def run_confined(*a, **k):
+        code = real_run(*a, **k)
+        ended.append(code)
+        return code
+    monkeypatch.setattr(run, "run_confined", run_confined)
     out = io.StringIO()
-    code = copying.execute(["hpc-test:/work/me/res", "hpc-test:/work/me/res2",
-                            str(tree / "phi" / "pulled")], str(tree / "repo"),
-                           dict(os.environ), out, cancelled=lambda: bool(started))
-    assert len(started) == 1, started
+    if what == "pull":
+        argv = ["hpc-test:/work/me/res", "hpc-test:/work/me/res2", str(tree / "phi" / "pulled")]
+    else:
+        argv = [str(tree / "phi" / "FAKE-PT-0001.bam"), str(tree / "phi" / "c") + "/"]
+    code = copying.execute(argv, str(tree / "repo"), dict(os.environ), out,
+                           cancelled=lambda: bool(ended))
+    assert ended == [0] and len(started) == 1, (ended, started)
     assert code == 130, out.getvalue()
+    if what == "local":
+        assert not (tree / "phi" / "c" / "FAKE-PT-0001.bam").exists()
+
+
+@needs_confine
+def test_a_cancelled_pull_ends_while_the_remote_sends_nothing(tree, hpc):
+    """The remote sends nothing (a stalled connection) and the client cancels: the pull ends at
+    once as cancelled, and its ssh ends with it."""
+    fake_visible(tree)
+    word = "651.1" + TAG
+    fake = tree / "pub" / "fake-ssh"
+    fake.write_text(fake.read_text().replace("exec tar -c -f - res;;", f"exec sleep {word};;"))
+    out, got, cancel = io.StringIO(), [], []
+
+    def cancelled():  # once the remote runs; a cancel marker stays
+        if not cancel and _running(word):
+            cancel.append(1)
+        return bool(cancel)
+    work = threading.Thread(target=lambda: got.append(copying.execute(
+        ["hpc-test:/work/me/res", str(tree / "phi" / "p")], str(tree / "repo"),
+        dict(os.environ), out, cancelled=cancelled)), daemon=True)
+    try:
+        work.start()
+        work.join(15)
+        assert not work.is_alive(), "the cancelled pull waits for the remote"
+        assert got == [130], out.getvalue()
+        assert _wait_for(lambda: not _running(word), 3), "its ssh runs on"
+    finally:
+        _kill(word)
+        work.join(30)
+
+
+@needs_confine
+def test_a_pull_whose_exit_check_fails_still_ends_its_ssh(tree, hpc, monkeypatch):
+    """The extraction succeeded, then the check whether ssh ended fails (no free descriptor
+    for it): ssh's process group still ends, with what the remote side left in it. The copy is
+    not reported as done."""
+    fake_visible(tree)
+    word = "653.1" + TAG
+    fake = tree / "pub" / "fake-ssh"
+    fake.write_text(fake.read_text().replace(
+        "exec tar -c -f - res;;",
+        f"{{ sleep {word} >/dev/null 2>&1 & }}; sleep 0.5; exec tar -c -f - res;;"))
+    real, failed = run.exited, []
+
+    def exited(proc, timeout):  # the pull's own check of ssh (the extractor's use 0 or 0.2)
+        if timeout == 5:
+            failed.append(1)
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real(proc, timeout)
+    monkeypatch.setattr(run, "exited", exited)
+    out = io.StringIO()
+    try:
+        try:
+            code = copying.execute(["hpc-test:/work/me/res", str(tree / "phi" / "p")],
+                                   str(tree / "repo"), dict(os.environ), out)
+        except OSError:
+            code = None
+        assert failed and code != 0, (failed, out.getvalue())
+        assert _wait_for(lambda: not _running(word), 3), "what ssh left in its group runs on"
+    finally:
+        _kill(word)
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux") or CONFINE_WHY is not None,
@@ -667,6 +745,23 @@ def test_a_folder_inside_a_login_folder_given_as_its_contents_is_pushed(tree, hp
 
 # --- no process the broker starts outlives it ------------------------------------------------
 
+# each test's sleep has a number of its own, and each test run a tail of its own (`TAG`): the
+# suites of other checkouts on the same machine run the same tests at once, and `_running`
+# sees every process of the machine
+TAG = f"{os.getpid() % 10**6:06d}"
+
+
+def _still_running(word):
+    """For a failure: which processes still run, with their parent and process group, and
+    whether they went in the next 30 s (killed late) or not (never killed)."""
+    rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,command="], capture_output=True,
+                          text=True).stdout.splitlines()
+    rows = [r.strip() for r in rows if word in r]
+    gone = _wait_for(lambda: not _running(word), 30)
+    return (f"still running after 3 s (pytest pid {os.getpid()}, group {os.getpgid(0)}): "
+            f"{rows}; " + ("gone within 30 s more" if gone else "still there 30 s later"))
+
+
 def _running(word):
     """The pids of the processes that run (a zombie, not reaped yet, does not) with `word` in
     their command line: each test's sleep has a number of its own."""
@@ -714,17 +809,18 @@ def _kill(word):
 
 
 @needs_confine
-@pytest.mark.parametrize("what", ["run", "cancelled", "reaped", "pull", "ssh-G", "ssh-O"])
+@pytest.mark.parametrize("what", ["run", "starting", "cancelled", "ended", "pull", "ssh-G", "ssh-O"])
 def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what):
     """The broker stops (`run.end_all`, then it exits) while a request's process starts or
-    runs: a command whose start has not returned yet, a cancelled command whose request has
-    not ended yet, a command that ended and was reaped while what it started in its group runs
-    on, a pull's ssh, an `ssh -G` whose config runs a helper, the `ssh -O check` of the shared
+    runs: a command whose start has not returned yet (one that returns soon is waited for: the
+    broker may exit before its start could end it), a cancelled command whose request has
+    not ended yet, a command that ended (not reaped yet: nothing reaps it before its group
+    ends) while what it started in its group runs on, a pull's ssh, an `ssh -G` whose config runs a helper, the `ssh -O check` of the shared
     connection. Each process ends with the stop, the requests' scratch folders are removed,
     and nothing starts after it."""
     fake_visible(tree)
-    word = {"run": "623.1", "cancelled": "613.1", "reaped": "611.1", "pull": "619.1",
-            "ssh-G": "621.1", "ssh-O": "617.1"}[what]
+    word = {"run": "623.1", "starting": "625.1", "cancelled": "613.1", "ended": "611.1",
+            "pull": "619.1", "ssh-G": "621.1", "ssh-O": "617.1"}[what] + TAG
     fake = tree / "pub" / "fake-ssh"
     if what == "pull":
         fake.write_text(fake.read_text().replace("exec tar -c -f - res;;",
@@ -744,22 +840,27 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
             # started, not returned yet (a start can stall: a cwd on a hung file system):
             # until the stop is done. The stop does not wait for a start
             stopped.wait(30)
+        if what == "starting" and f"sleep {word}" in " ".join(map(str, argv)):
+            time.sleep(1)  # started; its start returns in a second, after the stop began
         if what == "cancelled" and f"sleep {word}" in " ".join(map(str, argv)):
-            real_wait = p.wait
-
-            def wait(timeout=None):  # the request has not ended when the broker stops
-                release.wait(30)
-                return real_wait(timeout)
-            p.wait = wait
+            held.append(p)
         return p
+    held: list = []
+    real_exited = run.exited
+
+    def exited(p, timeout):  # a cancelled request has not ended when the broker stops
+        if p in held and real_exited(p, 0):
+            release.wait(30)
+        return real_exited(p, timeout)
+    monkeypatch.setattr(run, "exited", exited)
     monkeypatch.setattr(subprocess, "Popen", popen)
     out = io.StringIO()
-    if what in ("run", "cancelled"):
+    if what in ("run", "starting", "cancelled"):
         work = lambda: run.run_confined(["/bin/sleep", word], cfg, Sanitizer.from_config(cfg),
                                         [], False, out, cancelled=cancel.is_set)
-    elif what == "reaped":  # the request has not taken it out of the registry yet
-        work = lambda: run.start(["/bin/sh", "-c", f"sleep {word} >/dev/null 2>&1 &"],
-                                 []).wait()
+    elif what == "ended":  # the request has not taken it out of the registry yet
+        work = lambda: run.exited(run.start(["/bin/sh", "-c", f"sleep {word} >/dev/null 2>&1 &"],
+                                            []), 10)
     elif what == "pull":
         work = lambda: copying.execute(["hpc-test:/work/me/res", str(tree / "phi" / "p")],
                                        str(tree / "repo"), dict(os.environ), out)
@@ -776,16 +877,18 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
         if what == "cancelled":
             cancel.set()  # the request's cancel ends the command first
             assert _wait_for(lambda: not _running(word), 5), "the cancel did not end it"
-        if what == "reaped":
-            worker.join(5)  # its leader is reaped before the stop
+        if what == "ended":
+            worker.join(5)  # its leader has ended before the stop
             assert not worker.is_alive()
         stopper.start()
         stopper.join(10)
         assert not stopper.is_alive(), "the stop did not end"
+        if what == "starting":  # the broker exits now: nothing else would end it
+            assert not _running(word), "a process whose start was under way outlived the stop"
         assert _wait_for(lambda: not _running(word), 3), \
             f"{what}: a process outlived the broker's stop"
-        if what == "run":  # its start ends it, then removes its scratch
-            worker.join(15)
+        if what in ("run", "starting"):  # its start ends it, then its request removes its
+            worker.join(15)  # scratch
         left = [n for n in os.listdir(run.scratch_root())  # where a request's scratch goes
                 if n.startswith(run.SCRATCH_PREFIXES)]
         assert left == [], f"{what}: scratch left after the stop: {left}"
@@ -799,6 +902,39 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
     finally:
         release.set()
         _kill(word)
+
+
+def test_a_stop_ends_what_runs_at_once_while_a_start_stalls(monkeypatch):
+    """A start stalls (its Popen has not returned) when the broker stops: the stop waits for
+    it a while, but what already runs ends at once, not after that wait."""
+    word, late = "655.1" + TAG, "657.1" + TAG
+    first = run.start(["/bin/sleep", word], [])
+    real, gate, began = subprocess.Popen, threading.Event(), threading.Event()
+
+    def popen(argv, *a, **k):
+        p = real(argv, *a, **k)
+        if late in argv:
+            began.set()
+            gate.wait(10)  # started; its start returns once the gate opens
+        return p
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    stalled = threading.Thread(target=lambda: run.start(["/bin/sleep", late], []), daemon=True)
+    stopper = threading.Thread(target=run.end_all, daemon=True)
+    try:
+        stalled.start()
+        assert began.wait(10), "the second start never began"
+        stopper.start()
+        assert run.exited(first, 2), "what ran waited for the stalled start"
+        gate.set()
+        stopper.join(10)
+        stalled.join(10)
+        assert _wait_for(lambda: not _running(late), 3), "the stalled start's process runs on"
+    finally:
+        gate.set()
+        run.end(first)
+        first.wait(5)
+        _kill(word)
+        _kill(late)
 
 
 @needs_confine
@@ -841,6 +977,67 @@ def test_a_finished_ssh_gets_no_signal_after_it_is_reaped(tree, hpc, monkeypatch
     assert late == [], f"{what}: a signal to a reaped process group: {late}"
 
 
+@needs_confine
+@pytest.mark.parametrize("what", ["run", "pull", "ssh-G", "ssh-G-ctrl-c"])
+def test_what_a_process_leaves_in_its_group_ends_with_it(tree, hpc, monkeypatch, what):
+    """A command, a pull's ssh or an `ssh -G` ends, but a helper it started runs on in its
+    process group (as a `Match exec` command can). The helper ends with it: also when the
+    query is interrupted (Ctrl-C) after ssh ended while the helper still holds its output."""
+    fake_visible(tree)
+    word = {"run": "641.1", "pull": "643.1", "ssh-G": "645.1", "ssh-G-ctrl-c": "647.1"}[what] + TAG
+    fake = tree / "pub" / "fake-ssh"
+    text = fake.read_text()
+    if what == "pull":
+        fake.write_text(text.replace(
+            "exec tar -c -f - res;;",
+            f"{{ sleep {word} >/dev/null 2>&1 & }}; sleep 0.5; exec tar -c -f - res;;"))
+    elif what == "ssh-G":  # it answers once the helper runs
+        fake.write_text(text.replace('*" -G "*) printf',
+                                     f'*" -G "*) sleep {word} >/dev/null 2>&1 & sleep 0.5; printf'))
+    elif what == "ssh-G-ctrl-c":  # the helper keeps ssh's error output open
+        fake.write_text(text.replace('*" -G "*) printf', f'*" -G "*) sleep {word} & printf'))
+    cfg = config.load(str(tree / "repo"))
+    out = io.StringIO()
+    handler = signal.getsignal(signal.SIGINT)
+    try:
+        if what == "run":
+            cmd = ["/bin/sh", "-c", f"sleep {word} >/dev/null 2>&1 & sleep 0.5"]
+            code = run.run_confined(cmd, cfg, Sanitizer.from_config(cfg), [], False, out)
+            assert code == 0, out.getvalue()
+        elif what == "pull":
+            code = copying.execute(["hpc-test:/work/me/res", str(tree / "phi" / "p")],
+                                   str(tree / "repo"), dict(os.environ), out)
+            assert code == 0, out.getvalue()
+        elif what == "ssh-G":
+            assert remote.ssh_print(str(tree / "home" / "phiward-ssh"), "hpc-test") is not None
+        else:
+            # a Ctrl-C once ssh has answered and ended, if the query still waits then (for
+            # its error output, which the helper holds): either way the helper ends
+            asking, gate = [True], threading.Lock()
+
+            def interrupt():
+                if _wait_for(lambda: _running(word), 20):
+                    time.sleep(0.5)
+                    with gate:
+                        if asking[0]:
+                            os.kill(os.getpid(), signal.SIGINT)
+            threading.Thread(target=interrupt, daemon=True).start()
+            try:
+                try:
+                    remote.ssh_print(str(tree / "home" / "phiward-ssh"), "hpc-test",
+                                     timeout=600)
+                finally:
+                    with gate:
+                        asking[0] = False
+                time.sleep(0.2)  # a Ctrl-C sent just before is handled here
+            except KeyboardInterrupt:
+                pass
+            assert signal.getsignal(signal.SIGINT) is handler  # put back
+        assert _wait_for(lambda: not _running(word), 3), f"{what}: its helper runs on"
+    finally:
+        _kill(word)
+
+
 @pytest.mark.parametrize("who", ["setup", pytest.param("doctor", marks=needs_confine)])
 def test_a_closed_terminal_ends_the_ssh_g_of_setup_and_doctor(tree, hpc, who):
     """setup and doctor ask `ssh -G` as the operator's own ssh would, in the terminal: when the
@@ -848,7 +1045,7 @@ def test_a_closed_terminal_ends_the_ssh_g_of_setup_and_doctor(tree, hpc, who):
     the helper end with it. The broker's queries run in groups of their own instead."""
     if who == "doctor":
         fake_visible(tree)
-    word = {"setup": "631.1", "doctor": "633.1"}[who]
+    word = {"setup": "631.1", "doctor": "633.1"}[who] + TAG
     _hang_ssh_g(tree, word)
     ask = ("remote.ssh_identity(cfg, 'hpc-test', timeout=600, confined=False)" if who == "setup"
            else "remote.files_read(cfg, 'hpc-test', timeout=600)")
@@ -879,7 +1076,7 @@ def test_an_ssh_g_that_hangs_or_is_interrupted_ends_with_its_helper(tree, hpc, m
     query's timeout, or a Ctrl-C while ssh starts (a broker run in the foreground),
     ssh and the helper end, and the call returns at once."""
     fake_visible(tree)
-    word = {"timeout": "627.1", "ctrl-c": "629.1"}[how]
+    word = {"timeout": "627.1", "ctrl-c": "629.1"}[how] + TAG
     _hang_ssh_g(tree, word)
     real = subprocess.Popen
 
@@ -913,14 +1110,17 @@ def test_an_ssh_g_that_hangs_or_is_interrupted_ends_with_its_helper(tree, hpc, m
 
 
 @needs_confine
-@pytest.mark.parametrize("when", ["asking", "about-to-ask"])
+@pytest.mark.parametrize("when", [
+    "asking", "about-to-ask", "starting-ssh", "checking"])
 def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypatch, when):
-    """The broker's start asks `ssh -G` which account each alias reaches. A stop (SIGTERM)
-    meanwhile, while a query runs or just before one starts, asks no further alias: the
-    broker stops within one query's time limit (a service manager kills it soon after a
-    stop), and no query's helper runs on."""
+    """The broker's start asks `ssh -G` which account each alias reaches, then checks the
+    config. A stop (SIGTERM) meanwhile, while a query runs, just before one starts, while ssh
+    starts, or while a check waits on a stalled file system, ends the start there: no further
+    alias is asked, nothing is checked after the stop, the broker stops within one query's
+    time limit (a service manager kills it soon after a stop), and no query's helper runs
+    on."""
     fake_visible(tree)
-    word = "611.1"
+    word = "611.1" + TAG
     _hang_ssh_g(tree, word)
     cfg = Path(os.environ["PHIWARD_CONFIG"])
     text = cfg.read_text()
@@ -931,12 +1131,21 @@ def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypat
     handlers = {}
     real_signal = signal.signal
 
-    def install(sig, handler):  # the stop signals are recorded, every other one installed
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+
+    def install(sig, handler):  # the stop signals are recorded too (put back at the end)
         if sig in (signal.SIGTERM, signal.SIGHUP):
             handlers[sig] = handler
-            return signal.SIG_DFL
         return real_signal(sig, handler)
     monkeypatch.setattr(broker.signal, "signal", install)
+    from phiward import phicheck
+    checked = []
+
+    def check(*a, **k):  # a check that waits on a stalled file system
+        checked.append(1)
+        time.sleep(30)
+        raise AssertionError("a stop does not end a stalled check")
+    monkeypatch.setattr(phicheck, "check", check)
     real_serve = broker.Broker.serve
 
     def serve(self):
@@ -949,15 +1158,20 @@ def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypat
     def popen(argv, *a, **k):
         if "-G" in argv:
             asked.append(argv)
+            if when == "starting-ssh":  # as a signal that comes while ssh starts
+                handlers[signal.SIGTERM](signal.SIGTERM, None)
         return real(argv, *a, **k)
     monkeypatch.setattr(subprocess, "Popen", popen)
 
-    def stop_once_asked():
-        if _wait_for(lambda: _running(word), 20):
-            handlers[signal.SIGTERM](signal.SIGTERM, None)
+    def stop_once(ready):  # a real SIGTERM: Python runs its handler in the main thread
+        if _wait_for(ready, 20):
+            os.kill(os.getpid(), signal.SIGTERM)
     if when == "asking":
-        threading.Thread(target=stop_once_asked, daemon=True).start()
-    else:  # the stop comes after the start looked for one, before ssh starts
+        threading.Thread(target=stop_once, args=(lambda: _running(word),), daemon=True).start()
+    elif when == "checking":
+        monkeypatch.setattr(remote, "ssh_identity", lambda *a, **k: None)
+        threading.Thread(target=stop_once, args=(lambda: checked,), daemon=True).start()
+    elif when == "about-to-ask":  # the stop comes after the start looked for one, before ssh
         real_gateway = remote.confine.gateway_command
 
         def gateway_command(*a, **k):
@@ -981,10 +1195,14 @@ def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypat
     try:
         assert broker.main([]) == 0
         took = time.monotonic() - began
-        assert len(asked) == (1 if when == "asking" else 0) and took < 15, (len(asked), took)
-        assert _wait_for(lambda: not _running(word), 3), "a query's helper still runs"
+        n = {"asking": 1, "starting-ssh": 1}.get(when, 0)
+        assert len(asked) == n and took < 15, (len(asked), took)
+        assert checked == ([1] if when == "checking" else []), "a check ran after the stop"
+        assert _wait_for(lambda: not _running(word), 3), _still_running(word)
         assert Path(theirs).read_text() == other, "another broker's status went"
         assert (live / "run-FAKE-other").is_dir(), "another broker's scratch went"
     finally:
+        for sig, old in before.items():
+            real_signal(sig, old)
         os.close(lock)
         _kill(word)
