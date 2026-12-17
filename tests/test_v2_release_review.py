@@ -1286,6 +1286,37 @@ def test_an_unusable_approval_entry_approves_nothing(tree, monkeypatch, host, en
     assert pin.unapproved(cfg)
 
 
+@pytest.mark.parametrize("why", ["unreadable", "too large after"])
+def test_a_pin_never_leaves_a_pins_file_that_cannot_be_read(tree, monkeypatch, why):
+    # a pins file that cannot be read is never taken for an empty one, and a pin never writes
+    # one past what its readers read: either would drop every node's approvals and the pinned
+    # folders at the next write. The pin refuses and the file stays as it was.
+    import io
+    from phiward import pin
+    user = Path(os.environ["PHIWARD_CONFIG"])
+    user.write_text(user.read_text() + '\n[broker]\ncommands = ["mytool"]\n')
+    _tool(tree / "node1" / "bin", "mytool")
+    monkeypatch.setenv("PATH", f"{tree / 'node1' / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setattr(pin, "node_name", lambda: "FAKE-node1.example")
+    head = '[pinned]\nderived = ["/FAKE/pinned"]\n\n[approved_on]\n"FAKE-node2.example" = ["'
+    if why == "unreadable":
+        before = (head + 'x"]\n[[[\n').encode()
+    else:  # readable now (under 1 MiB); this node's list and the comments push it past
+        before = (head + "x" * (1024 * 1024 - 200 - len(head)) + '"]\n').encode()
+    with open(pin.pins_path(), "wb") as fh:
+        fh.write(before)
+
+    class TtyIO(io.StringIO):
+        def isatty(self):
+            return True
+    out = TtyIO()
+    assert pin.main([], TtyIO("\ny\n"), out) != 0, out.getvalue()
+    assert "pin refused" in out.getvalue() and "Nothing was written" in out.getvalue()
+    with open(pin.pins_path(), "rb") as fh:
+        assert fh.read() == before
+    assert not [n for n in os.listdir(os.path.dirname(pin.pins_path())) if n.endswith(".tmp")]
+
+
 @pytest.mark.parametrize("platform,scutil,want", [
     ("darwin", (0, "FAKE-mac\n"), "FAKE-mac"),        # the local host name: not the network's
     ("darwin", (1, ""), "FAKE-host.example"),        # none set: the host name

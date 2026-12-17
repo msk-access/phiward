@@ -209,6 +209,33 @@ def pins_readable(env: Optional[dict] = None) -> bool:
 READ_NOW = object()
 
 
+def _read_for_write(path: str) -> Any:
+    """The pins file, parsed for a rewrite: {} when there is none. One that is there and cannot
+    be read refuses (safeio.CheckFailed): a rewrite would drop every node's approvals and the
+    pinned folders."""
+    from phiward import _toml, safeio
+    try:
+        return _toml.load_file(path)[0]
+    except FileNotFoundError:
+        return {}
+    except Exception as exc:  # noqa: BLE001 - refused, never taken for an empty file
+        raise safeio.CheckFailed(
+            f"{path} cannot be read ({exc}). Fix it, or remove it (that removes every node's "
+            "approvals and the pinned folders), then run `phiward pin` again") from None
+
+
+def _readable(path: str) -> str:
+    """replace_checked's check of a new pins file: its readers read it (the same parse and size
+    limit), or why not."""
+    from phiward import _toml
+    try:
+        _toml.load_file(path, follow=False)
+    except Exception as exc:  # noqa: BLE001
+        return (f"the new pins file would not be readable ({exc}). Remove from it the lists of "
+                "nodes that no longer run a broker, then run `phiward pin` again")
+    return ""
+
+
 def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str] = (),
                drop: Sequence[str] = (), approve: bool = True,
                programs: Optional[Sequence[str]] = None, seen: Any = READ_NOW) -> int:
@@ -216,18 +243,15 @@ def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str
     scan the operator was shown, approved as it is (no new scan); without it, a scan now.
     `seen`: the pins file as it was when its list was shown (`safeio.snapshot`; READ_NOW: read
     it here); a file that changed since (another `pin` or setup wrote it) is not replaced
-    (safeio.Changed)."""
-    from phiward import _toml
+    (safeio.Changed). A pins file that cannot be read, or a new one its readers would not read
+    (past their size limit), is not written (safeio.CheckFailed)."""
     from phiward.setup_cmd import _quote, _value
     path = pins_path(env)
     items = sorted((set(pinnable(cfg)) | set(read_pins(env)) | set(add)) - set(drop))
     text = ("# Derived protected folders pinned by `phiward pin` (the agent cannot write\n"
             "# this file). Every load protects these, as well as what it finds itself.\n\n"
             f"[pinned]\nderived = {_value(items)}\n")
-    try:
-        raw, _ = _toml.load_file(path)
-    except Exception:  # noqa: BLE001 - no file, or one that cannot be read: no list kept
-        raw = {}
+    raw = _read_for_write(path)
     table = raw.get("programs", {}) if isinstance(raw, dict) else {}
     on = raw.get("approved_on", {}) if isinstance(raw, dict) else {}
     # an [approved_on] that is not a table approves nothing on any node: the list from before
@@ -252,7 +276,8 @@ def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str
              + "".join(f"{_quote(h)} = {_value(on[h])}\n" for h in sorted(on)))
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     from phiward import safeio
-    safeio.replace_checked(path, safeio.snapshot(path) if seen is READ_NOW else seen, text)
+    safeio.replace_checked(path, safeio.snapshot(path) if seen is READ_NOW else seen, text,
+                           check=_readable)
     return 0
 
 
@@ -283,6 +308,11 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     except OSError as exc:
         fout.write(f"pin refused: {pins_path()} is not a plain file of yours ({exc}); remove it, "
                    "then run `phiward pin` again\n")
+        return 3
+    try:  # a file there that cannot be read: never shown, nor rewritten, as an empty one
+        _read_for_write(pins_path())
+    except safeio.CheckFailed as exc:
+        fout.write(f"pin refused: {exc}. Nothing was written.\n")
         return 3
     found = set(pinnable(cfg))
     items = sorted(found | set(read_pins()))
@@ -315,6 +345,9 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
         write_pins(cfg, drop=drop, programs=progs, seen=seen)
     except safeio.NoHardLinks as exc:
         fout.write(f"pin refused: {exc} Then run `phiward pin` again.\n")
+        return 3
+    except safeio.CheckFailed as exc:
+        fout.write(f"pin refused: {exc}. Nothing was written.\n")
         return 3
     except safeio.Changed:
         fout.write(f"pin refused: {pins_path()} changed since it was shown (another `phiward pin` "

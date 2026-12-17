@@ -1702,7 +1702,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                 pinned_cfg, env=pe0, approve=approve, programs=records, seen=pins_seen))
         except OSError as exc:
             why = ("it changed since setup read it" if isinstance(exc, safeio.Changed)
-                   else str(exc) if isinstance(exc, safeio.NoHardLinks) else type(exc).__name__)
+                   else str(exc) if isinstance(exc, (safeio.NoHardLinks, safeio.CheckFailed))
+                   else type(exc).__name__)
             ask.say(f"Not pinned ({why}); run `phiward pin` later")
         else:
             _WRITES.append("recorded the pins (as `phiward pin` does)")
