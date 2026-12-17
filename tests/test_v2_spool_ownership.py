@@ -106,7 +106,9 @@ def test_a_second_broker_leaves_the_first_ones_scratch_and_status(tree, broker, 
         _second_broker(monkeypatch, spool_b, when)
         gone = [d for d in live if not os.path.isdir(d)]
         assert gone == [], f"{when}: B removed A's live scratch: {gone}"
-        assert sorted(_running(word)) == procs, f"{when}: A's request ended with B's stop"
+        # every process of A's request still runs (the sandbox may have started one more since)
+        ended = sorted(set(procs) - set(_running(word)))
+        assert ended == [], f"{when}: A's request ended with B's stop: {ended}"
         assert brokermod.running(spool_a) == "here", f"{when}: A's status went"
         assert brokermod.read_status(spool_a) == seen, f"{when}: A's status changed"
         assert brokermod.read_status(spool_b) == {}, f"{when}: a status for B's spool"
