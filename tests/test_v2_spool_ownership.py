@@ -79,6 +79,23 @@ def _second_broker(monkeypatch, spool, when):
         return brokermod.main([])
 
 
+@pytest.mark.parametrize("when", ["cancelled", "in-start"])
+def test_a_broker_stopped_in_its_start_writes_no_status(tree, monkeypatch, tmp_path, when):
+    """A broker stopped as it is built or in its start serves nothing: it writes no status,
+    so it also replaces and removes none. Another broker's file at the same name (two
+    containers with one host name and one home folder) stays as it was."""
+    spool = str(tmp_path / "spool-b")
+    monkeypatch.setenv("PHIWARD_SPOOL", spool)
+    path = config.status_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    theirs = json.dumps({"v": 1, "pid": 1, "host": "FAKE-other", "spool": spool,
+                         "owner": "0" * 32})
+    Path(path).write_text(theirs)
+    assert _second_broker(monkeypatch, spool, when) == 0
+    assert os.path.exists(path) and Path(path).read_text() == theirs, \
+        f"{when}: the stopped broker replaced or removed the other one's status"
+
+
 @needs_confine
 @pytest.mark.parametrize("when", ["cancelled", "in-start", "ready"])
 def test_a_second_broker_leaves_the_first_ones_scratch_and_status(tree, broker, monkeypatch,

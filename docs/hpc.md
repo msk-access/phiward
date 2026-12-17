@@ -418,7 +418,12 @@ and a status file of its own, and removes only its own. `doctor` reads only the 
 node's broker: a broker that serves the spool from another node shows as "running (on another
 host)", and doctor cannot check its version or config there (`doctor --headless` is not ready
 on that node). Run the agent, and `phiward pin`, on the broker's node: elsewhere pin cannot see
-the broker's PATH and finds the programs on the shell's own. A broker that was killed leaves its
+the broker's PATH and finds the programs on the shell's own. A known limit: two brokers with
+the same host name, home folder and spool path but different spool folders (two containers)
+share one status file and write it in turn every 2 s, so doctor there shows each one's status
+in turn, and `phiward pin` may approve the programs on the other broker's PATH. This is rare, and
+safe: each broker checks every request against its own config and approvals, so after such a pin
+this broker refuses requests (once it restarts) until you run `phiward pin` again. A broker that was killed leaves its
 scratch folder: the next broker on that node removes it. `doctor` counts the scratch folders of
 brokers on other nodes (`doctor --show-paths` names them); remove one by hand only when no broker runs on that node any more.
 The broker holds its scratch folder by a lock (`flock`), so the cache must be on a file system

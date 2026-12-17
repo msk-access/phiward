@@ -710,6 +710,10 @@ class Broker:
         from phiward import confine
         if confine.prune_profiles():
             self.say("removed profile files an earlier broker left")
+        # stopped in its start: it serves nothing, so it publishes no status (it would replace
+        # the status of a broker with the same status file name, then remove it at its stop)
+        if self.stopping:
+            return 0
         status = write_status(None, self.config_print)
         for _ in range(self.max_jobs):
             threading.Thread(target=self.worker, daemon=True).start()
