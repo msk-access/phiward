@@ -14,15 +14,18 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   2. State it: only a rare setup hits it (for example several brokers on one host that share a
      home or a cache), and the result is safe (a refusal, or a leftover that cleanup or doctor
      reports). One sentence in the docs names the limit.
-  3. Later: rare, and the fix is large or adds a mechanism. It goes to the follow-up list.
+  3. Later: rare and safe as in class 2, and the fix is large or adds a mechanism. It gets the
+     class 2 docs sentence now, and the fix goes to the follow-up list.
 
   An unsafe result is class 1 however rare: protected data or a path reaches the model, a guard
   fails open, or data is lost (for example, a broker removes another broker's live folder).
   Classes 2 and 3 hold only findings whose result is safe.
 
-  A review finding in class 2 or 3 does not hold a pull request: it becomes the docs sentence or
-  a follow-up entry. When a review round finds a regression caused by the pull request's own
-  fixes, merge what passed review and move the rest to a new pull request.
+  A review finding in class 2 or 3 does not hold a pull request: it becomes the docs sentence,
+  and for class 3 also a follow-up entry. The user agrees to each such split, as
+  [review-rounds.md](rules/review-rounds.md) ("Done means done") requires. When a review round
+  finds a regression caused by the pull request's own fixes, merge what passed review and move
+  the rest to a new pull request.
 - **The decision log holds a closed set of fields and rules** (B1, 2026-12-11). One line per
   refusal of the hook, the prompt scan, the broker and the launch proxy, and per request the
   broker hands to `run` or `copy` (`ran`, with the exit status they report), in the broker's log
