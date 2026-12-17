@@ -1824,7 +1824,7 @@ file that does not exist, the config is bad (see <a href="#fail-closed">Fail clo
 <tbody>
 <tr>
 <td><code>~/.cache/phiward</code> (or <code>$XDG_CACHE_HOME/phiward</code>)</td>
-<td>the gateway's scratch folders, while commands run</td>
+<td>the gateway's scratch folders, while commands run: one folder per running broker (<code>b-&lt;host&gt;-&lt;random&gt;</code>), removed when it stops. <code>doctor</code> counts the folders that no running broker of this host owns (an older phiward's <code>run-*</code> and <code>pull-*</code>, another host's) and says how to remove them; <code>doctor --show-paths</code> names them</td>
 <td>not read or write it</td>
 </tr>
 <tr>
@@ -1833,8 +1833,8 @@ file that does not exist, the config is bad (see <a href="#fail-closed">Fail clo
 <td>write requests (it must)</td>
 </tr>
 <tr>
-<td><code>~/.phiward/broker.json</code></td>
-<td>the broker's status: its phiward version, the config, cache folder, roots and patterns it uses</td>
+<td><code>~/.phiward/status/</code></td>
+<td>the brokers' status files, one per spool and host: each broker's phiward version, and the config, cache folder, roots and patterns it uses. (<code>~/.phiward/broker.json</code> is an older broker's, read only while it runs)</td>
 <td>not write it</td>
 </tr>
 <tr>

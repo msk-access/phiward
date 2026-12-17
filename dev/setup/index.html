@@ -2719,7 +2719,8 @@ contributor (it can be committed) and puts the personal part into <code>.claude/
 <span class="w">      </span><span class="nt">"denyRead"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"/data/patients"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/.cache/phiward"</span><span class="p">],</span>
 <span class="w">      </span><span class="nt">"denyWrite"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"/data/patients"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/.cache/phiward"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/Users/me/.config/phiward/config.toml"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/.config/phiward"</span><span class="p">,</span>
-<span class="w">                    </span><span class="s2">"/path/to/site-packages/phiward"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/.phiward/broker.json"</span><span class="p">,</span>
+<span class="w">                    </span><span class="s2">"/path/to/site-packages/phiward"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/.phiward/status"</span><span class="p">,</span>
+<span class="w">                    </span><span class="s2">"/Users/me/.phiward/broker.json"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/Users/me/.phiward"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/claude-env"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/Users/me/.local/share/claude"</span><span class="p">,</span><span class="w"> </span><span class="s2">"/Users/me/.local/bin/claude"</span><span class="p">,</span>
 <span class="w">                    </span><span class="s2">"/Users/me/.local/share/uv/tools/phiward"</span><span class="p">,</span>
@@ -2889,8 +2890,12 @@ the output. Stop it with Ctrl-C. Only one broker runs at a time.</p>
 <li><code>--max-jobs N</code> sets how many commands run at the same time (default 4). At most 8 requests per
   job wait; past that, a request is refused as busy.</li>
 <li>It keeps its spool folder at <code>~/.phiward-spool</code> (or <code>$PHIWARD_SPOOL</code>), and its
-  status file at <code>~/.phiward/broker.json</code>. When the broker stops, it removes the status
-  file if it wrote it (another broker with its own spool may have written it since).</li>
+  status file in <code>~/.phiward/status/</code>, one per spool and host. When the broker stops, it
+  removes only the status file it wrote.</li>
+<li>It keeps the scratch folders of its commands in a folder of its own in <code>~/.cache/phiward</code>
+  (<code>b-&lt;host&gt;-&lt;random&gt;</code>), which it holds by a lock while it runs and removes when it stops. At its
+  start it removes the folders of brokers of this host that were killed. Brokers with their own
+  spools may share one home folder and one cache: none removes another's folder or status.</li>
 <li>It makes the spool folder with mode 0700. It refuses to start when the folder is a link, is
   not yours, or has another mode, and it stops when the folder is moved.</li>
 </ul>

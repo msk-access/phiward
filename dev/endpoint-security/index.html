@@ -1597,7 +1597,8 @@ broker talk through files in a private folder. phiward's one listening port is t
   of running commands (<code>profiles/</code>, one file per command, removed when it ends), records of
   running launchers, the broker's status and backups.</li>
 <li><strong>The spool</strong> <code>~/.phiward-spool/</code>: requests from the agent to the broker, and their output.</li>
-<li><strong>Scratch folders</strong> in <code>~/.cache/phiward/</code>: one per gateway command, removed when it ends.</li>
+<li><strong>Scratch folders</strong> in <code>~/.cache/phiward/</code>: one per gateway command, removed when it ends,
+  inside one folder per running broker, removed when the broker stops.</li>
 <li><strong>The user config</strong> <code>~/.config/phiward/config.toml</code>, and <code>~/.config/phiward/claude-settings.json</code>.</li>
 <li><strong>Claude Code's settings</strong> <code>~/.claude/settings.json</code>: the hook entries and the sandbox settings.</li>
 <li><strong>The login service</strong> <code>~/Library/LaunchAgents/org.phiward.broker.plist</code>, if the user sets it up,
