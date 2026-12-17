@@ -85,7 +85,8 @@ def test_the_broker_writes_the_fingerprint_it_took_at_start(tree, monkeypatch):
         return got
     monkeypatch.setattr(broker, "write_status", write_status)
     b.config_print = "ab" * 32
-    b.stopping = False  # a broker stopped before it serves writes no status (test_v2_push)
+    b.stopping = False  # a broker stopped before it serves writes no status
+    # (test_v2_spool_ownership.py::test_a_broker_stopped_in_its_start_writes_no_status)
     b.max_jobs = 0
     b.log = open(os.devnull, "w")
     b.spool = None
