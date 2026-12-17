@@ -193,7 +193,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   does not change with Wi-Fi or a VPN. A broker reads its own node's list, and a pin on another
   node no longer stops a running broker. A pins file from before keeps its one list: a node uses
   it until it pins itself, and no pin rewrites it. A list of this node's that cannot be read, or
-  no node name, approves nothing. `doctor --json` counts this node's approvals. A pin (or
+  no node name, approves nothing; a pin or setup there says so instead of "Pinned". Containers
+  with one host name and one home share one list. `doctor --json` counts this node's approvals. A pin (or
   setup) refuses, and keeps the pins file as it is, when that file cannot be read or the new one
   would be past what its readers read (1 MiB): before, it wrote a fresh file, which dropped
   every node's approvals and the pinned folders. After the upgrade, run no older phiward's `pin`

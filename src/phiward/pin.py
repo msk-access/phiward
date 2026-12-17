@@ -205,6 +205,9 @@ def pins_readable(env: Optional[dict] = None) -> bool:
         return False
 
 
+# why a node approves nothing (node_name is empty)
+NAMELESS = "this node has no name (its host name is empty), so no program can be approved on it"
+
 # write_pins' `seen` when no list was shown first: the pins file is read at the write
 READ_NOW = object()
 
@@ -335,7 +338,11 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
         for line in lines:
             if not line.endswith("(not installed)"):
                 fout.write(f"  {line}\n")
-    fout.write(f"Write {len(items) - len(drop)} pin(s)" + (" and the programs" if progs else "")
+    nameless = bool(progs) and not node_name()  # approvals are kept by node name
+    if nameless:
+        fout.write(f"{NAMELESS}; only the folders are written.\n")
+    fout.write(f"Write {len(items) - len(drop)} pin(s)"
+               + (" and the programs" if progs and not nameless else "")
                + f" to {pins_path()}? [y/N] ")
     fout.flush()
     if fin.readline().strip().lower() not in ("y", "yes"):
@@ -352,6 +359,10 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     except safeio.Changed:
         fout.write(f"pin refused: {pins_path()} changed since it was shown (another `phiward pin` "
                    "or setup wrote it). Nothing was written; run `phiward pin` again.\n")
+        return 3
+    if nameless:
+        fout.write(f"Pinned the folders, but approved no program: {NAMELESS}. Set it, then run "
+                   "`phiward pin` again.\n")
         return 3
     from phiward import broker
     fout.write(f"Pinned. Restart the broker so it uses them: {broker.restart_hint()}.\n")

@@ -1318,6 +1318,27 @@ def test_a_pin_never_leaves_a_pins_file_that_cannot_be_read(tree, monkeypatch, w
     assert not [n for n in os.listdir(os.path.dirname(pin.pins_path())) if n.endswith(".tmp")]
 
 
+def test_a_pin_on_a_node_without_a_name_says_it_approved_nothing(tree, monkeypatch):
+    # no node name: the folders are pinned, no program is approved (node_approvals), and pin
+    # says so instead of "Pinned"
+    import io
+    from phiward import pin
+    user = Path(os.environ["PHIWARD_CONFIG"])
+    user.write_text(user.read_text() + '\n[broker]\ncommands = ["mytool"]\n')
+    _tool(tree / "node1" / "bin", "mytool")
+    monkeypatch.setenv("PATH", f"{tree / 'node1' / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setattr(pin, "node_name", lambda: "")
+
+    class TtyIO(io.StringIO):
+        def isatty(self):
+            return True
+    out = TtyIO()
+    assert pin.main([], TtyIO("\ny\n"), out) != 0, out.getvalue()
+    text = " ".join(out.getvalue().split())
+    assert "approved no program" in text and "host name" in text and "Pinned." not in text, text
+    assert pin.pins_readable() and pin.unapproved(config.load(str(tree / "repo")))
+
+
 @pytest.mark.parametrize("platform,scutil,want", [
     ("darwin", (0, "FAKE-mac\n"), "FAKE-mac"),        # the local host name: not the network's
     ("darwin", (1, ""), "FAKE-host.example"),        # none set: the host name

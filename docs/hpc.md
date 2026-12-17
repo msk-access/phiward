@@ -450,7 +450,9 @@ that node finds them and leaves the other nodes' approvals alone, and a running 
 another node goes on. So run `phiward pin` on each node where a broker runs, also after you
 change a listed program: until then, that node keeps the version it approved. If two nodes pin
 at the same moment, one is refused and says so; run it again. Approvals from before 0.2.0 stay
-in the file as one list, which a node uses until it pins itself. Once you upgrade, run no older
+in the file as one list, which a node uses until it pins itself. Containers with one host name
+and one home folder share one list: give each its own host name (`--hostname`) or home folder,
+or the last pin's programs are the ones every one of them approves. Once you upgrade, run no older
 phiward's `pin` or `setup` on that home: it writes the file again without the nodes' lists, and
 then those nodes use the old list or approve nothing. A pin refuses, and leaves the file as it
 is, when the file cannot be read: fix it, or remove it (that removes every node's approvals and

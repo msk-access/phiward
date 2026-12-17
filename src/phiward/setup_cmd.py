@@ -1708,6 +1708,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                     else f"Not pinned ({why}); run `phiward pin` later")
         else:
             _WRITES.append("recorded the pins (as `phiward pin` does)")
+            if approve and records and not pin.node_name():
+                ask.say(f"Approved no program: {pin.NAMELESS}. Set it, then run `phiward pin`.")
             n = len(pin.pinnable(pinned_cfg))
             if n:
                 ask.say(f"Recorded {n} folder(s) that phiward protects with your roots (git "
