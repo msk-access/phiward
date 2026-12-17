@@ -1305,6 +1305,7 @@ def test_a_pin_never_leaves_a_pins_file_that_cannot_be_read(tree, monkeypatch, w
         before = (head + "x" * (1024 * 1024 - 200 - len(head)) + '"]\n').encode()
     with open(pin.pins_path(), "wb") as fh:
         fh.write(before)
+    assert pin.pins_readable() == (why != "unreadable")  # each case is refused at its own step
 
     class TtyIO(io.StringIO):
         def isatty(self):

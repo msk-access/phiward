@@ -1054,7 +1054,9 @@ def main(argv: List[str]) -> int:
                   "your own terminal (it records the git folders, snapshots and other mounts "
                   "found now, so a file the agent plants later cannot hide them)")
         elif not pin.pins_readable():
-            print("WARNING: pinned.toml cannot be read; nothing is pinned (run phiward pin)")
+            print("WARNING: pinned.toml cannot be read; nothing is pinned. Fix it, or remove "
+                  "it (that removes every node's approvals and the pinned folders), then run "
+                  "`phiward pin`")
         else:
             if found - pinned:
                 print(f"WARNING: {len(found - pinned)} derived protected folder(s) are found now "

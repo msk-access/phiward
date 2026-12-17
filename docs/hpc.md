@@ -453,8 +453,9 @@ at the same moment, one is refused and says so; run it again. Approvals from bef
 in the file as one list, which a node uses until it pins itself. Once you upgrade, run no older
 phiward's `pin` or `setup` on that home: it writes the file again without the nodes' lists, and
 then those nodes use the old list or approve nothing. A pin refuses, and leaves the file as it
-is, when the file cannot be read or would grow past what phiward reads (1 MiB): remove the
-lists of nodes that no longer run a broker, then pin again.
+is, when the file cannot be read: fix it, or remove it (that removes every node's approvals and
+the pinned folders), then pin again. It also refuses when the file would grow past what phiward
+reads (1 MiB): remove the lists of nodes that no longer run a broker, then pin again.
 
 A probe of Claude Code's sandbox engine (`@anthropic-ai/sandbox-runtime` 0.0.81) on a RHEL 8
 login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:

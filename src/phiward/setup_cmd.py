@@ -1704,7 +1704,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             why = ("it changed since setup read it" if isinstance(exc, safeio.Changed)
                    else str(exc) if isinstance(exc, (safeio.NoHardLinks, safeio.CheckFailed))
                    else type(exc).__name__)
-            ask.say(f"Not pinned ({why}); run `phiward pin` later")
+            ask.say(f"Not pinned ({why})" if isinstance(exc, safeio.CheckFailed)
+                    else f"Not pinned ({why}); run `phiward pin` later")
         else:
             _WRITES.append("recorded the pins (as `phiward pin` does)")
             n = len(pin.pinnable(pinned_cfg))
