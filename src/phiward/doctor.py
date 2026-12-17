@@ -972,7 +972,7 @@ def main(argv: List[str]) -> int:
               "`(cd ~ && phiward setup)` (it writes the config, wires Claude Code and starts the "
               "broker); then run `phiward doctor` again.")
         from phiward import broker as _broker
-        if not _broker.read_status(config.spool_dir()):
+        if not _broker.running(config.spool_dir()):
             # setup cannot fix phiward's own install: its WARNINGs still show
             for line in install_lines() + plugin_version_lines(
                     os.environ.get("CLAUDE_PROJECT_DIR") or cwd, home):
@@ -1008,10 +1008,11 @@ def main(argv: List[str]) -> int:
           ("WARNING: broker: NOT RUNNING: gateway calls (phiward run|copy) fail until the operator "
                         "starts `phiward broker` in a terminal outside the agent, or its login "
                         "service (`(cd ~ && phiward broker --service --write)`)"))
-    elsewhere = None if broker._alive(spool) else broker.other_spool(spool)
-    if elsewhere:
+    for elsewhere in ([] if broker._alive(spool) else broker.other_spools(spool)):
         print(f"WARNING: a broker is running with the spool {elsewhere}; this shell uses {spool} "
-              "(check PHIWARD_SPOOL on both sides)")
+              "(check PHIWARD_SPOOL on both sides)" if show else
+              "WARNING: a broker is running with another spool than this shell's (check "
+              "PHIWARD_SPOOL on both sides; `--show-paths` in your own terminal names them)")
     from phiward import service
     dropped = service.dropped_path_entries(os.environ.get("PATH", ""))
     if dropped:
@@ -1042,7 +1043,7 @@ def main(argv: List[str]) -> int:
     state = broker.config_state(st, where) if where else ""
     if state in broker.CONFIG_PROBLEM:
         print(("WARNING: " if state == "changed" else "NOTE: ") + broker.CONFIG_PROBLEM[state])
-    for line in broker_path_lines(cfg, st) + decisionlog.doctor_lines():
+    for line in broker_path_lines(cfg, st) + scratch_lines(cfg, show) + decisionlog.doctor_lines():
         print(line)
     from phiward import fsinfo, pin
     if cfg.has_protected_paths:
@@ -1327,6 +1328,28 @@ def relation_line(rel: str) -> str:
             "except gateway calls (phiward run|copy). Run the agent in a project folder." +
             (" Grep and Glob from this folder are refused too: give them a subfolder that holds "
              "no protected folder." if rel == paths.ABOVE else ""))
+
+
+def scratch_lines(cfg: config.Config, show: bool = False) -> List[str]:
+    """Scratch folders in the cache that no broker start removes (an older phiward's, another
+    host's broker's, a start that did not finish) or that wait for the next start here. They
+    may hold copies of protected data; doctor never removes them, it says how. Their paths only
+    with `show` (--show-paths): by default how many, and where they came from."""
+    from phiward import run
+    left = run.left_scratch(cfg.cache_dir)
+    if not left:
+        return []
+    out = [f"NOTE: {len(left)} scratch folder(s) in the cache are no running broker's of this "
+           "host (they may hold copies of protected data). Once no broker that uses this "
+           "cache runs where each came from, remove it with `rm -rf FOLDER`" + (
+               ":" if show else " (`phiward doctor --show-paths` in your own terminal lists "
+               "them):")]
+    if show:
+        return out + [f"  {path}: {why}" for path, why in left]
+    whys: Dict[str, int] = {}
+    for _path, why in left:
+        whys[why] = whys.get(why, 0) + 1
+    return out + [f"  {n}: {why}" for why, n in whys.items()]
 
 
 def broker_path_lines(cfg: config.Config, status: Dict[str, Any]) -> List[str]:

@@ -786,7 +786,7 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
             f"{what}: a process outlived the broker's stop"
         if what == "run":  # its start ends it, then removes its scratch
             worker.join(15)
-        left = [n for n in (os.listdir(cfg.cache_dir) if os.path.isdir(cfg.cache_dir) else [])
+        left = [n for n in os.listdir(run.scratch_root())  # where a request's scratch goes
                 if n.startswith(run.SCRATCH_PREFIXES)]
         assert left == [], f"{what}: scratch left after the stop: {left}"
         release.set()
@@ -966,20 +966,25 @@ def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypat
         monkeypatch.setattr(remote.confine, "gateway_command", gateway_command)
     # another broker (its own spool, the same home and cache) serves on: a broker stopped in
     # its start leaves its status and its scratch alone
+    import fcntl
     from phiward import config
     other = json.dumps({"v": 1, "pid": os.getppid(), "spool": "/FAKE-other-spool"})
-    os.makedirs(os.path.dirname(config.status_path()), mode=0o700, exist_ok=True)
-    Path(config.status_path()).write_text(other)
-    os.chmod(config.status_path(), 0o600)
-    live = Path(config.cache_dir()) / "run-FAKE-other"
-    live.mkdir(parents=True)
+    theirs = config.status_path(dict(os.environ, PHIWARD_SPOOL="/FAKE-other-spool"))
+    os.makedirs(os.path.dirname(theirs), mode=0o700, exist_ok=True)
+    Path(theirs).write_text(other)
+    os.chmod(theirs, 0o600)
+    live = Path(config.cache_dir()) / f"b-{config.host_word()}-{'f' * 16}"
+    (live / "run-FAKE-other").mkdir(parents=True)
+    lock = os.open(str(live / run.OWNER_LOCK), os.O_WRONLY | os.O_CREAT, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # its broker runs
     began = time.monotonic()
     try:
         assert broker.main([]) == 0
         took = time.monotonic() - began
         assert len(asked) == (1 if when == "asking" else 0) and took < 15, (len(asked), took)
         assert _wait_for(lambda: not _running(word), 3), "a query's helper still runs"
-        assert Path(config.status_path()).read_text() == other, "another broker's status went"
-        assert live.is_dir(), "another broker's scratch went"
+        assert Path(theirs).read_text() == other, "another broker's status went"
+        assert (live / "run-FAKE-other").is_dir(), "another broker's scratch went"
     finally:
+        os.close(lock)
         _kill(word)

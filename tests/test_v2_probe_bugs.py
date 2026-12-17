@@ -55,11 +55,23 @@ def test_the_status_records_the_spool(tree, monkeypatch):
     assert brk._status()["spool"] == str(tree / "sp")
 
 
-def test_doctor_names_a_broker_on_another_spool(tree, broker, tmp_path):
+def test_doctor_names_a_broker_on_another_spool(tree, broker, tmp_path, monkeypatch, capsys):
     spool = os.environ["PHIWARD_SPOOL"]
-    out = _doctor(tree / "repo", PHIWARD_SPOOL=str(tmp_path / "other-spool"))
+    other = str(tmp_path / "other-spool")
+    out = _doctor(tree / "repo", PHIWARD_SPOOL=other)
     assert "NOT RUNNING" in out
-    assert spool in out and "PHIWARD_SPOOL" in out, out
+    assert "another spool" in out and "PHIWARD_SPOOL" in out, out
+    # doctor's output may reach the model: the spool paths only with --show-paths
+    assert spool not in out and other not in out, out
+    from helpers import Tty
+    from phiward import doctor
+    monkeypatch.setenv("PHIWARD_SPOOL", other)
+    monkeypatch.setattr(sys, "stdin", Tty())
+    monkeypatch.chdir(tree / "repo")
+    capsys.readouterr()
+    doctor.main(["--show-paths"])
+    shown = capsys.readouterr().out
+    assert spool in shown and other in shown, shown
 
 
 def test_doctor_names_both_configs(tree, broker, tmp_path):

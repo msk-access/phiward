@@ -567,14 +567,17 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
         out.write(f"copy refused: {why}\n")
         return 2
     run.add_remote_roots(san, cfg)
-    os.makedirs(cfg.cache_dir, mode=0o700, exist_ok=True)
     code = 0
     for spec in remote_srcs:
         if cancelled():  # the client left: no next source is fetched
             return 130
         m = _REMOTE.fullmatch(spec)
         assert m is not None
-        scratch = tempfile.mkdtemp(prefix="pull-", dir=cfg.cache_dir)
+        try:
+            scratch = tempfile.mkdtemp(prefix="pull-", dir=run.scratch_root())
+        except OSError:  # no broker's scratch folder: nothing starts
+            out.write("copy failed: the command could not start\n")
+            return 127
         argv: List[str] = []
         try:
             argv, fds = confine.gateway_command(

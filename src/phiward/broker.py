@@ -18,11 +18,18 @@ broker treats everything in it as untrusted data:
   its own variables (PATH, HOME, USER, LOGNAME, LANG, LC_*, TZ, TERM), so variables such as
   `BASH_ENV`, `RSYNC_RSH` or `LD_PRELOAD` cannot change what an approved command runs.
 
-The broker also writes a status file, `~/.phiward/broker.json` (outside the spool; the
-agent may not write it): its phiward version, and the user config, cache folder, roots and
-patterns that it uses. It writes it again when they change, and removes it when it stops.
-`doctor` reports a difference from the agent's own view (the spool and the version too). A
-reader uses it only while the heartbeat is fresh.
+The broker also writes a status file, `~/.phiward/status/broker-<host>-<spool key>.json`
+(outside the spool; the agent may not write it): its phiward version, and the user config,
+cache folder, roots and patterns that it uses. One file per spool and host: two brokers with
+their own spools (one home folder, one cache) never write or remove each other's. It writes it
+again when they change, and removes it when it stops, only the file it wrote. `doctor` reports
+a difference from the agent's own view (the spool and the version too). A reader uses it only
+while the heartbeat is fresh, and only a status that names its spool.
+
+Each broker owns a scratch folder in the cache, `b-<host>-<random>`, by a lock it holds for its
+whole life; every request's scratch goes in it. At its start a broker removes only the folders of
+this host's brokers whose lock is free (killed brokers'); at its stop, its own. Another host's,
+and an older phiward's at the top of the cache, are left: doctor names them.
 
 Files: the client writes `req-<id>.json` (through a temporary name and a rename); the broker
 claims it by renaming it to `job-<id>.json`, writes the sanitized output to `out-<id>.log`, then
@@ -700,14 +707,7 @@ class Broker:
             pass
 
     def serve(self) -> int:
-        # stopped in its start: it serves nothing, so it sweeps nothing (the sweep below takes
-        # every scratch folder in the cache, also another broker's)
-        if self.stopping:
-            return 0
         last_gc = last_beat = last_status = 0.0
-        from phiward import run as run_mod
-        if run_mod.sweep_scratch(config.cache_dir()):
-            self.say("removed scratch folders an earlier broker left")
         from phiward import confine
         if confine.prune_profiles():
             self.say("removed profile files an earlier broker left")
@@ -1062,65 +1062,114 @@ def _status(fingerprint: Optional[str] = None) -> Dict[str, Any]:
             "roots": cfg.user_roots, "patterns": cfg.user_patterns,
             "path": command_env().get("PATH", ""),
             # the config fingerprint the broker took at start (config_print): a hash only
-            "config_print": fingerprint}
+            "config_print": fingerprint, "owner": _OWNER}
+
+
+# this broker's mark in the status file it writes (a random word, the same for its life), and
+# whether it wrote one: it removes only a status file that carries its mark (an inode number
+# may be reused by another broker's file)
+_OWNER = secrets.token_hex(16)
+_WROTE = False
 
 
 def write_status(last: Optional[Dict[str, Any]] = None,
                  fingerprint: Optional[str] = None) -> Dict[str, Any]:
-    """Write the status file when it differs from `last`; return what is in force."""
+    """Write this broker's status file (its spool's and host's: `config.status_path`) when the
+    status differs from `last`, or the file is not the one it wrote (another broker of the same
+    name wrote or removed it: two containers with one host name and one home folder); return
+    what the file holds now (`last` when the write failed, so the next one tries again)."""
+    global _WROTE
     status = _status(fingerprint)
-    if status == last:
-        return status
     path = config.status_path()
+    if status == last and _owner_of(path) == _OWNER:
+        return status
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         safeio.write_new(path, json.dumps(status))
+        _WROTE = True
     except OSError:
-        pass
+        return last  # not written: the next status write tries again
     return status
 
 
 def remove_status() -> None:
-    """Remove the status file when this broker wrote it: another broker (its own spool, the
-    same home) may serve on, also when this one stopped in its start."""
-    import socket as _socket
-    from phiward import procinfo
-    st, me = _read_status_file(), procinfo.info(os.getpid())
-    if (me is None or (st.get("pid"), st.get("start"), st.get("host"))
-            != (os.getpid(), me[1], _socket.gethostname())):
+    """Remove the status file this broker wrote, and only a file that carries its mark: a file
+    another broker wrote stays. One that another broker writes between the look and the
+    removal goes, and that broker writes it again at its next status write (`write_status`)."""
+    global _WROTE
+    if not _WROTE:
         return
+    _WROTE = False
+    path = config.status_path()
     try:
-        os.unlink(config.status_path())
+        if _owner_of(path) == _OWNER:
+            os.unlink(path)
     except OSError:
         pass
 
 
-def running(spool: Optional[str] = None) -> str:
-    """Whether a broker serves `spool`, for doctor and pin (not the client, whose sandbox may not
-    see the broker's process): "here" when the guarded status file names a live process of this
-    machine with the start time it wrote, "on HOST" when it names another machine (a shared home
-    folder on a cluster: there only the heartbeat can tell), "" otherwise. The heartbeat alone
-    is in the spool, which the agent writes, so it is not enough."""
-    if not _alive(spool or config.spool_dir()):
-        return ""
-    st = _read_status_file()
+def _owner_of(path: str) -> Optional[str]:
+    """The mark of the broker that wrote the status file at `path` (never through a link)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        data = json.loads(os.read(fd, MAX_REQUEST).decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(fd)
+    owner = data.get("owner") if isinstance(data, dict) else None
+    return owner if isinstance(owner, str) else None
+
+
+def _serving(spool: str) -> Tuple[str, Dict[str, Any]]:
+    """Where the broker that serves `spool` runs ("here", "on another host" or "") and what it
+    wrote about itself. The heartbeat alone is in the spool, which the agent writes, so it is not
+    enough: for "here", this host's status file (or an older broker's single file) must name
+    `spool` and a live process of this machine with the start time it wrote. A fresh heartbeat
+    with no such broker is a broker on another host (a spool shared by the hosts of a cluster)
+    only when another host's status file for the spool is there: by its name, never what is in
+    it, as another host's broker may serve another spool at the same path (a node's own /tmp)."""
+    if not _alive(spool):
+        return "", {}
     import socket as _socket
     from phiward import procinfo
-    pid, start, host = st.get("pid"), st.get("start"), st.get("host")
-    if isinstance(host, str) and host and host != _socket.gethostname():
-        return f"on {host}"
-    if not isinstance(pid, int) or isinstance(pid, bool):
-        return ""
-    got = procinfo.info(pid)
-    return "here" if got is not None and got[1] == start else ""
+    me = _socket.gethostname()
+    env = dict(os.environ, PHIWARD_SPOOL=spool)
+    for path in (config.status_path(env), config.legacy_status_path(env)):
+        st = _read_status_file(path)
+        pid, spooled = st.get("pid"), st.get("spool")
+        if not isinstance(spooled, str) or os.path.abspath(spooled) != os.path.abspath(spool) \
+                or st.get("host") != me or not isinstance(pid, int) or isinstance(pid, bool):
+            continue
+        got = procinfo.info(pid)
+        if got is not None and got[1] == st.get("start"):
+            return "here", st
+    mine = os.path.basename(config.status_path(env))
+    tail = f"-{config.spool_key(env)}.json"
+    try:
+        names = os.listdir(config.status_dir(env))
+    except OSError:
+        names = []
+    if any(n.startswith("broker-") and n.endswith(tail) and n != mine for n in names):
+        return "on another host", {}
+    return "", {}
+
+
+def running(spool: Optional[str] = None) -> str:
+    """Whether a broker serves `spool`, for doctor and pin (not the client, whose sandbox may not
+    see the broker's process): "here" when this host's status file names a live process of
+    this machine with the start time it wrote, "on another host" when the heartbeat and another
+    host's status file for the spool say so, "" otherwise (`_serving`)."""
+    return _serving(spool or config.spool_dir())[0]
 
 
 def read_status(spool: Optional[str] = None) -> Dict[str, Any]:
-    """What the running broker wrote about itself, or {} when no broker runs (`running`). A
-    reader may only use it to add protection."""
-    if not running(spool):
-        return {}
-    return _read_status_file()
+    """What the broker that serves `spool` wrote about itself, or {} when none does
+    (`running`). A reader may only use it to add protection."""
+    return _serving(spool or config.spool_dir())[1]
 
 
 def version_problem(status: Dict[str, Any]) -> str:
@@ -1130,7 +1179,8 @@ def version_problem(status: Dict[str, Any]) -> str:
     from phiward import __version__
     if status.get("version") == __version__:
         return ""
-    theirs = status.get("version") or "not given (an older broker, or its status cannot be read)"
+    theirs = status.get("version") or ("not given (an older broker, a broker on another host, "
+                                       "or its status cannot be read)")
     return (f"the running broker's phiward version is {theirs}, this one's is {__version__}: "
             "after an upgrade the broker runs the old code until it restarts. Restart it: "
             "`(cd ~ && phiward broker --service --write)`, or stop and start `phiward broker`")
@@ -1167,17 +1217,39 @@ CONFIG_PROBLEM = {
 
 
 def other_spool(spool: str) -> Optional[str]:
-    """The spool of a broker that runs with another spool than `spool`, or None. Only to say
-    where the broker is (`doctor`, a refused request): nothing else is taken from the file."""
-    other = _read_status_file().get("spool")
+    """The spool of a broker before 0.2.0 that runs with another spool than `spool` (its single
+    status file names it), or None. Only to say where the broker is (`doctor`, a refused
+    request, after the spool moved out of ~/.phiward): nothing else is taken from the file.
+    Brokers since then write a status per spool, and several may serve their own spools."""
+    other = _read_status_file(config.legacy_status_path()).get("spool")
     if other and os.path.abspath(other) != os.path.abspath(spool) and _alive(other):
         return other
     return None
 
 
-def _read_status_file() -> Dict[str, Any]:
+def other_spools(spool: str) -> List[str]:
+    """For doctor, when no broker serves `spool`: the spools that running brokers serve instead
+    (an older broker's, and this host's brokers' by their status files), so the operator can
+    check PHIWARD_SPOOL on both sides."""
+    out = [s for s in (other_spool(spool),) if s]
+    folder = config.status_dir()
+    mine = f"broker-{config.host_word()}-"
     try:
-        fd = os.open(config.status_path(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        names = sorted(n for n in os.listdir(folder)
+                       if n.startswith(mine) and n.endswith(".json"))
+    except OSError:
+        names = []
+    for n in names:
+        other = _read_status_file(os.path.join(folder, n)).get("spool")
+        if other and os.path.abspath(other) != os.path.abspath(spool) and other not in out \
+                and running(other):
+            out.append(other)
+    return out
+
+
+def _read_status_file(path: str) -> Dict[str, Any]:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return {}
     try:
@@ -1286,11 +1358,21 @@ def main(argv: List[str]) -> int:
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, on_stop)
     try:
+        # this broker's own scratch folder, and the ones this host's killed brokers left go:
+        # it holds the spool's lock, and each scratch folder's own lock says whose it is
+        try:
+            swept = run_mod.own_scratch(cache)
+        except OSError as exc:
+            sys.stderr.write(f"phiward broker: its scratch folder in {cache} cannot be made "
+                             f"({_why(exc)})\n")
+            return 3
         broker = Broker(spool, sys.stderr, max_jobs, stopped=lambda: bool(stop))
         if stop:
             broker.stopping = True
         if moved:
             broker.say(moved)
+        if swept:
+            broker.say("removed scratch folders that earlier brokers of this host left")
         broker.answer_lost()  # with the lock held: no other broker finishes these
         return broker.serve()
     except KeyboardInterrupt:
@@ -1299,5 +1381,8 @@ def main(argv: List[str]) -> int:
         run_mod.end_all()  # running requests end with the broker, their scratch removed
         if broker is not None:
             broker.drain()
+        if not run_mod.release_scratch() and broker is not None:
+            broker.say("part of this broker's scratch folder could not be removed; the next "
+                       "broker start on this host removes it")
         spool.unlink("broker.alive")
         remove_status()

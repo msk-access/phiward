@@ -66,7 +66,7 @@ def test_a_broker_on_the_old_spool_is_named_and_the_operator_restarts_it(tree, m
     old = tree / "home" / ".phiward" / "spool"
     old.mkdir(parents=True)
     (old / "broker.alive").write_text("")
-    status = config.status_path()
+    status = config.legacy_status_path()  # an older broker's single status file
     os.makedirs(os.path.dirname(status), exist_ok=True)
     with open(status, "w") as fh:
         json.dump({"spool": str(old)}, fh)

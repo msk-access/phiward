@@ -477,13 +477,17 @@ def test_a_request_ends_when_its_command_ends_not_when_a_survivor_closes_the_pip
 
 @needs_confine
 def test_the_broker_removes_leftover_scratch_folders_at_start(tree, broker):
-    from phiward import config
-    old = os.path.join(config.cache_dir(), "run-leftover1")
+    """A broker of this host that was killed left its scratch folder (its lock is free now):
+    the next start removes it, with what a request left in it."""
+    from phiward import config, run
+    owned = os.path.join(config.cache_dir(), f"b-{config.host_word()}-{'0' * 16}")
+    old = os.path.join(owned, "run-leftover1")
     os.makedirs(old, exist_ok=True)
+    open(os.path.join(owned, run.OWNER_LOCK), "w").close()
     with open(os.path.join(old, "copy"), "w") as fh:
         fh.write("SECRET-CONTENT-0001")
     broker()  # a restart
-    assert not os.path.exists(old)
+    assert not os.path.exists(owned)
 
 
 def test_the_broker_makes_its_cache_folder_at_start(tree, broker):

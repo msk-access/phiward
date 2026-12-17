@@ -36,6 +36,14 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Changed
 
+- Scratch folders at the top of `~/.cache/phiward` (`run-*` and `pull-*`, left by a broker before
+  this release that was killed) are no longer removed when a broker starts: no running broker
+  can tell whether they are in use. `doctor` counts them, with the folders of brokers on other
+  hosts, and says how to remove them (stop the older broker, then `rm -rf` each); `doctor
+  --show-paths`, in your own terminal, names them, as it names the spools of its warning that a
+  broker runs with another spool than the shell's. The broker's
+  status file moved from `~/.phiward/broker.json` to `~/.phiward/status/`; settings written
+  before deny all of `~/.phiward` already, so nothing needs rewriting.
 - A relative `CLAUDE_CONFIG_DIR` is refused. Claude Code takes it in the folder it starts in, so
   phiward could read another `settings.json` or `.claude.json` than Claude Code does (and
   `doctor` could send you to wrap servers in another file). Now every phiward command refuses
@@ -144,14 +152,25 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- Two brokers that share a home folder and a cache, each with its own spool (`PHIWARD_SPOOL`),
+  no longer remove or rewrite each other's state, however a broker stops (as it starts, or
+  later). Each broker owns a scratch folder in the cache, `b-<host>-<random>`, by a lock it holds
+  while it runs; its commands' scratch goes there. At its start a broker removes only the
+  folders of this host's brokers that were killed (their lock is free), never a running broker's
+  or another host's; at its stop, its own. Its lock file goes last, so a removal that stops part
+  way is finished by the next start. The status file is one per spool and host, in
+  `~/.phiward/status/`; `doctor` and `pin` read only this host's status for their spool, never
+  another host's (that broker may serve another spool at the same path). A fresh heartbeat with
+  no broker of this host, and another host's status file for the spool, shows as "running (on
+  another host)", whose version and config doctor cannot check (`--headless` then says the
+  version is not given). A broker removes only the status file it wrote; when another broker wrote or removed its file, it writes its own again
+  at its next status write (within 2 s), as it does a status write that failed. `doctor` also names the spools that this host's
+  brokers serve when none serves the shell's.
 - When the broker stops, no process group it started runs on: also a command that was still
   starting at the stop (while the broker still runs), what a command that already ended left
   in its group, a pull's ssh, an `ssh -G` with the helpers its `Match exec` started, and the
   check of a shared connection (`ssh -O check`). Nothing starts after the stop. A stop while
-  the broker starts asks ssh about no further alias. A stop that comes before the broker
-  begins to serve also leaves alone the status file and the scratch folders of another broker
-  that shares its home or cache; one that comes just after can still reach its start-up sweep.
-  A broker removes the status file at its stop only when it wrote it. An `ssh -G` of the
+  the broker starts asks ssh about no further alias. An `ssh -G` of the
   broker that does not answer in 10 s, or that a Ctrl-C interrupts, ends with its helpers too;
   `doctor` and `setup` run it in your terminal, so a Ctrl-C or a closed terminal ends it and
   its helpers (after 10 s with no answer, only ssh ends, as before). (A program that leaves

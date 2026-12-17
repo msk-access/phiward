@@ -271,6 +271,34 @@ def _broker_registry_open(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _broker_scratch(request, monkeypatch):
+    """A test that runs a command in this process outside a broker gets a scratch folder as a
+    broker's (a broker started in this process uses its own): made in the cache of that moment (the test's made-up HOME) at the first
+    request, held by its lock until the test ends. A test marked `no_broker_scratch` gets none,
+    as a process that is no broker. A broker started in this process owns nothing after its
+    test (its scratch folder and its status file)."""
+    from phiward import broker, config, run
+    monkeypatch.setattr(run, "_SCRATCH", None, raising=False)
+    monkeypatch.setattr(broker, "_WROTE", False, raising=False)
+    if request.node.get_closest_marker("no_broker_scratch"):
+        yield
+        return
+    held = []
+
+    def scratch_root():
+        if run._SCRATCH is not None:  # a broker started in this process: its own
+            return run._SCRATCH[0]
+        if not held:
+            os.makedirs(config.cache_dir(), mode=0o700, exist_ok=True)
+            held.append(run._claim(config.cache_dir()))
+        return held[0][0]
+    monkeypatch.setattr(run, "scratch_root", scratch_root)
+    yield
+    for _folder, fd in held:
+        os.close(fd)
+
+
+@pytest.fixture(autouse=True)
 def _no_download(monkeypatch):
     """setup's download of micromamba never reaches the network in a test: the opener refuses
     (a test of the download passes an opener of its own)."""

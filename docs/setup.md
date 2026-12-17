@@ -747,7 +747,8 @@ The block has five parts.
       "denyRead": ["/data/patients", "/Users/me/.cache/phiward"],
       "denyWrite": ["/data/patients", "/Users/me/.cache/phiward",
                     "/Users/me/.config/phiward/config.toml", "/Users/me/.config/phiward",
-                    "/path/to/site-packages/phiward", "/Users/me/.phiward/broker.json",
+                    "/path/to/site-packages/phiward", "/Users/me/.phiward/status",
+                    "/Users/me/.phiward/broker.json",
                     "/Users/me/.phiward", "/Users/me/claude-env",
                     "/Users/me/.local/share/claude", "/Users/me/.local/bin/claude",
                     "/Users/me/.local/share/uv/tools/phiward",
@@ -915,8 +916,12 @@ the output. Stop it with Ctrl-C. Only one broker runs at a time.
 - `--max-jobs N` sets how many commands run at the same time (default 4). At most 8 requests per
   job wait; past that, a request is refused as busy.
 - It keeps its spool folder at `~/.phiward-spool` (or `$PHIWARD_SPOOL`), and its
-  status file at `~/.phiward/broker.json`. When the broker stops, it removes the status
-  file if it wrote it (another broker with its own spool may have written it since).
+  status file in `~/.phiward/status/`, one per spool and host. When the broker stops, it
+  removes only the status file it wrote.
+- It keeps the scratch folders of its commands in a folder of its own in `~/.cache/phiward`
+  (`b-<host>-<random>`), which it holds by a lock while it runs and removes when it stops. At its
+  start it removes the folders of brokers of this host that were killed. Brokers with their own
+  spools may share one home folder and one cache: none removes another's folder or status.
 - It makes the spool folder with mode 0700. It refuses to start when the folder is a link, is
   not yours, or has another mode, and it stops when the folder is moved.
 
