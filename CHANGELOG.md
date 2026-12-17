@@ -175,7 +175,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   full: only the broker that writes it does.
 - A client that cancels a request and cannot remove its output file (a full disk) no longer
   leaves that file and its cancel marker in the spool: when the broker drops the reply it owed
-  that client, it removes both, and tries again while one stays.
+  that client, it removes both. (A removal that fails, on a spool that is briefly not
+  writable, leaves that file in the spool, which the agent cannot read.)
 - When the broker stops, no process group it started runs on: also a command that was still
   starting at the stop (the stop waits for its start 5 s at most; what already runs ends at
   once), what a command that

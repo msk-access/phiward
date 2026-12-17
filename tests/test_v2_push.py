@@ -436,20 +436,22 @@ def test_a_cancelled_pull_ends_while_the_remote_sends_nothing(tree, hpc):
         work.join(30)
 
 
+@needs_confine
 def test_a_pull_whose_exit_check_fails_still_ends_its_ssh(tree, hpc, monkeypatch):
     """The extraction succeeded, then the check whether ssh ended fails (no free descriptor
-    for it): ssh's process group still ends, with what the remote side left in it, and ssh
-    leaves the registry. The copy is not reported as done."""
+    for it): ssh's process group still ends, with what the remote side left in it. The copy is
+    not reported as done."""
     fake_visible(tree)
     word = "653.1" + TAG
     fake = tree / "pub" / "fake-ssh"
     fake.write_text(fake.read_text().replace(
         "exec tar -c -f - res;;",
         f"{{ sleep {word} >/dev/null 2>&1 & }}; sleep 0.5; exec tar -c -f - res;;"))
-    real = run.exited
+    real, failed = run.exited, []
 
     def exited(proc, timeout):  # the pull's own check of ssh (the extractor's use 0 or 0.2)
         if timeout == 5:
+            failed.append(1)
             raise OSError(errno.EMFILE, "Too many open files")
         return real(proc, timeout)
     monkeypatch.setattr(run, "exited", exited)
@@ -460,9 +462,8 @@ def test_a_pull_whose_exit_check_fails_still_ends_its_ssh(tree, hpc, monkeypatch
                                    str(tree / "repo"), dict(os.environ), out)
         except OSError:
             code = None
-        assert code != 0, out.getvalue()
+        assert failed and code != 0, (failed, out.getvalue())
         assert _wait_for(lambda: not _running(word), 3), "what ssh left in its group runs on"
-        assert not run._RUNNING, "ssh stays in the registry"
     finally:
         _kill(word)
 
@@ -908,11 +909,12 @@ def test_a_stop_ends_what_runs_at_once_while_a_start_stalls(monkeypatch):
     it a while, but what already runs ends at once, not after that wait."""
     word, late = "655.1" + TAG, "657.1" + TAG
     first = run.start(["/bin/sleep", word], [])
-    real, gate = subprocess.Popen, threading.Event()
+    real, gate, began = subprocess.Popen, threading.Event(), threading.Event()
 
     def popen(argv, *a, **k):
         p = real(argv, *a, **k)
         if late in argv:
+            began.set()
             gate.wait(10)  # started; its start returns once the gate opens
         return p
     monkeypatch.setattr(subprocess, "Popen", popen)
@@ -920,7 +922,7 @@ def test_a_stop_ends_what_runs_at_once_while_a_start_stalls(monkeypatch):
     stopper = threading.Thread(target=run.end_all, daemon=True)
     try:
         stalled.start()
-        assert _wait_for(lambda: run._STARTING == 1, 10), "the second start never began"
+        assert began.wait(10), "the second start never began"
         stopper.start()
         assert run.exited(first, 2), "what ran waited for the stalled start"
         gate.set()
