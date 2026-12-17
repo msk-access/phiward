@@ -230,7 +230,10 @@ is removed, and the files that arrived whole before it stay.
 Each file is written under a hidden name of its own (`.phiward-part-` and a random suffix) and
 gets its real name only once it is whole. So a pull that is killed partway (a cancel, a broker
 stop) leaves no partial file under the real name, and the next pull writes that file again. It
-leaves the hidden file, which no later pull removes: delete it yourself when no pull runs. The
+leaves the hidden file, which no later pull removes: delete it yourself when no pull runs.
+Until you do, a push or a copy of that folder sends the hidden file too. A pull killed just as
+a file got its name can leave that file with the hidden name as a second name: a push skips it
+and counts it with the files that have a second name, until the hidden file is deleted. The
 protected folder must be on a file system with hard links: on one that refuses them (exFAT,
 for one), each file fails. A share that a Mac mounts over SMB may refuse them too: pull into a
 folder on the Mac's own disk, then copy the files to the share.
