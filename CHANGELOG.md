@@ -186,6 +186,14 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   leaves that file and its cancel marker in the spool: when the broker drops the reply it owed
   that client, it removes both. (A removal that fails, on a spool that is briefly not
   writable, leaves that file in the spool, which the agent cannot read.)
+- Login nodes that share a home folder no longer undo each other's program approvals. Each
+  `phiward pin` (and setup) records the listed programs as this node finds them, under its node
+  name (`[approved_on]` in `pinned.toml`), and keeps every other node's list. The node name is
+  the host name; on macOS it is the computer's local host name (System Settings, Sharing), which
+  does not change with Wi-Fi or a VPN. A broker reads its own node's list, and a pin on another
+  node no longer stops a running broker. A pins file from before keeps its one list: a node uses
+  it until it pins itself, and no pin rewrites it. A list of this node's that cannot be read, or
+  no node name, approves nothing. `doctor --json` counts this node's approvals.
 - When the broker stops, no process group it started runs on: also a command that was still
   starting at the stop (the stop waits for its start 5 s at most; what already runs ends at
   once), what a command that

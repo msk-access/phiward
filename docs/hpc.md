@@ -444,6 +444,14 @@ that takes one (Lustre: mounted with `-o flock`); where it cannot, the broker do
 says why. Point `XDG_CACHE_HOME` at a local folder of the node if needed. Where a folder's lock
 cannot be checked, the broker leaves the folder, and `doctor` lists it too.
 
+Login nodes that share your home folder share phiward's pins file, but each node has its own
+program approvals, by the node's host name: `phiward pin` on one node approves the programs as
+that node finds them and leaves the other nodes' approvals alone, and a running broker on
+another node goes on. So run `phiward pin` on each node where a broker runs, also after you
+change a listed program: until then, that node keeps the version it approved. If two nodes pin
+at the same moment, one is refused and says so; run it again. Approvals from before 0.2.0 stay
+in the file as one list, which a node uses until it pins itself.
+
 A probe of Claude Code's sandbox engine (`@anthropic-ai/sandbox-runtime` 0.0.81) on a RHEL 8
 login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:
 

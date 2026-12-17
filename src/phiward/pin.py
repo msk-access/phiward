@@ -12,22 +12,26 @@ when the two differ.
 It also approves the programs of `[broker] commands`: it lists each one with its path and a mark
 (new, changed, not installed, a link that never runs, cannot be read), and after a yes records
 the content of each. The broker runs only programs whose content is approved, and refuses every
-request while one differs.
+request while one differs. Approval is per node (`node_name`: on macOS the computer's local
+host name, elsewhere the host name): login nodes that share a home folder share the pins file,
+and a pin on one node keeps the other nodes' approvals.
 
 It runs only on a terminal (the operator's), shows the list, and writes after a yes. `setup`
 pins after it writes the config.
 """
 
+import functools
 import os
 import sys
 from typing import Any, List, Optional, Sequence, TextIO
 
 from phiward import config
 
-USAGE = ("Approve the programs of [broker] commands as they are now (the broker runs only "
-         "approved ones),\nand pin the folders phiward found that hold copies of protected data; "
-         "then restart the broker.\nRun it in your own terminal after you change a listed "
-         "program or add a script to your scripts folder.\nusage: phiward pin\n\n"
+USAGE = ("Approve the programs of [broker] commands as this node finds them now (the broker\n"
+         "runs only approved ones), and pin the folders phiward found that hold copies of\n"
+         "protected data; then restart the broker. Run it in your own terminal on each node\n"
+         "that runs a broker, after you change a listed program or add a script to your\n"
+         "scripts folder.\nusage: phiward pin\n\n"
          "Options:\n  -h, --help   show this help\n")
 
 
@@ -77,14 +81,59 @@ def program_record(cfg: config.Config, path: Optional[str] = None) -> List[str]:
     return sorted(set(out))
 
 
+@functools.lru_cache(maxsize=None)
+def node_name() -> str:
+    """This node's name, which keys its approvals: on macOS the computer's local host name
+    (Sharing; it does not follow the network, as the host name can with Wi-Fi or a VPN), else
+    the host name. Empty when there is none: nothing is then approved. Asked once: a broker
+    keeps its node's name while it runs."""
+    import socket
+    if sys.platform == "darwin":
+        import subprocess
+        try:
+            r = subprocess.run(["/usr/sbin/scutil", "--get", "LocalHostName"],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               timeout=10)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+    try:
+        return socket.gethostname()
+    except OSError:
+        return ""
+
+
+def _texts(v: Any) -> Optional[List[str]]:
+    return v if isinstance(v, list) and all(isinstance(x, str) for x in v) else None
+
+
+def node_approvals(raw: Any) -> Optional[List[str]]:
+    """This node's approvals in a parsed pins file, or None when they cannot be read (nothing
+    is then approved). Nodes that share a home folder share the file: each node's `pin` writes
+    its own list under `[approved_on]`, by `node_name`. A node with no list of its own uses the
+    one list of a file from before 0.2.0 (`[programs] approved`), which no pin rewrites. Never
+    another node's list: an unusable list of this node's, or no node name, approves nothing."""
+    host = node_name()
+    if not isinstance(raw, dict) or not host:
+        return None
+    on = raw.get("approved_on", {})
+    if not isinstance(on, dict):
+        return None
+    if host in on:
+        return _texts(on[host])
+    progs = raw.get("programs", {})
+    return _texts(progs.get("approved", [])) if isinstance(progs, dict) else None
+
+
 def read_approved(env: Optional[dict] = None) -> List[str]:
+    """This node's approvals (`node_approvals`); none when the file cannot be read."""
     from phiward import _toml
     try:
         raw, _ = _toml.load_file(pins_path(env))
     except Exception:  # noqa: BLE001 - nothing approved
         return []
-    v = raw.get("programs", {}).get("approved", []) if isinstance(raw, dict) else []
-    return [x for x in v if isinstance(x, str)]
+    return node_approvals(raw) or []
 
 
 def unapproved(cfg: config.Config, env: Optional[dict] = None,
@@ -133,6 +182,20 @@ def _shown_path(path: str) -> str:
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda m: "\\x%02x" % ord(m.group()), path)
 
 
+def node_view(env: Optional[dict] = None) -> Optional[bytes]:
+    """What the pins file decides on this node (the pinned folders and this node's approvals),
+    for the broker's config fingerprint: a pin on another node that shares the file changes
+    neither. None when the file cannot be parsed (the broker then takes its bytes)."""
+    import json
+    from phiward import _toml
+    try:
+        raw, _ = _toml.load_file(pins_path(env))
+    except Exception:  # noqa: BLE001
+        return None
+    pinned = raw.get("pinned") if isinstance(raw, dict) else None
+    return json.dumps([pinned, node_approvals(raw)], sort_keys=True).encode()
+
+
 def pins_readable(env: Optional[dict] = None) -> bool:
     from phiward import _toml
     try:
@@ -154,19 +217,39 @@ def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str
     `seen`: the pins file as it was when its list was shown (`safeio.snapshot`; READ_NOW: read
     it here); a file that changed since (another `pin` or setup wrote it) is not replaced
     (safeio.Changed)."""
-    from phiward.setup_cmd import _value
+    from phiward import _toml
+    from phiward.setup_cmd import _quote, _value
     path = pins_path(env)
     items = sorted((set(pinnable(cfg)) | set(read_pins(env)) | set(add)) - set(drop))
     text = ("# Derived protected folders pinned by `phiward pin` (the agent cannot write\n"
             "# this file). Every load protects these, as well as what it finds itself.\n\n"
             f"[pinned]\nderived = {_value(items)}\n")
-    # the listed programs as they are now, or (approve=False) the approvals made before
-    progs = ((program_record(cfg) if programs is None else list(programs)) if approve
-             else read_approved(env))
-    if progs:
-        text += ("\n# The programs [broker] commands allows, as approved: the broker runs no "
-                 "listed\n# program whose content differs.\n"
-                 f"[programs]\napproved = {_value(progs)}\n")
+    try:
+        raw, _ = _toml.load_file(path)
+    except Exception:  # noqa: BLE001 - no file, or one that cannot be read: no list kept
+        raw = {}
+    table = raw.get("programs", {}) if isinstance(raw, dict) else {}
+    on = raw.get("approved_on", {}) if isinstance(raw, dict) else {}
+    # an [approved_on] that is not a table approves nothing on any node: the list from before
+    # stays unused (dropped), so no node falls back to it
+    old = (_texts(table.get("approved")) if isinstance(table, dict) and isinstance(on, dict)
+           else None)
+    if old:  # the one list of a file from before 0.2.0: kept as it is, for nodes without theirs
+        text += ("\n# Approvals from before 0.2.0: used by a node with no list of its own "
+                 "below.\n"
+                 f"[programs]\napproved = {_value(old)}\n")
+    # another node's list that cannot be read is kept as an empty one: that node approves
+    # nothing, as before this write, and never falls back to the list from before
+    on = ({h: v if _texts(v) is not None else [] for h, v in on.items()}
+          if isinstance(on, dict) else {})
+    host = node_name()  # none: nothing new is approved (node_approvals)
+    # this node's listed programs as they are now, or (approve=False) its approvals made before
+    if host and approve:
+        on[host] = program_record(cfg) if programs is None else list(programs)
+    text += ("\n# The programs [broker] commands allows, as approved on each node (by node "
+             "name;\n# nodes may share this file): the broker runs no listed program whose "
+             "content differs.\n[approved_on]\n"
+             + "".join(f"{_quote(h)} = {_value(on[h])}\n" for h in sorted(on)))
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     from phiward import safeio
     safeio.replace_checked(path, safeio.snapshot(path) if seen is READ_NOW else seen, text)

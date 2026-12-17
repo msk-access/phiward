@@ -413,7 +413,11 @@ The grants. Nothing asks the operator at run time: what is not written here is r
   `phiward setup` does it when it writes the config, and `phiward pin` does it again. The broker
   runs no listed program whose content differs from what you approved, and stops when one
   changes while it runs. After you update a listed program, check it and run `phiward pin`, then
-  restart the broker. Approval covers every file of a listed folder and its subfolders, so keep
+  restart the broker. Approval is per node: by its host name, or on macOS by the computer's
+  local host name (Sharing), which does not change with Wi-Fi or a VPN. Nodes that share your
+  home folder share the pins file; each pin approves what its own node finds and keeps the
+  other nodes' approvals. Run `phiward pin` on each node that runs a broker.
+  Approval covers every file of a listed folder and its subfolders, so keep
   a script's helpers there; a folder with more than 2000 files is never approved. Files and
   folders named by path, and listed programs you own, are protected from agent writes
   (`(cd ~ && phiward install claude --user --write)`). `pin` and `doctor` find the programs on the running
