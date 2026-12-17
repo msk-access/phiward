@@ -196,6 +196,7 @@ def test_brokers_in_two_containers_keep_a_status_file_each(tree, monkeypatch, tm
     monkeypatch.setattr(os, "readlink", readlink)
     brokermod.write_status()  # container 1's broker
     ours = config.status_path()
+    before = Path(ours).read_text()
     ns["now"] = "pid:[4026531002]"  # container 2: its broker writes, then stops
     theirs = config.status_path()
     assert theirs != ours, "the two containers share one status file"
@@ -204,7 +205,7 @@ def test_brokers_in_two_containers_keep_a_status_file_each(tree, monkeypatch, tm
     (spool / "broker.alive").write_text("")  # its heartbeat (one spool path, its own folder)
     assert brokermod.running(str(spool)) == "", "the other container's broker counted"
     ns["now"] = "pid:[4026531001]"
-    assert brokermod._owner_of(ours) == brokermod._OWNER, "the other container replaced it"
+    assert Path(ours).read_text() == before, "the other container replaced it"
     assert brokermod.running(str(spool)) == "here"
     # a host whose name starts with this one's (node1, node1-a) is still another host
     os.unlink(ours)
