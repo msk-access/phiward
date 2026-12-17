@@ -1019,7 +1019,8 @@ def test_an_ssh_g_that_hangs_or_is_interrupted_ends_with_its_helper(tree, hpc, m
 
 
 @needs_confine
-@pytest.mark.parametrize("when", ["asking", "about-to-ask", "starting-ssh", "checking"])
+@pytest.mark.parametrize("when", [
+    "asking", "about-to-ask", "starting-ssh", "checking"])
 def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypatch, when):
     """The broker's start asks `ssh -G` which account each alias reaches, then checks the
     config. A stop (SIGTERM) meanwhile, while a query runs, just before one starts, while ssh

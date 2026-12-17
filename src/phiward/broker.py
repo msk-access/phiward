@@ -39,11 +39,11 @@ a running one is stopped. A client killed by another signal writes none. Every s
 published whole: written in full under a temporary name, then renamed. A done file that cannot be
 written yet (a full disk) is kept whole in the broker's memory and tried again every second until
 it is, or until its client has left (its cancel marker, or the output file it removes as it
-leaves); then that output file and marker go too. At most LATE_MAX wait. The broker touches `broker.alive` every second; a client that
-finds it gone, or older than STALE for STALE more seconds of its own clock (a laptop that slept
-is not a broker that stopped), says so and exits 3. A broker that starts answers each request an
-earlier one left unfinished (it was killed) with {"exit": 3, "lost": true}, so a client does not
-wait for it forever. A request's trace is its output file: the hourly cleanup of old spool
+leaves); then that output file and marker go too. At most LATE_MAX wait. The broker touches
+`broker.alive` every second; a client that finds it gone, or older than STALE for STALE more
+seconds of its own clock (a laptop that slept is not a broker that stopped), says so and exits
+3. A broker that starts answers each request an earlier one left unfinished (it was killed) with
+{"exit": 3, "lost": true}, so a client does not wait for it forever. A request's trace is its output file: the hourly cleanup of old spool
 files keeps it and its cancel marker until its done file is known to be there, however long it
 is quiet, and never keeps a job file (the client's words). A broker killed while a done file
 waits leaves that request to the next one, which answers it as lost. At most `QUEUE_PER_JOB`
@@ -1361,25 +1361,28 @@ def main(argv: List[str]) -> int:
         elif starting[0] and len(stop) == 1:
             run_mod.interrupt()
     try:
-        for sig in (signal.SIGTERM, signal.SIGHUP):
-            signal.signal(sig, on_stop)
-        # this broker's own scratch folder, and the ones this host's killed brokers left go:
-        # it holds the spool's lock, and each scratch folder's own lock says whose it is
         try:
-            swept = run_mod.own_scratch(cache)
-        except OSError as exc:
-            sys.stderr.write(f"phiward broker: its scratch folder in {cache} cannot be made "
-                             f"({_why(exc)})\n")
-            return 3
-        broker = Broker(spool, sys.stderr, max_jobs)
-        if stop:  # a stop the start did not raise
-            broker.stopping = True
-        if moved:
-            broker.say(moved)
-        if swept:
-            broker.say("removed scratch folders that earlier brokers of this host left")
-        broker.answer_lost()  # with the lock held: no other broker finishes these
-        return broker.serve()
+            for sig in (signal.SIGTERM, signal.SIGHUP):
+                signal.signal(sig, on_stop)
+            # this broker's own scratch folder, and the ones this host's killed brokers left go:
+            # it holds the spool's lock, and each scratch folder's own lock says whose it is
+            try:
+                swept = run_mod.own_scratch(cache)
+            except OSError as exc:
+                sys.stderr.write(f"phiward broker: its scratch folder in {cache} cannot be made "
+                                 f"({_why(exc)})\n")
+                return 3
+            broker = Broker(spool, sys.stderr, max_jobs)
+            if stop:  # a stop the start did not raise
+                broker.stopping = True
+            if moved:
+                broker.say(moved)
+            if swept:
+                broker.say("removed scratch folders that earlier brokers of this host left")
+            broker.answer_lost()  # with the lock held: no other broker finishes these
+            return broker.serve()
+        finally:  # before the body is left: a stop from here on only records
+            starting[0] = False
     except KeyboardInterrupt:
         return 0
     finally:

@@ -174,8 +174,8 @@ _HOLDS: List[List[int]] = []
 def _hold_sigint() -> Optional[Tuple[object, List[int]]]:
     """In the main thread: a Ctrl-C (when SIGINT has a Python handler) and the broker's stop
     while it starts (`interrupt`) are from now on recorded, in the list returned with the old
-    handler, not raised, until `_put_back`. Else None: Python runs handlers in the main
-    thread only, and a default or ignored SIGINT is not phiward's to hold."""
+    handler, not raised, until `_put_back`. A default or ignored SIGINT is not phiward's to
+    swap. In another thread None: Python runs handlers in the main thread only."""
     if threading.current_thread() is not threading.main_thread():
         return None
     old = signal.getsignal(signal.SIGINT)
@@ -310,8 +310,8 @@ def _kill(proc: "subprocess.Popen") -> None:
 def end(proc: "subprocess.Popen") -> None:
     """Kill the process group of `proc` and take it out of the registry (its own entry only):
     the caller is done with it, reaps it, and removes its folders itself. A process is reaped
-    only after this (`exited` waits without reaping), so its number is still its group's; the
-    test below keeps a second `end` from sending it a signal."""
+    only after this (`exited` waits without reaping), so its number is still its group's: a
+    second `end` before the reap reaches only that group, and none after it sends a signal."""
     with _RUNNING_LOCK:
         if proc.returncode is None:
             _kill(proc)
