@@ -6,6 +6,19 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 ## Decided
 
+- **Each finding gets a class before work starts** (2026-12-17). The typical setups are two:
+  Claude Code on a Mac that reaches a cluster over Kerberos ssh, and Claude Code on a cluster
+  login node, where the home folder is shared across login nodes.
+  1. Fix for the release: a typical setup hits it, protected data or a path reaches the model,
+     or a guard fails open. The fix is at the source, with a red test.
+  2. State it: only a rare setup hits it (for example several brokers on one host that share a
+     home or a cache), and the result is safe (a refusal, or a leftover that cleanup or doctor
+     reports). One sentence in the docs names the limit.
+  3. Later: rare, and the fix is large or adds a mechanism. It goes to the follow-up list.
+
+  A review finding in class 2 or 3 does not hold a pull request: it becomes the docs sentence or
+  a follow-up entry. When a review round finds a regression caused by the pull request's own
+  fixes, merge what passed review and move the rest to a new pull request.
 - **The decision log holds a closed set of fields and rules** (B1, 2026-12-11). One line per
   refusal of the hook, the prompt scan, the broker and the launch proxy, and per request the
   broker hands to `run` or `copy` (`ran`, with the exit status they report), in the broker's log
