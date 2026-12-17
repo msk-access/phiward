@@ -404,7 +404,7 @@ def test_a_cancelled_pull_ends_while_the_remote_sends_nothing(tree, hpc):
     """The remote sends nothing (a stalled connection) and the client cancels: the pull ends at
     once as cancelled, and its ssh ends with it."""
     fake_visible(tree)
-    word = "651.1"
+    word = "651.1" + TAG
     fake = tree / "pub" / "fake-ssh"
     fake.write_text(fake.read_text().replace("exec tar -c -f - res;;", f"exec sleep {word};;"))
     out, got, cancel = io.StringIO(), [], []
@@ -704,6 +704,23 @@ def test_a_folder_inside_a_login_folder_given_as_its_contents_is_pushed(tree, hp
 
 # --- no process the broker starts outlives it ------------------------------------------------
 
+# each test's sleep has a number of its own, and each test run a tail of its own (`TAG`): the
+# suites of other checkouts on the same machine run the same tests at once, and `_running`
+# sees every process of the machine
+TAG = f"{os.getpid() % 10**6:06d}"
+
+
+def _still_running(word):
+    """For a failure: which processes still run, with their parent and process group, and
+    whether they went in the next 30 s (killed late) or not (never killed)."""
+    rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,command="], capture_output=True,
+                          text=True).stdout.splitlines()
+    rows = [r.strip() for r in rows if word in r]
+    gone = _wait_for(lambda: not _running(word), 30)
+    return (f"still running after 3 s (pytest pid {os.getpid()}, group {os.getpgid(0)}): "
+            f"{rows}; " + ("gone within 30 s more" if gone else "still there 30 s later"))
+
+
 def _running(word):
     """The pids of the processes that run (a zombie, not reaped yet, does not) with `word` in
     their command line: each test's sleep has a number of its own."""
@@ -761,8 +778,8 @@ def test_a_broker_stop_leaves_no_process_it_started(tree, hpc, monkeypatch, what
     connection. Each process ends with the stop, the requests' scratch folders are removed,
     and nothing starts after it."""
     fake_visible(tree)
-    word = {"run": "623.1", "starting": "625.1", "cancelled": "613.1", "ended": "611.1", "pull": "619.1",
-            "ssh-G": "621.1", "ssh-O": "617.1"}[what]
+    word = {"run": "623.1", "starting": "625.1", "cancelled": "613.1", "ended": "611.1",
+            "pull": "619.1", "ssh-G": "621.1", "ssh-O": "617.1"}[what] + TAG
     fake = tree / "pub" / "fake-ssh"
     if what == "pull":
         fake.write_text(fake.read_text().replace("exec tar -c -f - res;;",
@@ -893,7 +910,7 @@ def test_what_a_process_leaves_in_its_group_ends_with_it(tree, hpc, monkeypatch,
     process group (as a `Match exec` command can). The helper ends with it: also when the
     query is interrupted (Ctrl-C) after ssh ended while the helper still holds its output."""
     fake_visible(tree)
-    word = {"run": "641.1", "pull": "643.1", "ssh-G": "645.1", "ssh-G-ctrl-c": "647.1"}[what]
+    word = {"run": "641.1", "pull": "643.1", "ssh-G": "645.1", "ssh-G-ctrl-c": "647.1"}[what] + TAG
     fake = tree / "pub" / "fake-ssh"
     text = fake.read_text()
     if what == "pull":
@@ -954,7 +971,7 @@ def test_a_closed_terminal_ends_the_ssh_g_of_setup_and_doctor(tree, hpc, who):
     the helper end with it. The broker's queries run in groups of their own instead."""
     if who == "doctor":
         fake_visible(tree)
-    word = {"setup": "631.1", "doctor": "633.1"}[who]
+    word = {"setup": "631.1", "doctor": "633.1"}[who] + TAG
     _hang_ssh_g(tree, word)
     ask = ("remote.ssh_identity(cfg, 'hpc-test', timeout=600, confined=False)" if who == "setup"
            else "remote.files_read(cfg, 'hpc-test', timeout=600)")
@@ -985,7 +1002,7 @@ def test_an_ssh_g_that_hangs_or_is_interrupted_ends_with_its_helper(tree, hpc, m
     query's timeout, or a Ctrl-C while ssh starts (a broker run in the foreground),
     ssh and the helper end, and the call returns at once."""
     fake_visible(tree)
-    word = {"timeout": "627.1", "ctrl-c": "629.1"}[how]
+    word = {"timeout": "627.1", "ctrl-c": "629.1"}[how] + TAG
     _hang_ssh_g(tree, word)
     real = subprocess.Popen
 
@@ -1029,7 +1046,7 @@ def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypat
     time limit (a service manager kills it soon after a stop), and no query's helper runs
     on."""
     fake_visible(tree)
-    word = "611.1"
+    word = "611.1" + TAG
     _hang_ssh_g(tree, word)
     cfg = Path(os.environ["PHIWARD_CONFIG"])
     text = cfg.read_text()
@@ -1107,7 +1124,7 @@ def test_a_stop_while_the_broker_starts_asks_ssh_no_further(tree, hpc, monkeypat
         n = {"asking": 1, "starting-ssh": 1}.get(when, 0)
         assert len(asked) == n and took < 15, (len(asked), took)
         assert checked == ([1] if when == "checking" else []), "a check ran after the stop"
-        assert _wait_for(lambda: not _running(word), 3), "a query's helper still runs"
+        assert _wait_for(lambda: not _running(word), 3), _still_running(word)
         assert Path(theirs).read_text() == other, "another broker's status went"
         assert (live / "run-FAKE-other").is_dir(), "another broker's scratch went"
     finally:

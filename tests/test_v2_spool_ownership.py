@@ -18,7 +18,7 @@ import pytest
 from phiward import broker as brokermod, config, run
 from phiward.sanitize import Sanitizer
 from helpers import needs_confine
-from test_v2_push import _kill, _running, _wait_for
+from test_v2_push import TAG, _kill, _running, _wait_for
 
 
 def _scratch_folders(cache):
@@ -88,7 +88,7 @@ def test_a_second_broker_leaves_the_first_ones_scratch_and_status(tree, broker, 
     and its scratch folder go on, and doctor and pin still read A's own status for A's spool,
     never B's."""
     spool_a = broker.spool
-    word = {"cancelled": "641.1", "in-start": "643.1", "ready": "647.1"}[when]
+    word = {"cancelled": "641.1", "in-start": "643.1", "ready": "647.1"}[when] + TAG
     client = subprocess.Popen([sys.executable, "-m", "phiward", "run", "--", "/bin/sleep", word],
                               cwd=str(tree / "repo"), stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL)
