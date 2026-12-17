@@ -4,6 +4,9 @@ Run by path, in the gateway profile: `<python> -I <PKG>/phiward/tar_extract.py D
 this file's folder off `sys.path`). It is not imported. Standard library only. What exists is
 kept; links, special files, `..` and what Claude Code or git reads from a folder (SKIP_NAMES)
 are skipped; nothing is followed through a link.
+Each file is written under a hidden name (`.phiward-part-<hex>`), then linked to its own name
+once whole, never over a name that exists: a pull killed partway leaves that hidden file, not a
+partial file under the name. A file system without hard links fails each file.
 A file or folder it cannot make or write in full (no permission, no space) fails the pull
 (exit 1): a partly written file is removed, and the rest is still written. A stream that ends
 early or is broken (a dropped connection, a killed remote tar) stops the pull (exit 1, one line
@@ -20,6 +23,7 @@ NF = os.O_NOFOLLOW | os.O_CLOEXEC
 # them): Claude Code's settings, instructions and MCP servers, and git's folder or file
 SKIP_NAMES = (".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json", ".git")
 SKIP = {n.casefold() for n in SKIP_NAMES}
+PART = ".phiward-part-"  # a file while it is written (a pull killed partway leaves it)
 def folder(parts):
     """The folder's descriptor, made where it is missing. FileExistsError: a step exists and is
     not a folder (a file, a link), so it is kept; any other OSError: it cannot be made."""
@@ -61,13 +65,23 @@ with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as t:
                 os.close(fd)
                 continue
             try:
-                try:
-                    out = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | NF, 0o644,
-                                  dir_fd=fd)
-                except FileExistsError:
+                try:  # what exists is kept: never read, written or replaced
+                    os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
                     kept += 1
                     continue
+                except FileNotFoundError:
+                    pass
                 except OSError:
+                    failed += 1
+                    continue
+                # written under a hidden name of its own, then linked to its name once whole:
+                # a pull killed partway (a cancel, a broker stop) leaves no partial file under
+                # the name, which a later pull would keep as if it were whole
+                part = PART + os.urandom(8).hex()
+                try:
+                    out = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NF, 0o644,
+                                  dir_fd=fd)
+                except OSError:  # also a name that exists: that is not this file, never kept
                     failed += 1
                     continue
                 try:
@@ -79,17 +93,22 @@ with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as t:
                             if not b:
                                 break
                             fh.write(b)
+                    # never replaces: a name made meanwhile (another pull) is kept
+                    os.link(part, parts[-1], src_dir_fd=fd, dst_dir_fd=fd,
+                            follow_symlinks=False)
+                except FileExistsError:
+                    kept += 1
                 except BaseException as e:
-                    # no truncated file: a later pull would keep it as if it were whole
                     if out is not None:
                         os.close(out)
-                    try:
-                        os.unlink(parts[-1], dir_fd=fd)
-                    except OSError:
-                        pass
-                    failed += 1
+                    failed += 1  # also a file system without hard links
                     if not isinstance(e, OSError):
                         raise  # the stream itself is broken: stop
+                finally:
+                    try:
+                        os.unlink(part, dir_fd=fd)
+                    except OSError:
+                        pass
             finally:
                 os.close(fd)
     except (tarfile.TarError, EOFError) as e:
