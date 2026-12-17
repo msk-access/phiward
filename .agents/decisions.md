@@ -23,9 +23,10 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
   A review finding in class 2 or 3 does not hold a pull request: it becomes the docs sentence,
   and for class 3 also a follow-up entry. The user agrees to each such split, as
-  [review-rounds.md](rules/review-rounds.md) ("Done means done") requires. When a review round
-  finds a regression caused by the pull request's own fixes, merge what passed review and move
-  the rest to a new pull request.
+  [review-rounds.md](rules/review-rounds.md) ("Done means done") requires. A regression caused by
+  the pull request's own fixes follows its class. A class 1 regression is fixed in the same pull
+  request. A class 2 or 3 regression does not hold it: merge what passed review and move the rest
+  to a new pull request, with the user's agreement.
 - **The decision log holds a closed set of fields and rules** (B1, 2026-12-11). One line per
   refusal of the hook, the prompt scan, the broker and the launch proxy, and per request the
   broker hands to `run` or `copy` (`ran`, with the exit status they report), in the broker's log
