@@ -1041,7 +1041,7 @@ def main(argv: List[str]) -> int:
     state = broker.config_state(st, where) if where else ""
     if state in broker.CONFIG_PROBLEM:
         print(("WARNING: " if state == "changed" else "NOTE: ") + broker.CONFIG_PROBLEM[state])
-    for line in broker_path_lines(cfg, st) + scratch_lines(cfg) + decisionlog.doctor_lines():
+    for line in broker_path_lines(cfg, st) + scratch_lines(cfg, show) + decisionlog.doctor_lines():
         print(line)
     from phiward import fsinfo, pin
     if cfg.has_protected_paths:
@@ -1328,19 +1328,26 @@ def relation_line(rel: str) -> str:
              "no protected folder." if rel == paths.ABOVE else ""))
 
 
-def scratch_lines(cfg: config.Config) -> List[str]:
+def scratch_lines(cfg: config.Config, show: bool = False) -> List[str]:
     """Scratch folders in the cache that no broker start removes (an older phiward's, another
     host's broker's, a start that did not finish) or that wait for the next start here. They
-    may hold copies of protected data; doctor never removes them, it says how."""
+    may hold copies of protected data; doctor never removes them, it says how. Their paths only
+    with `show` (--show-paths): by default how many, and where they came from."""
     from phiward import run
     left = run.left_scratch(cfg.cache_dir)
     if not left:
         return []
     out = [f"NOTE: {len(left)} scratch folder(s) in the cache are no running broker's of this "
            "host (they may hold copies of protected data). Once no broker that uses this "
-           "cache runs where each came from, remove it with `rm -rf FOLDER`:"]
-    out += [f"  {path}: {why}" for path, why in left]
-    return out
+           "cache runs where each came from, remove it with `rm -rf FOLDER`" + (
+               ":" if show else " (`phiward doctor --show-paths` in your own terminal lists "
+               "them):")]
+    if show:
+        return out + [f"  {path}: {why}" for path, why in left]
+    whys: Dict[str, int] = {}
+    for _path, why in left:
+        whys[why] = whys.get(why, 0) + 1
+    return out + [f"  {n}: {why}" for why, n in whys.items()]
 
 
 def broker_path_lines(cfg: config.Config, status: Dict[str, Any]) -> List[str]:

@@ -1075,7 +1075,8 @@ _WROTE = False
 def write_status(last: Optional[Dict[str, Any]] = None,
                  fingerprint: Optional[str] = None) -> Dict[str, Any]:
     """Write this broker's status file (its spool's and host's: `config.status_path`) when the
-    status differs from `last`; return what is in force."""
+    status differs from `last`; return what is in force. It holds the file's lock meanwhile
+    (`_status_lock`); where no lock can be taken it writes all the same."""
     global _WROTE
     status = _status(fingerprint)
     if status == last:
@@ -1083,47 +1084,62 @@ def write_status(last: Optional[Dict[str, Any]] = None,
     path = config.status_path()
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        safeio.write_new(path, json.dumps(status))
-        _WROTE = True
+        lock = None
+        try:
+            lock = _status_lock(path)
+            safeio.write_new(path, json.dumps(status))
+            _WROTE = True
+        finally:
+            if lock is not None:
+                os.close(lock)
     except OSError:
         pass
     return status
 
 
+def _status_lock(path: str) -> Optional[int]:
+    """The lock of the status file at `path` (the file `<path>.lock` beside it, kept), taken: a
+    broker holds it while it writes the file, and while it checks and removes it, so of two
+    brokers that name one file (two containers with one host name and one home folder) one
+    never removes what the other wrote. None where it cannot be taken (no locks on this file
+    system)."""
+    import fcntl
+    try:
+        fd = os.open(f"{path}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+                     | getattr(os, "O_CLOEXEC", 0), 0o600)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError:
+        os.close(fd)
+        return None
+    except BaseException:  # a Ctrl-C: no lock is left held (the stop would wait on it)
+        os.close(fd)
+        raise
+    return fd
+
+
 def remove_status() -> None:
-    """Remove the status file this broker wrote, and only a file that carries its mark: it is
-    moved aside first (a rename is atomic), then removed when it is this broker's, or put back
-    when it is not (another broker wrote the same name since: two containers with one host name
-    and one home folder). A newer file in its place meanwhile wins. A reader may find no file
-    while it is aside."""
+    """Remove the status file this broker wrote, and only a file that carries its mark, checked
+    and removed with the file's lock held (`_status_lock`): a file another broker wrote stays,
+    also one it writes meanwhile. Where no lock can be taken the file stays (a reader checks
+    the process it names)."""
     global _WROTE
     if not _WROTE:
         return
     _WROTE = False
     path = config.status_path()
-    aside = f"{path}.{secrets.token_hex(8)}.gone"
-    try:
-        os.rename(path, aside)
-    except OSError:
+    lock = _status_lock(path)
+    if lock is None:
         return
     try:
-        if _owner_of(aside) != _OWNER:
-            try:
-                os.link(aside, path)  # back, unless a newer file is there already
-            except FileExistsError:
-                pass
-            except OSError:  # no hard links here: back by a rename, only into a free name
-                # (a file written between the look and the rename is replaced: the standard
-                # library has no portable rename that never replaces)
-                if not os.path.lexists(path):
-                    os.rename(aside, path)
+        if _owner_of(path) == _OWNER:
+            os.unlink(path)
     except OSError:
         pass
     finally:
-        try:
-            os.unlink(aside)
-        except OSError:
-            pass
+        os.close(lock)
 
 
 def _owner_of(path: str) -> Optional[str]:
@@ -1147,9 +1163,9 @@ def _serving(spool: str) -> Tuple[str, Dict[str, Any]]:
     about itself. The heartbeat alone is in the spool, which the agent writes, so it is not
     enough: a status file must name `spool` and, for "here", a live process of this machine
     with the start time it wrote. This host's own file first; else another host's for the
-    spool (a spool shared by the hosts of a cluster: there only the heartbeat can tell; the
-    newest file, the last broker that took the spool's lock); else an older broker's single
-    file."""
+    spool (a spool shared by the hosts of a cluster: there only the heartbeat can tell) or an
+    older broker's single file: the newest of these, the last broker that took the spool's
+    lock."""
     if not _alive(spool):
         return "", {}
     import socket as _socket
@@ -1180,18 +1196,17 @@ def _serving(spool: str) -> Tuple[str, Dict[str, Any]]:
     except OSError:
         names = []
 
-    def mtime(n: str) -> float:
+    def mtime(p: str) -> float:
         try:
-            return os.lstat(os.path.join(folder, n)).st_mtime
+            return os.lstat(p).st_mtime
         except OSError:
             return 0.0
-    for n in sorted(names, key=mtime, reverse=True):
-        st = _read_status_file(os.path.join(folder, n))
-        if ours(st) and st.get("host") != me and where(st):
+    legacy = config.legacy_status_path(env)
+    for p in sorted([os.path.join(folder, n) for n in names] + [legacy], key=mtime,
+                    reverse=True):
+        st = _read_status_file(p)
+        if ours(st) and (p == legacy or st.get("host") != me) and where(st):
             return where(st), st
-    st = _read_status_file(config.legacy_status_path(env))
-    if ours(st) and where(st):
-        return where(st), st
     return "", {}
 
 

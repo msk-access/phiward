@@ -38,8 +38,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 - Scratch folders at the top of `~/.cache/phiward` (`run-*` and `pull-*`, left by a broker before
   this release that was killed) are no longer removed when a broker starts: no running broker
-  can tell whether they are in use. `doctor` lists them, with the folders of brokers on other
-  hosts, and says how to remove them (stop the older broker, then `rm -rf` each). The broker's
+  can tell whether they are in use. `doctor` counts them, with the folders of brokers on other
+  hosts, and says how to remove them (stop the older broker, then `rm -rf` each); `doctor
+  --show-paths`, in your own terminal, names them. The broker's
   status file moved from `~/.phiward/broker.json` to `~/.phiward/status/`; settings written
   before deny all of `~/.phiward` already, so nothing needs rewriting.
 - A relative `CLAUDE_CONFIG_DIR` is refused. Claude Code takes it in the folder it starts in, so
@@ -155,10 +156,11 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   later). Each broker owns a scratch folder in the cache, `b-<host>-<random>`, by a lock it holds
   while it runs; its commands' scratch goes there. At its start a broker removes only the
   folders of this host's brokers that were killed (their lock is free), never a running broker's
-  or another host's; at its stop, its own. The status file is one per spool and host, in
+  or another host's; at its stop, its own. Its lock file goes last, so a removal that stops part
+  way is finished by the next start. The status file is one per spool and host, in
   `~/.phiward/status/`; `doctor` and `pin` use only a status that names their spool, this host's
-  first. A broker removes only the status file it wrote, also when another broker wrote the
-  same name meanwhile. `doctor` also names the spools that this host's brokers serve when none
+  first, else the newest. A broker removes only the status file it wrote, under a lock that the
+  writers of that file hold too, so a status another broker wrote under the same name stays. `doctor` also names the spools that this host's brokers serve when none
   serves the shell's.
 - When the broker stops, no process group it started runs on: also a command that was still
   starting at the stop (while the broker still runs), what a command that already ended left

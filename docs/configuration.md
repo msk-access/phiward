@@ -19,7 +19,7 @@ phiward also uses these places. You do not configure them in a file.
 
 | Place | What it is | The agent may |
 |---|---|---|
-| `~/.cache/phiward` (or `$XDG_CACHE_HOME/phiward`) | the gateway's scratch folders, while commands run: one folder per running broker (`b-<host>-<random>`), removed when it stops. `doctor` lists the folders that no running broker of this host owns (an older phiward's `run-*` and `pull-*`, another host's) and how to remove them | not read or write it |
+| `~/.cache/phiward` (or `$XDG_CACHE_HOME/phiward`) | the gateway's scratch folders, while commands run: one folder per running broker (`b-<host>-<random>`), removed when it stops. `doctor` counts the folders that no running broker of this host owns (an older phiward's `run-*` and `pull-*`, another host's) and says how to remove them; `doctor --show-paths` names them | not read or write it |
 | `~/.phiward-spool` (or `$PHIWARD_SPOOL`) | requests from clients to the broker | write requests (it must) |
 | `~/.phiward/status/` | the brokers' status files, one per spool and host: each broker's phiward version, and the config, cache folder, roots and patterns it uses. (`~/.phiward/broker.json` is an older broker's, read only while it runs) | not write it |
 | `~/.phiward/profiles` | macOS: the gateway's kernel profile for each request, one file (mode 0600) that `sandbox-exec -f` reads, removed when the request ends; files left for over a day are removed when the broker starts. The folder is made 0700; a request is refused when `~/.phiward` is a link, another account's, or writable by other accounts | not read or write it |

@@ -375,13 +375,36 @@ def sweep_scratch(cache: str) -> int:
             continue
         state, fd = _lock_state(e.path)
         if fd is None:
+            if e.name.startswith("b-"):
+                try:  # a removal killed between its lock file and the empty folder
+                    os.rmdir(e.path)
+                except OSError:
+                    pass
             continue
         try:
-            safeio.remove_tree(e.path)
-            n += 1
+            n += _remove_owned(e.path)
         finally:
             os.close(fd)
     return n
+
+
+def _remove_owned(folder: str) -> bool:
+    """Remove a broker's scratch `folder`, its lock file last: a removal that stops part way
+    (killed, or a file that cannot go yet) leaves the lock file, so a later start of this host
+    still knows the folder and finishes it. False when something stayed."""
+    try:
+        names = [n for n in os.listdir(folder) if n != OWNER_LOCK]
+    except OSError:
+        return False
+    done = [safeio.remove_tree(os.path.join(folder, n)) for n in names]  # each one tried
+    try:
+        if not all(done) or os.listdir(folder) != [OWNER_LOCK]:  # also a file made meanwhile
+            return False
+        os.unlink(os.path.join(folder, OWNER_LOCK))
+        os.rmdir(folder)
+    except OSError:
+        return False
+    return True
 
 
 def _claim(cache: str) -> Tuple[str, int]:
@@ -429,7 +452,7 @@ def release_scratch() -> bool:
         return True
     (folder, fd), _SCRATCH = _SCRATCH, None
     try:
-        return safeio.remove_tree(folder)
+        return _remove_owned(folder)
     finally:
         os.close(fd)
 
@@ -440,6 +463,13 @@ def scratch_root() -> str:
     if _SCRATCH is None:
         raise OSError("no scratch folder: only a running broker runs commands")
     return _SCRATCH[0]
+
+
+def _empty(folder: str) -> bool:
+    try:
+        return not os.listdir(folder)
+    except OSError:
+        return False
 
 
 def left_scratch(cache: str) -> List[Tuple[str, str]]:
@@ -466,7 +496,10 @@ def left_scratch(cache: str) -> List[Tuple[str, str]]:
             state, fd = _lock_state(e.path)
             if fd is not None:
                 os.close(fd)
-            if state == "unknown" and e.name.startswith(".new-") and not os.path.lexists(
+            if state == "unknown" and e.name.startswith("b-") and _empty(e.path):
+                out.append((e.path, "an empty folder of a broker of this host (the next broker "
+                                    "start here removes it)"))
+            elif state == "unknown" and e.name.startswith(".new-") and not os.path.lexists(
                     os.path.join(e.path, OWNER_LOCK)):
                 out.append((e.path, "a broker start of this host that did not finish"))
             elif state == "free":
