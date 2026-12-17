@@ -94,7 +94,9 @@ Every plan, test, fix and review checks these.
 
 ## Done means done
 
-- A gap in the same mechanism, in code the change touches, is fixed in the same PR.
+- A gap in the same mechanism, in code the change touches, is fixed in the same PR, unless it is
+  class 2 or 3 ([.agents/decisions.md](../decisions.md), "Each finding gets a class"): those
+  move as that entry says, with the user's agreement.
 - A PR leaves an item open, or splits it into a follow-up, only when the user agreed to it. An
   item that needs the user's decision is asked, not logged.
 - A report's "not done" lists only checks that are another person's or session's to run
