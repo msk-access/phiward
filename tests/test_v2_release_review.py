@@ -1726,3 +1726,29 @@ def test_an_hpc_rerun_offers_the_current_settings(tree, tmp_path):
         assert "[login.example.org]" in flat, out[-1500:]
     cfg = config.load(str(tree / "repo"), env=dict(os.environ, PHIWARD_CONFIG=str(cfg_path)))
     assert cfg.remotes == ["hpc:/work/alice/proj"]
+
+
+@pytest.mark.parametrize("fails", ["the first read", "the second read"])
+def test_a_pins_file_that_fails_once_never_drops_its_folders_silently(tree, monkeypatch, fails):
+    # a pins file that cannot be read when a load reads it (an NFS error that then clears):
+    # that load refuses, or it has the folders the file pins; never neither. A load reads each
+    # pins file once, so the check and the folders come from the same read.
+    from phiward import _toml, pin
+    monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
+    extra = tree / "pub" / "pinned-by-peer"
+    extra.mkdir()
+    os.makedirs(pin.pins_folder(), exist_ok=True)
+    peer = os.path.join(pin.pins_folder(), "fake-node2.example.toml")
+    Path(peer).write_text(f'[pinned]\nderived = ["{extra}"]\n')
+    real, reads = _toml.load_file, []
+
+    def load_file(path, *a, **k):
+        if os.fspath(path) == peer:
+            reads.append(path)
+            if len(reads) == (1 if fails == "the first read" else 2):
+                raise OSError(116, "made-up: stale file handle")
+        return real(path, *a, **k)
+    monkeypatch.setattr(_toml, "load_file", load_file)
+    cfg = config.load(str(tree / "repo"))
+    assert cfg.problem or str(extra) in cfg.derived_roots, (cfg.problem, cfg.derived_roots)
+    assert len(reads) == 1, reads

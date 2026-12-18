@@ -1295,13 +1295,13 @@ def load(cwd: str, env: Optional[Dict[str, str]] = None) -> Config:
         cfg.found_derived = list(cfg.derived_roots)
         # pinned by the operator (phiward pin): never removed by what is found now
         from phiward import pin
-        for d in pin.read_pins(env):
+        pinned, bad = pin.pins_view(env)  # one read of each pins file
+        for d in pinned:
             if d not in cfg.roots and d not in cfg.derived_roots and os.path.lexists(d):
                 cfg.derived_roots.append(d)
         # fail closed: the folders a pins file that cannot be read pins would not be
         # protected. No problem_detail: that names a repo config's problem (promptscan);
         # `doctor --show-paths` names these files itself.
-        bad = pin.unreadable_pins(env)
         if pin.pins_folder(env) in bad:
             cfg.problem = ("the pins folder (pinned/ next to the user config) cannot be listed, "
                            "so the folders pinned there would not be protected: the operator "

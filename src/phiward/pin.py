@@ -95,15 +95,32 @@ def _derived(raw: Any) -> List[str]:
     return [x for x in v if isinstance(x, str) and x.startswith("/")] if isinstance(v, list) else []
 
 
-def unreadable_pins(env: Optional[dict] = None) -> List[str]:
-    """The pins files there that cannot be read (their folders would not be pinned: the config
-    is then unusable), or the nodes' folder when it cannot be listed."""
-    out = [pins_path(env)] if _parse(pins_path(env), follow=True)[0] == "bad" else []
+def pins_view(env: Optional[dict] = None) -> Tuple[List[str], List[str]]:
+    """The pinned folders of every node and of the file from before, and the pins files that
+    cannot be read (or the nodes' folder, when it cannot be listed), from one read of each
+    file: a file read twice could fail the first time and read the second, and drop its
+    folders with no refusal."""
+    out, bad = set(), []
+    state, raw = _parse(pins_path(env), follow=True)
+    out.update(_derived(raw))
+    if state == "bad":
+        bad.append(pins_path(env))
     try:
         files = _node_files(env)
     except OSError:
-        return out + [pins_folder(env)]
-    return out + [f for f in files if _parse(f)[0] == "bad"]
+        return sorted(out), bad + [pins_folder(env)]
+    for f in files:
+        state, raw = _parse(f)
+        out.update(_derived(raw))
+        if state == "bad":
+            bad.append(f)
+    return sorted(out), bad
+
+
+def unreadable_pins(env: Optional[dict] = None) -> List[str]:
+    """The pins files there that cannot be read (their folders would not be pinned: the config
+    is then unusable), or the nodes' folder when it cannot be listed."""
+    return pins_view(env)[1]
 
 
 def stray_pins(env: Optional[dict] = None) -> List[str]:
@@ -142,15 +159,8 @@ def legacy_pins(env: Optional[dict] = None) -> List[str]:
 
 def read_pins(env: Optional[dict] = None) -> List[str]:
     """The pinned folders of every node, and of the file from before: a file that cannot be read
-    pins nothing (doctor reports it)."""
-    out = set(legacy_pins(env))
-    try:
-        files = _node_files(env)
-    except OSError:
-        files = []
-    for f in files:
-        out.update(_derived(_parse(f)[1]))
-    return sorted(out)
+    pins nothing (and makes the config unusable: `pins_view`)."""
+    return pins_view(env)[0]
 
 
 def program_record(cfg: config.Config, path: Optional[str] = None) -> List[str]:
@@ -296,7 +306,8 @@ def node_view(env: Optional[dict] = None) -> bytes:
     folders (of every node), this node's approvals and which pins files cannot be read. Another
     node's pin changes it only when it changes the pinned folders."""
     import json
-    return json.dumps([read_pins(env), this_node_approvals(env), unreadable_pins(env)]).encode()
+    pinned, bad = pins_view(env)
+    return json.dumps([pinned, this_node_approvals(env), bad]).encode()
 
 
 def pins_readable(env: Optional[dict] = None) -> bool:
