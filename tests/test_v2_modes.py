@@ -195,7 +195,7 @@ def test_launch_and_the_gateway_hide_the_config_dir_wherever_it_is(tree, where):
 @pytest.mark.timeout(60)
 @pytest.mark.parametrize("case", ["mode-a", "launched", "unwritable", "bad-line", "stale",
                                   "control-char", "control-char-link", "fifo", "too-large",
-                                  "dangling-link", "dangling-dir-link"])
+                                  "dangling-link", "dangling-dir-link", "dangling-home"])
 def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     # a broker started from an older login service does not know the folder: phiward keeps a
     # record of it, which the hook writes before each tool call (not under launch)
@@ -231,6 +231,11 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     if case == "dangling-dir-link":
         rec.parent.rmdir()
         os.symlink(tree / "gone.d", rec.parent)
+    if case == "dangling-home":  # the home folder itself leads nowhere
+        home = tree / "home-link"
+        os.symlink(tree / "gone.home", home)
+        monkeypatch.setenv("HOME", str(home))
+        rec = home / ".phiward" / "claude-config-dirs"
     before = rec.read_text() if rec.is_file() else None
     p = {"session_id": "s", "hook_event_name": "PreToolUse", "cwd": str(tree / "repo"),
          "permission_mode": "default", "tool_name": "Read",
@@ -238,7 +243,7 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     err = io.StringIO()
     code = claude.main(io.StringIO(json.dumps(p)), io.StringIO(), err)
     if case in ("unwritable", "bad-line", "control-char", "control-char-link", "fifo",
-                "too-large", "dangling-link", "dangling-dir-link"):
+                "too-large", "dangling-link", "dangling-dir-link", "dangling-home"):
         assert code == 2 and "claude-config-dirs" in err.getvalue(), err.getvalue()
         # the step keeps the folders still in use, and the record is never missing on the
         # way: a gateway command in that window would not hide them

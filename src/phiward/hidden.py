@@ -162,13 +162,16 @@ def recorded(env: Dict[str, str]) -> List[str]:
     try:  # a plain file only, read without waiting (a FIFO would block)
         text = safeio.read_text(path, 1 << 20, follow=True)
     except FileNotFoundError:
-        # none only when nothing is there: a link whose target is gone (an unmounted volume)
-        # may name folders still in use
-        parent = os.path.dirname(path)
-        if not os.path.lexists(path) and (os.path.isdir(parent)
-                                          or not os.path.lexists(parent)):
+        # none only when the record is not there and the first part of its path that is
+        # there is a folder: a link whose target is gone (an unmounted volume), at the record,
+        # ~/.phiward or the home folder, may lead to folders still in use
+        there = path
+        while not os.path.lexists(there) and os.path.dirname(there) != there:
+            there = os.path.dirname(there)
+        if there != path and os.path.isdir(there):
             return []
-        raise RecordError(f"{path} cannot be read (it is a link whose target is gone); "
+        why = "is a link whose target is gone" if os.path.islink(there) else "changed"
+        raise RecordError(f"{path} cannot be read ({there} {why}); "
                           f"{_record_step(path)}") from None
     except (OSError, UnicodeDecodeError) as exc:
         why = exc if isinstance(exc, safeio.UnsafeFile) else type(exc).__name__
