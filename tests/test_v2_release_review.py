@@ -1220,6 +1220,53 @@ def test_listed_programs_run_only_after_the_operator_approves_them(tree, monkeyp
     assert "phiward pin" in out.getvalue()
 
 
+@pytest.mark.parametrize("name", ["pinned.toml", "pinned/FAKE-node1.example.toml"])
+def test_the_agent_cannot_write_a_pins_file(tree, name):
+    # also with PHIWARD_CONFIG set, where only the files beside the config are guarded
+    target = os.path.join(os.path.dirname(os.environ["PHIWARD_CONFIG"]), name)
+    cfg = config.load(str(tree / "repo"))
+    d = protected_paths.check(Action(FILE_WRITE, str(tree / "repo"), paths=[target]), cfg)
+    assert d.verdict == DENY, d
+
+
+def test_two_nodes_that_pin_at_once_both_keep_their_folders_and_approvals(tree, monkeypatch):
+    # node B's whole pin runs between node A's last check of the file and A's rename: each
+    # node writes its own file, so neither write can drop what the other pinned or approved
+    from phiward import pin
+    user = Path(os.environ["PHIWARD_CONFIG"])
+    user.write_text(user.read_text() + '\n[broker]\ncommands = ["mytool"]\n')
+    _tool(tree / "node1" / "bin", "mytool")
+    monkeypatch.setenv("PATH", f"{tree / 'node1' / 'bin'}:/usr/bin:/bin")
+    cfg = config.load(str(tree / "repo"))
+    os.makedirs(os.path.dirname(pin.pins_path()), exist_ok=True)
+    with open(pin.pins_path(), "w") as fh:  # a file from before: read, never written
+        fh.write('[pinned]\nderived = ["/FAKE/old"]\n')
+    before = Path(pin.pins_path()).read_bytes()
+    for node in ("fake-node1.example", "fake-node2.example"):  # each has pinned before
+        monkeypatch.setattr(pin, "node_name", lambda node=node: node)
+        pin.write_pins(cfg)
+    real = os.replace
+    inside = []
+
+    def replace(src, dst, *a, **k):
+        if not inside:
+            inside.append(1)
+            monkeypatch.setattr(pin, "node_name", lambda: "fake-node2.example")
+            pin.write_pins(cfg, add=["/FAKE/b"])
+            monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
+    monkeypatch.setattr(os, "replace", replace)
+    pin.write_pins(cfg, add=["/FAKE/a"])
+    monkeypatch.setattr(os, "replace", real)
+    assert inside  # the race was run
+    assert {"/FAKE/a", "/FAKE/b", "/FAKE/old"} <= set(pin.read_pins())
+    for node in ("fake-node1.example", "fake-node2.example"):
+        monkeypatch.setattr(pin, "node_name", lambda node=node: node)
+        assert pin.unapproved(cfg) == [], node
+    assert Path(pin.pins_path()).read_bytes() == before
+
+
 def test_a_pin_on_another_login_node_keeps_this_nodes_approvals(tree, monkeypatch):
     # a home folder shared across HPC login nodes: one pins file, two nodes whose PATH finds a
     # listed name in different places. Each node's pin approves what that node finds, and never
@@ -1286,11 +1333,13 @@ def test_an_unusable_approval_entry_approves_nothing(tree, monkeypatch, host, en
     assert pin.unapproved(cfg)
 
 
-@pytest.mark.parametrize("why", ["unreadable", "too large after"])
+@pytest.mark.parametrize("why", ["unreadable", "too large after", "the file from before"])
 def test_a_pin_never_leaves_a_pins_file_that_cannot_be_read(tree, monkeypatch, why):
-    # a pins file that cannot be read is never taken for an empty one, and a pin never writes
-    # one past what its readers read: either would drop every node's approvals and the pinned
-    # folders at the next write. The pin refuses and the file stays as it was.
+    # a node's pins file that cannot be read is never taken for an empty one, and a pin never
+    # writes one past what its readers read: either would drop that node's approvals and pinned
+    # folders at the next write. The pin refuses and the file stays as it was. (Before per-node
+    # files, these cases were the one shared pinned.toml; pin no longer writes that file, so a
+    # bad one blocks no pin and is left as it is: the third case.)
     import io
     from phiward import pin
     user = Path(os.environ["PHIWARD_CONFIG"])
@@ -1298,36 +1347,45 @@ def test_a_pin_never_leaves_a_pins_file_that_cannot_be_read(tree, monkeypatch, w
     _tool(tree / "node1" / "bin", "mytool")
     monkeypatch.setenv("PATH", f"{tree / 'node1' / 'bin'}:/usr/bin:/bin")
     monkeypatch.setattr(pin, "node_name", lambda: "FAKE-node1.example")
-    head = '[pinned]\nderived = ["/FAKE/pinned"]\n\n[approved_on]\n"FAKE-node2.example" = ["'
-    if why == "unreadable":
-        before = (head + 'x"]\n[[[\n').encode()
-    else:  # readable now (under 1 MiB); this node's list and the comments push it past
+    target = pin.pins_path() if why == "the file from before" else pin.node_file()
+    head = '[pinned]\nderived = ["/FAKE/pinned", "/FAKE/'
+    if why == "too large after":  # readable now (under 1 MiB); the comments push it past
         before = (head + "x" * (1024 * 1024 - 200 - len(head)) + '"]\n').encode()
-    with open(pin.pins_path(), "wb") as fh:
+    else:
+        before = (head + 'x"]\n[[[\n').encode()
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "wb") as fh:
         fh.write(before)
-    assert pin.pins_readable() == (why != "unreadable")  # each case is refused at its own step
+    assert pin.pins_readable() == (why == "too large after")  # each case at its own step
 
     class TtyIO(io.StringIO):
         def isatty(self):
             return True
     out = TtyIO()
-    assert pin.main([], TtyIO("\ny\n"), out) != 0, out.getvalue()
-    assert "pin refused" in out.getvalue() and "Nothing was written" in out.getvalue()
-    with open(pin.pins_path(), "rb") as fh:
+    code = pin.main([], TtyIO("\ny\n"), out)
+    with open(target, "rb") as fh:
         assert fh.read() == before
-    assert not [n for n in os.listdir(os.path.dirname(pin.pins_path())) if n.endswith(".tmp")]
+    for folder in (os.path.dirname(pin.pins_path()), pin.pins_folder()):
+        assert not [n for n in os.listdir(folder) if n.endswith(".tmp")]
+    if why == "the file from before":
+        assert code == 0 and pin.unapproved(config.load(str(tree / "repo"))) == [], out.getvalue()
+        return
+    assert code != 0, out.getvalue()
+    assert "pin refused" in out.getvalue() and "Nothing was written" in out.getvalue()
 
 
-def test_a_pin_on_a_node_without_a_name_says_it_approved_nothing(tree, monkeypatch):
-    # no node name: the folders are pinned, no program is approved (node_approvals), and pin
-    # says so instead of "Pinned"
+@pytest.mark.parametrize("name", ["", "a/b", "..", ".x", "x.", "x y"])
+def test_a_pin_on_a_node_without_a_name_says_it_approved_nothing(tree, monkeypatch, name):
+    # no usable node name (it names the node's pins file): nothing is approved, and pin
+    # refuses and says how to set one. (It pinned the folders before, when the folders were in
+    # one shared file; with a file per node, a node with no name has no file to write.)
     import io
     from phiward import pin
     user = Path(os.environ["PHIWARD_CONFIG"])
     user.write_text(user.read_text() + '\n[broker]\ncommands = ["mytool"]\n')
     _tool(tree / "node1" / "bin", "mytool")
     monkeypatch.setenv("PATH", f"{tree / 'node1' / 'bin'}:/usr/bin:/bin")
-    monkeypatch.setattr(pin, "node_name", lambda: "")
+    monkeypatch.setattr(pin, "node_name", lambda: name)
 
     class TtyIO(io.StringIO):
         def isatty(self):
@@ -1335,15 +1393,18 @@ def test_a_pin_on_a_node_without_a_name_says_it_approved_nothing(tree, monkeypat
     out = TtyIO()
     assert pin.main([], TtyIO("\ny\n"), out) != 0, out.getvalue()
     text = " ".join(out.getvalue().split())
-    assert "approved no program" in text and "host name" in text and "Pinned." not in text, text
-    assert pin.pins_readable() and pin.unapproved(config.load(str(tree / "repo")))
+    assert "pin refused" in text and "Local hostname" in text and "Pinned" not in text, text
+    assert not os.path.exists(pin.pins_folder())
+    assert pin.unapproved(config.load(str(tree / "repo")))
 
 
 @pytest.mark.parametrize("platform,scutil,want", [
-    ("darwin", (0, "FAKE-mac\n"), "FAKE-mac"),        # the local host name: not the network's
-    ("darwin", (1, ""), "FAKE-host.example"),        # none set: the host name
-    ("darwin", OSError, "FAKE-host.example"),
-    ("linux", (0, "FAKE-mac\n"), "FAKE-host.example"),  # Linux: the host name, no scutil
+    ("darwin", (0, "FAKE-mac\n"), "fake-mac"),        # the local host name: not the network's
+    # none set, or no answer: no name (it was the host name, which can differ between pin and
+    # the broker, so the two used different approvals; now no second name is ever taken)
+    ("darwin", (1, ""), ""),
+    ("darwin", OSError, ""),
+    ("linux", (0, "FAKE-mac\n"), "fake-host.example"),  # Linux: the host name, no scutil
 ])
 def test_a_node_is_named_by_a_name_the_network_does_not_change(monkeypatch, platform, scutil,
                                                                  want):

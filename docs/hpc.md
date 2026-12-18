@@ -444,20 +444,21 @@ that takes one (Lustre: mounted with `-o flock`); where it cannot, the broker do
 says why. Point `XDG_CACHE_HOME` at a local folder of the node if needed. Where a folder's lock
 cannot be checked, the broker leaves the folder, and `doctor` lists it too.
 
-Login nodes that share your home folder share phiward's pins file, but each node has its own
-program approvals, by the node's host name: `phiward pin` on one node approves the programs as
-that node finds them and leaves the other nodes' approvals alone, and a running broker on
-another node goes on. So run `phiward pin` on each node where a broker runs, also after you
-change a listed program: until then, that node keeps the version it approved. If two nodes pin
-at the same moment, one is refused and says so; run it again. Approvals from before 0.2.0 stay
-in the file as one list, which a node uses until it pins itself. Containers with one host name
-and one home folder share one list: give each its own host name (`--hostname`) or home folder,
-or the last pin's programs are the ones every one of them approves. Once you upgrade, run no older
-phiward's `pin` or `setup` on that home: it writes the file again without the nodes' lists, and
-then those nodes use the old list or approve nothing. A pin refuses, and leaves the file as it
-is, when the file cannot be read: fix it, or remove it (that removes every node's approvals and
-the pinned folders), then pin again. It also refuses when the file would grow past what phiward
-reads (1 MiB): remove the lists of nodes that no longer run a broker, then pin again.
+Login nodes that share your home folder each keep their own pins file, named by the node's host
+name: `pinned/<node>.toml` next to your config. `phiward pin` on a node writes only that node's
+file, with the programs as that node finds them and the protected folders it finds, so two
+nodes that pin at the same moment never undo each other, and a running broker on another node
+goes on. Every node protects the folders that any node pinned. So run `phiward pin` on each node
+where a broker runs, also after you change a listed program: until then, that node keeps the
+version it approved. A folder pinned on another node is dropped there, not here. The
+`pinned.toml` from before stays as it is, read but never written: its folders stay pinned, and
+a node with no file of its own uses its approvals until it pins. Remove the file of a node that
+no longer runs a broker by hand. Containers with one host name and one home folder share one
+file: give each its own host name (`--hostname`) or home folder. Once you upgrade, run no older
+phiward's `pin` or `setup` on that home: it writes `pinned.toml` again, which the newer nodes do
+not use for their approvals. A pin refuses, and leaves its file as it is, when that file cannot
+be read (fix it, or remove it: that removes this node's approvals and pinned folders) or would
+grow past what phiward reads (1 MiB).
 
 A probe of Claude Code's sandbox engine (`@anthropic-ai/sandbox-runtime` 0.0.81) on a RHEL 8
 login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:

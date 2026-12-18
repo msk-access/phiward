@@ -157,7 +157,7 @@ def test_a_new_file_where_there_are_no_hard_links_is_refused_plainly(tree, monke
             f'[protected_paths]\nroots = ["{tree}/phi"]\n[broker]\ncommands = ["FAKE-tool"]\n')
         monkeypatch.setattr(pin, "program_record",
                             lambda cfg, path=None: ["a" * 64 + "  /FAKE/bin/FAKE-tool"])
-        target = Path(pin.pins_path())
+        target = Path(pin.node_file())  # the node's own pins file (was the shared pinned.toml)
 
         class TtyIO(io.StringIO):
             def isatty(self):

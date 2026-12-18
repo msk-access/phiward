@@ -4,17 +4,18 @@ operator sees them now.
 Derived roots (the git folders around a root, snapshot folders, other mounts of the same data)
 are worked out from paths the agent may be able to write: a `.git` file planted closer to a root
 would otherwise make the real git folder stop being protected on the next load. `pin` writes the
-derived roots found from the operator's view to `pinned.toml` next to the user config (a guard
-file: the agent cannot write it). Every later load uses the pinned folders and the folders it
-finds, so a planted file can add protection but never remove a pinned folder. `doctor` warns
-when the two differ.
+derived roots found from the operator's view to this node's pins file, `pinned/<node>.toml` next
+to the user config (a guard file: the agent cannot write it). Every later load uses the folders
+pinned by every node and the folders it finds, so a planted file can add protection but never
+remove a pinned folder. `doctor` warns when the two differ.
 
 It also approves the programs of `[broker] commands`: it lists each one with its path and a mark
 (new, changed, not installed, a link that never runs, cannot be read), and after a yes records
 the content of each. The broker runs only programs whose content is approved, and refuses every
 request while one differs. Approval is per node (`node_name`: on macOS the computer's local
-host name, elsewhere the host name): login nodes that share a home folder share the pins file,
-and a pin on one node keeps the other nodes' approvals.
+host name, elsewhere the host name): each node writes only its own file, so login nodes that
+share a home folder never undo each other's pins, also when they pin at the same moment. The
+`pinned.toml` from before is read, never written.
 
 It runs only on a terminal (the operator's), shows the list, and writes after a yes. `setup`
 pins after it writes the config.
@@ -22,8 +23,9 @@ pins after it writes the config.
 
 import functools
 import os
+import re
 import sys
-from typing import Any, List, Optional, Sequence, TextIO
+from typing import Any, List, Optional, Sequence, TextIO, Tuple
 
 from phiward import config
 
@@ -36,7 +38,79 @@ USAGE = ("Approve the programs of [broker] commands as this node finds them now 
 
 
 def pins_path(env: Optional[dict] = None) -> str:
+    """The pins file from before per-node files: read (its folders, and the approvals of a node
+    with no file of its own), never written again."""
     return os.path.join(os.path.dirname(config.user_config_path(env)), "pinned.toml")
+
+
+def pins_folder(env: Optional[dict] = None) -> str:
+    """The nodes' pins files, `<node>.toml` each: a node writes only its own."""
+    return os.path.join(os.path.dirname(config.user_config_path(env)), "pinned")
+
+
+# a node name that is also a safe file name (lower case: a file system may not tell case apart);
+# `replace_checked`'s temp files start with a dot, so they never match
+_NODE = re.compile(r"[a-z0-9](?:[a-z0-9._-]{0,250}[a-z0-9])?")
+
+
+def node_file(env: Optional[dict] = None) -> str:
+    """This node's own pins file; "" when the node has no usable name (nothing is approved)."""
+    n = node_name().lower()
+    return os.path.join(pins_folder(env), n + ".toml") if _NODE.fullmatch(n) else ""
+
+
+def _node_files(env: Optional[dict] = None) -> List[str]:
+    """Every node's pins file (OSError when the folder is there and cannot be listed)."""
+    folder = pins_folder(env)
+    try:
+        names = os.listdir(folder)
+    except FileNotFoundError:
+        return []
+    return [os.path.join(folder, n) for n in sorted(names)
+            if n.endswith(".toml") and _NODE.fullmatch(n[:-5])]
+
+
+def _parse(path: str, follow: bool = False) -> Tuple[str, Any]:
+    """("none", None) when there is no file, ("bad", None) when it cannot be read, else ("ok",
+    the parsed file)."""
+    from phiward import _toml
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return "none", None
+    except OSError:
+        return "bad", None
+    try:
+        return "ok", _toml.load_file(path, follow=follow)[0]
+    except Exception:  # noqa: BLE001 - a file there that cannot be read
+        return "bad", None
+
+
+def _derived(raw: Any) -> List[str]:
+    v = raw.get("pinned", {}) if isinstance(raw, dict) else {}
+    v = v.get("derived", []) if isinstance(v, dict) else []
+    return [x for x in v if isinstance(x, str) and x.startswith("/")] if isinstance(v, list) else []
+
+
+def unreadable_pins(env: Optional[dict] = None) -> List[str]:
+    """The pins files there that cannot be read (their folders are then not pinned)."""
+    out = [pins_path(env)] if _parse(pins_path(env), follow=True)[0] == "bad" else []
+    try:
+        files = _node_files(env)
+    except OSError:
+        return out + [pins_folder(env)]
+    return out + [f for f in files if _parse(f)[0] == "bad"]
+
+
+def pins_state(env: Optional[dict] = None) -> str:
+    """"none" (no pins file yet), "unreadable" (one that cannot be read) or "ok"."""
+    if unreadable_pins(env):
+        return "unreadable"
+    try:
+        there = os.path.lexists(pins_path(env)) or bool(_node_files(env))
+    except OSError:
+        return "unreadable"
+    return "ok" if there else "none"
 
 
 def pinnable(cfg: config.Config) -> List[str]:
@@ -45,16 +119,16 @@ def pinnable(cfg: config.Config) -> List[str]:
 
 
 def read_pins(env: Optional[dict] = None) -> List[str]:
-    from phiward import _toml
-    path = pins_path(env)
-    if not os.path.isfile(path):
-        return []
+    """The pinned folders of every node, and of the file from before: a file that cannot be read
+    pins nothing (doctor reports it)."""
+    out = set(_derived(_parse(pins_path(env), follow=True)[1]))
     try:
-        raw, _ = _toml.load_file(path)
-    except Exception:  # noqa: BLE001 - a bad file pins nothing; doctor reports it
-        return []
-    v = raw.get("pinned", {}).get("derived", []) if isinstance(raw, dict) else []
-    return [x for x in v if isinstance(x, str) and x.startswith("/")]
+        files = _node_files(env)
+    except OSError:
+        files = []
+    for f in files:
+        out.update(_derived(_parse(f)[1]))
+    return sorted(out)
 
 
 def program_record(cfg: config.Config, path: Optional[str] = None) -> List[str]:
@@ -83,10 +157,11 @@ def program_record(cfg: config.Config, path: Optional[str] = None) -> List[str]:
 
 @functools.lru_cache(maxsize=None)
 def node_name() -> str:
-    """This node's name, which keys its approvals: on macOS the computer's local host name
-    (Sharing; it does not follow the network, as the host name can with Wi-Fi or a VPN), else
-    the host name. Empty when there is none: nothing is then approved. Asked once: a broker
-    keeps its node's name while it runs."""
+    """This node's name, which names its pins file (`node_file`): on macOS the computer's local
+    host name (Sharing; it does not follow the network, as the host name can with Wi-Fi or a
+    VPN), and only that (no other name, so `pin` and the broker never use two); elsewhere the
+    host name. Lower case. Empty when there is none: nothing is then approved, and `pin` refuses.
+    Asked once: a broker keeps its node's name while it runs."""
     import socket
     if sys.platform == "darwin":
         import subprocess
@@ -94,12 +169,11 @@ def node_name() -> str:
             r = subprocess.run(["/usr/sbin/scutil", "--get", "LocalHostName"],
                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                timeout=10)
-            if r.returncode == 0 and r.stdout.strip():
-                return r.stdout.strip()
         except (OSError, subprocess.SubprocessError, ValueError):
-            pass
+            return ""
+        return r.stdout.strip().lower() if r.returncode == 0 else ""
     try:
-        return socket.gethostname()
+        return socket.gethostname().lower()
     except OSError:
         return ""
 
@@ -109,31 +183,42 @@ def _texts(v: Any) -> Optional[List[str]]:
 
 
 def node_approvals(raw: Any) -> Optional[List[str]]:
-    """This node's approvals in a parsed pins file, or None when they cannot be read (nothing
-    is then approved). Nodes that share a home folder share the file: each node's `pin` writes
-    its own list under `[approved_on]`, by `node_name`. A node with no list of its own uses the
-    one list of a file from before 0.2.0 (`[programs] approved`), which no pin rewrites. Never
-    another node's list: an unusable list of this node's, or no node name, approves nothing."""
-    host = node_name()
+    """This node's approvals in the file from before per-node files (`pins_path`), or None when
+    they cannot be read (nothing is then approved): its list under `[approved_on]` (by node
+    name), else the one list (`[programs] approved`). Never another node's list: an unusable
+    list of this node's, or no node name, approves nothing."""
+    host = node_name().lower()
     if not isinstance(raw, dict) or not host:
         return None
     on = raw.get("approved_on", {})
     if not isinstance(on, dict):
         return None
-    if host in on:
-        return _texts(on[host])
+    mine = [k for k in on if isinstance(k, str) and k.lower() == host]
+    if mine:
+        return _texts(on[mine[0]]) if len(mine) == 1 else None
     progs = raw.get("programs", {})
     return _texts(progs.get("approved", [])) if isinstance(progs, dict) else None
 
 
+def this_node_approvals(env: Optional[dict] = None) -> Optional[List[str]]:
+    """This node's approvals, or None when they cannot be read (nothing is then approved): its
+    own pins file's list; with no file yet, its list in the file from before (read only)."""
+    path = node_file(env)
+    if not path:
+        return None
+    state, raw = _parse(path)
+    if state == "ok":
+        progs = raw.get("programs", {})
+        return _texts(progs.get("approved", [])) if isinstance(progs, dict) else None
+    if state == "bad":
+        return None
+    state, raw = _parse(pins_path(env), follow=True)
+    return [] if state == "none" else node_approvals(raw) if state == "ok" else None
+
+
 def read_approved(env: Optional[dict] = None) -> List[str]:
-    """This node's approvals (`node_approvals`); none when the file cannot be read."""
-    from phiward import _toml
-    try:
-        raw, _ = _toml.load_file(pins_path(env))
-    except Exception:  # noqa: BLE001 - nothing approved
-        return []
-    return node_approvals(raw) or []
+    """This node's approvals (`this_node_approvals`); none when they cannot be read."""
+    return this_node_approvals(env) or []
 
 
 def unapproved(cfg: config.Config, env: Optional[dict] = None,
@@ -182,39 +267,30 @@ def _shown_path(path: str) -> str:
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda m: "\\x%02x" % ord(m.group()), path)
 
 
-def node_view(env: Optional[dict] = None) -> Optional[bytes]:
-    """What the pins file decides on this node (the pinned folders and this node's approvals),
-    for the broker's config fingerprint: a pin on another node that shares the file changes
-    neither. None when the file cannot be parsed (the broker then takes its bytes)."""
+def node_view(env: Optional[dict] = None) -> bytes:
+    """What the pins decide on this node, for the broker's config fingerprint: the pinned
+    folders (of every node), this node's approvals and which pins files cannot be read. Another
+    node's pin changes it only when it changes the pinned folders."""
     import json
-    from phiward import _toml
-    try:
-        raw, _ = _toml.load_file(pins_path(env))
-    except Exception:  # noqa: BLE001
-        return None
-    pinned = raw.get("pinned") if isinstance(raw, dict) else None
-    return json.dumps([pinned, node_approvals(raw)], sort_keys=True).encode()
+    return json.dumps([read_pins(env), this_node_approvals(env), unreadable_pins(env)]).encode()
 
 
 def pins_readable(env: Optional[dict] = None) -> bool:
-    from phiward import _toml
-    try:
-        _toml.load_file(pins_path(env))
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+    return not unreadable_pins(env)
 
 
-# why a node approves nothing (node_name is empty)
-NAMELESS = "this node has no name (its host name is empty), so no program can be approved on it"
+# why a node cannot pin, and approves nothing (`node_file` is "")
+NAMELESS = ("this node has no name to keep its pins under (its host name is empty or not a "
+            "plain name; on a Mac, set one in System Settings > General > Sharing > Local "
+            "hostname)")
 
 # write_pins' `seen` when no list was shown first: the pins file is read at the write
 READ_NOW = object()
 
 
 def _read_for_write(path: str) -> Any:
-    """The pins file, parsed for a rewrite: {} when there is none. One that is there and cannot
-    be read refuses (safeio.CheckFailed): a rewrite would drop every node's approvals and the
+    """This node's pins file, parsed for a rewrite: {} when there is none. One that is there and
+    cannot be read refuses (safeio.CheckFailed): a rewrite would drop this node's approvals and
     pinned folders."""
     from phiward import _toml, safeio
     try:
@@ -223,8 +299,8 @@ def _read_for_write(path: str) -> Any:
         return {}
     except Exception as exc:  # noqa: BLE001 - refused, never taken for an empty file
         raise safeio.CheckFailed(
-            f"{path} cannot be read ({exc}). Fix it, or remove it (that removes every node's "
-            "approvals and the pinned folders), then run `phiward pin` again") from None
+            f"{path} cannot be read ({exc}). Fix it, or remove it (that removes this node's "
+            "approvals and pinned folders), then run `phiward pin` again") from None
 
 
 def _readable(path: str) -> str:
@@ -242,43 +318,41 @@ def _readable(path: str) -> str:
 def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str] = (),
                drop: Sequence[str] = (), approve: bool = True,
                programs: Optional[Sequence[str]] = None, seen: Any = READ_NOW) -> int:
-    """Pin what is found now, keep what was pinned, plus `add`, minus `drop`. `programs`: the
-    scan the operator was shown, approved as it is (no new scan); without it, a scan now.
-    `seen`: the pins file as it was when its list was shown (`safeio.snapshot`; READ_NOW: read
-    it here); a file that changed since (another `pin` or setup wrote it) is not replaced
-    (safeio.Changed). A pins file that cannot be read, or a new one its readers would not read
-    (past their size limit), is not written (safeio.CheckFailed)."""
-    from phiward.setup_cmd import _quote, _value
-    path = pins_path(env)
-    items = sorted((set(pinnable(cfg)) | set(read_pins(env)) | set(add)) - set(drop))
-    text = ("# Derived protected folders pinned by `phiward pin` (the agent cannot write\n"
-            "# this file). Every load protects these, as well as what it finds itself.\n\n"
-            f"[pinned]\nderived = {_value(items)}\n")
-    raw = _read_for_write(path)
-    table = raw.get("programs", {}) if isinstance(raw, dict) else {}
-    on = raw.get("approved_on", {}) if isinstance(raw, dict) else {}
-    # an [approved_on] that is not a table approves nothing on any node: the list from before
-    # stays unused (dropped), so no node falls back to it
-    old = (_texts(table.get("approved")) if isinstance(table, dict) and isinstance(on, dict)
-           else None)
-    if old:  # the one list of a file from before 0.2.0: kept as it is, for nodes without theirs
-        text += ("\n# Approvals from before 0.2.0: used by a node with no list of its own "
-                 "below.\n"
-                 f"[programs]\napproved = {_value(old)}\n")
-    # another node's list that cannot be read is kept as an empty one: that node approves
-    # nothing, as before this write, and never falls back to the list from before
-    on = ({h: v if _texts(v) is not None else [] for h, v in on.items()}
-          if isinstance(on, dict) else {})
-    host = node_name()  # none: nothing new is approved (node_approvals)
-    # this node's listed programs as they are now, or (approve=False) its approvals made before
-    if host and approve:
-        on[host] = program_record(cfg) if programs is None else list(programs)
-    text += ("\n# The programs [broker] commands allows, as approved on each node (by node "
-             "name;\n# nodes may share this file): the broker runs no listed program whose "
-             "content differs.\n[approved_on]\n"
-             + "".join(f"{_quote(h)} = {_value(on[h])}\n" for h in sorted(on)))
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    """Write this node's own pins file (`node_file`; no other node writes it, so pins on two
+    nodes never undo each other): the folders found now and pinned here before, plus `add`,
+    minus `drop`, and this node's approvals. `programs`: the scan the operator was shown,
+    approved as it is (no new scan); without it, a scan now; `approve=False`: the approvals
+    made before (with no file yet, those of the file from before). `seen`: the file as it was
+    when its list was shown (`safeio.snapshot`; READ_NOW: read it here); a file that changed
+    since (another `pin` or setup wrote it) is not replaced (safeio.Changed). A node with no
+    name, a pins file of its own that cannot be read, or a new one its readers would not read
+    (past their size limit) is not written (safeio.CheckFailed)."""
+    import stat
     from phiward import safeio
+    from phiward.setup_cmd import _value
+    path = node_file(env)
+    if not path:
+        raise safeio.CheckFailed(NAMELESS)
+    raw = _read_for_write(path)
+    items = sorted((set(pinnable(cfg)) | set(_derived(raw)) | set(add)) - set(drop))
+    if approve:
+        approved = program_record(cfg) if programs is None else list(programs)
+    else:
+        approved = this_node_approvals(env) or []
+    text = (f"# Pinned on node {node_name().lower()} by `phiward pin` (the agent cannot write "
+            "this file);\n# each node writes only its own file in this folder.\n\n"
+            "# Derived protected folders: every load, on every node, protects these as well as "
+            "what it finds.\n"
+            f"[pinned]\nderived = {_value(items)}\n\n"
+            "# The programs [broker] commands allows on this node: the broker runs no listed "
+            "program\n# whose content differs.\n"
+            f"[programs]\napproved = {_value(sorted(set(approved)))}\n")
+    folder = pins_folder(env)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    st = os.lstat(folder)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise safeio.CheckFailed(f"{folder} is not a folder of yours: remove it, then run "
+                                 "`phiward pin` again")
     safeio.replace_checked(path, safeio.snapshot(path) if seen is READ_NOW else seen, text,
                            check=_readable)
     return 0
@@ -306,23 +380,34 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
         fout.write(f"pin refused: the config cannot be used: {cfg.problem}\n")
         return 3
     from phiward import safeio
+    path = node_file()
+    if not path:
+        fout.write(f"pin refused: {NAMELESS}. Nothing was written.\n")
+        return 3
+    node = node_name().lower()
     try:  # what is shown is what the write replaces
-        seen = safeio.snapshot(pins_path())
+        seen = safeio.snapshot(path)
     except OSError as exc:
-        fout.write(f"pin refused: {pins_path()} is not a plain file of yours ({exc}); remove it, "
+        fout.write(f"pin refused: {path} is not a plain file of yours ({exc}); remove it, "
                    "then run `phiward pin` again\n")
         return 3
     try:  # a file there that cannot be read: never shown, nor rewritten, as an empty one
-        _read_for_write(pins_path())
+        mine = set(_derived(_read_for_write(path)))
     except safeio.CheckFailed as exc:
         fout.write(f"pin refused: {exc}. Nothing was written.\n")
         return 3
     found = set(pinnable(cfg))
-    items = sorted(found | set(read_pins()))
-    fout.write(f"Derived protected folders to pin ({len(items)}):\n")
+    items = sorted(found | mine)
+    fout.write(f"Derived protected folders to pin on {node} ({len(items)}):\n")
     for k, d in enumerate(items, 1):
         mark = "" if d in found else "   (pinned before, not found now)"
         fout.write(f"  {k}. {d}{mark}\n")
+    elsewhere = sorted(set(read_pins()) - set(items))
+    if elsewhere:  # never dropped from here: another node's file, or the file from before
+        fout.write(f"Also pinned by other nodes, or in {pins_path()} ({len(elsewhere)}; kept: "
+                   "drop them where they are pinned):\n")
+        for d in elsewhere:
+            fout.write(f"     {d}\n")
     fout.write("Numbers to drop (for example 2 5), or an empty line to keep all: ")
     fout.flush()
     drop: List[str] = []
@@ -333,17 +418,13 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     if progs:
         lines = describe(cfg, records=progs)
         missing = sum(1 for x in lines if x.endswith("(not installed)"))
-        fout.write("Programs of [broker] commands to approve as they are now "
+        fout.write(f"Programs of [broker] commands to approve on {node} as they are now "
                    f"({len(lines) - missing} found, {missing} not installed here):\n")
         for line in lines:
             if not line.endswith("(not installed)"):
                 fout.write(f"  {line}\n")
-    nameless = bool(progs) and not node_name()  # approvals are kept by node name
-    if nameless:
-        fout.write(f"{NAMELESS}; only the folders are written.\n")
-    fout.write(f"Write {len(items) - len(drop)} pin(s)"
-               + (" and the programs" if progs and not nameless else "")
-               + f" to {pins_path()}? [y/N] ")
+    fout.write(f"Write {len(items) - len(drop)} pin(s)" + (" and the programs" if progs else "")
+               + f" to {path}? [y/N] ")
     fout.flush()
     if fin.readline().strip().lower() not in ("y", "yes"):
         fout.write("Nothing was written.\n")
@@ -357,13 +438,10 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
         fout.write(f"pin refused: {exc}. Nothing was written.\n")
         return 3
     except safeio.Changed:
-        fout.write(f"pin refused: {pins_path()} changed since it was shown (another `phiward pin` "
+        fout.write(f"pin refused: {path} changed since it was shown (another `phiward pin` "
                    "or setup wrote it). Nothing was written; run `phiward pin` again.\n")
         return 3
-    if nameless:
-        fout.write(f"Pinned the folders, but approved no program: {NAMELESS}. Set it, then run "
-                   "`phiward pin` again.\n")
-        return 3
     from phiward import broker
-    fout.write(f"Pinned. Restart the broker so it uses them: {broker.restart_hint()}.\n")
+    fout.write(f"Pinned on {node}. Restart the broker so it uses them: "
+               f"{broker.restart_hint()}.\n")
     return 0

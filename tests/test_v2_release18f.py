@@ -542,12 +542,14 @@ def test_inv3_pin_refuses_when_the_approvals_changed_since_it_showed_them(tree, 
         def readline(self, *a):
             line = super().readline(*a)
             if line.strip() == "y":
-                os.makedirs(os.path.dirname(pin.pins_path()), exist_ok=True)
-                with open(pin.pins_path(), "w") as fh:
-                    fh.write(newer)  # another session's approval, while this one waited
+                # another session's approval on this node, while this one waited: in the
+                # node's own pins file (before per-node files, the shared pinned.toml)
+                os.makedirs(pin.pins_folder(), exist_ok=True)
+                with open(pin.node_file(), "w") as fh:
+                    fh.write(newer)
             return line
     out = TtyIO()
     assert pin.main([], Late("\ny\n"), out) != 0, out.getvalue()
     assert "changed since" in out.getvalue() and "phiward pin" in out.getvalue(), out.getvalue()
-    with open(pin.pins_path()) as fh:
+    with open(pin.node_file()) as fh:
         assert fh.read() == newer

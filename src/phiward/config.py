@@ -647,6 +647,7 @@ def guard_files(env: Optional[Dict[str, str]] = None) -> List[str]:
     out.append(os.path.join(home, ".phiward", "backups"))
     # the pinned derived roots (phiward pin): the agent must not unpin them
     out.append(os.path.join(os.path.dirname(user), "pinned.toml"))
+    out.append(os.path.join(os.path.dirname(user), "pinned"))  # each node's (pin.pins_folder)
     return out
 
 

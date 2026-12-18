@@ -1049,21 +1049,27 @@ def main(argv: List[str]) -> int:
     if cfg.has_protected_paths:
         pinned = set(pin.read_pins())
         found = set(pin.pinnable(cfg))
-        if not os.path.exists(pin.pins_path()):
+        bad = pin.unreadable_pins()
+        if pin.pins_state() == "none":
             print("NOTE: no derived protected folders are pinned yet; run `phiward pin` in "
                   "your own terminal (it records the git folders, snapshots and other mounts "
                   "found now, so a file the agent plants later cannot hide them)")
-        elif not pin.pins_readable():
-            print("WARNING: pinned.toml cannot be read; nothing is pinned. Fix it, or remove "
-                  "it (that removes every node's approvals and the pinned folders), then run "
-                  "`phiward pin`")
+        elif bad:
+            print(f"WARNING: {len(bad)} pins file(s) cannot be read, so the folders they pin "
+                  "are not protected (doctor --show-paths names them). Fix each one, or remove "
+                  "it (that removes its node's approvals and pinned folders), then run `phiward "
+                  "pin` on that node")
+            if show:
+                for f in bad:
+                    print(f"  cannot be read: {f}")
         else:
             if found - pinned:
                 print(f"WARNING: {len(found - pinned)} derived protected folder(s) are found now "
                       "but not pinned; check them (doctor --show-paths) and run `phiward pin`")
             if pinned - found:
                 print(f"WARNING: {len(pinned - found)} folder(s) are pinned but not found now; "
-                      "check them (doctor --show-paths) and drop wrong ones with `phiward pin`")
+                      "check them (doctor --show-paths) and drop wrong ones with `phiward pin` "
+                      "on the node that pinned them")
             if show:
                 for d in sorted(found - pinned):
                     print(f"  found, not pinned: {d}")
@@ -2114,13 +2120,12 @@ def _approved_programs(pins: str) -> Tuple[Any, Any]:
     "none"."""
     import hashlib
     import re
-    from phiward import _toml, pin
+    from phiward import pin
     if pins == "none":
         return 0, None
     if pins != "ok":
         return UNKNOWN, UNKNOWN
-    raw, _ = _toml.load_file(pin.pins_path())
-    records = pin.node_approvals(raw)  # this node's: nodes of a shared home share the file
+    records = pin.this_node_approvals()  # this node's: each node has its own
     if records is None:
         return UNKNOWN, UNKNOWN
     records = sorted(set(records))
@@ -2223,19 +2228,7 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         out["packs"] = _field(packs)
 
         def pinned() -> Dict[str, Any]:
-            try:  # only a file that is not there is "none": any other failure is unreadable
-                os.lstat(pin.pins_path())
-                absent = False
-            except FileNotFoundError:
-                absent = True
-            except OSError:
-                absent = False
-            if absent:
-                pins = "none"
-            elif not pin.pins_readable():
-                pins = "unreadable"
-            else:
-                pins = "ok"
+            pins = pin.pins_state()  # only no file at all is "none": any other failure unreadable
             if pins == "ok" and cfg.has_protected_paths:
                 have, found = set(pin.read_pins()), set(pin.pinnable(cfg))
                 fnp, pnf = len(found - have), len(have - found)
