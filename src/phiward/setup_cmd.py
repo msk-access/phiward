@@ -1702,10 +1702,14 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                 pinned_cfg, env=pe0, approve=approve, programs=records, seen=pins_seen))
         except OSError as exc:
             why = ("it changed since setup read it" if isinstance(exc, safeio.Changed)
-                   else str(exc) if isinstance(exc, safeio.NoHardLinks) else type(exc).__name__)
-            ask.say(f"Not pinned ({why}); run `phiward pin` later")
+                   else str(exc) if isinstance(exc, (safeio.NoHardLinks, safeio.CheckFailed))
+                   else type(exc).__name__)
+            ask.say(f"Not pinned ({why})" if isinstance(exc, safeio.CheckFailed)
+                    else f"Not pinned ({why}); run `phiward pin` later")
         else:
             _WRITES.append("recorded the pins (as `phiward pin` does)")
+            if approve and records and not pin.node_name():
+                ask.say(f"Approved no program: {pin.NAMELESS}. Set it, then run `phiward pin`.")
             n = len(pin.pinnable(pinned_cfg))
             if n:
                 ask.say(f"Recorded {n} folder(s) that phiward protects with your roots (git "

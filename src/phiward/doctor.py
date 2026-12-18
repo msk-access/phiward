@@ -1054,7 +1054,9 @@ def main(argv: List[str]) -> int:
                   "your own terminal (it records the git folders, snapshots and other mounts "
                   "found now, so a file the agent plants later cannot hide them)")
         elif not pin.pins_readable():
-            print("WARNING: pinned.toml cannot be read; nothing is pinned (run phiward pin)")
+            print("WARNING: pinned.toml cannot be read; nothing is pinned. Fix it, or remove "
+                  "it (that removes every node's approvals and the pinned folders), then run "
+                  "`phiward pin`")
         else:
             if found - pinned:
                 print(f"WARNING: {len(found - pinned)} derived protected folder(s) are found now "
@@ -2107,8 +2109,9 @@ def mcp_counts(project: str, home: str) -> Any:
 
 def _approved_programs(pins: str) -> Tuple[Any, Any]:
     """(how many distinct approved records carry a content hash, one sha256 over the distinct
-    approved records), by the pins file's state: none, (0, None); unreadable, unknown; ok, the
-    file read once here: an `approved` that is not a list of text is unknown, never "none"."""
+    approved records of this node), by the pins file's state: none, (0, None); unreadable,
+    unknown; ok, the file read once here: a list that is not a list of text is unknown, never
+    "none"."""
     import hashlib
     import re
     from phiward import _toml, pin
@@ -2117,9 +2120,8 @@ def _approved_programs(pins: str) -> Tuple[Any, Any]:
     if pins != "ok":
         return UNKNOWN, UNKNOWN
     raw, _ = _toml.load_file(pin.pins_path())
-    progs = raw.get("programs", {}) if isinstance(raw, dict) else None
-    records = progs.get("approved", []) if isinstance(progs, dict) else None
-    if not isinstance(records, list) or not all(isinstance(r, str) for r in records):
+    records = pin.node_approvals(raw)  # this node's: nodes of a shared home share the file
+    if records is None:
         return UNKNOWN, UNKNOWN
     records = sorted(set(records))
     if not records:

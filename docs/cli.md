@@ -40,7 +40,9 @@ usage: phiward setup [--from TEAM.toml]
 
 ### phiward pin
 
-Approve the programs of `[broker] commands`, and record the derived protected folders.
+Approve the programs of `[broker] commands` on this node, and record the derived protected
+folders. Nodes that share your home folder keep their own approvals
+([hpc.md](hpc.md#claude-code-on-the-login-node)).
 Guide: [Run a script the agent wrote](daily-use.md#run-a-script-the-agent-wrote).
 
 ```text

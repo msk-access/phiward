@@ -565,8 +565,9 @@ def listed_programs(cfg: "config.Config", path: str) -> List[str]:
 
 def config_print(path: Optional[str] = None) -> str:
     """A fingerprint of what decides what the gateway may do and what it masks: the user config,
-    the pins, and the names and pack files the config names. Content and resolved place only
-    (an editor's same-content save, or `phiward setup` writing the same text, changes nothing).
+    the pins (what they decide on this node: `pin.node_view`), and the names and pack files the
+    config names. Content and resolved place only (an editor's same-content save, or `phiward
+    setup` writing the same text, changes nothing).
     The broker takes it at start and refuses requests when it changes, so a change that the
     agent manages to make has no effect until the operator restarts the broker. `path` is the
     PATH on which listed programs are found (doctor passes the running broker's); by default
@@ -574,7 +575,8 @@ def config_print(path: Optional[str] = None) -> str:
     import hashlib
     from phiward import pin
     h = hashlib.sha256()
-    files = [config.user_config_path(), pin.pins_path()]
+    pins = pin.pins_path()
+    files = [config.user_config_path(), pins]
     cfg = None
     try:
         cfg = config.load("/")
@@ -587,6 +589,12 @@ def config_print(path: Optional[str] = None) -> str:
     for f in files:
         real = os.path.realpath(os.path.expanduser(f))
         h.update(real.encode("utf-8", "surrogateescape") + b"\0")
+        # the pins: what they decide on this node, so a pin on another node of a shared home
+        # does not stop this broker
+        view = pin.node_view() if f == pins and os.path.isfile(real) else None
+        if view is not None:
+            h.update(b"pins:" + hashlib.sha256(view).digest())
+            continue
         try:
             with open(real, "rb") as fh:
                 h.update(hashlib.sha256(fh.read(1 << 24)).digest())
