@@ -254,12 +254,18 @@ def test_claude_config_dir_is_where_claude_code_reads(tree, monkeypatch):
     (["doctor", "--headless"], ""),
     (["doctor", "--json"], ""),
 ])
-def test_a_relative_claude_config_dir_is_refused(tree, home, monkeypatch, capsys, argv, stdin):
+@pytest.mark.parametrize("value", ["cc", "lnk/../cc"])
+def test_a_relative_claude_config_dir_is_refused(tree, home, monkeypatch, capsys, argv, stdin,
+                                                 value):
     """Claude Code takes a relative $CLAUDE_CONFIG_DIR in the folder it starts in (measured,
     2.1.329), so phiward cannot tell which settings and `.claude.json` it reads: every command
-    refuses with that cause and the step, and nothing is written there."""
+    refuses with that cause and the step, and nothing is written there. So does an absolute one
+    with a `..` part: after a link, the file system and a path's spelling name two folders."""
     from phiward import cli, pathid
     (tree / "repo" / "cc").mkdir()
+    if value != "cc":
+        os.symlink(tree / "pub", tree / "repo" / "lnk")
+        value = str(tree / "repo" / value)
     (tree / "repo" / "cc" / ".claude.json").write_text(
         json.dumps({"mcpServers": {"srv": BARE}}))
     def files():
@@ -271,7 +277,7 @@ def test_a_relative_claude_config_dir_is_refused(tree, home, monkeypatch, capsys
                             "permission_mode": "default"})
     monkeypatch.chdir(tree / "repo")
     monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "cc")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", value)
     monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
     code = cli.main(argv)
     out = capsys.readouterr()

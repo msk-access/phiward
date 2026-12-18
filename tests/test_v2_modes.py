@@ -195,7 +195,8 @@ def test_launch_and_the_gateway_hide_the_config_dir_wherever_it_is(tree, where):
 @pytest.mark.timeout(60)
 @pytest.mark.parametrize("case", ["mode-a", "launched", "unwritable", "bad-line", "stale",
                                   "control-char", "control-char-link", "fifo", "too-large",
-                                  "dangling-link", "dangling-dir-link", "dangling-home"])
+                                  "dangling-link", "dangling-dir-link", "dangling-home",
+                                  "link-back"])
 def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     # a broker started from an older login service does not know the folder: phiward keeps a
     # record of it, which the hook writes before each tool call (not under launch)
@@ -236,6 +237,19 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
         os.symlink(tree / "gone.home", home)
         monkeypatch.setenv("HOME", str(home))
         rec = home / ".phiward" / "claude-config-dirs"
+    if case == "link-back":  # the link comes back (a volume mounts) while the gateway reads
+        rec.parent.rmdir()
+        os.symlink(tree / "gone.d", rec.parent)
+        lexists = os.path.lexists
+        def mount(path):
+            there = lexists(path)
+            if str(path) == str(rec.parent) and not (tree / "gone.d").exists():
+                (tree / "gone.d").mkdir()
+                (tree / "gone.d" / "claude-config-dirs").write_text(f"{tree / 'gone'}\n")
+            return there
+        monkeypatch.setattr(os.path, "lexists", mount)
+        assert str(tree / "gone") in hidden.paths({"HOME": str(home)})
+        return
     before = rec.read_text() if rec.is_file() else None
     p = {"session_id": "s", "hook_event_name": "PreToolUse", "cwd": str(tree / "repo"),
          "permission_mode": "default", "tool_name": "Read",
@@ -248,8 +262,14 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
         # the step keeps the folders still in use, and the record is never missing on the
         # way: a gateway command in that window would not hide them
         assert "remove it" not in err.getvalue() and "aside" not in err.getvalue()
-        if case not in ("control-char", "control-char-link", "too-large"):  # a read error
-            assert "`mv`" in err.getvalue(), err.getvalue()
+        text = err.getvalue()
+        if case in ("dangling-dir-link", "dangling-home"):  # no place for a new file there
+            assert "target of" in text and "next to" not in text, text
+        elif case not in ("control-char", "control-char-link", "too-large"):  # a read error
+            # nothing adds a folder between the new file and the `mv` (it would be dropped)
+            assert "close every Claude Code session" in text and "`mv`" in text, text
+        # `mv` onto a folder puts the file inside it
+        assert ("is a folder" in text) == (case == "unwritable"), text
         # a refused write leaves the record as it was
         assert (rec.read_text() if rec.is_file() else None) == before
         assert os.path.islink(rec) == (case == "dangling-link")

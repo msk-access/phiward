@@ -202,9 +202,9 @@ in `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` (the agent can read it).
 
 `--report` writes a JSON file when `launch` ends, also when nothing could run. Some ends write
 none: `launch` refuses before it can check the report's place (the place is refused, or
-`CLAUDE_CONFIG_DIR` is a relative path; the exit status is 2), `launch` does not start, crashes or
-is killed before the tool starts, or the file cannot be written. A report an earlier run left at
-that path would then look like this run's. So remove it before each run, and stop when that fails
+`CLAUDE_CONFIG_DIR` is a relative path or has a `..` part; the exit status is 2), `launch` does
+not start, crashes or is killed before the tool starts, or the file cannot be written. A report
+an earlier run left at that path would then look like this run's. So remove it before each run, and stop when that fails
 (`rm -f ... || exit 1`, as above), or give each run a new path. Runs that may overlap each need a
 path of their own: removing the file does not keep two runs that share a path apart. No report
 after the run means this run wrote none: stop, and read what `launch` printed. A report that says

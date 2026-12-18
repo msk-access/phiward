@@ -1414,9 +1414,10 @@ def prepare(argv: List[str]) -> "Prepared | int":
         if code:
             return code
     targets = [(target, want)]
-    if not project:
+    if "--write" in argv and not project:
         # the record after_write adds this folder to: one that cannot be read refuses now,
-        # before a settings file is written (also with no CLAUDE_CONFIG_DIR set)
+        # before a settings file is written (also with no CLAUDE_CONFIG_DIR set). Printing
+        # writes nothing and its wiring does not read the record
         from phiward import hidden
         try:
             hidden.recorded(dict(os.environ))

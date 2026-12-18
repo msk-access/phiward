@@ -148,19 +148,37 @@ def record_file(env: Dict[str, str]) -> str:
 
 def _record_step(path: str) -> str:
     # never "remove it" or "move it aside": while it is missing, gateway commands would not
-    # hide the folders still in use. A new file moved over it is never missing or half written
-    return (f"in your own terminal, write a new file next to {path} with one absolute folder "
-            f"on each line (at most {RECORD_CAP}): every Claude Code config folder you still "
-            f"use. Then `mv` that file over {path} and run `phiward doctor`")
+    # hide the folders still in use. A new file moved over it is never missing or half written.
+    # Nothing may add a folder between the new file and the `mv`: it would be dropped
+    folder = (f"{path} is a folder: rename it (`mv {path} {path}.old`), then "
+              if os.path.isdir(path) and not os.path.islink(path) else "")
+    return (f"close every Claude Code session that uses this home folder (also on other "
+            f"machines that share it), and run no launch or install until `phiward doctor` "
+            f"passes. Then, in your own terminal, {folder}write a new file next to {path} with "
+            f"one absolute folder on each line (at most {RECORD_CAP}): every Claude Code "
+            f"config folder you still use. Then `mv` that file over {path} and run "
+            f"`phiward doctor`")
+
+
+def _read(path: str) -> str:
+    """The record's text; FileNotFoundError when it is not there, RecordError when it cannot
+    be read."""
+    from phiward import safeio
+    try:  # a plain file only, read without waiting (a FIFO would block)
+        return safeio.read_text(path, 1 << 20, follow=True)
+    except FileNotFoundError:
+        raise
+    except (OSError, UnicodeDecodeError) as exc:
+        why = exc if isinstance(exc, safeio.UnsafeFile) else type(exc).__name__
+        raise RecordError(f"{path} cannot be read ({why}); {_record_step(path)}") from None
 
 
 def recorded(env: Dict[str, str]) -> List[str]:
     """The folders in the record (none when it is not there). Raises RecordError when it
     cannot be read or a line is not an absolute folder."""
-    from phiward import safeio
     path = record_file(env)
-    try:  # a plain file only, read without waiting (a FIFO would block)
-        text = safeio.read_text(path, 1 << 20, follow=True)
+    try:
+        text = _read(path)
     except FileNotFoundError:
         # none only when the record is not there and the first part of its path that is
         # there is a folder: a link whose target is gone (an unmounted volume), at the record,
@@ -168,14 +186,18 @@ def recorded(env: Dict[str, str]) -> List[str]:
         there = path
         while not os.path.lexists(there) and os.path.dirname(there) != there:
             there = os.path.dirname(there)
-        if there != path and os.path.isdir(there):
+        if there == path or not os.path.isdir(there):
+            if os.path.islink(there) and there != path:  # no place for a new file there
+                raise RecordError(f"{path} cannot be read ({there} is a link whose target is "
+                                  f"gone): bring back the target of {there} (mount the volume "
+                                  "it is on), then run `phiward doctor`") from None
+            why = "is a link whose target is gone" if os.path.islink(there) else "changed"
+            raise RecordError(f"{path} cannot be read ({there} {why}); "
+                              f"{_record_step(path)}") from None
+        try:  # read again: a link the walk went through may have come back meanwhile
+            text = _read(path)
+        except FileNotFoundError:
             return []
-        why = "is a link whose target is gone" if os.path.islink(there) else "changed"
-        raise RecordError(f"{path} cannot be read ({there} {why}); "
-                          f"{_record_step(path)}") from None
-    except (OSError, UnicodeDecodeError) as exc:
-        why = exc if isinstance(exc, safeio.UnsafeFile) else type(exc).__name__
-        raise RecordError(f"{path} cannot be read ({why}); {_record_step(path)}") from None
     lines = [ln for ln in text.split("\n") if ln]
     if len(text) > 1 << 20 or len(lines) > RECORD_CAP or any(
             not ln.startswith("/") or _CONTROL.search(ln) for ln in lines):

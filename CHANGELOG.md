@@ -51,7 +51,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `mcp`, `install`, `setup`, `launch`, `run`, `copy`, the git hooks and the broker. `doctor` reports a PROBLEM (`--json`: exit 1, `mcp`
   is `"unknown"`). `launch --report` then writes no report (remove the old one before each
   run, below). If you use a relative path, set the absolute path of the folder you meant.
-  An empty value still counts as unset.
+  An empty value still counts as unset. An absolute value with a `..` part is refused the
+  same way: after a link, `..` leads the file system to another folder than the path's
+  spelling names, and phiward would hide and record the wrong one.
 - A script that runs `launch --report FILE` removes FILE before each run (`rm -f FILE`, and
   stops when that fails), or gives each run a new path (runs that may overlap each need one).
   Some ends write no report (`launch` refuses before it can check the report's place, the place
@@ -69,9 +71,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   be read or written, `launch`, gateway commands and install refuse, the hook refuses while
   `CLAUDE_CONFIG_DIR` is set, the project scan warns, `doctor` fails, and a `[no_phi]`
   folder is not relaxed (docs/configuration.md). The step to mend it keeps every folder
-  still in use and never leaves the record missing: write a new file, then `mv` it over the
-  record. A record that is not a plain file (a FIFO) is refused without waiting, and so is a
-  link whose target is gone, at the record, at `~/.phiward` or at the home folder. A folder
+  still in use and never leaves the record missing: close every Claude Code session that
+  uses the home folder (a folder it adds meanwhile would be dropped), write a new file, then
+  `mv` it over the record (a record that is a folder is renamed first). A record that is not
+  a plain file (a FIFO) is refused without waiting, and so is a link whose target is gone, at
+  the record, at `~/.phiward` or at the home folder (the step there: bring back the target),
+  also when the link comes back while phiward reads. Printing the wiring (`install claude
+  --user` without `--write`) does not read the record. A folder
   whose name holds a control character, even through a link, and a write that would pass 1
   MiB are refused before the record is changed. A `[no_phi]` folder inside a recorded folder
   is not relaxed either. A job that sets a new `CLAUDE_CONFIG_DIR` for each run adds a line

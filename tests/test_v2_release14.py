@@ -740,6 +740,9 @@ def test_install_writes_the_user_settings_where_claude_code_reads_them(tree, mon
         rec.parent.mkdir(exist_ok=True)
         rec.write_text("rel/cc\n")
         monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+        # printing writes nothing and does not read the record: it still prints the wiring
+        assert install.main(["claude", "--user"]) == 0
+        assert '"PreToolUse"' in capsys.readouterr().out
         assert install.main(["claude", "--user", "--write", "--yes"]) != 0
         assert "claude-config-dirs" in capsys.readouterr().err
         assert not (tree / "home" / ".claude" / "settings.json").exists()
