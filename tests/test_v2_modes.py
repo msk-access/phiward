@@ -192,8 +192,9 @@ def test_launch_and_the_gateway_hide_the_config_dir_wherever_it_is(tree, where):
     assert os.path.join(conf, ".credentials.json") in session and conf not in session
 
 
+@pytest.mark.timeout(60)
 @pytest.mark.parametrize("case", ["mode-a", "launched", "unwritable", "bad-line", "stale",
-                                  "control-char"])
+                                  "control-char", "control-char-link", "fifo", "too-large"])
 def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     # a broker started from an older login service does not know the folder: phiward keeps a
     # record of it, which the hook writes before each tool call (not under launch)
@@ -214,13 +215,29 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
         rec.write_text(f"{tree / 'gone'}\n")
     if case == "control-char":
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", f"{conf}\n/x")
+    if case == "control-char-link":  # the folder's own name, once links are resolved
+        (tree / "cc\n").mkdir()
+        (tree / "cc\n" / "x").mkdir()
+        os.symlink(tree / "cc\n" / "x", tree / "link")
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tree / "link"))
+    if case == "fifo":  # a read must not wait for a writer
+        os.mkfifo(rec)
+    if case == "too-large":  # the record would pass its 1 MiB limit
+        rec.write_text(f"{tree / 'gone'}\n")
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(conf) + ("/" + "a" * 200) * 5300)
+    before = rec.read_text() if rec.is_file() else None
     p = {"session_id": "s", "hook_event_name": "PreToolUse", "cwd": str(tree / "repo"),
          "permission_mode": "default", "tool_name": "Read",
          "tool_input": {"file_path": str(tree / "repo" / "README.md")}}
     err = io.StringIO()
     code = claude.main(io.StringIO(json.dumps(p)), io.StringIO(), err)
-    if case in ("unwritable", "bad-line", "control-char"):
+    if case in ("unwritable", "bad-line", "control-char", "control-char-link", "fifo",
+                "too-large"):
         assert code == 2 and "claude-config-dirs" in err.getvalue(), err.getvalue()
+        # the step keeps the folders still in use: removing the record would stop hiding them
+        assert "remove it" not in err.getvalue(), err.getvalue()
+        # a refused write leaves the record as it was
+        assert (rec.read_text() if rec.is_file() else None) == before
         return
     assert code == 0, err.getvalue()
     listed = hidden.paths({"HOME": str(home)})

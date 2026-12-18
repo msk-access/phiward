@@ -64,10 +64,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `[launch] write_to` folder that holds it: pick a folder outside it. phiward records each
   such folder in `~/.phiward/claude-config-dirs` (its hook, `install claude --user --write`
   and `launch` add it; remove a line yourself for a folder you no longer use), so gateway
-  commands hide it whatever the broker's own environment. `doctor` lists the record. When it
-  cannot be read or written, `launch`, gateway commands and install refuse, the hook refuses
+  commands hide it whatever the broker's own environment. `doctor` gives the number of
+  recorded folders (`--show-paths` lists them). When it cannot be read or written, `launch`, gateway commands and install refuse, the hook refuses
   while `CLAUDE_CONFIG_DIR` is set, the project scan warns, `doctor` fails, and a `[no_phi]` folder
-  is not relaxed (docs/configuration.md). A `[no_phi]` folder inside a recorded folder is not
+  is not relaxed (docs/configuration.md). The step to mend it keeps every folder still in
+  use: removing the whole record would stop hiding them until each is recorded again. A
+  record that is not a plain file (a FIFO) is refused without waiting. A `[no_phi]` folder inside a recorded folder is not
   relaxed either. A job
   that sets a new `CLAUDE_CONFIG_DIR` for each run adds a line each time: remove them when the
   runs are done (at 256 lines phiward refuses). `launch` and gateway commands also hide

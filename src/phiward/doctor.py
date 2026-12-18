@@ -792,8 +792,9 @@ HELP = USAGE + """
 Options:
   --verbose, -v  every check on its own line (by default, before Claude Code is wired, its
                  parts are one next step), and the detail counts
-  --show-paths   also print the protected paths (by default only their counts), and the
-                 project files the project scan found (masked, with line numbers)
+  --show-paths   also print the protected paths and the recorded Claude Code config
+                 folders (by default only their counts), and the project files the project
+                 scan found (masked, with line numbers)
   --headless     a short check before an unattended run (`claude -p`, an Agent SDK app, a
                  scheduled agent): exit 0 when the session would be guarded, 1 with the
                  reasons when not (docs/unattended.md); a NOTE (for example: no rule masks
@@ -947,7 +948,10 @@ def main(argv: List[str]) -> int:
     try:
         confs = _hid.recorded(dict(os.environ))
         if confs:  # what `launch` and the gateway hide besides the CLAUDE_CONFIG_DIR of their env
-            print(f"Claude Code config folders phiward recorded: {', '.join(confs)}")
+            print(f"Claude Code config folders phiward recorded: {len(confs)}")
+            if show:
+                for c in confs:
+                    print(f"  {c}")
     except OSError as exc:  # hidden.RecordError: launch and the gateway refuse until it is fixed
         print(f"PROBLEM: {exc}")
         record_bad = True

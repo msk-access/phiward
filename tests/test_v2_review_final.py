@@ -80,8 +80,12 @@ def test_doctor_lists_the_recorded_config_folders(tree, capsys, monkeypatch, bad
     out = capsys.readouterr().out
     assert (code != 0) == bad, out  # a PROBLEM fails doctor, as elsewhere
     if not bad:
-        assert str(tree / "cc") in out
+        # the paths are the operator's to see (--show-paths, in a terminal): plain doctor
+        # gives the count
+        assert str(tree / "cc") not in out, out
+        assert "Claude Code config folders phiward recorded: 1" in out, out
         return
+    assert "remove it" not in out, out  # the step keeps the folders still in use
     # the project scan is not skipped as if the project were no project folder: it warns
     assert "skipped (not a project folder)" not in out, out
     assert any(ln.startswith("WARNING: project scan") and "claude-config-dirs" in ln

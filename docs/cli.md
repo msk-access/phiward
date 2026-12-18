@@ -181,7 +181,7 @@ usage: phiward doctor [--verbose] [--show-paths | --headless]
 | Option | What it does |
 |---|---|
 | `--verbose`, `-v` | Every check on its own line, and the detail counts. |
-| `--show-paths` | Also print the protected paths (by default only their counts), and the project files the project scan found (masked, with line numbers). |
+| `--show-paths` | Also print the protected paths and the recorded Claude Code config folders (by default only their counts), and the project files the project scan found (masked, with line numbers). |
 | `--headless` | A short check before an unattended run: exit 0 when the session would be guarded. See [unattended.md](unattended.md). |
 | `--json` | The same checks as one JSON object: the configuration report, for a reviewer, a script or a status page (below). It takes no other option. |
 | `-h`, `--help` | Show the help. |

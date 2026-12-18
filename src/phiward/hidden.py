@@ -147,22 +147,25 @@ def record_file(env: Dict[str, str]) -> str:
 
 
 def _record_step(path: str) -> str:
+    # never "remove it": a folder still in use would stop being hidden until it is recorded again
     return (f"in your own terminal, make {path} a file with one absolute folder on each line "
-            f"(at most {RECORD_CAP}), or remove it, then run `phiward doctor`")
+            f"(at most {RECORD_CAP}): fix or delete only the lines that are not, and keep every "
+            "Claude Code config folder you still use (if it cannot be read at all, move it "
+            "aside and write those folders into a new one), then run `phiward doctor`")
 
 
 def recorded(env: Dict[str, str]) -> List[str]:
     """The folders in the record (none when it is not there). Raises RecordError when it
     cannot be read or a line is not an absolute folder."""
+    from phiward import safeio
     path = record_file(env)
-    try:
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read((1 << 20) + 1)
+    try:  # a plain file only, read without waiting (a FIFO would block)
+        text = safeio.read_text(path, 1 << 20, follow=True)
     except FileNotFoundError:
         return []
     except (OSError, UnicodeDecodeError) as exc:
-        raise RecordError(f"{path} cannot be read ({type(exc).__name__}); "
-                          f"{_record_step(path)}") from None
+        why = exc if isinstance(exc, safeio.UnsafeFile) else type(exc).__name__
+        raise RecordError(f"{path} cannot be read ({why}); {_record_step(path)}") from None
     lines = [ln for ln in text.split("\n") if ln]
     if len(text) > 1 << 20 or len(lines) > RECORD_CAP or any(
             not ln.startswith("/") or _CONTROL.search(ln) for ln in lines):
@@ -186,6 +189,10 @@ def record_config_dir(env: Dict[str, str]) -> None:
         raise RecordError(f"CLAUDE_CONFIG_DIR holds a control character, so {path} cannot name "
                           "it; set the folder's path without one")
     line = pathid.canon_new(os.path.normpath(conf))
+    if _CONTROL.search(line):  # a link to a folder whose name has one
+        raise RecordError(f"CLAUDE_CONFIG_DIR leads to {line!r}, a folder whose name holds a "
+                          f"control character, so {path} cannot name it; use a folder "
+                          "without one")
     if line in recorded(env):
         return
     import fcntl
@@ -208,12 +215,14 @@ def record_config_dir(env: Dict[str, str]) -> None:
             have = recorded(env)
             if line not in have:
                 have.append(line)
-            if len(have) > RECORD_CAP:
-                raise RecordError(f"{path} names {RECORD_CAP} folders; {_record_step(path)}")
+            text = "".join(c + "\n" for c in have)
+            if len(have) > RECORD_CAP or len(text.encode("utf-8")) > 1 << 20:
+                raise RecordError(f"{path} would hold more than {RECORD_CAP} folders or 1 MiB; "
+                                  f"{_record_step(path)}")
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".claude-config-dirs.")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    fh.write("".join(c + "\n" for c in have))
+                    fh.write(text)
                     fh.flush()
                     os.fsync(fh.fileno())
                 os.replace(tmp, path)
