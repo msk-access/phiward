@@ -190,8 +190,8 @@ def record_config_dir(env: Dict[str, str]) -> None:
                           "it; set the folder's path without one")
     line = pathid.canon_new(os.path.normpath(conf))
     if _CONTROL.search(line):  # a link to a folder whose name has one
-        raise RecordError(f"CLAUDE_CONFIG_DIR leads to {line!r}, a folder whose name holds a "
-                          f"control character, so {path} cannot name it; use a folder "
+        raise RecordError("CLAUDE_CONFIG_DIR leads (through a link) to a folder whose name "
+                          f"holds a control character, so {path} cannot name it; use a folder "
                           "without one")
     if line in recorded(env):
         return
@@ -216,6 +216,9 @@ def record_config_dir(env: Dict[str, str]) -> None:
             if line not in have:
                 have.append(line)
             text = "".join(c + "\n" for c in have)
+            if len(line.encode("utf-8")) >= 1 << 20:  # the folder's path alone is too long
+                raise RecordError(f"CLAUDE_CONFIG_DIR is too long for {path} to name it; set "
+                                  "a shorter path")
             if len(have) > RECORD_CAP or len(text.encode("utf-8")) > 1 << 20:
                 raise RecordError(f"{path} would hold more than {RECORD_CAP} folders or 1 MiB; "
                                   f"{_record_step(path)}")
