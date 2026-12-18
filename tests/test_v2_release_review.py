@@ -1277,58 +1277,76 @@ def test_two_pins_at_once_both_keep_their_folders_and_approvals(tree, monkeypatc
     assert Path(pin.pins_path()).read_bytes() == before
 
 
-@pytest.mark.parametrize("why", ["another pin holds the lock", "the home cannot lock",
-                                 "the home cannot lock, another pin holds the local lock",
-                                 "neither can lock"])
+@pytest.mark.parametrize("why", ["another pin holds the lock", "the disk cannot lock",
+                                 "the lock folder is open to others",
+                                 "the lock folder is a link", "the lock folder cannot be opened",
+                                 "the lock file is a link", "the lock file is a pipe"])
 def test_a_pin_takes_its_lock_or_refuses(tree, monkeypatch, request, why):
-    # a pin holds a lock on its node's file while it reads and writes it. A home folder that
-    # cannot lock (NFS without its lock service, Lustre without flock) gives way to a lock on
-    # this node's own disk, which is all two pins on one node need. A pin that cannot get
-    # either lock, or waits too long, refuses rather than write unlocked or wait forever.
-    # (This test was the first and last cases; a home that cannot lock refused before.)
+    # a pin holds a lock while it reads and writes its node's file: always the same one on the
+    # node's own disk (pin.LOCK_ROOT, /tmp outside tests), whatever the shell's temp folders,
+    # so two pins on one node always take turns. A pin that cannot get it, or waits too long,
+    # refuses rather than write unlocked or wait forever; so does one whose lock folder is not
+    # a private folder of the user's. (This test had a lock beside the pins file, and a lock in
+    # the temp folder or $XDG_RUNTIME_DIR where that one could not lock: two shells with
+    # different temp folders could then hold two different locks.)
     import errno
     import fcntl
     import io
     from phiward import pin
-    local = tree / "run"
-    local.mkdir(mode=0o700)
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(local))
     monkeypatch.setattr(pin, "LOCK_WAIT", 0.3)
+    monkeypatch.setattr(pin, "LOCK_ROOT", str(tree / "node-disk"))
+    (tree / "node-disk").mkdir()
     monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
-    pin.write_pins(config.load(str(tree / "repo")))
+    pin.write_pins(config.load(str(tree / "repo")))  # from a shell with the usual folders
     before = Path(pin.node_file()).read_bytes()
-    home = os.path.splitext(pin.node_file())[0] + ".lock"
+    folder = Path(pin.LOCK_ROOT) / f"phiward-{os.getuid()}"
+    locks = list(folder.glob("pins-*.lock"))
+    assert len(locks) == 1, locks
+    for var in ("TMPDIR", "XDG_RUNTIME_DIR"):  # the next pin's shell: other temp folders
+        (tree / var).mkdir(mode=0o700)
+        monkeypatch.setenv(var, str(tree / var))
     real = fcntl.flock
-
-    def flock(fd, op):
-        if why == "neither can lock" or os.fstat(fd).st_ino == os.stat(home).st_ino:
-            raise OSError(errno.ENOLCK, "No locks available")
-        return real(fd, op)
-    if why != "another pin holds the lock":
-        monkeypatch.setattr(fcntl, "flock", flock)
-        if why.endswith("local lock"):
-            pin.write_pins(config.load(str(tree / "repo")))  # makes the local lock file
-    held_at = {"another pin holds the lock": [home],
-               "the home cannot lock, another pin holds the local lock":
-               [str(p) for p in local.rglob("*.lock")]}.get(why, [])
-    assert len(held_at) == (0 if why in ("the home cannot lock", "neither can lock") else 1)
-    for at in held_at:
-        held = os.open(at, os.O_RDWR)
+    if why == "another pin holds the lock":
+        held = os.open(locks[0], os.O_RDWR)
         real(held, fcntl.LOCK_EX)
-        request.addfinalizer(lambda held=held: os.close(held))
+        request.addfinalizer(lambda: os.close(held))
+    elif why == "the disk cannot lock":
+        def flock(fd, op):
+            raise OSError(errno.ENOLCK, "No locks available")
+        monkeypatch.setattr(fcntl, "flock", flock)
+    elif why == "the lock folder is open to others":
+        folder.chmod(0o777)
+        request.addfinalizer(lambda: folder.chmod(0o700))
+    elif why == "the lock folder cannot be opened":  # as one another user made would be
+        folder.chmod(0)
+        request.addfinalizer(lambda: folder.chmod(0o700))
+    elif why == "the lock file is a link":
+        locks[0].unlink()
+        locks[0].symlink_to(tree / "pub" / "planted")
+    elif why == "the lock file is a pipe":
+        locks[0].unlink()
+        os.mkfifo(locks[0])
+    else:
+        aside = folder.with_name(f"aside-{os.getpid()}")
+        folder.rename(aside)
+        folder.symlink_to(aside)
+
+        def back():
+            folder.unlink()
+            aside.rename(folder)
+        request.addfinalizer(back)
 
     class TtyIO(io.StringIO):
         def isatty(self):
             return True
     out = TtyIO()
     code = pin.main([], TtyIO("\ny\n"), out)
-    if why == "the home cannot lock":
-        assert code == 0 and "Pinned" in out.getvalue(), out.getvalue()
-        assert list(local.rglob("*.lock")), "the lock was taken on this node's disk"
-        return
     assert code != 0, out.getvalue()
-    assert "pin refused" in out.getvalue() and "lock" in out.getvalue(), out.getvalue()
+    assert "pin refused" in out.getvalue(), out.getvalue()
+    assert str(folder) in out.getvalue(), out.getvalue()  # the message names where
+    assert "is not a folder" not in out.getvalue() or why == "the lock folder is a link"
     assert Path(pin.node_file()).read_bytes() == before
+    assert not [*(tree / "TMPDIR").iterdir(), *(tree / "XDG_RUNTIME_DIR").iterdir()]
 
 
 def test_a_pin_on_another_login_node_keeps_this_nodes_approvals(tree, monkeypatch):

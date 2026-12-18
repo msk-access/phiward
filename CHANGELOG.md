@@ -190,8 +190,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   folders, also when they pin at the same moment. Each node writes only its own pins file,
   `pinned/<node>.toml` next to the config, with the listed programs as it finds them and the
   folders it pins; every load protects the folders of all nodes. Two pins on one node take turns
-  through a lock on that file (on the node's own disk where the home folder cannot lock); a pin
-  that cannot get it in 30 s, or can lock nowhere, refuses. The node name is the host name;
+  through a lock on the node's own disk (`/tmp/phiward-<uid>/`); a pin that cannot get it in
+  30 s, or cannot lock there, refuses. The node name is the host name;
   on macOS it is the computer's local host name only (System Settings, Sharing), which does not
   change with Wi-Fi or a VPN. A node with no such name approves nothing, and pin and setup there
   refuse and say how to set one. A broker reads its own node's approvals, and a pin on another
