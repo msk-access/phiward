@@ -1278,7 +1278,7 @@ def test_two_pins_at_once_both_keep_their_folders_and_approvals(tree, monkeypatc
 
 
 @pytest.mark.parametrize("why", ["the file system cannot lock", "another pin holds the lock"])
-def test_a_pin_refuses_when_it_cannot_lock_its_file(tree, monkeypatch, why):
+def test_a_pin_refuses_when_it_cannot_lock_its_file(tree, monkeypatch, request, why):
     # a pin holds a lock on its node's file while it reads and writes it; when it cannot get
     # one, it refuses rather than write unlocked or wait forever
     import errno
@@ -1293,6 +1293,7 @@ def test_a_pin_refuses_when_it_cannot_lock_its_file(tree, monkeypatch, why):
         monkeypatch.setattr(pin, "LOCK_WAIT", 0.3, raising=False)
         held = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
         fcntl.flock(held, fcntl.LOCK_EX)
+        request.addfinalizer(lambda: os.close(held))
     else:
         def flock(fd, op):
             raise OSError(errno.ENOLCK, "No locks available")

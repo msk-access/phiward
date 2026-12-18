@@ -450,8 +450,8 @@ file, with the programs as that node finds them and the protected folders it fin
 nodes that pin at the same moment never undo each other, and a running broker on another node
 goes on. Two pins on one node (from two repos, or setup) take turns: each holds a lock on the
 node's file (`pinned/<node>.lock`) while it writes. A pin that waits more than 30 s for the
-lock, or on a file system that cannot lock, refuses and writes nothing. Every node protects the folders that any node pinned. So run `phiward pin` on each node
-where a broker runs, also after you change a listed program: until then, that node keeps the
+lock, or on a file system that cannot lock, refuses and writes nothing. Every node protects
+the folders that any node pinned. So run `phiward pin` on each node where a broker runs, also after you change a listed program: until then, that node keeps the
 version it approved. A folder pinned on another node is dropped there, not here; one in the
 `pinned.toml` from before is dropped by editing that file by hand. That file stays as it is,
 read but never written: its folders stay pinned, and a node with no file of its own uses its
