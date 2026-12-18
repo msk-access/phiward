@@ -449,8 +449,10 @@ name: `pinned/<node>.toml` next to your config. `phiward pin` on a node writes o
 file, with the programs as that node finds them and the protected folders it finds, so two
 nodes that pin at the same moment never undo each other, and a running broker on another node
 goes on. Two pins on one node (from two repos, or setup) take turns: each holds a lock on the
-node's file (`pinned/<node>.lock`) while it writes. A pin that waits more than 30 s for the
-lock, or on a file system that cannot lock, refuses and writes nothing. Every node protects
+node's file (`pinned/<node>.lock`) while it writes. Where the home folder cannot lock (NFS
+without its lock service, Lustre without flock), the lock is on the node's own disk instead
+(`$XDG_RUNTIME_DIR/phiward-<uid>/`, else the temp folder). A pin that waits more than 30 s for
+the lock, or can lock neither place, refuses and writes nothing. Every node protects
 the folders that any node pinned. So run `phiward pin` on each node where a broker runs, also after you change a listed program: until then, that node keeps the
 version it approved. A folder pinned on another node is dropped there, not here; one in the
 `pinned.toml` from before is dropped by editing that file by hand. That file stays as it is,

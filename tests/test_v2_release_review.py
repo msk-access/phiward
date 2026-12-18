@@ -1277,33 +1277,55 @@ def test_two_pins_at_once_both_keep_their_folders_and_approvals(tree, monkeypatc
     assert Path(pin.pins_path()).read_bytes() == before
 
 
-@pytest.mark.parametrize("why", ["the file system cannot lock", "another pin holds the lock"])
-def test_a_pin_refuses_when_it_cannot_lock_its_file(tree, monkeypatch, request, why):
-    # a pin holds a lock on its node's file while it reads and writes it; when it cannot get
-    # one, it refuses rather than write unlocked or wait forever
+@pytest.mark.parametrize("why", ["another pin holds the lock", "the home cannot lock",
+                                 "the home cannot lock, another pin holds the local lock",
+                                 "neither can lock"])
+def test_a_pin_takes_its_lock_or_refuses(tree, monkeypatch, request, why):
+    # a pin holds a lock on its node's file while it reads and writes it. A home folder that
+    # cannot lock (NFS without its lock service, Lustre without flock) gives way to a lock on
+    # this node's own disk, which is all two pins on one node need. A pin that cannot get
+    # either lock, or waits too long, refuses rather than write unlocked or wait forever.
+    # (This test was the first and last cases; a home that cannot lock refused before.)
     import errno
     import fcntl
     import io
     from phiward import pin
+    local = tree / "run"
+    local.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(local))
+    monkeypatch.setattr(pin, "LOCK_WAIT", 0.3)
     monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
     pin.write_pins(config.load(str(tree / "repo")))
     before = Path(pin.node_file()).read_bytes()
-    lock = os.path.splitext(pin.node_file())[0] + ".lock"
-    if why == "another pin holds the lock":
-        monkeypatch.setattr(pin, "LOCK_WAIT", 0.3, raising=False)
-        held = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
-        fcntl.flock(held, fcntl.LOCK_EX)
-        request.addfinalizer(lambda: os.close(held))
-    else:
-        def flock(fd, op):
+    home = os.path.splitext(pin.node_file())[0] + ".lock"
+    real = fcntl.flock
+
+    def flock(fd, op):
+        if why == "neither can lock" or os.fstat(fd).st_ino == os.stat(home).st_ino:
             raise OSError(errno.ENOLCK, "No locks available")
+        return real(fd, op)
+    if why != "another pin holds the lock":
         monkeypatch.setattr(fcntl, "flock", flock)
+        if why.endswith("local lock"):
+            pin.write_pins(config.load(str(tree / "repo")))  # makes the local lock file
+    held_at = {"another pin holds the lock": [home],
+               "the home cannot lock, another pin holds the local lock":
+               [str(p) for p in local.rglob("*.lock")]}.get(why, [])
+    assert len(held_at) == (0 if why in ("the home cannot lock", "neither can lock") else 1)
+    for at in held_at:
+        held = os.open(at, os.O_RDWR)
+        real(held, fcntl.LOCK_EX)
+        request.addfinalizer(lambda held=held: os.close(held))
 
     class TtyIO(io.StringIO):
         def isatty(self):
             return True
     out = TtyIO()
     code = pin.main([], TtyIO("\ny\n"), out)
+    if why == "the home cannot lock":
+        assert code == 0 and "Pinned" in out.getvalue(), out.getvalue()
+        assert list(local.rglob("*.lock")), "the lock was taken on this node's disk"
+        return
     assert code != 0, out.getvalue()
     assert "pin refused" in out.getvalue() and "lock" in out.getvalue(), out.getvalue()
     assert Path(pin.node_file()).read_bytes() == before

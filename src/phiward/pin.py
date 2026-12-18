@@ -15,8 +15,8 @@ the content of each. The broker runs only programs whose content is approved, an
 request while one differs. Approval is per node (`node_name`: on macOS the computer's local
 host name, elsewhere the host name): each node writes only its own file, so login nodes that
 share a home folder never undo each other's pins, also when they pin at the same moment. Two
-pins on one node take turns through a lock on its file; a pin that cannot get the lock (held
-for 30 s, or a file system that cannot lock) refuses. The `pinned.toml` from before is read,
+pins on one node take turns through a lock on its file (on the node's own disk where the home
+folder cannot lock); a pin that cannot get a lock in 30 s refuses. The `pinned.toml` from before is read,
 never written.
 
 It runs only on a terminal (the operator's), shows the list, and writes after a yes. `setup`
@@ -327,44 +327,97 @@ def _readable(path: str) -> str:
 LOCK_WAIT = 30.0  # seconds a pin waits for another pin of this node to finish
 
 
-@contextlib.contextmanager
-def _locked(path: str) -> Iterator[None]:
-    """Hold the lock of this node's pins file (`<node>.lock` beside it) while a pin reads and
-    replaces it, so two pins on one node (from two repos, or setup) never drop what the other
-    wrote. Fail closed: a lock the file system refuses, or one still held after LOCK_WAIT
-    seconds, refuses the pin (safeio.CheckFailed) rather than write unlocked."""
-    import errno
-    import fcntl
+_NO_LOCKS = ("ENOLCK", "ENOSYS", "EOPNOTSUPP", "ENOTSUP")  # errno names; values differ by OS
+
+
+def _open_lock(lock: str) -> int:
     import stat
-    import time
     from phiward import safeio
-    lock = os.path.splitext(path)[0] + ".lock"
     try:
         fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     except OSError as exc:
         raise safeio.CheckFailed(f"the lock file {lock} cannot be opened ({exc})") from exc
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise safeio.CheckFailed(f"the lock file {lock} is not a plain file: remove it")
+    return fd
+
+
+def _local_lock(path: str) -> str:
+    """The lock for `path` on this node's own disk, for a home folder that cannot lock: in
+    the private run folder (XDG_RUNTIME_DIR), else in a folder of the user's own in the temp
+    folder. Two pins on one node need only a lock that this node sees."""
+    import hashlib
+    import stat
+    import tempfile
+    from phiward import safeio
+    run = os.environ.get("XDG_RUNTIME_DIR", "")
+    folder = os.path.join(run if os.path.isabs(run) else tempfile.gettempdir(),
+                          f"phiward-{os.getuid()}")
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise safeio.CheckFailed(f"the lock file {lock} is not a plain file: remove it")
-        end = time.monotonic() + LOCK_WAIT
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError as exc:
-                if exc.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
-                    raise safeio.CheckFailed(
-                        f"the file system cannot lock {lock} ({exc}), and a pin does not "
-                        "write without the lock") from exc
-                if time.monotonic() >= end:
-                    raise safeio.CheckFailed(
-                        f"another `phiward pin` or setup on this node still holds the lock "
-                        f"{lock} after {LOCK_WAIT:g} s: let it finish, then run `phiward "
-                        "pin` again") from exc
-                time.sleep(0.1)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        st = os.lstat(folder)
+    except OSError as exc:
+        raise safeio.CheckFailed(f"the folder {folder} for this node's lock cannot be made "
+                                 f"({exc})") from exc
+    if (not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid()
+            or st.st_mode & 0o077):
+        raise safeio.CheckFailed(f"{folder} is not a private folder of yours (for this "
+                                 "node's lock): remove it, then run `phiward pin` again")
+    key = hashlib.sha256(os.path.realpath(path).encode()).hexdigest()[:16]
+    return os.path.join(folder, f"pins-{key}.lock")
+
+
+def _wait_lock(fd: int, lock: str) -> bool:
+    """Take the lock on `fd`: True once held, False when the file system cannot lock."""
+    import errno
+    import fcntl
+    import time
+    from phiward import safeio
+    no_locks = {getattr(errno, e) for e in _NO_LOCKS if hasattr(errno, e)}
+    end = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError as exc:
+            if exc.errno in no_locks:
+                return False
+            if exc.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
+                raise safeio.CheckFailed(f"the lock {lock} cannot be taken ({exc})") from exc
+            if time.monotonic() >= end:
+                raise safeio.CheckFailed(
+                    f"another `phiward pin` or setup on this node still holds the lock "
+                    f"{lock} after {LOCK_WAIT:g} s: let it finish, then run `phiward pin` "
+                    "again") from exc
+            time.sleep(0.1)
+
+
+@contextlib.contextmanager
+def _locked(path: str) -> Iterator[None]:
+    """Hold the lock of this node's pins file while a pin reads and replaces it, so two pins
+    on one node (from two repos, or setup) never drop what the other wrote. The lock is
+    `<node>.lock` beside the file; where that file system cannot lock (NFS without its lock
+    service, Lustre without flock), one on this node's own disk (`_local_lock`). Fail closed:
+    neither lock, or one still held after LOCK_WAIT seconds, refuses the pin
+    (safeio.CheckFailed) rather than write unlocked."""
+    from phiward import safeio
+    lock = os.path.splitext(path)[0] + ".lock"
+    fd = _open_lock(lock)
+    try:
+        if not _wait_lock(fd, lock):
+            os.close(fd)
+            fd = -1
+            local = _local_lock(path)
+            fd = _open_lock(local)
+            if not _wait_lock(fd, local):
+                raise safeio.CheckFailed(
+                    f"neither {lock} nor {local} can be locked, and a pin does not write "
+                    "without a lock")
         yield
     finally:
-        os.close(fd)  # releases the lock
+        if fd >= 0:
+            os.close(fd)  # releases the lock
 
 
 def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str] = (),

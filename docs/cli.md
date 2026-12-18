@@ -43,8 +43,9 @@ usage: phiward setup [--from TEAM.toml]
 Approve the programs of `[broker] commands` on this node, and record the derived protected
 folders, in this node's own pins file (`pinned/<node>.toml` next to the config). Nodes that
 share your home folder each keep their own ([hpc.md](hpc.md#claude-code-on-the-login-node)).
-A pin holds a lock on its node's file while it writes; when it cannot get the lock (another
-pin on this node still writes after 30 s, or the file system cannot lock), it refuses.
+A pin holds a lock on its node's file while it writes (on the node's own disk where the home
+folder cannot lock); when it cannot get the lock (another pin on this node still writes after
+30 s, or no lock can be had), it refuses.
 Guide: [Run a script the agent wrote](daily-use.md#run-a-script-the-agent-wrote).
 
 ```text
