@@ -147,11 +147,11 @@ def record_file(env: Dict[str, str]) -> str:
 
 
 def _record_step(path: str) -> str:
-    # never "remove it": a folder still in use would stop being hidden until it is recorded again
-    return (f"in your own terminal, make {path} a file with one absolute folder on each line "
-            f"(at most {RECORD_CAP}): fix or delete only the lines that are not, and keep every "
-            "Claude Code config folder you still use (if it cannot be read at all, move it "
-            "aside and write those folders into a new one), then run `phiward doctor`")
+    # never "remove it" or "move it aside": while it is missing, gateway commands would not
+    # hide the folders still in use. A new file moved over it is never missing or half written
+    return (f"in your own terminal, write a new file next to {path} with one absolute folder "
+            f"on each line (at most {RECORD_CAP}): every Claude Code config folder you still "
+            f"use. Then `mv` that file over {path} and run `phiward doctor`")
 
 
 def recorded(env: Dict[str, str]) -> List[str]:
@@ -162,7 +162,14 @@ def recorded(env: Dict[str, str]) -> List[str]:
     try:  # a plain file only, read without waiting (a FIFO would block)
         text = safeio.read_text(path, 1 << 20, follow=True)
     except FileNotFoundError:
-        return []
+        # none only when nothing is there: a link whose target is gone (an unmounted volume)
+        # may name folders still in use
+        parent = os.path.dirname(path)
+        if not os.path.lexists(path) and (os.path.isdir(parent)
+                                          or not os.path.lexists(parent)):
+            return []
+        raise RecordError(f"{path} cannot be read (it is a link whose target is gone); "
+                          f"{_record_step(path)}") from None
     except (OSError, UnicodeDecodeError) as exc:
         why = exc if isinstance(exc, safeio.UnsafeFile) else type(exc).__name__
         raise RecordError(f"{path} cannot be read ({why}); {_record_step(path)}") from None

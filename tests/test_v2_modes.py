@@ -194,7 +194,8 @@ def test_launch_and_the_gateway_hide_the_config_dir_wherever_it_is(tree, where):
 
 @pytest.mark.timeout(60)
 @pytest.mark.parametrize("case", ["mode-a", "launched", "unwritable", "bad-line", "stale",
-                                  "control-char", "control-char-link", "fifo", "too-large"])
+                                  "control-char", "control-char-link", "fifo", "too-large",
+                                  "dangling-link", "dangling-dir-link"])
 def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     # a broker started from an older login service does not know the folder: phiward keeps a
     # record of it, which the hook writes before each tool call (not under launch)
@@ -225,6 +226,11 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     if case == "too-large":  # the record would pass its 1 MiB limit
         rec.write_text(f"{tree / 'gone'}\n")
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(conf) + ("/" + "a" * 200) * 5300)
+    if case == "dangling-link":  # its target is gone (an unmounted volume): not "no record"
+        os.symlink(tree / "gone.rec", rec)
+    if case == "dangling-dir-link":
+        rec.parent.rmdir()
+        os.symlink(tree / "gone.d", rec.parent)
     before = rec.read_text() if rec.is_file() else None
     p = {"session_id": "s", "hook_event_name": "PreToolUse", "cwd": str(tree / "repo"),
          "permission_mode": "default", "tool_name": "Read",
@@ -232,12 +238,19 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     err = io.StringIO()
     code = claude.main(io.StringIO(json.dumps(p)), io.StringIO(), err)
     if case in ("unwritable", "bad-line", "control-char", "control-char-link", "fifo",
-                "too-large"):
+                "too-large", "dangling-link", "dangling-dir-link"):
         assert code == 2 and "claude-config-dirs" in err.getvalue(), err.getvalue()
-        # the step keeps the folders still in use: removing the record would stop hiding them
-        assert "remove it" not in err.getvalue(), err.getvalue()
+        # the step keeps the folders still in use, and the record is never missing on the
+        # way: a gateway command in that window would not hide them
+        assert "remove it" not in err.getvalue() and "aside" not in err.getvalue()
+        if case not in ("control-char", "control-char-link", "too-large"):  # a read error
+            assert "`mv`" in err.getvalue(), err.getvalue()
         # a refused write leaves the record as it was
         assert (rec.read_text() if rec.is_file() else None) == before
+        assert os.path.islink(rec) == (case == "dangling-link")
+        if case.startswith("dangling"):  # the gateway refuses too
+            with pytest.raises(hidden.RecordError):
+                hidden.paths({"HOME": str(home)})
         return
     assert code == 0, err.getvalue()
     listed = hidden.paths({"HOME": str(home)})
