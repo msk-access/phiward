@@ -14,18 +14,21 @@ It also approves the programs of `[broker] commands`: it lists each one with its
 the content of each. The broker runs only programs whose content is approved, and refuses every
 request while one differs. Approval is per node (`node_name`: on macOS the computer's local
 host name, elsewhere the host name): each node writes only its own file, so login nodes that
-share a home folder never undo each other's pins, also when they pin at the same moment. The
-`pinned.toml` from before is read, never written.
+share a home folder never undo each other's pins, also when they pin at the same moment. Two
+pins on one node take turns through a lock on its file; a pin that cannot get the lock (held
+for 30 s, or a file system that cannot lock) refuses. The `pinned.toml` from before is read,
+never written.
 
 It runs only on a terminal (the operator's), shows the list, and writes after a yes. `setup`
 pins after it writes the config.
 """
 
+import contextlib
 import functools
 import os
 import re
 import sys
-from typing import Any, List, Optional, Sequence, TextIO, Tuple
+from typing import Any, Iterator, List, Optional, Sequence, TextIO, Tuple
 
 from phiward import config
 
@@ -104,7 +107,8 @@ def unreadable_pins(env: Optional[dict] = None) -> List[str]:
         return out + [folder]
     out += [f for f in files if _parse(f)[0] == "bad"]
     return out + [os.path.join(folder, n) for n in sorted(names)
-                  if not n.startswith(".") and os.path.join(folder, n) not in files]
+                  if not n.startswith(".") and os.path.join(folder, n) not in files
+                  and not (n.endswith(".lock") and _NODE.fullmatch(n[:-5]))]  # _locked
 
 
 def pins_state(env: Optional[dict] = None) -> str:
@@ -320,6 +324,49 @@ def _readable(path: str) -> str:
     return ""
 
 
+LOCK_WAIT = 30.0  # seconds a pin waits for another pin of this node to finish
+
+
+@contextlib.contextmanager
+def _locked(path: str) -> Iterator[None]:
+    """Hold the lock of this node's pins file (`<node>.lock` beside it) while a pin reads and
+    replaces it, so two pins on one node (from two repos, or setup) never drop what the other
+    wrote. Fail closed: a lock the file system refuses, or one still held after LOCK_WAIT
+    seconds, refuses the pin (safeio.CheckFailed) rather than write unlocked."""
+    import errno
+    import fcntl
+    import stat
+    import time
+    from phiward import safeio
+    lock = os.path.splitext(path)[0] + ".lock"
+    try:
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    except OSError as exc:
+        raise safeio.CheckFailed(f"the lock file {lock} cannot be opened ({exc})") from exc
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise safeio.CheckFailed(f"the lock file {lock} is not a plain file: remove it")
+        end = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
+                    raise safeio.CheckFailed(
+                        f"the file system cannot lock {lock} ({exc}), and a pin does not "
+                        "write without the lock") from exc
+                if time.monotonic() >= end:
+                    raise safeio.CheckFailed(
+                        f"another `phiward pin` or setup on this node still holds the lock "
+                        f"{lock} after {LOCK_WAIT:g} s: let it finish, then run `phiward "
+                        "pin` again") from exc
+                time.sleep(0.1)
+        yield
+    finally:
+        os.close(fd)  # releases the lock
+
+
 def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str] = (),
                drop: Sequence[str] = (), approve: bool = True,
                programs: Optional[Sequence[str]] = None, seen: Any = READ_NOW) -> int:
@@ -331,13 +378,31 @@ def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str
     when its list was shown (`safeio.snapshot`; READ_NOW: read it here); a file that changed
     since (another `pin` or setup wrote it) is not replaced (safeio.Changed). A node with no
     name, a pins file of its own that cannot be read, or a new one its readers would not read
-    (past their size limit) is not written (safeio.CheckFailed)."""
+    (past their size limit) is not written (safeio.CheckFailed); nor is one whose lock this pin
+    cannot get (`_locked`: another pin on this node is writing it, or the file system cannot
+    lock)."""
     import stat
     from phiward import safeio
-    from phiward.setup_cmd import _value
     path = node_file(env)
     if not path:
         raise safeio.CheckFailed(NAMELESS)
+    folder = pins_folder(env)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    st = os.lstat(folder)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise safeio.CheckFailed(f"{folder} is not a folder of yours: remove it, then run "
+                                 "`phiward pin` again")
+    with _locked(path):
+        _write_locked(cfg, env, path, add, drop, approve, programs, seen)
+    return 0
+
+
+def _write_locked(cfg: config.Config, env: Optional[dict], path: str, add: Sequence[str],
+                  drop: Sequence[str], approve: bool, programs: Optional[Sequence[str]],
+                  seen: Any) -> None:
+    """write_pins, under the lock of this node's pins file."""
+    from phiward import safeio
+    from phiward.setup_cmd import _value
     raw = _read_for_write(path)
     items = sorted((set(pinnable(cfg)) | set(_derived(raw)) | set(add)) - set(drop))
     if approve:
@@ -352,15 +417,8 @@ def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str
             "# The programs [broker] commands allows on this node: the broker runs no listed "
             "program\n# whose content differs.\n"
             f"[programs]\napproved = {_value(sorted(set(approved)))}\n")
-    folder = pins_folder(env)
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    st = os.lstat(folder)
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-        raise safeio.CheckFailed(f"{folder} is not a folder of yours: remove it, then run "
-                                 "`phiward pin` again")
     safeio.replace_checked(path, safeio.snapshot(path) if seen is READ_NOW else seen, text,
                            check=_readable)
-    return 0
 
 
 def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] = None) -> int:

@@ -1229,9 +1229,14 @@ def test_the_agent_cannot_write_a_pins_file(tree, name):
     assert d.verdict == DENY, d
 
 
-def test_two_nodes_that_pin_at_once_both_keep_their_folders_and_approvals(tree, monkeypatch):
-    # node B's whole pin runs between node A's last check of the file and A's rename: each
-    # node writes its own file, so neither write can drop what the other pinned or approved
+@pytest.mark.parametrize("second", ["fake-node2.example", "fake-node1.example"],
+                         ids=["on two nodes", "on one node"])
+def test_two_pins_at_once_both_keep_their_folders_and_approvals(tree, monkeypatch, second):
+    # a second pin runs between the first one's last check of its file and its rename. On two
+    # nodes, each writes its own file; on one node (pins from two repos, or setup), the second
+    # waits for the first's lock on that file, then adds to what the first wrote. Either way,
+    # neither drops what the other pinned or approved. (This test had only the two-node case.)
+    import threading
     from phiward import pin
     user = Path(os.environ["PHIWARD_CONFIG"])
     user.write_text(user.read_text() + '\n[broker]\ncommands = ["mytool"]\n')
@@ -1242,29 +1247,65 @@ def test_two_nodes_that_pin_at_once_both_keep_their_folders_and_approvals(tree, 
     with open(pin.pins_path(), "w") as fh:  # a file from before: read, never written
         fh.write('[pinned]\nderived = ["/FAKE/old"]\n')
     before = Path(pin.pins_path()).read_bytes()
-    for node in ("fake-node1.example", "fake-node2.example"):  # each has pinned before
-        monkeypatch.setattr(pin, "node_name", lambda node=node: node)
-        pin.write_pins(cfg)
+    first = threading.current_thread()
+    monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example"
+                        if threading.current_thread() is first else second)
+    pin.write_pins(cfg)  # each node has pinned before
+    done = []  # what each pin returned
+    other = threading.Thread(target=lambda: done.append(pin.write_pins(cfg, add=["/FAKE/b"])))
+    other.start()
+    other.join()
     real = os.replace
-    inside = []
+    late = []
 
     def replace(src, dst, *a, **k):
-        if not inside:
-            inside.append(1)
-            monkeypatch.setattr(pin, "node_name", lambda: "fake-node2.example")
-            pin.write_pins(cfg, add=["/FAKE/b"])
-            monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
+        if threading.current_thread() is first and not late:
+            late.append(threading.Thread(
+                target=lambda: done.append(pin.write_pins(cfg, add=["/FAKE/c"]))))
+            late[0].start()
+            late[0].join(0.5)  # on one node it waits for the lock; else it is done by now
         return real(src, dst, *a, **k)
-    monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
     monkeypatch.setattr(os, "replace", replace)
-    pin.write_pins(cfg, add=["/FAKE/a"])
+    done.append(pin.write_pins(cfg, add=["/FAKE/a"]))
+    late[0].join(30)  # the race was run
     monkeypatch.setattr(os, "replace", real)
-    assert inside  # the race was run
-    assert {"/FAKE/a", "/FAKE/b", "/FAKE/old"} <= set(pin.read_pins())
-    for node in ("fake-node1.example", "fake-node2.example"):
+    assert done == [0, 0, 0], done  # all three pins wrote
+    assert {"/FAKE/a", "/FAKE/b", "/FAKE/c", "/FAKE/old"} <= set(pin.read_pins())
+    for node in ("fake-node1.example", second):
         monkeypatch.setattr(pin, "node_name", lambda node=node: node)
         assert pin.unapproved(cfg) == [], node
     assert Path(pin.pins_path()).read_bytes() == before
+
+
+@pytest.mark.parametrize("why", ["the file system cannot lock", "another pin holds the lock"])
+def test_a_pin_refuses_when_it_cannot_lock_its_file(tree, monkeypatch, why):
+    # a pin holds a lock on its node's file while it reads and writes it; when it cannot get
+    # one, it refuses rather than write unlocked or wait forever
+    import errno
+    import fcntl
+    import io
+    from phiward import pin
+    monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
+    pin.write_pins(config.load(str(tree / "repo")))
+    before = Path(pin.node_file()).read_bytes()
+    lock = os.path.splitext(pin.node_file())[0] + ".lock"
+    if why == "another pin holds the lock":
+        monkeypatch.setattr(pin, "LOCK_WAIT", 0.3, raising=False)
+        held = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(held, fcntl.LOCK_EX)
+    else:
+        def flock(fd, op):
+            raise OSError(errno.ENOLCK, "No locks available")
+        monkeypatch.setattr(fcntl, "flock", flock)
+
+    class TtyIO(io.StringIO):
+        def isatty(self):
+            return True
+    out = TtyIO()
+    code = pin.main([], TtyIO("\ny\n"), out)
+    assert code != 0, out.getvalue()
+    assert "pin refused" in out.getvalue() and "lock" in out.getvalue(), out.getvalue()
+    assert Path(pin.node_file()).read_bytes() == before
 
 
 def test_a_pin_on_another_login_node_keeps_this_nodes_approvals(tree, monkeypatch):
