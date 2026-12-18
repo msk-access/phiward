@@ -150,12 +150,14 @@ def _record_step(path: str) -> str:
     # never "remove it" or "move it aside": while it is missing, gateway commands would not
     # hide the folders still in use. A new file moved over it is never missing or half written.
     # Nothing may add a folder between the new file and the `mv`: it would be dropped
-    folder = (f"{path} is a folder: rename it (`mv {path} {path}.old`), then "
-              if os.path.isdir(path) and not os.path.islink(path) else "")
+    # `mv` onto a folder, or a link to one, puts the file inside the folder
+    folder = (f"{path} is a folder or a link to one: rename it (`mv {path} {path}.old`), "
+              "then " if os.path.isdir(path) else "")
     return (f"close every Claude Code session that uses this home folder (also on other "
             f"machines that share it), and run no launch or install until `phiward doctor` "
             f"passes. Then, in your own terminal, {folder}write a new file next to {path} with "
-            f"one absolute folder on each line (at most {RECORD_CAP}): every Claude Code "
+            f"one absolute folder on each line, with no `..` part (at most {RECORD_CAP}): "
+            f"every Claude Code "
             f"config folder you still use. Then `mv` that file over {path} and run "
             f"`phiward doctor`")
 
@@ -197,12 +199,17 @@ def recorded(env: Dict[str, str]) -> List[str]:
         try:  # read again: a link the walk went through may have come back meanwhile
             text = _read(path)
         except FileNotFoundError:
+            if not os.path.isdir(there):  # and gone again
+                raise RecordError(f"{path} cannot be read ({there} changed); "
+                                  f"{_record_step(path)}") from None
             return []
     lines = [ln for ln in text.split("\n") if ln]
     if len(text) > 1 << 20 or len(lines) > RECORD_CAP or any(
-            not ln.startswith("/") or _CONTROL.search(ln) for ln in lines):
-        raise RecordError(f"{path} holds a line that is not an absolute folder, or more than "
-                          f"{RECORD_CAP} lines; {_record_step(path)}")
+            not ln.startswith("/") or _CONTROL.search(ln) or ".." in ln.split("/")
+            for ln in lines):
+        # after a link, `..` leads the file system to another folder than the spelling names
+        raise RecordError(f"{path} holds a line that is not an absolute folder (or has a `..` "
+                          f"part), or more than {RECORD_CAP} lines; {_record_step(path)}")
     return [os.path.normpath(ln) for ln in lines]
 
 

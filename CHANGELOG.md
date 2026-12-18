@@ -73,8 +73,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   folder is not relaxed (docs/configuration.md). The step to mend it keeps every folder
   still in use and never leaves the record missing: close every Claude Code session that
   uses the home folder (a folder it adds meanwhile would be dropped), write a new file, then
-  `mv` it over the record (a record that is a folder is renamed first). A record that is not
-  a plain file (a FIFO) is refused without waiting, and so is a link whose target is gone, at
+  `mv` it over the record (a record that is a folder, or a link to one, is renamed first). A
+  line with a `..` part is refused. A record that is not a plain file (a FIFO) is refused
+  without waiting, and so is a link whose target is gone, at
   the record, at `~/.phiward` or at the home folder (the step there: bring back the target),
   also when the link comes back while phiward reads. Printing the wiring (`install claude
   --user` without `--write`) does not read the record. A folder

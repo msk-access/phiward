@@ -196,7 +196,7 @@ def test_launch_and_the_gateway_hide_the_config_dir_wherever_it_is(tree, where):
 @pytest.mark.parametrize("case", ["mode-a", "launched", "unwritable", "bad-line", "stale",
                                   "control-char", "control-char-link", "fifo", "too-large",
                                   "dangling-link", "dangling-dir-link", "dangling-home",
-                                  "link-back"])
+                                  "link-back", "dotdot-line", "dir-link"])
 def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     # a broker started from an older login service does not know the folder: phiward keeps a
     # record of it, which the hook writes before each tool call (not under launch)
@@ -237,6 +237,11 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
         os.symlink(tree / "gone.home", home)
         monkeypatch.setenv("HOME", str(home))
         rec = home / ".phiward" / "claude-config-dirs"
+    if case == "dotdot-line":  # after a link, `..` names another folder than its spelling
+        rec.write_text(f"{tree / 'lnk'}/../cc\n")
+    if case == "dir-link":  # `mv` onto a link to a folder puts the file inside the folder
+        (tree / "rec.d").mkdir()
+        os.symlink(tree / "rec.d", rec)
     if case == "link-back":  # the link comes back (a volume mounts) while the gateway reads
         rec.parent.rmdir()
         os.symlink(tree / "gone.d", rec.parent)
@@ -257,7 +262,8 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     err = io.StringIO()
     code = claude.main(io.StringIO(json.dumps(p)), io.StringIO(), err)
     if case in ("unwritable", "bad-line", "control-char", "control-char-link", "fifo",
-                "too-large", "dangling-link", "dangling-dir-link", "dangling-home"):
+                "too-large", "dangling-link", "dangling-dir-link", "dangling-home",
+                "dotdot-line", "dir-link"):
         assert code == 2 and "claude-config-dirs" in err.getvalue(), err.getvalue()
         # the step keeps the folders still in use, and the record is never missing on the
         # way: a gateway command in that window would not hide them
@@ -269,10 +275,10 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
             # nothing adds a folder between the new file and the `mv` (it would be dropped)
             assert "close every Claude Code session" in text and "`mv`" in text, text
         # `mv` onto a folder puts the file inside it
-        assert ("is a folder" in text) == (case == "unwritable"), text
+        assert ("is a folder" in text) == (case in ("unwritable", "dir-link")), text
         # a refused write leaves the record as it was
         assert (rec.read_text() if rec.is_file() else None) == before
-        assert os.path.islink(rec) == (case == "dangling-link")
+        assert os.path.islink(rec) == (case in ("dangling-link", "dir-link"))
         if case.startswith("dangling"):  # the gateway refuses too
             with pytest.raises(hidden.RecordError):
                 hidden.paths({"HOME": str(home)})
