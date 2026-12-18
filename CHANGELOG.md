@@ -63,20 +63,20 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   login files. A project or a `[launch] write_to` folder inside it is refused, and so is a
   `[launch] write_to` folder that holds it: pick a folder outside it. phiward records each
   such folder in `~/.phiward/claude-config-dirs` (its hook, `install claude --user --write`
-  and `launch` add it; remove a line yourself for a folder you no longer use), so gateway
-  commands hide it whatever the broker's own environment. `doctor` gives the number of
-  recorded folders (`--show-paths` lists them). When it cannot be read or written, `launch`,
-  gateway commands and install refuse, the hook refuses while `CLAUDE_CONFIG_DIR` is set,
-  the project scan warns, `doctor` fails, and a `[no_phi]` folder is not relaxed
-  (docs/configuration.md). The step to mend it keeps every folder still in use and never
-  leaves the record missing: write a new file, then `mv` it over the record. A record that
-  is not a plain file (a FIFO) is refused without waiting, and so is a link whose target is
-  gone, at the record, at `~/.phiward` or at the home folder. A folder whose name holds a
-  control character, even through a link, and a write that would pass 1 MiB are refused
-  before the record is changed. A `[no_phi]` folder inside a recorded folder is not relaxed
-  either. A job that sets a new `CLAUDE_CONFIG_DIR` for each run adds a line each time:
-  remove them when the runs are done (at 256 lines phiward refuses). `launch` and gateway
-  commands also hide `~/.claude.json.backup`.
+  and `launch` add it; to drop a folder you no longer use, write the record again without
+  its line, as below), so gateway commands hide it whatever the broker's own environment.
+  `doctor` gives the number of recorded folders (`--show-paths` lists them). When it cannot
+  be read or written, `launch`, gateway commands and install refuse, the hook refuses while
+  `CLAUDE_CONFIG_DIR` is set, the project scan warns, `doctor` fails, and a `[no_phi]`
+  folder is not relaxed (docs/configuration.md). The step to mend it keeps every folder
+  still in use and never leaves the record missing: write a new file, then `mv` it over the
+  record. A record that is not a plain file (a FIFO) is refused without waiting, and so is a
+  link whose target is gone, at the record, at `~/.phiward` or at the home folder. A folder
+  whose name holds a control character, even through a link, and a write that would pass 1
+  MiB are refused before the record is changed. A `[no_phi]` folder inside a recorded folder
+  is not relaxed either. A job that sets a new `CLAUDE_CONFIG_DIR` for each run adds a line
+  each time: drop them the same way when the runs are done (at 256 lines phiward refuses).
+  `launch` and gateway commands also hide `~/.claude.json.backup`.
 - `phiward setup` and `phiward pin` approve the program content they showed (one read).
 - `phiward setup` checks phiward's ssh config for the HPC short name with `ssh -G`. When it sends
   the name to another host or user than your answers, setup says so, offers to put your answers
