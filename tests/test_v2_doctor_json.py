@@ -509,6 +509,44 @@ def _approved(records):
     return "[programs]\napproved = " + json.dumps(records) + "\n"
 
 
+@pytest.mark.parametrize("bad", ["own", "another node's", "the file from before",
+                                 "not a node's file"])
+def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, home, monkeypatch,
+                                                                         capsys, bad):
+    # every node's pinned folders protect this node, so any pins file that cannot be read shows
+    # in doctor and changes the broker's fingerprint; only this node's own file makes its
+    # approvals unknown (none are taken from the file from before instead)
+    from phiward import broker, pin
+    protect(tree, [], best_effort=False)
+    monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
+    rec = f"{'a' * 64}  {tree}/FAKE-PT-0001/bin/fake-prog"
+    _pins(_approved([rec]))
+    os.makedirs(pin.pins_folder(), exist_ok=True)
+    other = os.path.join(pin.pins_folder(), "fake-node2.example.toml")
+    for f in (pin.node_file(), other):
+        with open(f, "w") as fh:
+            fh.write(_approved([rec]))
+    running = broker.config_print()
+    target = {"own": pin.node_file(), "another node's": other, "the file from before":
+              pin.pins_path(), "not a node's file": os.path.join(pin.pins_folder(), "Node 3.toml")}
+    with open(target[bad], "w") as fh:
+        fh.write("[[[\n" if bad != "not a node's file" else _approved([rec]))
+    assert broker.config_print() != running
+    _code, data = _json(monkeypatch, tree, capsys)
+    got = data["pinned_programs"]
+    assert got["pins"] == "unreadable", got
+    assert got["approved"] == ("unknown" if bad == "own" else 1), got
+    assert pin.read_approved() == ([] if bad == "own" else [rec])
+    import io
+
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+    monkeypatch.setattr("sys.stdin", Tty())  # --show-paths runs only in the operator's terminal
+    _code, text = _doctor(monkeypatch, tree, capsys, "--show-paths")
+    assert f"cannot be read: {target[bad]}" in text, text
+
+
 def test_the_pinned_fingerprint_follows_the_approved_list(tree, home, monkeypatch, capsys):
     protect(tree, [], best_effort=False)
     prog = f"{tree}/FAKE-PT-0001/bin/fake-prog"

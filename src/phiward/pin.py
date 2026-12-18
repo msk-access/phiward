@@ -50,7 +50,7 @@ def pins_folder(env: Optional[dict] = None) -> str:
 
 # a node name that is also a safe file name (lower case: a file system may not tell case apart);
 # `replace_checked`'s temp files start with a dot, so they never match
-_NODE = re.compile(r"[a-z0-9](?:[a-z0-9._-]{0,250}[a-z0-9])?")
+_NODE = re.compile(r"[a-z0-9](?:[a-z0-9._-]{0,248}[a-z0-9])?")  # with ".toml": a file name
 
 
 def node_file(env: Optional[dict] = None) -> str:
@@ -93,13 +93,18 @@ def _derived(raw: Any) -> List[str]:
 
 
 def unreadable_pins(env: Optional[dict] = None) -> List[str]:
-    """The pins files there that cannot be read (their folders are then not pinned)."""
+    """The pins files there that cannot be read (their folders are then not pinned), and any
+    other name in the nodes' folder (not a node's file: never read, so reported)."""
     out = [pins_path(env)] if _parse(pins_path(env), follow=True)[0] == "bad" else []
+    folder = pins_folder(env)
     try:
         files = _node_files(env)
+        names = os.listdir(folder) if os.path.lexists(folder) else []
     except OSError:
-        return out + [pins_folder(env)]
-    return out + [f for f in files if _parse(f)[0] == "bad"]
+        return out + [folder]
+    out += [f for f in files if _parse(f)[0] == "bad"]
+    return out + [os.path.join(folder, n) for n in sorted(names)
+                  if not n.startswith(".") and os.path.join(folder, n) not in files]
 
 
 def pins_state(env: Optional[dict] = None) -> str:
@@ -310,8 +315,8 @@ def _readable(path: str) -> str:
     try:
         _toml.load_file(path, follow=False)
     except Exception as exc:  # noqa: BLE001
-        return (f"the new pins file would not be readable ({exc}). Remove from it the lists of "
-                "nodes that no longer run a broker, then run `phiward pin` again")
+        return (f"the new pins file would not be readable ({exc}): list fewer folders or "
+                "programs, then run `phiward pin` again")
     return ""
 
 
@@ -405,7 +410,8 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     elsewhere = sorted(set(read_pins()) - set(items))
     if elsewhere:  # never dropped from here: another node's file, or the file from before
         fout.write(f"Also pinned by other nodes, or in {pins_path()} ({len(elsewhere)}; kept: "
-                   "drop them where they are pinned):\n")
+                   "drop them with `phiward pin` on the node that pinned them, or edit that "
+                   "file by hand):\n")
         for d in elsewhere:
             fout.write(f"     {d}\n")
     fout.write("Numbers to drop (for example 2 5), or an empty line to keep all: ")

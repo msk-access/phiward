@@ -2115,16 +2115,14 @@ def mcp_counts(project: str, home: str) -> Any:
 
 def _approved_programs(pins: str) -> Tuple[Any, Any]:
     """(how many distinct approved records carry a content hash, one sha256 over the distinct
-    approved records of this node), by the pins file's state: none, (0, None); unreadable,
-    unknown; ok, the file read once here: a list that is not a list of text is unknown, never
-    "none"."""
+    approved records of this node): with no pins file, (0, None); else this node's approvals
+    (`pin.this_node_approvals`): ones that cannot be read are unknown, never "none" (another
+    node's file that cannot be read does not make them unknown)."""
     import hashlib
     import re
     from phiward import pin
     if pins == "none":
         return 0, None
-    if pins != "ok":
-        return UNKNOWN, UNKNOWN
     records = pin.this_node_approvals()  # this node's: each node has its own
     if records is None:
         return UNKNOWN, UNKNOWN

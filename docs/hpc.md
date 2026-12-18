@@ -450,15 +450,19 @@ file, with the programs as that node finds them and the protected folders it fin
 nodes that pin at the same moment never undo each other, and a running broker on another node
 goes on. Every node protects the folders that any node pinned. So run `phiward pin` on each node
 where a broker runs, also after you change a listed program: until then, that node keeps the
-version it approved. A folder pinned on another node is dropped there, not here. The
-`pinned.toml` from before stays as it is, read but never written: its folders stay pinned, and
-a node with no file of its own uses its approvals until it pins. Remove the file of a node that
-no longer runs a broker by hand. Containers with one host name and one home folder share one
-file: give each its own host name (`--hostname`) or home folder. Once you upgrade, run no older
-phiward's `pin` or `setup` on that home: it writes `pinned.toml` again, which the newer nodes do
-not use for their approvals. A pin refuses, and leaves its file as it is, when that file cannot
-be read (fix it, or remove it: that removes this node's approvals and pinned folders) or would
-grow past what phiward reads (1 MiB).
+version it approved. A folder pinned on another node is dropped there, not here; one in the
+`pinned.toml` from before is dropped by editing that file by hand. That file stays as it is,
+read but never written: its folders stay pinned, and a node with no file of its own uses its
+approvals until it pins. A pin on another node that adds a folder (one only that node has, a
+mount of its own) makes this node's broker ask to be restarted too. Remove the file of a node that no longer runs a broker by hand. Containers with
+one host name and one home folder share one file: give each its own host name (`--hostname`) or
+home folder. Upgrade every node of a shared home together: an older phiward does not know
+`pinned/`, so its hook does not keep the agent from writing there, and its `pin` and `setup`
+write `pinned.toml`, which a node with a file of its own no longer reads for approvals. A pin
+refuses, and leaves its file as it is, when that file cannot be read (fix it, or remove it: that
+removes this node's approvals and pinned folders) or would grow past what phiward reads (1 MiB).
+`doctor` names any file in `pinned/` that it cannot read or that is not a node's file
+(`--show-paths`).
 
 A probe of Claude Code's sandbox engine (`@anthropic-ai/sandbox-runtime` 0.0.81) on a RHEL 8
 login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:

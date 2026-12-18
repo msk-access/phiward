@@ -198,8 +198,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   agent cannot write `pinned/`, also with `PHIWARD_CONFIG` set. A pin (or setup) refuses, and
   keeps its file as it is, when that file cannot be read or the new one would be past what its
   readers read (1 MiB). `doctor` names the pins files that cannot be read (with
-  `--show-paths`), and `doctor --json` counts this node's approvals. After the upgrade, run no
-  older phiward's `pin` or `setup` on a shared home.
+  `--show-paths`), and `doctor --json` counts this node's approvals. Upgrade every node of a
+  shared home together.
 - When the broker stops, no process group it started runs on: also a command that was still
   starting at the stop (the stop waits for its start 5 s at most; what already runs ends at
   once), what a command that
