@@ -452,23 +452,30 @@ goes on. Two pins on one node (from two repos, or setup) take turns: each holds 
 it writes. The lock is on the node's own disk, in `/tmp/phiward-<uid>/`, because a home folder
 on NFS or Lustre may not lock at all. It is the same folder for every shell, whatever `TMPDIR`
 says. Pins take turns only where they see the same `/tmp`: run `phiward pin` on the login node,
-not in a SLURM job with a private `/tmp`. A pin that waits more than 30 s for the lock, or cannot lock there, refuses and writes
-nothing. So does a pin whose `/tmp/phiward-<uid>` is a link, is open to other users, or belongs
-to another user: the message says who can remove it. Every node protects
-the folders that any node pinned. So run `phiward pin` on each node where a broker runs, also after you change a listed program: until then, that node keeps the
-version it approved. A folder pinned on another node is dropped there, not here; one in the
-`pinned.toml` from before is dropped by editing that file by hand. That file stays as it is,
-read but never written: its folders stay pinned, and a node with no file of its own uses its
-approvals until it pins. A pin on another node that adds a folder (one only that node has, a
-mount of its own) makes this node's broker ask to be restarted too. Remove the file of a node that no longer runs a broker by hand. Containers with
-one host name and one home folder share one file: give each its own host name (`--hostname`) or
+not in a SLURM job with a private `/tmp`. A pin that waits more than 30 s for the lock, or
+cannot lock there, refuses and writes nothing. So does a pin whose `/tmp/phiward-<uid>` is a
+link, is open to other users, or belongs to another user: the message says who can remove it.
+Every node protects the folders that any node pinned. So run `phiward pin` on each node where a
+broker runs, also after you change a listed program: until then, that node keeps the version
+it approved. A folder pinned on another node is dropped there, not here; one in the
+`pinned.toml` from before is dropped by editing that file by hand (`doctor` says which ones are
+there). That file stays as it is, read but never written: its folders stay pinned, and a node
+with no file of its own uses its approvals until it pins. So never remove a node's file: its
+approvals from before would count again. A pin on another node that adds a folder (one only
+that node has, a mount of its own) makes this node's broker ask to be restarted too. For a node
+that no longer runs a broker, replace its file with an empty one by hand. Containers with one
+host name and one home folder share one file: give each its own host name (`--hostname`) or
 home folder. Upgrade every node of a shared home together: an older phiward does not know
 `pinned/`, so its hook does not keep the agent from writing there, and its `pin` and `setup`
-write `pinned.toml`, which a node with a file of its own no longer reads for approvals. A pin
-refuses, and leaves its file as it is, when that file cannot be read (fix it, or remove it: that
-removes this node's approvals and pinned folders) or would grow past what phiward reads (1 MiB).
-`doctor` names any file in `pinned/` that it cannot read or that is not a node's file
-(`--show-paths`).
+write `pinned.toml`, which a node with a file of its own no longer reads for approvals. After a
+rollback to an older phiward, it reads only `pinned.toml`: the pins and approvals made since are
+not used, so run `phiward pin` on each node again. A pins file that cannot be read makes the config
+unusable: every guarded action is refused until you fix it, or replace it with an empty file
+(`doctor --show-paths` names it). An empty file pins and approves nothing until the next
+`phiward pin` on its node. A `pinned/` that cannot be listed makes the config unusable too:
+make it a folder you can read, never a file. Another name in `pinned/` (an editor's backup) is
+never read and blocks nothing; `doctor` names it. A pin also refuses, and leaves its file as
+it is, when the file would grow past what phiward reads (1 MiB).
 
 A probe of Claude Code's sandbox engine (`@anthropic-ai/sandbox-runtime` 0.0.81) on a RHEL 8
 login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:

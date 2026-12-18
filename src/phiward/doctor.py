@@ -946,6 +946,10 @@ def main(argv: List[str]) -> int:
         print(f"PROBLEM: {cfg.problem}")
         if show and cfg.problem_detail:
             print(f"  detail: {cfg.problem_detail}")
+        if show:
+            from phiward import pin
+            for f in pin.unreadable_pins():
+                print(f"  cannot be read: {f}")
         print("Every guarded action is refused until this is fixed.")
         return 1
     if cfg.ignored:
@@ -1049,19 +1053,18 @@ def main(argv: List[str]) -> int:
     if cfg.has_protected_paths:
         pinned = set(pin.read_pins())
         found = set(pin.pinnable(cfg))
-        bad = pin.unreadable_pins()
+        # a pins file that cannot be read is a config problem (config.load): reported above
+        stray = pin.stray_pins()
+        if stray:
+            print(f"NOTE: {len(stray)} name(s) in the pins folder are not a node's pins "
+                  "file, so they are never read (doctor --show-paths names them)")
+            if show:
+                for f in stray:
+                    print(f"  not a node's pins file, never read: {f}")
         if pin.pins_state() == "none":
             print("NOTE: no derived protected folders are pinned yet; run `phiward pin` in "
                   "your own terminal (it records the git folders, snapshots and other mounts "
                   "found now, so a file the agent plants later cannot hide them)")
-        elif bad:
-            print(f"WARNING: {len(bad)} pins file(s) cannot be read, so the folders they pin "
-                  "are not protected (doctor --show-paths names them). Fix each one, or remove "
-                  "it (that removes its node's approvals and pinned folders), then run `phiward "
-                  "pin` on that node")
-            if show:
-                for f in bad:
-                    print(f"  cannot be read: {f}")
         else:
             if found - pinned:
                 print(f"WARNING: {len(found - pinned)} derived protected folder(s) are found now "
@@ -1070,6 +1073,11 @@ def main(argv: List[str]) -> int:
                 print(f"WARNING: {len(pinned - found)} folder(s) are pinned but not found now; "
                       "check them (doctor --show-paths) and drop wrong ones with `phiward pin` "
                       "on the node that pinned them")
+                old = (pinned - found) & set(pin.legacy_pins())
+                if old:
+                    print(f"  {len(old)} of them are in the pinned.toml from before 0.2.0 (next "
+                          "to your config), which pin never writes: drop a wrong one there by "
+                          "hand")
             if show:
                 for d in sorted(found - pinned):
                     print(f"  found, not pinned: {d}")

@@ -96,18 +96,27 @@ def _derived(raw: Any) -> List[str]:
 
 
 def unreadable_pins(env: Optional[dict] = None) -> List[str]:
-    """The pins files there that cannot be read (their folders are then not pinned), and any
-    other name in the nodes' folder (not a node's file: never read, so reported)."""
+    """The pins files there that cannot be read (their folders would not be pinned: the config
+    is then unusable), or the nodes' folder when it cannot be listed."""
     out = [pins_path(env)] if _parse(pins_path(env), follow=True)[0] == "bad" else []
+    try:
+        files = _node_files(env)
+    except OSError:
+        return out + [pins_folder(env)]
+    return out + [f for f in files if _parse(f)[0] == "bad"]
+
+
+def stray_pins(env: Optional[dict] = None) -> List[str]:
+    """The other names in the nodes' folder (an editor's backup, a file by hand): never read,
+    so they block nothing; doctor names them."""
     folder = pins_folder(env)
     try:
         files = _node_files(env)
         names = os.listdir(folder) if os.path.lexists(folder) else []
     except OSError:
-        return out + [folder]
-    out += [f for f in files if _parse(f)[0] == "bad"]
-    return out + [os.path.join(folder, n) for n in sorted(names)
-                  if not n.startswith(".") and os.path.join(folder, n) not in files]
+        return []
+    return [os.path.join(folder, n) for n in sorted(names)
+            if not n.startswith(".") and os.path.join(folder, n) not in files]
 
 
 def pins_state(env: Optional[dict] = None) -> str:
@@ -126,10 +135,15 @@ def pinnable(cfg: config.Config) -> List[str]:
     return [d for d in (cfg.found_derived or cfg.derived_roots) if d != cfg.cache_dir]
 
 
+def legacy_pins(env: Optional[dict] = None) -> List[str]:
+    """The folders the pinned.toml from before pins (pin never writes it: drop one by hand)."""
+    return _derived(_parse(pins_path(env), follow=True)[1])
+
+
 def read_pins(env: Optional[dict] = None) -> List[str]:
     """The pinned folders of every node, and of the file from before: a file that cannot be read
     pins nothing (doctor reports it)."""
-    out = set(_derived(_parse(pins_path(env), follow=True)[1]))
+    out = set(legacy_pins(env))
     try:
         files = _node_files(env)
     except OSError:
@@ -210,7 +224,9 @@ def node_approvals(raw: Any) -> Optional[List[str]]:
 
 def this_node_approvals(env: Optional[dict] = None) -> Optional[List[str]]:
     """This node's approvals, or None when they cannot be read (nothing is then approved): its
-    own pins file's list; with no file yet, its list in the file from before (read only)."""
+    own pins file's list; with no file yet, its list in the file from before (read only). So a
+    node's file is never removed to recover it (an approval it replaced would come back): one
+    that cannot be read is replaced with an empty file, which approves nothing."""
     path = node_file(env)
     if not path:
         return None
@@ -307,8 +323,9 @@ def _read_for_write(path: str) -> Any:
         return {}
     except Exception as exc:  # noqa: BLE001 - refused, never taken for an empty file
         raise safeio.CheckFailed(
-            f"{path} cannot be read ({exc}). Fix it, or remove it (that removes this node's "
-            "approvals and pinned folders), then run `phiward pin` again") from None
+            f"{path} cannot be read ({exc}). Fix it, or replace it with an empty file (that "
+            "drops this node's approvals and pinned folders), then run `phiward pin` "
+            "again") from None
 
 
 def _readable(path: str) -> str:
@@ -447,8 +464,9 @@ def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str
     os.makedirs(folder, mode=0o700, exist_ok=True)
     st = os.lstat(folder)
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-        raise safeio.CheckFailed(f"{folder} is not a folder of yours: remove it, then run "
-                                 "`phiward pin` again")
+        raise safeio.CheckFailed(f"{folder} is not a folder of yours: make it a plain folder "
+                                 "of yours (a link there: put the folder it leads to in its "
+                                 "place), then run `phiward pin` again")
     with _locked(path):
         _write_locked(cfg, env, path, add, drop, approve, programs, seen)
     return 0
@@ -508,8 +526,8 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     try:  # what is shown is what the write replaces
         seen = safeio.snapshot(path)
     except OSError as exc:
-        fout.write(f"pin refused: {path} is not a plain file of yours ({exc}); remove it, "
-                   "then run `phiward pin` again\n")
+        fout.write(f"pin refused: {path} is not a plain file of yours ({exc}); replace it "
+                   "with an empty file of yours, then run `phiward pin` again\n")
         return 3
     try:  # a file there that cannot be read: never shown, nor rewritten, as an empty one
         mine = set(_derived(_read_for_write(path)))

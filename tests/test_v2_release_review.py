@@ -1379,6 +1379,13 @@ def test_a_pin_on_another_login_node_keeps_this_nodes_approvals(tree, monkeypatc
     assert broker.config_print() == running  # and node1's running broker goes on
     pin.write_pins(on("node1"))
     assert pin.unapproved(on("node1")) == pin.unapproved(on("node2")) == []
+    # the recovery for a node's file that cannot be read: an empty file, never none (with none,
+    # the approvals from before would count again); it approves nothing until the next pin
+    on("node1")
+    Path(pin.node_file()).write_text("")
+    assert pin.unapproved(on("node1")) == [os.path.realpath(one)]
+    pin.write_pins(on("node1"))
+    assert pin.unapproved(on("node1")) == []
     # an approval on one node never approves another binary on the other
     assert pin.unapproved(on("node2", found_on="node1")) == [os.path.realpath(one)]
     one.write_text("#!/bin/sh\necho changed\n")
@@ -1419,9 +1426,11 @@ def test_an_unusable_approval_entry_approves_nothing(tree, monkeypatch, host, en
 def test_a_pin_never_leaves_a_pins_file_that_cannot_be_read(tree, monkeypatch, why):
     # a node's pins file that cannot be read is never taken for an empty one, and a pin never
     # writes one past what its readers read: either would drop that node's approvals and pinned
-    # folders at the next write. The pin refuses and the file stays as it was. (Before per-node
-    # files, these cases were the one shared pinned.toml; pin no longer writes that file, so a
-    # bad one blocks no pin and is left as it is: the third case.)
+    # folders at the next write. The pin refuses and the file stays as it was. A pins file that
+    # cannot be read, also the pinned.toml from before, makes the config unusable, so the pin
+    # refuses at its start. (Before per-node files, these cases were the one shared
+    # pinned.toml. This test had the pin go on past a bad file from before, and the first case
+    # refuse at the write: "Nothing was written".)
     import io
     from phiward import pin
     user = Path(os.environ["PHIWARD_CONFIG"])
@@ -1448,12 +1457,16 @@ def test_a_pin_never_leaves_a_pins_file_that_cannot_be_read(tree, monkeypatch, w
     with open(target, "rb") as fh:
         assert fh.read() == before
     for folder in (os.path.dirname(pin.pins_path()), pin.pins_folder()):
-        assert not [n for n in os.listdir(folder) if n.endswith(".tmp")]
-    if why == "the file from before":
-        assert code == 0 and pin.unapproved(config.load(str(tree / "repo"))) == [], out.getvalue()
-        return
+        assert not [n for n in (os.listdir(folder) if os.path.isdir(folder) else [])
+                    if n.endswith(".tmp")]
     assert code != 0, out.getvalue()
-    assert "pin refused" in out.getvalue() and "Nothing was written" in out.getvalue()
+    assert "pin refused" in out.getvalue(), out.getvalue()
+    assert ("Nothing was written" if why == "too large after" else "pins file(s) cannot be "
+            "read") in out.getvalue(), out.getvalue()
+    # never "remove it": a node with no file of its own takes the approvals from before
+    assert "remove" not in out.getvalue(), out.getvalue()
+    if why != "too large after":
+        assert "empty file" in out.getvalue(), out.getvalue()
 
 
 @pytest.mark.parametrize("name", ["", "a/b", "..", ".x", "x.", "x y"])

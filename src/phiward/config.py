@@ -1298,6 +1298,22 @@ def load(cwd: str, env: Optional[Dict[str, str]] = None) -> Config:
         for d in pin.read_pins(env):
             if d not in cfg.roots and d not in cfg.derived_roots and os.path.lexists(d):
                 cfg.derived_roots.append(d)
+        # fail closed: the folders a pins file that cannot be read pins would not be
+        # protected. No problem_detail: that names a repo config's problem (promptscan);
+        # `doctor --show-paths` names these files itself.
+        bad = pin.unreadable_pins(env)
+        if pin.pins_folder(env) in bad:
+            cfg.problem = ("the pins folder (pinned/ next to the user config) cannot be listed, "
+                           "so the folders pinned there would not be protected: the operator "
+                           "runs `phiward doctor --show-paths` in their own terminal, which "
+                           "names it, and makes it a folder of theirs that they can read, "
+                           "holding the nodes' pins files")
+        elif bad:
+            cfg.problem = (f"{len(bad)} pins file(s) cannot be read, so the folders they pin "
+                           "would not be protected: the operator runs `phiward doctor "
+                           "--show-paths` in their own terminal, which names them, and fixes "
+                           "each one or replaces it with an empty file (which pins and approves "
+                           "nothing until the next `phiward pin` on its node)")
     if not cfg.problem:
         cfg.problem = _resolve_write_to(cfg, env)
     return cfg
