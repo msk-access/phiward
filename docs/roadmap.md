@@ -27,7 +27,10 @@ The plan can change. What is built is in the CHANGELOG. What is not protected is
     configuration report below uses the same format);
   - doctor warns when the plugin and the package have different versions.
 - **A full review of the threat model.** Before 0.2.0, the threat model is reviewed end to end, and
-  each limit is stated with what you can do about it.
+  each limit is stated with what you can do about it. It gets a table of what holds on each path the
+  agent has (file tools, the shell, `launch`, the gateway, the broker, MCP servers, web fetches and
+  prompts). Each promise is stated as an outcome, such as "a protected value never appears in a
+  model request", not as a rule for one tool.
 - **A local decision log, on by default.** It records each refusal and each gateway run: the date,
   the layer, the decision and the rule. It never records a path or a value, and the agent cannot reach
   it. If the log cannot be written, no decision changes.
@@ -36,6 +39,8 @@ The plan can change. What is built is in the CHANGELOG. What is not protected is
   programs, the network limit and the limits that apply.
 - **Check results with each release.** The release notes say which sandbox checks passed, and on
   which platform.
+- **Verify a release.** A docs step shows how to check a release's PyPI attestation, and the docs
+  state what is not signed.
 - **Pages for reviewers:**
   - a page for IRB and compliance reviewers;
   - a note on what phiward is not (a BAA, an IRB approval or a data use agreement), and why you still
@@ -60,7 +65,8 @@ The plan can change. What is built is in the CHANGELOG. What is not protected is
 
 - **A shorter loop for reviewed scripts.** Today, each edit of an analysis script that runs on
   protected data takes four steps: read, move, pin and restart the broker. The goal is one reviewed
-  step, with no restart. The review stays.
+  step, with no restart. The review stays: the approval holds for the script's exact content, once,
+  and any change needs a new one.
 - **Pipelines and notebooks.** phiward names the places where Nextflow and Snakemake write their
   logs, and the notebooks that keep saved outputs. The git hook checks notebook outputs. One page
   covers both workflows.
@@ -70,6 +76,11 @@ The plan can change. What is built is in the CHANGELOG. What is not protected is
   - a starter pack for common ID shapes;
   - flowcell and instrument IDs;
   - a measure of recall on a made-up corpus.
+- **A leak test with a live model.** The real Claude Code works on typical tasks over a made-up
+  project. Every model request is recorded outside the agent's reach and searched for the planted
+  values. Each run reports, apart, what the agent tried, what phiward blocked, what leaked, whether
+  the task got done, and the refusals it should not have had. One protection changes at a time, so
+  the results show what each one does.
 - **Lab rollout:** one config for the whole lab, from a managed place, that can only tighten
   protection; a page for organizations (managed Claude Code settings, a plugin turned on for
   everyone); a Linux dev container for a first trial.
