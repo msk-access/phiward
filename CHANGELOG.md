@@ -66,15 +66,20 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `[launch] write_to` folder that holds it: pick a folder outside it. phiward records each
   such folder in `~/.phiward/claude-config-dirs` (its hook, `install claude --user --write`
   and `launch` add it; to drop a folder you no longer use, write the record again without
-  its line, as below), so gateway commands hide it whatever the broker's own environment.
+  its line, as below), so gateway commands hide it whatever the broker's own environment
+  (not a `--remote` request with `use_shared_connection = false`, whose ssh logs in itself
+  and can read your credentials).
   `doctor` gives the number of recorded folders (`--show-paths` lists them). When it cannot
   be read or written, `launch`, gateway commands and install refuse, the hook refuses while
   `CLAUDE_CONFIG_DIR` is set, the project scan warns, `doctor` fails, and a `[no_phi]`
   folder is not relaxed (docs/configuration.md). The step to mend it keeps every folder
   still in use and never leaves the record missing: close every Claude Code session that
   uses the home folder (a folder it adds meanwhile would be dropped), write a new file, then
-  `mv` it over the record (a record that is a folder, or a link to one, is renamed first). A
-  line with a `..` part is refused. A record that is not a plain file (a FIFO) is refused
+  `mv` it over the record. A record that is a folder, or a link to one, is renamed first,
+  with the broker stopped on every machine that shares the home folder until `phiward
+  doctor` passes: while it is renamed, gateway commands do not hide the recorded folders.
+  The `mv` command in the step quotes its paths (a home folder with a space). A line with a
+  `..` part is refused. A record that is not a plain file (a FIFO) is refused
   without waiting, and so is a link whose target is gone, at
   the record, at `~/.phiward` or at the home folder (the step there: bring back the target),
   also when the link comes back while phiward reads. Printing the wiring (`install claude
@@ -425,7 +430,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 - Upgrade if you set `CLAUDE_CONFIG_DIR`. `launch` and gateway commands hid only `~/.claude`
   and `~/.claude.json`, so a `launch` session or a gateway command could read Claude Code's
-  login in the folder `CLAUDE_CONFIG_DIR` names. They now hide that folder (see Changed).
+  login in the folder `CLAUDE_CONFIG_DIR` names. They now hide that folder (see Changed),
+  except a `--remote` request with `use_shared_connection = false`, which reads your
+  credentials by design.
 
 ## [0.2.0b3] - 2026-12-01
 

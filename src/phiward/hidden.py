@@ -150,16 +150,23 @@ def _record_step(path: str) -> str:
     # never "remove it" or "move it aside": while it is missing, gateway commands would not
     # hide the folders still in use. A new file moved over it is never missing or half written.
     # Nothing may add a folder between the new file and the `mv`: it would be dropped
-    # `mv` onto a folder, or a link to one, puts the file inside the folder
-    folder = (f"{path} is a folder or a link to one: rename it (`mv {path} {path}.old`), "
-              "then " if os.path.isdir(path) else "")
+    # `mv` onto a folder, or a link to one, puts the file inside the folder: it is renamed
+    # first, and no gateway command may run until the new file is in place
+    import shlex
+    is_dir = os.path.isdir(path)
+    folder = (f"{path} is a folder or a link to one, so it must be renamed, and while it is "
+              "gone gateway commands do not hide the recorded folders: stop the phiward broker "
+              "on every machine that shares this home folder (Ctrl-C in its terminal, or stop "
+              f"its login service), then rename it (`mv {shlex.quote(path)} "
+              f"{shlex.quote(path + '.old')}`), then " if is_dir else "")
+    again = ". Start the broker again after `phiward doctor` passes" if is_dir else ""
     return (f"close every Claude Code session that uses this home folder (also on other "
             f"machines that share it), and run no launch or install until `phiward doctor` "
             f"passes. Then, in your own terminal, {folder}write a new file next to {path} with "
             f"one absolute folder on each line, with no `..` part (at most {RECORD_CAP}): "
             f"every Claude Code "
             f"config folder you still use. Then `mv` that file over {path} and run "
-            f"`phiward doctor`")
+            f"`phiward doctor`{again}")
 
 
 def _read(path: str) -> str:
