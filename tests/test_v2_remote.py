@@ -538,13 +538,44 @@ def test_a_names_file_inside_a_protected_root_is_accepted(tree):
 # --- more gateway fixes ---------------------------------------------------------------------------
 
 @needs_confine
-def test_a_gateway_command_cannot_read_credentials(tree):
-    ssh = tree / "home" / ".ssh"
-    ssh.mkdir()
-    (ssh / "id_fake").write_text("FAKE-PRIVATE-KEY\n")
+@pytest.mark.parametrize("where", ["ssh", "config-dir-outside-home", "config-dir-in-home",
+                                   "config-dir-recorded", "bad-record", "relative-config-dir"])
+def test_a_gateway_command_cannot_read_credentials(tree, monkeypatch, where):
+    # an SSH key, and Claude Code's login in a config folder that is not ~/.claude: named by
+    # the broker's own env, or only by the record the hook keeps (a broker from an older
+    # login service); a record that cannot be read runs nothing
+    folder = {"ssh": tree / "home" / ".ssh", "config-dir-outside-home": tree / "claude-conf",
+              "config-dir-in-home": tree / "home" / "myconf", "bad-record": tree / "pub" / "x",
+              "config-dir-recorded": tree / "claude-conf",
+              "relative-config-dir": tree / "home" / "relcc"}[where]
+    folder.mkdir()
+    secret = folder / ("id_fake" if where == "ssh" else ".credentials.json")
+    secret.write_text("FAKE-PRIVATE-KEY\n")
+    if where.startswith("config-dir"):
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(folder))
+    if where == "config-dir-recorded":
+        import json
+        from phiward.adapters import claude
+        p = {"session_id": "s", "hook_event_name": "PreToolUse", "cwd": str(tree / "repo"),
+             "permission_mode": "default", "tool_name": "Bash", "tool_input": {"command": "ls"}}
+        claude.main(io.StringIO(json.dumps(p)), io.StringIO(), io.StringIO())
+        monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    if where == "relative-config-dir":  # which folder is unknown: refused, with the step
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", "rel/cc")
+    if where == "bad-record":
+        rec = tree / "home" / ".phiward" / "claude-config-dirs"
+        rec.parent.mkdir(exist_ok=True)
+        rec.write_text("rel/cc\n")
     out = io.StringIO()
-    run.execute(["--", "cat", str(ssh / "id_fake")], str(tree / "repo"), dict(os.environ), out)
+    run.execute(["--", "cat", str(secret)], str(tree / "repo"), dict(os.environ), out)
     assert "FAKE-PRIVATE-KEY" not in out.getvalue(), out.getvalue()
+    if where == "relative-config-dir":
+        assert "absolute path" in out.getvalue(), out.getvalue()
+    if where == "bad-record":  # a copy too, with the step
+        out = io.StringIO()
+        copying.execute([str(secret), str(tree / "phi" / "x")], str(tree / "repo"),
+                        dict(os.environ), out)
+        assert "claude-config-dirs" in out.getvalue(), out.getvalue()
 
 
 def test_a_names_file_through_a_link_or_with_two_names_is_refused(tree):

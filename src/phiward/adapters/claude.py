@@ -409,6 +409,17 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
             decisionlog.record("hook", DENY, "error")
             return 2
         action, camel = to_action(payload)
+        if int(os.environ.get("PHIWARD_LAUNCH_DEPTH", "0") or 0) == 0:
+            # Claude Code's config folder, for the gateway: a broker started from an older
+            # login service does not know it. Before every tool call, so before any gateway
+            # request (under launch the tool's folder is launch's own)
+            from phiward import hidden
+            try:
+                hidden.record_config_dir(dict(os.environ))
+            except hidden.RecordError as exc:
+                ferr.write(f"phiward: {exc}.\n")
+                decisionlog.record("hook", DENY, "error")
+                return 2
         # Only Claude Code's own payload (it carries permission_mode) can be confined by Claude
         # Code's sandbox; Copilot runs the same hooks without it.
         # A call that asks to run outside the sandbox is judged as unconfined, whatever the

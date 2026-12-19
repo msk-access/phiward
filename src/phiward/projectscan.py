@@ -342,6 +342,8 @@ def place_problem(cfg: config.Config, project: str) -> str:
     if paths.ProtectedSet(cfg.all_roots, cfg.patterns).relation(real):
         return "inside or above a protected path"
     env = dict(os.environ)
+    from phiward import hidden
+    hidden.recorded(env)  # one that cannot be read raises RecordError: the scan fails, not skipped
     entry = wholetool._path_entry_inside(real, env)
     return wholetool._project_problem(real, env) or (
         wholetool._path_reason(entry) if entry else "")

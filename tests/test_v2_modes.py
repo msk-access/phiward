@@ -173,6 +173,139 @@ def test_the_config_dirs_own_account_file_is_hidden(tree, creds, monkeypatch):
     assert file_action(tree, FILE_READ, str(conf / ".claude.json")).verdict == DENY
 
 
+@pytest.mark.parametrize("where", ["outside-home", "in-home", "home", "home/", "home-link", "/"])
+def test_launch_and_the_gateway_hide_the_config_dir_wherever_it_is(tree, where):
+    home = tree / "home"
+    (tree / "home-link").symlink_to(home)
+    conf = {"outside-home": str(tree / "cfgdir"), "in-home": str(home / "myconf"),
+            "home": str(home), "home/": str(home) + "/", "home-link": str(tree / "home-link"),
+            "/": "/"}[where]
+    env = {"HOME": str(home), "CLAUDE_CONFIG_DIR": conf}
+    listed = hidden.paths(env)
+    if where in ("outside-home", "in-home"):
+        assert conf in listed
+    else:  # the home folder or above it, in any spelling: its login files, not the folder
+        assert not {str(home), conf, conf.rstrip("/") or "/"} & set(listed)
+        assert os.path.join(conf, ".credentials.json") in listed
+    # Mode A keeps the folder usable: its login files only
+    session = hidden.paths(env, session=True)
+    assert os.path.join(conf, ".credentials.json") in session and conf not in session
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("case", ["mode-a", "launched", "unwritable", "bad-line", "stale",
+                                  "control-char", "control-char-link", "fifo", "too-large",
+                                  "dangling-link", "dangling-dir-link", "dangling-home",
+                                  "link-back", "dotdot-line", "dir-link", "dir-space-home"])
+def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
+    # a broker started from an older login service does not know the folder: phiward keeps a
+    # record of it, which the hook writes before each tool call (not under launch)
+    from phiward.adapters import claude
+    import io
+    home, conf = tree / "home", tree / "cfgdir"
+    conf.mkdir()
+    rec = home / ".phiward" / "claude-config-dirs"
+    rec.parent.mkdir(exist_ok=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(conf))
+    if case == "launched":
+        monkeypatch.setenv("PHIWARD_LAUNCH_DEPTH", "1")
+    if case == "unwritable":
+        rec.mkdir()
+    if case == "bad-line":
+        rec.write_text("rel/cc\n")
+    if case == "stale":  # a folder that seems gone (unmounted, another node's) is kept
+        rec.write_text(f"{tree / 'gone'}\n")
+    if case == "control-char":
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", f"{conf}\n/x")
+    if case == "control-char-link":  # the folder's own name, once links are resolved
+        (tree / "cc\n").mkdir()
+        (tree / "cc\n" / "x").mkdir()
+        os.symlink(tree / "cc\n" / "x", tree / "link")
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tree / "link"))
+    if case == "fifo":  # a read must not wait for a writer
+        os.mkfifo(rec)
+    if case == "too-large":  # the record would pass its 1 MiB limit
+        rec.write_text(f"{tree / 'gone'}\n")
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(conf) + ("/" + "a" * 200) * 5300)
+    if case == "dangling-link":  # its target is gone (an unmounted volume): not "no record"
+        os.symlink(tree / "gone.rec", rec)
+    if case == "dangling-dir-link":
+        rec.parent.rmdir()
+        os.symlink(tree / "gone.d", rec.parent)
+    if case == "dangling-home":  # the home folder itself leads nowhere
+        home = tree / "home-link"
+        os.symlink(tree / "gone.home", home)
+        monkeypatch.setenv("HOME", str(home))
+        rec = home / ".phiward" / "claude-config-dirs"
+    if case == "dotdot-line":  # after a link, `..` names another folder than its spelling
+        rec.write_text(f"{tree / 'lnk'}/../cc\n")
+    if case == "dir-link":  # `mv` onto a link to a folder puts the file inside the folder
+        (tree / "rec.d").mkdir()
+        os.symlink(tree / "rec.d", rec)
+    if case == "dir-space-home":  # the step's `mv` must keep a path with a space in one word
+        home = tree / "FAKE home"
+        (home / ".phiward").mkdir(parents=True)
+        monkeypatch.setenv("HOME", str(home))
+        rec = home / ".phiward" / "claude-config-dirs"
+        rec.mkdir()
+    if case == "link-back":  # the link comes back (a volume mounts) while the gateway reads
+        rec.parent.rmdir()
+        os.symlink(tree / "gone.d", rec.parent)
+        lexists = os.path.lexists
+        def mount(path):
+            there = lexists(path)
+            if str(path) == str(rec.parent) and not (tree / "gone.d").exists():
+                (tree / "gone.d").mkdir()
+                (tree / "gone.d" / "claude-config-dirs").write_text(f"{tree / 'gone'}\n")
+            return there
+        monkeypatch.setattr(os.path, "lexists", mount)
+        assert str(tree / "gone") in hidden.paths({"HOME": str(home)})
+        return
+    before = rec.read_text() if rec.is_file() else None
+    p = {"session_id": "s", "hook_event_name": "PreToolUse", "cwd": str(tree / "repo"),
+         "permission_mode": "default", "tool_name": "Read",
+         "tool_input": {"file_path": str(tree / "repo" / "README.md")}}
+    err = io.StringIO()
+    code = claude.main(io.StringIO(json.dumps(p)), io.StringIO(), err)
+    if case in ("unwritable", "bad-line", "control-char", "control-char-link", "fifo",
+                "too-large", "dangling-link", "dangling-dir-link", "dangling-home",
+                "dotdot-line", "dir-link", "dir-space-home"):
+        assert code == 2 and "claude-config-dirs" in err.getvalue(), err.getvalue()
+        # the step keeps the folders still in use, and the record is never missing on the
+        # way: a gateway command in that window would not hide them
+        assert "remove it" not in err.getvalue() and "aside" not in err.getvalue()
+        text = err.getvalue()
+        if case in ("dangling-dir-link", "dangling-home"):  # no place for a new file there
+            assert "target of" in text and "next to" not in text, text
+        elif case not in ("control-char", "control-char-link", "too-large"):  # a read error
+            # nothing adds a folder between the new file and the `mv` (it would be dropped)
+            assert "close every Claude Code session" in text and "`mv`" in text, text
+        # `mv` onto a folder puts the file inside it
+        folders = ("unwritable", "dir-link", "dir-space-home")
+        assert ("is a folder" in text) == (case in folders), text
+        if "is a folder" in text:
+            # while it is renamed the record is missing: no gateway command may run then
+            assert "stop the phiward broker on every machine" in text, text
+            assert "start the broker again" in text.lower(), text
+            import re
+            import shlex
+            mv = re.search(r"\(`(mv [^`]*)`\)", text)
+            words = shlex.split(mv.group(1)) if mv else []
+            assert len(words) == 3 and words[2] == words[1] + ".old", text
+            assert os.path.samefile(words[1], rec), text
+        # a refused write leaves the record as it was
+        assert (rec.read_text() if rec.is_file() else None) == before
+        assert os.path.islink(rec) == (case in ("dangling-link", "dir-link"))
+        if case.startswith("dangling"):  # the gateway refuses too
+            with pytest.raises(hidden.RecordError):
+                hidden.paths({"HOME": str(home)})
+        return
+    assert code == 0, err.getvalue()
+    listed = hidden.paths({"HOME": str(home)})
+    assert (str(conf) in listed) == (case != "launched")
+    assert (str(tree / "gone") in listed) == (case == "stale")
+
+
 def test_a_project_file_names_no_home_path_at_all(tree, creds, monkeypatch):
     monkeypatch.setenv("HOME", str(creds))
     w = install.wiring(config.load(str(tree / "repo")), project=True)

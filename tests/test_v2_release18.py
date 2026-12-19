@@ -274,6 +274,26 @@ def test_the_broker_log_is_hidden_from_launch_too(tree):
     assert service.log_folder(str(tree / "home")) in hidden.credentials(env)
 
 
+@needs_confine
+@pytest.mark.parametrize("where", ["outside-home", "in-home", "recorded"])
+def test_a_launch_session_cannot_read_a_config_dir_login(tree, monkeypatch, where):
+    # named by the operator's env (launch records it for the gateway), or only by the record
+    conf = tree / "home" / "myconf" if where == "in-home" else tree / "cfgdir"
+    conf.mkdir()
+    (conf / ".credentials.json").write_text("FAKE-CRED-0001\n")
+    rec = tree / "home" / ".phiward" / "claude-config-dirs"
+    if where == "recorded":
+        rec.parent.mkdir(exist_ok=True)
+        rec.write_text(f"{conf}\n")
+    else:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(conf))
+    out = _launch(tree, "try:\n    print(open(%r).read())\nexcept OSError:\n    print('REFUSED')"
+                  % str(conf / ".credentials.json"))
+    assert "FAKE-CRED-0001" not in out and "REFUSED" in out, out
+    from phiward import hidden
+    assert str(conf) in hidden.paths({"HOME": str(tree / "home")})
+
+
 def test_a_backup_that_mcp_wrap_writes_is_refused_to_read(tree):
     p = tree / "home" / ".phiward" / "backups" / "claude.json-ab" / "original"
     p.parent.mkdir(parents=True)

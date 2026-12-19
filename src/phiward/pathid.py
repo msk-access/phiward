@@ -380,25 +380,28 @@ def home(env=None) -> str:
 
 
 class RelativeConfigDir(ValueError):
-    """$CLAUDE_CONFIG_DIR is set to a relative path: which folder Claude Code reads is unknown."""
+    """$CLAUDE_CONFIG_DIR is set to a relative path, or one with a `..` part: which folder
+    Claude Code reads is unknown."""
 
 
 CONFIG_DIR_REFUSAL = (
-    "$CLAUDE_CONFIG_DIR must be an absolute path: Claude Code takes a relative one in the "
-    "folder it starts in, so phiward cannot tell which settings and MCP config it reads. Set it "
-    "to the absolute path of the folder you meant, then run this again (a Claude Code session "
-    "started with the relative path needs a new start)")
+    "$CLAUDE_CONFIG_DIR must be an absolute path with no `..` part: Claude Code takes a "
+    "relative one in the folder it starts in, and after a link `..` leads the file system to "
+    "another folder than the path's spelling names, so phiward cannot tell which settings and "
+    "MCP config it reads. Set it to the absolute path of the folder you meant, then run this "
+    "again (a Claude Code session started with the old value needs a new start)")
 
 
 def claude_config_dir(env=None) -> Optional[str]:
     """Claude Code's config folder from `$CLAUDE_CONFIG_DIR` of `env` (os.environ by default):
     None when it is unset or empty (Claude Code then uses ~/.claude and ~/.claude.json). The one
-    lookup: a relative value raises RelativeConfigDir (fail closed, never a guess)."""
+    lookup: a relative value, or one with a `..` part, raises RelativeConfigDir (fail closed,
+    never a guess)."""
     env = os.environ if env is None else env
     conf = env.get("CLAUDE_CONFIG_DIR")
     if not conf:
         return None
-    if not os.path.isabs(conf):
+    if not os.path.isabs(conf) or ".." in conf.split("/"):
         raise RelativeConfigDir(CONFIG_DIR_REFUSAL)
     return conf
 

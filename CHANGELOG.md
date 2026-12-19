@@ -51,13 +51,44 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `mcp`, `install`, `setup`, `launch`, `run`, `copy`, the git hooks and the broker. `doctor` reports a PROBLEM (`--json`: exit 1, `mcp`
   is `"unknown"`). `launch --report` then writes no report (remove the old one before each
   run, below). If you use a relative path, set the absolute path of the folder you meant.
-  An empty value still counts as unset.
+  An empty value still counts as unset. An absolute value with a `..` part is refused the
+  same way: after a link, `..` leads the file system to another folder than the path's
+  spelling names, and phiward would hide and record the wrong one.
 - A script that runs `launch --report FILE` removes FILE before each run (`rm -f FILE`, and
   stops when that fails), or gives each run a new path (runs that may overlap each need one).
   Some ends write no report (`launch` refuses before it can check the report's place, the place
   is refused or `CLAUDE_CONFIG_DIR` is relative; it does not start or crashes), and an earlier
   run's report could pass for this one. No report after the run, an exit status other than 0,
   or `needs_review: true`: stop (docs/unattended.md, `launch --help`).
+- `launch` and gateway commands hide Claude Code's config folder where `CLAUDE_CONFIG_DIR`
+  puts it, as they hide `~/.claude`. When it is the home folder or above it, they hide its
+  login files. A project or a `[launch] write_to` folder inside it is refused, and so is a
+  `[launch] write_to` folder that holds it: pick a folder outside it. phiward records each
+  such folder in `~/.phiward/claude-config-dirs` (its hook, `install claude --user --write`
+  and `launch` add it; to drop a folder you no longer use, write the record again without
+  its line, as below), so gateway commands hide it whatever the broker's own environment
+  (not a `--remote` request with `use_shared_connection = false`, whose ssh logs in itself
+  and can read your credentials).
+  `doctor` gives the number of recorded folders (`--show-paths` lists them). When it cannot
+  be read or written, `launch`, gateway commands and install refuse, the hook refuses while
+  `CLAUDE_CONFIG_DIR` is set, the project scan warns, `doctor` fails, and a `[no_phi]`
+  folder is not relaxed (docs/configuration.md). The step to mend it keeps every folder
+  still in use and never leaves the record missing: close every Claude Code session that
+  uses the home folder (a folder it adds meanwhile would be dropped), write a new file, then
+  `mv` it over the record. A record that is a folder, or a link to one, is renamed first,
+  with the broker stopped on every machine that shares the home folder until `phiward
+  doctor` passes: while it is renamed, gateway commands do not hide the recorded folders.
+  The `mv` command in the step quotes its paths (a home folder with a space). A line with a
+  `..` part is refused. A record that is not a plain file (a FIFO) is refused
+  without waiting, and so is a link whose target is gone, at
+  the record, at `~/.phiward` or at the home folder (the step there: bring back the target),
+  also when the link comes back while phiward reads. Printing the wiring (`install claude
+  --user` without `--write`) does not read the record. A folder
+  whose name holds a control character, even through a link, and a write that would pass 1
+  MiB are refused before the record is changed. A `[no_phi]` folder inside a recorded folder
+  is not relaxed either. A job that sets a new `CLAUDE_CONFIG_DIR` for each run adds a line
+  each time: drop them the same way when the runs are done (at 256 lines phiward refuses).
+  `launch` and gateway commands also hide `~/.claude.json.backup`.
 - `phiward setup` and `phiward pin` approve the program content they showed (one read).
 - `phiward setup` checks phiward's ssh config for the HPC short name with `ssh -G`. When it sends
   the name to another host or user than your answers, setup says so, offers to put your answers
@@ -394,6 +425,14 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - setup's summary said the broker "starts at every login" when the service could not be loaded.
   `phiward broker --service --write` now exits with 1 when it wrote the service but could not load
   it, and setup marks the step failed.
+
+### Security
+
+- Upgrade if you set `CLAUDE_CONFIG_DIR`. `launch` and gateway commands hid only `~/.claude`
+  and `~/.claude.json`, so a `launch` session or a gateway command could read Claude Code's
+  login in the folder `CLAUDE_CONFIG_DIR` names. They now hide that folder (see Changed),
+  except a `--remote` request with `use_shared_connection = false`, which reads your
+  credentials by design.
 
 ## [0.2.0b3] - 2026-12-01
 

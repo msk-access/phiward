@@ -391,7 +391,12 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
     if why:
         out.write(f"copy refused: {why}\n")
         return 2
-    why = plan(args, cwd, cfg)
+    from phiward import confine
+    try:
+        why = plan(args, cwd, cfg)
+    except confine.ConfineError as exc:  # the hidden list cannot be built (hidden.RecordError)
+        out.write(f"copy refused: {exc}\n")
+        return 3
     if why:
         out.write(f"copy refused: {why}\n")
         return 2

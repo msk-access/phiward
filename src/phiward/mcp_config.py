@@ -1,7 +1,7 @@
 """The MCP servers Claude Code may start here, read from its config files: the user's
-`.claude.json` (in `$CLAUDE_CONFIG_DIR` when that is set; a relative one is refused,
-`pathid.claude_config_dir`; else the home folder; top level, and this project's entry for
-local scope) and the project's `.mcp.json`. A server is **wrapped**
+`.claude.json` (in `$CLAUDE_CONFIG_DIR` when that is set; a relative one, or one with
+a `..` part, is refused, `pathid.claude_config_dir`; else the home folder; top level, and this
+project's entry for local scope) and the project's `.mcp.json`. A server is **wrapped**
 when its command runs it under `phiward launch [OPTIONS] -- ...` and nothing in its entry
 changes what runs (`env` PATH, HOME, PHIWARD_*, ...; a `cwd`): then it runs in phiward's kernel
 profile, and its tools are confined. A remote server (`type` http, sse or ws, and no

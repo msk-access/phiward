@@ -1135,6 +1135,13 @@ def after_write(project: bool) -> int:
     if code == 0:
         fix_own_modes()
         config.make_state_dirs(pathid.home())
+        from phiward import hidden
+        try:
+            # the folder this wiring went to, for the gateway (hidden.recorded)
+            hidden.record_config_dir(dict(os.environ))
+        except hidden.RecordError as exc:
+            print(f"install: {exc}", file=sys.stderr)
+            return 1
     return code
 
 
@@ -1407,6 +1414,16 @@ def prepare(argv: List[str]) -> "Prepared | int":
         if code:
             return code
     targets = [(target, want)]
+    if "--write" in argv and not project:
+        # the record after_write adds this folder to: one that cannot be read refuses now,
+        # before a settings file is written (also with no CLAUDE_CONFIG_DIR set). Printing
+        # writes nothing and its wiring does not read the record
+        from phiward import hidden
+        try:
+            hidden.recorded(dict(os.environ))
+        except hidden.RecordError as exc:
+            print(f"install refused: {exc}. No settings file was written.", file=sys.stderr)
+            return 3
     if project:
         # this machine's entries go to the personal file, which is not committed
         targets.append((os.path.join(cwd, ".claude", "settings.local.json"), local_wiring(cfg, cwd)))
