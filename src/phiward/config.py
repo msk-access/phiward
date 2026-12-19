@@ -647,6 +647,7 @@ def guard_files(env: Optional[Dict[str, str]] = None) -> List[str]:
     out.append(os.path.join(home, ".phiward", "backups"))
     # the pinned derived roots (phiward pin): the agent must not unpin them
     out.append(os.path.join(os.path.dirname(user), "pinned.toml"))
+    out.append(os.path.join(os.path.dirname(user), "pinned"))  # each node's (pin.pins_folder)
     return out
 
 
@@ -1294,9 +1295,36 @@ def load(cwd: str, env: Optional[Dict[str, str]] = None) -> Config:
         cfg.found_derived = list(cfg.derived_roots)
         # pinned by the operator (phiward pin): never removed by what is found now
         from phiward import pin
-        for d in pin.read_pins(env):
+        pinned, bad = pin.pins_view(env)  # one read of each pins file
+        for d in pinned:
             if d not in cfg.roots and d not in cfg.derived_roots and os.path.lexists(d):
                 cfg.derived_roots.append(d)
+        # fail closed: the folders a pins file that cannot be read pins would not be
+        # protected. No problem_detail: that names a repo config's problem (promptscan);
+        # `doctor --show-paths` names these files itself.
+        if pin.pins_folder(env) in bad:
+            cfg.problem = ("the pins folder (pinned/ next to the user config) cannot be listed, "
+                           "or its files kept changing while they were read, so the folders "
+                           "pinned there would not be protected: the operator "
+                           "runs `phiward doctor --show-paths` in their own terminal, which "
+                           "names it, and makes it a folder of theirs that they can read, "
+                           "holding the nodes' pins files")
+        elif bad:
+            cfg.problem = (f"{len(bad)} pins file(s) cannot be read, so the folders they pin "
+                           "would not be protected: the operator runs `phiward doctor "
+                           "--show-paths` in their own terminal, which names them and says "
+                           "why (a node's file that is a link, or a `[pinned] derived` that "
+                           "is not a list of folders, each starting with /, counts as one "
+                           "that cannot be read), and repairs each one (an editor shows "
+                           "what it holds). Only one that cannot be repaired is replaced with "
+                           "an empty file; the operator "
+                           "adds the folders they know it pinned to a `[pinned] derived` list "
+                           "there by hand (`phiward pin` adds back only the folders it finds), "
+                           "then runs `phiward pin` on its node at once: until then its node "
+                           "approves nothing" + (
+                               ". pinned.toml (the file from before) belongs to no node: after "
+                               "an empty file there, `phiward pin` runs on each node that has no "
+                               "file of its own in pinned/" if pin.pins_path(env) in bad else ""))
     if not cfg.problem:
         cfg.problem = _resolve_write_to(cfg, env)
     return cfg

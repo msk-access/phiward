@@ -159,7 +159,7 @@ see [configuration.md](configuration.md#where-the-files-are)) with mode 0600, an
 file as `config.toml.bak` (each run replaces the `.bak` file, so copy it away if you want to
 keep an older one). It writes only over the file it showed you the changes of: when another
 program or another `setup` wrote it meanwhile, it writes nothing and says to run it again. The
-same holds for `phiward pin` and the pins file.
+same holds for `phiward pin` and this node's pins file.
 
 Once a config exists, `setup` is yours only: it refuses to run without a terminal, and the hook
 refuses it as an agent command. These two checks are a convenience, not a boundary: a program can

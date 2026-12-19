@@ -509,6 +509,99 @@ def _approved(records):
     return "[programs]\napproved = " + json.dumps(records) + "\n"
 
 
+@pytest.mark.parametrize("bad", ["own", "another node's", "the file from before",
+                                 "not a node's file", "an editor's backup", "the folder",
+                                 "the folder, a link to nowhere", "own, derived is text",
+                                 "own, a misspelt table", "own, a relative folder",
+                                 "own, a link to a plain file"])
+def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, home, monkeypatch,
+                                                                         capsys, bad):
+    # every node's pinned folders protect this node, so a pins file that cannot be read changes
+    # the broker's fingerprint and makes the config unusable: the guards refuse rather than run
+    # without the folders it pins, and doctor --show-paths names it. Only this node's own file
+    # makes its approvals unknown (none are taken from the file from before instead). Another
+    # name in pinned/ is never read, so it blocks nothing: doctor names it. (The config was
+    # usable before, without that file's folders; the fourth case was counted as unreadable.)
+    from phiward import broker, config, pin
+    protect(tree, [], best_effort=False)
+    monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
+    rec = f"{'a' * 64}  {tree}/FAKE-PT-0001/bin/fake-prog"
+    _pins(_approved([rec]))
+    os.makedirs(pin.pins_folder(), exist_ok=True)
+    other = os.path.join(pin.pins_folder(), "fake-node2.example.toml")
+    for f in (pin.node_file(), other):
+        with open(f, "w") as fh:
+            fh.write(_approved([rec]))
+    running = broker.config_print()
+    target = {"own": pin.node_file(), "another node's": other, "the file from before":
+              pin.pins_path(), "not a node's file": os.path.join(pin.pins_folder(), "Node 3.toml"),
+              "an editor's backup": pin.node_file() + "~"}
+    # a file, or a link to nowhere, in place of the folder: it cannot be listed (the link was
+    # taken for no folder at all, so every node's folders were dropped with no refusal)
+    target["the folder"] = target["the folder, a link to nowhere"] = pin.pins_folder()
+    for case in ("derived is text", "a misspelt table", "a relative folder",
+                 "a link to a plain file"):
+        target["own, " + case] = pin.node_file()
+    # a list by hand that pins nothing (the recovery says to write one) is never taken for none
+    shape = {"own, derived is text": '[pinned]\nderived = "/FAKE/x"\n\n',
+             "own, a misspelt table": '[pined]\nderived = ["/FAKE/x"]\n\n',
+             "own, a relative folder": '[pinned]\nderived = ["FAKE/x"]\n\n'}
+    stray = bad in ("not a node's file", "an editor's backup")
+    folder = bad.startswith("the folder")
+    if folder:
+        import shutil
+        shutil.rmtree(target[bad])
+    if bad == "the folder, a link to nowhere":
+        os.symlink(str(tree / "nowhere"), target[bad])
+    elif bad == "own, a link to a plain file":
+        os.remove(target[bad])  # read: a link is never followed there, whatever it leads to
+        (tree / "FAKE-pins.toml").write_text(_approved([rec]))
+        os.symlink(str(tree / "FAKE-pins.toml"), target[bad])
+    elif bad in shape:
+        with open(target[bad], "w") as fh:
+            fh.write(shape[bad] + _approved([rec]))
+    else:
+        with open(target[bad], "w") as fh:
+            fh.write(_approved([rec]) if stray else "[[[\n")
+    assert (broker.config_print() == running) == stray
+    problem = config.load(str(tree / "repo")).problem
+    if stray:
+        assert problem == "" and pin.pins_state() == "ok", problem
+    else:
+        assert "pins file" in problem and "phiward doctor" in problem, problem
+        assert "remove" not in problem, problem
+        # never "an empty file" for the folder: that would drop every node's pins
+        assert ("empty file" in problem) == (not folder), problem
+        if not folder:  # repair first; an empty file only after that, then a pin on its node
+            assert problem.index("repair") < problem.index("empty file"), problem
+            assert "`phiward pin` on its node" in problem, problem
+            assert "by hand" in problem, problem  # pin adds back only what it finds
+            # the file from before belongs to no node: the advice says so for it alone
+            assert ("pinned.toml" in problem) == (bad == "the file from before"), problem
+        assert "repo config" not in problem, problem
+        _code, data = _json(monkeypatch, tree, capsys)
+        assert data["config"] == "problem", data  # (it reported pins "unreadable" before)
+        assert pin.pins_state() == "unreadable"
+    assert pin.read_approved() == ([] if bad.startswith("own") or folder else [rec])
+    if not stray:  # a prompt is blocked, and the reason does not blame the repo config
+        from phiward import promptscan
+        verdict = promptscan.prompt_verdict("hello", config.load(str(tree / "repo")),
+                                            str(tree / "repo"))
+        assert verdict[0] and "repo config" not in str(verdict), verdict
+    import io
+
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+    monkeypatch.setattr("sys.stdin", Tty())  # --show-paths runs only in the operator's terminal
+    _code, text = _doctor(monkeypatch, tree, capsys, "--show-paths")
+    said = "not a node's pins file, never read" if stray else "cannot be read"
+    assert f"{said}: {target[bad]}" in text, text
+    why = {"own, a link to a plain file": "a link"}.get(bad, "[pinned] derived" if bad in shape
+                                                        else "")
+    assert why in text.split(f"{said}: {target[bad]}", 1)[1].split("\n", 1)[0], text
+
+
 def test_the_pinned_fingerprint_follows_the_approved_list(tree, home, monkeypatch, capsys):
     protect(tree, [], best_effort=False)
     prog = f"{tree}/FAKE-PT-0001/bin/fake-prog"
@@ -545,8 +638,9 @@ def test_the_pinned_fingerprint_follows_the_approved_list(tree, home, monkeypatc
         assert got["approved"] == got["fingerprint"] == "unknown", (bad, got)
         assert got["pins"] != "unknown" and got["listed"] == "any", (bad, got)  # known still
     _pins("[programs\napproved = [")
-    got = report()
-    assert got["pins"] == "unreadable" and got["approved"] == got["fingerprint"] == "unknown", got
+    # a pins file that cannot be read makes the config unusable: the field is unknown (it
+    # reported pins "unreadable" and unknown approvals before)
+    assert report() == "unknown"
 
 
 def _row(part, answer):
@@ -594,9 +688,10 @@ def test_a_pins_link_that_leads_nowhere_is_unreadable_not_none(tree, home, monke
     from phiward import pin
     protect(tree, [], best_effort=False)
     os.symlink(str(tree / "nowhere" / "pinned.toml"), pin.pins_path())
+    # the config cannot be used then (this test read pins "unreadable" in the field before)
     _code, data = _json(monkeypatch, tree, capsys)
-    got = data["pinned_programs"]
-    assert got["pins"] == "unreadable" and got["approved"] == got["fingerprint"] == "unknown", got
+    assert data["config"] == "problem" and data["pinned_programs"] == "unknown", data
+    assert pin.pins_state() == "unreadable"
 
 
 def test_an_mcp_file_that_is_a_fifo_does_not_hold_doctor(tree, home, monkeypatch, capsys):
@@ -636,6 +731,8 @@ def test_a_pins_file_that_cannot_be_looked_at_is_unreadable(tree, home, monkeypa
                 raise PermissionError(13, "made-up: permission denied", where)
             return lstat(path, *a, **k)
         monkeypatch.setattr(os, "lstat", denied)
+    # a pins file that cannot be read makes the config unusable, so its fields are unknown
+    # (this test read them in "pinned_programs" before: pins "unreadable", approvals unknown)
     _code, data = _json(monkeypatch, tree, capsys)
-    got = data["pinned_programs"]
-    assert got["pins"] == "unreadable" and got["approved"] == got["fingerprint"] == "unknown", got
+    assert data["config"] == "problem" and data["pinned_programs"] == "unknown", data
+    assert pin.pins_state() == "unreadable"

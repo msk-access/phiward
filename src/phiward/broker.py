@@ -575,8 +575,7 @@ def config_print(path: Optional[str] = None) -> str:
     import hashlib
     from phiward import pin
     h = hashlib.sha256()
-    pins = pin.pins_path()
-    files = [config.user_config_path(), pins]
+    files = [config.user_config_path()]
     cfg = None
     try:
         cfg = config.load("/")
@@ -589,17 +588,14 @@ def config_print(path: Optional[str] = None) -> str:
     for f in files:
         real = os.path.realpath(os.path.expanduser(f))
         h.update(real.encode("utf-8", "surrogateescape") + b"\0")
-        # the pins: what they decide on this node, so a pin on another node of a shared home
-        # does not stop this broker
-        view = pin.node_view() if f == pins and os.path.isfile(real) else None
-        if view is not None:
-            h.update(b"pins:" + hashlib.sha256(view).digest())
-            continue
         try:
             with open(real, "rb") as fh:
                 h.update(hashlib.sha256(fh.read(1 << 24)).digest())
         except OSError as exc:
             h.update(f"missing:{exc.errno}".encode())
+    # the pins: what they decide on this node, so a pin on another node of a shared home does
+    # not stop this broker unless it changes the pinned folders
+    h.update(b"pins:" + hashlib.sha256(pin.node_view()).digest())
     # the programs `[broker] commands` allows, as found on the command PATH, by identity: a
     # program replaced or rewritten (its inode or change time, which no one can set back), or a
     # new one of a listed name earlier on PATH, stops the broker until the operator restarts it
