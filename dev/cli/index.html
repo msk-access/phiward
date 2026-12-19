@@ -1964,8 +1964,11 @@ Guide: <a href="../quickstart/#2-set-it-up">Set up</a>. Detail: <a href="../setu
 </table>
 <h3 id="phiward-pin">phiward pin<a class="headerlink" href="#phiward-pin" title="Permanent link">&para;</a></h3>
 <p>Approve the programs of <code>[broker] commands</code> on this node, and record the derived protected
-folders. Nodes that share your home folder keep their own approvals
-(<a href="../hpc/#claude-code-on-the-login-node">hpc.md</a>).
+folders, in this node's own pins file (<code>pinned/&lt;node&gt;.toml</code> next to the config). Nodes that
+share your home folder each keep their own (<a href="../hpc/#claude-code-on-the-login-node">hpc.md</a>).
+A pin holds a lock while it writes, on the node's own disk (<code>/tmp/phiward-&lt;uid&gt;/</code>); when it
+cannot get the lock (another pin on this node still writes after 30 s, or no lock can be had),
+it refuses.
 Guide: <a href="../daily-use/#run-a-script-the-agent-wrote">Run a script the agent wrote</a>.</p>
 <div class="highlight"><pre><span></span><code>usage: phiward pin
 </code></pre></div>
@@ -2345,7 +2348,7 @@ are <code>"unknown"</code> then (but <code>versions.phiward</code>).</p>
 </tr>
 <tr>
 <td><code>pinned_programs</code></td>
-<td><code>listed</code> (how many programs <code>[broker] commands</code> lists, or <code>"any"</code>), <code>not_approved</code>, <code>pins</code> (<code>"ok"</code>, <code>"none"</code> or <code>"unreadable"</code>), <code>found_not_pinned</code>, <code>pinned_not_found</code>; <code>approved</code> (how many approved programs carry a content hash) and <code>fingerprint</code> (<code>"sha256:"</code> and one hash over every approved record, each a program's content hash and path; <code>null</code> when the approved list is empty; both <code>"unknown"</code> when the pins file or its list cannot be read). The same approved programs at the same paths give the same fingerprint, so a reviewer can tell that the stored approvals are the ones reviewed. Whether the broker enforces them is <code>listed</code> and <code>not_approved</code>: with <code>listed</code> <code>"any"</code> (no <code>[broker] commands</code>), approvals are not used. The hash confirms a list a reader already has; it does not reveal one. <code>pins</code> is <code>"none"</code> only when there is no pins file; one that cannot be looked at or followed (a link that leads nowhere) is <code>"unreadable"</code>.</td>
+<td><code>listed</code> (how many programs <code>[broker] commands</code> lists, or <code>"any"</code>), <code>not_approved</code>, <code>pins</code> (<code>"ok"</code>, <code>"none"</code> or <code>"unreadable"</code>), <code>found_not_pinned</code>, <code>pinned_not_found</code>; <code>approved</code> (how many of this node's approved programs carry a content hash) and <code>fingerprint</code> (<code>"sha256:"</code> and one hash over every approved record, each a program's content hash and path; <code>null</code> when the approved list is empty; both <code>"unknown"</code> when this node's approvals cannot be read). The same approved programs at the same paths give the same fingerprint, so a reviewer can tell that the stored approvals are the ones reviewed. Whether the broker enforces them is <code>listed</code> and <code>not_approved</code>: with <code>listed</code> <code>"any"</code> (no <code>[broker] commands</code>), approvals are not used. The hash confirms a list a reader already has; it does not reveal one. <code>pins</code> is <code>"none"</code> only when there is no pins file at all (no <code>pinned.toml</code>, and no node's file in <code>pinned/</code>); any pins file that cannot be looked at, read or followed (a link that leads nowhere), a node's file that is a link, and one with a key phiward does not write or a <code>[pinned] derived</code> that is not a list of folders (each starting with /) is <code>"unreadable"</code>. With protected paths, such a file makes the config unusable: <code>config</code> is then <code>"problem"</code> and this field <code>"unknown"</code>.</td>
 </tr>
 <tr>
 <td><code>network_limit</code></td>

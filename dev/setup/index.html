@@ -2194,7 +2194,7 @@ see <a href="../configuration/#where-the-files-are">configuration.md</a>) with m
 file as <code>config.toml.bak</code> (each run replaces the <code>.bak</code> file, so copy it away if you want to
 keep an older one). It writes only over the file it showed you the changes of: when another
 program or another <code>setup</code> wrote it meanwhile, it writes nothing and says to run it again. The
-same holds for <code>phiward pin</code> and the pins file.</p>
+same holds for <code>phiward pin</code> and this node's pins file.</p>
 <p>Once a config exists, <code>setup</code> is yours only: it refuses to run without a terminal, and the hook
 refuses it as an agent command. These two checks are a convenience, not a boundary: a program can
 fake a terminal. What stops an agent is that Claude Code's sandbox (or <code>launch</code>) denies writes
