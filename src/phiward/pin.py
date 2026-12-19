@@ -63,11 +63,14 @@ def node_file(env: Optional[dict] = None) -> str:
 
 
 def _node_files(env: Optional[dict] = None) -> List[str]:
-    """Every node's pins file (OSError when the folder is there and cannot be listed)."""
+    """Every node's pins file (OSError when the folder is there and cannot be listed: also a
+    link to nowhere, which is not "no folder")."""
     folder = pins_folder(env)
     try:
         names = os.listdir(folder)
     except FileNotFoundError:
+        if os.path.lexists(folder):
+            raise
         return []
     return [os.path.join(folder, n) for n in sorted(names)
             if n.endswith(".toml") and _NODE.fullmatch(n[:-5])]
@@ -95,11 +98,42 @@ def _derived(raw: Any) -> List[str]:
     return [x for x in v if isinstance(x, str) and x.startswith("/")] if isinstance(v, list) else []
 
 
+def _stamp(env: Optional[dict] = None) -> list:
+    """What each pins file is now (a pin writes a new file in its place): the nodes' folder's
+    names, and for each pins file its inode, change time and size."""
+    out = []
+    for f in [pins_path(env)] + _node_files(env):
+        try:
+            st = os.lstat(f)
+            out.append((f, st.st_ino, st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append((f, None))
+    return out
+
+
 def pins_view(env: Optional[dict] = None) -> Tuple[List[str], List[str]]:
     """The pinned folders of every node and of the file from before, and the pins files that
-    cannot be read (or the nodes' folder, when it cannot be listed), from one read of each
-    file: a file read twice could fail the first time and read the second, and drop its
-    folders with no refusal."""
+    cannot be read (or the nodes' folder, when it cannot be listed, or when its files kept
+    changing while they were read). Each file is read once per pass: a file read twice could
+    fail the first time and read the second. A pass during which a file changed (one node
+    pinned a folder that another dropped) is read again, up to 3 times."""
+    for _ in range(3):
+        try:
+            before = _stamp(env)
+        except OSError:
+            before = None
+        view = _pins_pass(env)
+        try:
+            if before is not None and _stamp(env) == before:
+                return view
+        except OSError:
+            pass
+        if before is None and pins_folder(env) in view[1]:
+            return view  # the folder cannot be listed: reported as such
+    return view[0], view[1] + [pins_folder(env)]
+
+
+def _pins_pass(env: Optional[dict] = None) -> Tuple[List[str], List[str]]:
     out, bad = set(), []
     state, raw = _parse(pins_path(env), follow=True)
     out.update(_derived(raw))
@@ -236,7 +270,8 @@ def this_node_approvals(env: Optional[dict] = None) -> Optional[List[str]]:
     """This node's approvals, or None when they cannot be read (nothing is then approved): its
     own pins file's list; with no file yet, its list in the file from before (read only). So a
     node's file is never removed to recover it (an approval it replaced would come back): one
-    that cannot be read is replaced with an empty file, which approves nothing."""
+    that cannot be read is repaired, or else replaced with an empty file, which approves
+    nothing."""
     path = node_file(env)
     if not path:
         return None
@@ -245,6 +280,10 @@ def this_node_approvals(env: Optional[dict] = None) -> Optional[List[str]]:
         progs = raw.get("programs", {})
         return _texts(progs.get("approved", [])) if isinstance(progs, dict) else None
     if state == "bad":
+        return None
+    try:
+        _node_files(env)
+    except OSError:  # the nodes' folder is there and cannot be listed: not "no file yet"
         return None
     state, raw = _parse(pins_path(env), follow=True)
     return [] if state == "none" else node_approvals(raw) if state == "ok" else None
@@ -334,9 +373,10 @@ def _read_for_write(path: str) -> Any:
         return {}
     except Exception as exc:  # noqa: BLE001 - refused, never taken for an empty file
         raise safeio.CheckFailed(
-            f"{path} cannot be read ({exc}). Fix it, or replace it with an empty file (that "
-            "drops this node's approvals and pinned folders), then run `phiward pin` "
-            "again") from None
+            f"{path} cannot be read ({exc}). Repair it (an editor shows what it holds), then "
+            "run `phiward pin` again. Only if it cannot be repaired, replace it with an empty "
+            "file and run `phiward pin` again at once: that drops this node's approvals and "
+            "the folders only this file pinned") from None
 
 
 def _readable(path: str) -> str:

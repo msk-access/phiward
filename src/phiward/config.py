@@ -1304,16 +1304,19 @@ def load(cwd: str, env: Optional[Dict[str, str]] = None) -> Config:
         # `doctor --show-paths` names these files itself.
         if pin.pins_folder(env) in bad:
             cfg.problem = ("the pins folder (pinned/ next to the user config) cannot be listed, "
-                           "so the folders pinned there would not be protected: the operator "
+                           "or its files kept changing while they were read, so the folders "
+                           "pinned there would not be protected: the operator "
                            "runs `phiward doctor --show-paths` in their own terminal, which "
                            "names it, and makes it a folder of theirs that they can read, "
                            "holding the nodes' pins files")
         elif bad:
             cfg.problem = (f"{len(bad)} pins file(s) cannot be read, so the folders they pin "
                            "would not be protected: the operator runs `phiward doctor "
-                           "--show-paths` in their own terminal, which names them, and fixes "
-                           "each one or replaces it with an empty file (which pins and approves "
-                           "nothing until the next `phiward pin` on its node)")
+                           "--show-paths` in their own terminal, which names them, and "
+                           "repairs each one (an editor shows what it holds). Only one that "
+                           "cannot be repaired is replaced with an empty file, followed at once "
+                           "by `phiward pin` on its node: the folders only that file pinned are "
+                           "then pinned no more, and its node approves nothing until that pin")
     if not cfg.problem:
         cfg.problem = _resolve_write_to(cfg, env)
     return cfg

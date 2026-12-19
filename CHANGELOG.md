@@ -199,13 +199,16 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   folders stay pinned, and a node with no file of its own uses its approvals until it pins. The
   agent cannot write `pinned/`, also with `PHIWARD_CONFIG` set. A pins file that cannot be read
   makes the config unusable, so the guards refuse rather than drop the folders it pins;
-  `doctor --show-paths` names it, and the fix is to repair it or replace it with an empty file
-  (never to remove it); a `pinned/` that cannot be listed is a problem too. Another name in
+  `doctor --show-paths` names it, and the fix is to repair it; only one that cannot be repaired
+  is replaced with an empty file (never removed), followed at once by `phiward pin` on its node.
+  A `pinned/` that cannot be listed (also a link to nowhere) is a problem too, and a load whose
+  pins files change while it reads them reads them again. Another name in
   `pinned/` blocks nothing; `doctor` names it. A pin (or setup) refuses, and keeps its file as
-  it is, when the new file would be past what its readers read (1 MiB). `doctor` says when a folder that is no longer found is in
-  `pinned.toml`, which you edit by hand, and `doctor --json` counts this node's approvals.
-  Upgrade every node of a shared home together; after a rollback, run `phiward pin` on each
-  node again.
+  it is, when the new file would be past what its readers read (1 MiB). `doctor` says when a
+  folder that is no longer found is in `pinned.toml`, which you edit by hand, and
+  `doctor --json` counts this node's approvals. Node names are in lower case. Upgrade every node
+  of a shared home together; before a rollback, copy the nodes' pinned folders into
+  `pinned.toml`, and after it run `phiward pin` on each node.
 - When the broker stops, no process group it started runs on: also a command that was still
   starting at the stop (the stop waits for its start 5 s at most; what already runs ends at
   once), what a command that

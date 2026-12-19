@@ -510,7 +510,8 @@ def _approved(records):
 
 
 @pytest.mark.parametrize("bad", ["own", "another node's", "the file from before",
-                                 "not a node's file", "an editor's backup", "the folder"])
+                                 "not a node's file", "an editor's backup", "the folder",
+                                 "the folder, a link to nowhere"])
 def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, home, monkeypatch,
                                                                          capsys, bad):
     # every node's pinned folders protect this node, so a pins file that cannot be read changes
@@ -533,13 +534,19 @@ def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, 
     target = {"own": pin.node_file(), "another node's": other, "the file from before":
               pin.pins_path(), "not a node's file": os.path.join(pin.pins_folder(), "Node 3.toml"),
               "an editor's backup": pin.node_file() + "~"}
-    target["the folder"] = pin.pins_folder()  # a file there: the folder cannot be listed
+    # a file, or a link to nowhere, in place of the folder: it cannot be listed (the link was
+    # taken for no folder at all, so every node's folders were dropped with no refusal)
+    target["the folder"] = target["the folder, a link to nowhere"] = pin.pins_folder()
     stray = bad in ("not a node's file", "an editor's backup")
-    if bad == "the folder":
+    folder = bad.startswith("the folder")
+    if folder:
         import shutil
         shutil.rmtree(target[bad])
-    with open(target[bad], "w") as fh:
-        fh.write(_approved([rec]) if stray else "[[[\n")
+    if bad == "the folder, a link to nowhere":
+        os.symlink(str(tree / "nowhere"), target[bad])
+    else:
+        with open(target[bad], "w") as fh:
+            fh.write(_approved([rec]) if stray else "[[[\n")
     assert (broker.config_print() == running) == stray
     problem = config.load(str(tree / "repo")).problem
     if stray:
@@ -548,12 +555,15 @@ def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, 
         assert "pins file" in problem and "phiward doctor" in problem, problem
         assert "remove" not in problem, problem
         # never "an empty file" for the folder: that would drop every node's pins
-        assert ("empty file" in problem) == (bad != "the folder"), problem
+        assert ("empty file" in problem) == (not folder), problem
+        if not folder:  # repair first; an empty file only after that, then a pin on its node
+            assert problem.index("repair") < problem.index("empty file"), problem
+            assert "`phiward pin` on its node" in problem, problem
         assert "repo config" not in problem, problem
         _code, data = _json(monkeypatch, tree, capsys)
         assert data["config"] == "problem", data  # (it reported pins "unreadable" before)
         assert pin.pins_state() == "unreadable"
-    assert pin.read_approved() == ([] if bad in ("own", "the folder") else [rec])
+    assert pin.read_approved() == ([] if bad == "own" or folder else [rec])
     if not stray:  # a prompt is blocked, and the reason does not blame the repo config
         from phiward import promptscan
         verdict = promptscan.prompt_verdict("hello", config.load(str(tree / "repo")),

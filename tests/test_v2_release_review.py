@@ -1465,8 +1465,9 @@ def test_a_pin_never_leaves_a_pins_file_that_cannot_be_read(tree, monkeypatch, w
             "read") in out.getvalue(), out.getvalue()
     # never "remove it": a node with no file of its own takes the approvals from before
     assert "remove" not in out.getvalue(), out.getvalue()
-    if why != "too large after":
-        assert "empty file" in out.getvalue(), out.getvalue()
+    if why != "too large after":  # repair first; an empty file drops what only it pinned
+        said = out.getvalue()
+        assert said.index("repair") < said.index("empty file"), said
 
 
 @pytest.mark.parametrize("name", ["", "a/b", "..", ".x", "x.", "x y"])
@@ -1752,3 +1753,33 @@ def test_a_pins_file_that_fails_once_never_drops_its_folders_silently(tree, monk
     cfg = config.load(str(tree / "repo"))
     assert cfg.problem or str(extra) in cfg.derived_roots, (cfg.problem, cfg.derived_roots)
     assert len(reads) == 1, reads
+
+
+def test_a_folder_that_moves_between_nodes_files_during_a_load_is_never_missed(tree, monkeypatch):
+    # one node pins a folder while another drops it, between the reads of their two files: a
+    # load that read the first file before the pin and the second after the drop had neither,
+    # and dropped the folder with no refusal. A load that sees the files change reads again.
+    from phiward import _toml, pin
+    monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
+    moved = tree / "pub" / "pinned-by-turns"
+    moved.mkdir()
+    os.makedirs(pin.pins_folder(), exist_ok=True)
+    first, second = (os.path.join(pin.pins_folder(), f"fake-node{n}.example.toml") for n in (1, 2))
+
+    def write(path, text):  # as a pin writes: a new file in its place
+        Path(path + ".new").write_text(text)
+        os.replace(path + ".new", path)
+    write(first, "[pinned]\nderived = []\n")
+    write(second, f'[pinned]\nderived = ["{moved}"]\n')
+    real, done = _toml.load_file, []
+
+    def load_file(path, *a, **k):
+        out = real(path, *a, **k)
+        if os.fspath(path) == first and not done:  # after the first file was read
+            done.append(1)
+            write(first, f'[pinned]\nderived = ["{moved}"]\n')
+            write(second, "[pinned]\nderived = []\n")
+        return out
+    monkeypatch.setattr(_toml, "load_file", load_file)
+    cfg = config.load(str(tree / "repo"))
+    assert done and str(moved) in cfg.derived_roots, (cfg.problem, cfg.derived_roots)
