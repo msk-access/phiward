@@ -1671,7 +1671,8 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
         records = pin.program_record(pinned_cfg)  # one scan: what is shown is what is approved
         pe0 = dict(env, PHIWARD_CONFIG=path)
         try:  # the pins file as it is when its list is shown: the write replaces only that
-            pins_seen: Any = safeio.snapshot(pin.pins_path(pe0))
+            mine = pin.node_file(pe0)  # none: the write says why it cannot pin
+            pins_seen: Any = safeio.snapshot(mine) if mine else pin.READ_NOW
         except OSError:
             pins_seen = pin.READ_NOW  # read again at the write, which then says why not
         if pinned_cfg.command_lists:
@@ -1681,7 +1682,10 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             if fresh and no_gateway:
                 approve = False  # the gateway's question: skipped, nothing new approved
             elif fresh:
-                before = bool(pin.read_approved(pe))
+                # None: this node's approvals cannot be read (or it has no name): never a
+                # first approval, and a "no" keeps none, as the write's refusal then says
+                known = pin.this_node_approvals(pe)
+                before = known is None or bool(known)
                 shown, default, found, missing = approval(lines, home_of(env), before)
                 ask.say("")
                 ask.say(f"Programs of [broker] commands, as they are now ({found} found, "
@@ -1691,7 +1695,7 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                     ask.say("  (A program not installed here is added when you run `phiward pin` "
                             "from a terminal where it is found.)")
                 approve = ask.yes(f"Approve these {found} program(s) as they are now?", default)
-                if not approve:
+                if not approve and known is not None:
                     ask.say("Kept your earlier approvals. While a listed program is not approved, "
                             "the broker refuses every gateway command: run `phiward pin`." if before
                             else
@@ -1708,8 +1712,6 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                     else f"Not pinned ({why}); run `phiward pin` later")
         else:
             _WRITES.append("recorded the pins (as `phiward pin` does)")
-            if approve and records and not pin.node_name():
-                ask.say(f"Approved no program: {pin.NAMELESS}. Set it, then run `phiward pin`.")
             n = len(pin.pinnable(pinned_cfg))
             if n:
                 ask.say(f"Recorded {n} folder(s) that phiward protects with your roots (git "

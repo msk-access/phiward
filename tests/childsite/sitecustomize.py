@@ -25,6 +25,35 @@ def _made_up_home():
     pwd.getpwuid = getpwuid
 
 
+def _pin_locks_in_home():
+    """phiward's pin lock (`pin.LOCK_ROOT`, /tmp) goes under the child's made-up $HOME, as
+    conftest puts it under the run's folder in the test process."""
+    home = os.environ.get("HOME")
+    if not home or not os.path.isdir(home):
+        return
+    import importlib.util
+
+    class Finder:
+        def find_spec(self, name, path=None, target=None):
+            if name != "phiward.pin":
+                return None
+            sys.meta_path.remove(self)
+            try:
+                spec = importlib.util.find_spec(name)
+            finally:
+                sys.meta_path.insert(0, self)
+            if spec is None or spec.loader is None:
+                return spec
+            run = spec.loader.exec_module
+
+            def exec_module(module):
+                run(module)
+                module.LOCK_ROOT = home
+            spec.loader.exec_module = exec_module
+            return spec
+    sys.meta_path.insert(0, Finder())
+
+
 def _the_one_this_hides():
     """The interpreter's own sitecustomize (Homebrew and Debian ship one), which this file
     hides by coming first on the path."""
@@ -39,4 +68,5 @@ def _the_one_this_hides():
 
 
 _made_up_home()
+_pin_locks_in_home()
 _the_one_this_hides()

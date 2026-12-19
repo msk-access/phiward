@@ -864,3 +864,24 @@ def test_the_user_name_for_the_cluster_is_one_word(lin, monkeypatch, bad):
     _code, text, _path = _dialogue(lin, answers)
     assert "Refused: give the user name" in text, text
     assert "User FAKE-new" in own.read_text(), text
+
+
+def test_a_no_with_approvals_that_cannot_be_read_says_only_why_nothing_was_pinned(lin,
+                                                                                  monkeypatch):
+    # this node's approvals cannot be read (None, never "none"): a "no" keeps nothing, so setup
+    # never says "Nothing is approved yet" (or that it kept them); the write refuses and its
+    # message is the one setup shows
+    from phiward import pin, safeio
+    _rows(monkeypatch)
+    monkeypatch.setattr(pin, "describe", lambda cfg, env, records=None: ["FAKE-tool (new)"])
+    monkeypatch.setattr(pin, "this_node_approvals", lambda env=None: None)
+
+    def refuse(cfg, env=None, approve=True, programs=None, **k):
+        assert approve is False
+        raise safeio.CheckFailed("FAKE-the approvals cannot be read")
+    monkeypatch.setattr(pin, "write_pins", refuse)
+    _code, text, _p = _dialogue(lin, ["1", str(lin.parent / "phi"), "", "", "", "n", "1", "n",
+                                     "y", "n", "n", "n", "n"])  # ..., no HPC, write, a "no"
+    assert "as they are now? [y/N]" in text, text  # not a first approval: never Yes by default
+    assert "Not pinned (FAKE-the approvals cannot be read)" in text, text
+    assert "Nothing is approved yet" not in text and "Kept your earlier" not in text, text

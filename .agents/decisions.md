@@ -6,6 +6,12 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 ## Decided
 
+- **A pins file holds only the keys phiward writes** (2026-12-19). `[pinned] derived` (a list of
+  folders, each starting with /), `[programs]` and `[approved_on]`. Any other key, or a `derived`
+  that is not such a list, makes the file one that cannot be read, so the config is unusable:
+  a hand-edited list (the recovery asks for one) or a misspelt table never pins nothing in
+  silence. A new key in a later phiward is therefore a breaking change for older nodes on a
+  shared home, which upgrade together (docs/hpc.md).
 - **Each finding gets a class before work starts** (2026-12-17). The typical setups are two:
   Claude Code on a Mac that reaches a cluster over Kerberos ssh, and Claude Code on a cluster
   login node, where the home folder is shared across login nodes.

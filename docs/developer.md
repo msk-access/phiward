@@ -72,7 +72,7 @@ payload has no `$CLAUDE_PROJECT_DIR`, and no settings in the scratch home confin
 
 | The agent controls (never trusted) | Trusted (the operator's) |
 |---|---|
-| the hook payload, its `cwd` included | the user config, and `pinned.toml` next to it |
+| the hook payload, its `cwd` included | the user config, and the pins next to it (`pinned.toml`, `pinned/`) |
 | the project folder, and a repo `.phiward.toml` in it | the other guard files (`config.guard_files`): the broker's status file, phiward's own install |
 | the temp folders | the broker, and the environment it builds for a command |
 | every file in the spool | the operating system's sandbox |

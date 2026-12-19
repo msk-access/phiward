@@ -356,6 +356,18 @@ def _account_home_is_home(monkeypatch):
                         lambda: os.path.realpath(os.environ.get("HOME") or "/"))
 
 
+@pytest.fixture(scope="session")
+def _lock_root(tmp_path_factory):
+    return str(tmp_path_factory.mktemp("lockroot"))
+
+
+@pytest.fixture(autouse=True)
+def _pin_locks_in_the_run(monkeypatch, _lock_root):
+    """A pin in the test process takes its lock under the run's own folder, not /tmp."""
+    from phiward import pin
+    monkeypatch.setattr(pin, "LOCK_ROOT", _lock_root)
+
+
 @pytest.fixture(autouse=True)
 def _temp_is_the_machine(monkeypatch):
     """The made-up trees lie under the temp folder, which Claude Code lets the agent write

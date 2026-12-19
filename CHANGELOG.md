@@ -217,19 +217,36 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   leaves that file and its cancel marker in the spool: when the broker drops the reply it owed
   that client, it removes both. (A removal that fails, on a spool that is briefly not
   writable, leaves that file in the spool, which the agent cannot read.)
-- Login nodes that share a home folder no longer undo each other's program approvals. Each
-  `phiward pin` (and setup) records the listed programs as this node finds them, under its node
-  name (`[approved_on]` in `pinned.toml`), and keeps every other node's list. The node name is
-  the host name; on macOS it is the computer's local host name (System Settings, Sharing), which
-  does not change with Wi-Fi or a VPN. A broker reads its own node's list, and a pin on another
-  node no longer stops a running broker. A pins file from before keeps its one list: a node uses
-  it until it pins itself, and no pin rewrites it. A list of this node's that cannot be read, or
-  no node name, approves nothing; a pin or setup there says so instead of "Pinned". Containers
-  with one host name and one home share one list. `doctor --json` counts this node's approvals. A pin (or
-  setup) refuses, and keeps the pins file as it is, when that file cannot be read or the new one
-  would be past what its readers read (1 MiB): before, it wrote a fresh file, which dropped
-  every node's approvals and the pinned folders. After the upgrade, run no older phiward's `pin`
-  or `setup` on a shared home: it writes the file without the nodes' lists.
+- Login nodes that share a home folder no longer undo each other's program approvals or pinned
+  folders, also when they pin at the same moment. Each node writes only its own pins file,
+  `pinned/<node>.toml` next to the config, with the listed programs as it finds them and the
+  folders it pins; every load protects the folders of all nodes. Two pins on one node take turns
+  through a lock on the node's own disk (`/tmp/phiward-<uid>/`); a pin that cannot get it in
+  30 s, or cannot lock there, refuses. The node name is the host name;
+  on macOS it is the computer's local host name only (System Settings, Sharing), which does not
+  change with Wi-Fi or a VPN. A node with no such name approves nothing, and pin and setup there
+  refuse and say how to set one. A broker reads its own node's approvals, and a pin on another
+  node stops it only when the pinned folders change. `pinned.toml` is no longer written: its
+  folders stay pinned, and a node with no file of its own uses its approvals until it pins. The
+  agent cannot write `pinned/`, also with `PHIWARD_CONFIG` set. A pins file that cannot be read
+  makes the config unusable, so the guards refuse rather than drop the folders it pins;
+  `doctor --show-paths` names it, and the fix is to repair it; only one that cannot be repaired
+  is replaced with an empty file (never removed), the folders you know it pinned are added to a
+  `[pinned] derived` list there by hand (`phiward pin` adds back only the folders it finds), and
+  `phiward pin` runs on its node at once. A pins file with a key phiward does not write (a
+  misspelt table), a `[pinned] derived` that is not a list of folders each starting with / (a
+  `~/` or relative entry, which was ignored before), or a node's file that is a link, counts as
+  one that cannot be read; `doctor --show-paths` says why for each. Setup's "no" to the approval
+  keeps the approvals made before; when they cannot be read, setup does not pin and says to run
+  `phiward pin`.
+  A `pinned/` that cannot be listed (also a link to nowhere) is a problem too, and a load whose
+  pins files change while it reads them reads them again. Another name in
+  `pinned/` blocks nothing; `doctor` names it. A pin (or setup) refuses, and keeps its file as
+  it is, when the new file would be past what its readers read (1 MiB). `doctor` says when a
+  folder that is no longer found is in `pinned.toml`, which you edit by hand, and
+  `doctor --json` counts this node's approvals. Node names are in lower case. Upgrade every node
+  of a shared home together; before a rollback, copy the nodes' pinned folders into
+  `pinned.toml`, and after it run `phiward pin` on each node.
 - When the broker stops, no process group it started runs on: also a command that was still
   starting at the stop (the stop waits for its start 5 s at most; what already runs ends at
   once), what a command that
