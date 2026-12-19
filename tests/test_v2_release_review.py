@@ -1468,9 +1468,49 @@ def test_a_pin_never_leaves_a_pins_file_that_cannot_be_read(tree, monkeypatch, w
     if why != "too large after":  # repair first; an empty file drops what only it pinned
         said = out.getvalue()
         assert said.index("repair") < said.index("empty file"), said
+        assert "by hand" in said, said  # pin adds back only the folders it finds
 
 
-@pytest.mark.parametrize("name", ["", "a/b", "..", ".x", "x.", "x y"])
+@pytest.mark.parametrize("where", ["none", "this node's file", "the file from before"])
+def test_a_write_that_keeps_the_approvals_never_drops_ones_it_cannot_read(tree, monkeypatch,
+                                                                          where):
+    # setup's "no" to the approval keeps the approvals made before (approve=False). When they
+    # cannot be read, the write refuses and leaves the file as it is: writing none would drop
+    # them while setup says it kept them. With none made before, it writes none.
+    import json
+    from phiward import pin, safeio
+    user = Path(os.environ["PHIWARD_CONFIG"])
+    user.write_text(user.read_text() + '\n[broker]\ncommands = ["mytool"]\n')
+    _tool(tree / "node1" / "bin", "mytool")
+    monkeypatch.setenv("PATH", f"{tree / 'node1' / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setattr(pin, "node_name", lambda: "FAKE-node1.example")
+    cfg = config.load(str(tree / "repo"))
+    good = json.dumps(pin.program_record(cfg))
+    target = pin.node_file() if where == "this node's file" else pin.pins_path()
+    os.makedirs(pin.pins_folder(), exist_ok=True)
+    if where != "none":  # parses, and the folders are read; the approvals cannot be
+        with open(target, "w") as fh:
+            fh.write('programs = 7\n\n[pinned]\nderived = []\n' if where == "this node's file"
+                     else f'[programs]\napproved = {good}\n\n[approved_on]\n'
+                     '"FAKE-node1.example" = 7\n')
+    cfg = config.load(str(tree / "repo"))
+    assert not cfg.problem, cfg.problem
+    if where == "none":
+        pin.write_pins(cfg, approve=False)
+        assert pin.this_node_approvals() == []
+        return
+    with open(target, "rb") as fh:
+        before = fh.read()
+    with pytest.raises(safeio.CheckFailed) as err:
+        pin.write_pins(cfg, approve=False)
+    assert "cannot be read" in str(err.value) and "phiward pin" in str(err.value), err.value
+    with open(target, "rb") as fh:
+        assert fh.read() == before
+    if where == "the file from before":
+        assert not os.path.lexists(pin.node_file())
+
+
+@pytest.mark.parametrize("name",["", "a/b", "..", ".x", "x.", "x y"])
 def test_a_pin_on_a_node_without_a_name_says_it_approved_nothing(tree, monkeypatch, name):
     # no usable node name (it names the node's pins file): nothing is approved, and pin
     # refuses and says how to set one. (It pinned the folders before, when the folders were in

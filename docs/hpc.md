@@ -476,12 +476,13 @@ what is there (it does not find again a folder only a node's file held). After t
 `phiward pin` on each node to approve its programs again. A pins file that cannot be read makes
 the config unusable: every guarded action is refused until you repair it (`doctor --show-paths`
 names it; an editor shows what it holds). Only if it cannot be repaired, replace it with an
-empty file and run `phiward pin` on its node at once: the folders only that file pinned are
-pinned no more (add any you know back with `phiward pin`), and that node approves nothing until
-it pins. A `pinned/` that cannot be listed makes the config unusable too: make it a folder you
-can read, never a file. Another name in `pinned/` (an editor's backup) is never read and blocks
-nothing; `doctor` names it. A pin also refuses, and leaves its file as it is, when the file
-would grow past what phiward reads (1 MiB).
+empty file, add the folders you know it pinned to a `[pinned] derived` list there by hand
+(`phiward pin` adds back only the folders it finds now), then run
+`phiward pin` on its node at once: until then that node approves nothing. A `pinned/` that
+cannot be listed makes the config unusable too: make it a folder you can read, never a file.
+Another name in `pinned/` (an editor's backup) is never read and blocks nothing; `doctor` names
+it. A pin also refuses, and leaves its file as it is, when the file would grow past what phiward
+reads (1 MiB).
 
 A probe of Claude Code's sandbox engine (`@anthropic-ai/sandbox-runtime` 0.0.81) on a RHEL 8
 login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:

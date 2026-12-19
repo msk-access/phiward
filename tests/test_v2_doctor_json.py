@@ -559,6 +559,7 @@ def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, 
         if not folder:  # repair first; an empty file only after that, then a pin on its node
             assert problem.index("repair") < problem.index("empty file"), problem
             assert "`phiward pin` on its node" in problem, problem
+            assert "by hand" in problem, problem  # pin adds back only what it finds
         assert "repo config" not in problem, problem
         _code, data = _json(monkeypatch, tree, capsys)
         assert data["config"] == "problem", data  # (it reported pins "unreadable" before)

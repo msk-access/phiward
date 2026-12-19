@@ -375,8 +375,9 @@ def _read_for_write(path: str) -> Any:
         raise safeio.CheckFailed(
             f"{path} cannot be read ({exc}). Repair it (an editor shows what it holds), then "
             "run `phiward pin` again. Only if it cannot be repaired, replace it with an empty "
-            "file and run `phiward pin` again at once: that drops this node's approvals and "
-            "the folders only this file pinned") from None
+            "file, add the folders you know it pinned to a `[pinned] derived` list there by "
+            "hand (`phiward pin` adds back only the folders it finds), and run `phiward pin` "
+            "again at once: until then this node approves nothing") from None
 
 
 def _readable(path: str) -> str:
@@ -503,7 +504,8 @@ def write_pins(cfg: config.Config, env: Optional[dict] = None, add: Sequence[str
     made before (with no file yet, those of the file from before). `seen`: the file as it was
     when its list was shown (`safeio.snapshot`; READ_NOW: read it here); a file that changed
     since (another `pin` or setup wrote it) is not replaced (safeio.Changed). A node with no
-    name, a pins file of its own that cannot be read, or a new one its readers would not read
+    name, a pins file of its own that cannot be read, approvals to keep that cannot be read
+    (`approve=False`), or a new one its readers would not read
     (past their size limit) is not written (safeio.CheckFailed); nor is one whose lock this pin
     cannot get (`_locked`: another pin on this node is writing it, or no lock can be had)."""
     import stat
@@ -533,8 +535,13 @@ def _write_locked(cfg: config.Config, env: Optional[dict], path: str, add: Seque
     items = sorted((set(pinnable(cfg)) | set(_derived(raw)) | set(add)) - set(drop))
     if approve:
         approved = program_record(cfg) if programs is None else list(programs)
-    else:
-        approved = this_node_approvals(env) or []
+    else:  # kept as they are: ones that cannot be read are never written as none
+        approved = this_node_approvals(env)
+        if approved is None:
+            raise safeio.CheckFailed(
+                "the approvals this node made before cannot be read (in "
+                f"{path if os.path.lexists(path) else pins_path(env)}), and writing none "
+                "would drop them: run `phiward pin`, which approves the programs again")
     text = (f"# Pinned on node {node_name().lower()} by `phiward pin` (the agent cannot write "
             "this file);\n# each node writes only its own file in this folder.\n\n"
             "# Derived protected folders: every load, on every node, protects these as well as "

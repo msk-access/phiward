@@ -1314,9 +1314,11 @@ def load(cwd: str, env: Optional[Dict[str, str]] = None) -> Config:
                            "would not be protected: the operator runs `phiward doctor "
                            "--show-paths` in their own terminal, which names them, and "
                            "repairs each one (an editor shows what it holds). Only one that "
-                           "cannot be repaired is replaced with an empty file, followed at once "
-                           "by `phiward pin` on its node: the folders only that file pinned are "
-                           "then pinned no more, and its node approves nothing until that pin")
+                           "cannot be repaired is replaced with an empty file; the operator "
+                           "adds the folders they know it pinned to a `[pinned] derived` list "
+                           "there by hand (`phiward pin` adds back only the folders it finds), "
+                           "then runs `phiward pin` on its node at once: until then its node "
+                           "approves nothing")
     if not cfg.problem:
         cfg.problem = _resolve_write_to(cfg, env)
     return cfg

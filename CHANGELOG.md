@@ -200,7 +200,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   agent cannot write `pinned/`, also with `PHIWARD_CONFIG` set. A pins file that cannot be read
   makes the config unusable, so the guards refuse rather than drop the folders it pins;
   `doctor --show-paths` names it, and the fix is to repair it; only one that cannot be repaired
-  is replaced with an empty file (never removed), followed at once by `phiward pin` on its node.
+  is replaced with an empty file (never removed), the folders you know it pinned are added to a
+  `[pinned] derived` list there by hand (`phiward pin` adds back only the folders it finds), and
+  `phiward pin` runs on its node at once. Setup's "no" to the approval keeps the approvals made
+  before; when they cannot be read, setup does not pin and says to run `phiward pin`.
   A `pinned/` that cannot be listed (also a link to nowhere) is a problem too, and a load whose
   pins files change while it reads them reads them again. Another name in
   `pinned/` blocks nothing; `doctor` names it. A pin (or setup) refuses, and keeps its file as
