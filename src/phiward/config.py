@@ -1312,13 +1312,19 @@ def load(cwd: str, env: Optional[Dict[str, str]] = None) -> Config:
         elif bad:
             cfg.problem = (f"{len(bad)} pins file(s) cannot be read, so the folders they pin "
                            "would not be protected: the operator runs `phiward doctor "
-                           "--show-paths` in their own terminal, which names them, and "
-                           "repairs each one (an editor shows what it holds). Only one that "
+                           "--show-paths` in their own terminal, which names them and says "
+                           "why (a link there, or a `[pinned] derived` that is not a list of "
+                           "folders, each starting with /, counts as one that cannot be "
+                           "read), and repairs each one (an editor shows what it holds). Only "
+                           "one that "
                            "cannot be repaired is replaced with an empty file; the operator "
                            "adds the folders they know it pinned to a `[pinned] derived` list "
                            "there by hand (`phiward pin` adds back only the folders it finds), "
                            "then runs `phiward pin` on its node at once: until then its node "
-                           "approves nothing")
+                           "approves nothing" + (
+                               ". pinned.toml (the file from before) belongs to no node: after "
+                               "an empty file there, `phiward pin` runs on each node that has no "
+                               "file of its own in pinned/" if pin.pins_path(env) in bad else ""))
     if not cfg.problem:
         cfg.problem = _resolve_write_to(cfg, env)
     return cfg

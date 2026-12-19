@@ -511,7 +511,9 @@ def _approved(records):
 
 @pytest.mark.parametrize("bad", ["own", "another node's", "the file from before",
                                  "not a node's file", "an editor's backup", "the folder",
-                                 "the folder, a link to nowhere"])
+                                 "the folder, a link to nowhere", "own, derived is text",
+                                 "own, a misspelt table", "own, a relative folder",
+                                 "own, a link to a plain file"])
 def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, home, monkeypatch,
                                                                          capsys, bad):
     # every node's pinned folders protect this node, so a pins file that cannot be read changes
@@ -537,6 +539,13 @@ def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, 
     # a file, or a link to nowhere, in place of the folder: it cannot be listed (the link was
     # taken for no folder at all, so every node's folders were dropped with no refusal)
     target["the folder"] = target["the folder, a link to nowhere"] = pin.pins_folder()
+    for case in ("derived is text", "a misspelt table", "a relative folder",
+                 "a link to a plain file"):
+        target["own, " + case] = pin.node_file()
+    # a list by hand that pins nothing (the recovery says to write one) is never taken for none
+    shape = {"own, derived is text": '[pinned]\nderived = "/FAKE/x"\n\n',
+             "own, a misspelt table": '[pined]\nderived = ["/FAKE/x"]\n\n',
+             "own, a relative folder": '[pinned]\nderived = ["FAKE/x"]\n\n'}
     stray = bad in ("not a node's file", "an editor's backup")
     folder = bad.startswith("the folder")
     if folder:
@@ -544,6 +553,13 @@ def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, 
         shutil.rmtree(target[bad])
     if bad == "the folder, a link to nowhere":
         os.symlink(str(tree / "nowhere"), target[bad])
+    elif bad == "own, a link to a plain file":
+        os.remove(target[bad])  # read: a link is never followed there, whatever it leads to
+        (tree / "FAKE-pins.toml").write_text(_approved([rec]))
+        os.symlink(str(tree / "FAKE-pins.toml"), target[bad])
+    elif bad in shape:
+        with open(target[bad], "w") as fh:
+            fh.write(shape[bad] + _approved([rec]))
     else:
         with open(target[bad], "w") as fh:
             fh.write(_approved([rec]) if stray else "[[[\n")
@@ -560,11 +576,13 @@ def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, 
             assert problem.index("repair") < problem.index("empty file"), problem
             assert "`phiward pin` on its node" in problem, problem
             assert "by hand" in problem, problem  # pin adds back only what it finds
+            # the file from before belongs to no node: the advice says so for it alone
+            assert ("pinned.toml" in problem) == (bad == "the file from before"), problem
         assert "repo config" not in problem, problem
         _code, data = _json(monkeypatch, tree, capsys)
         assert data["config"] == "problem", data  # (it reported pins "unreadable" before)
         assert pin.pins_state() == "unreadable"
-    assert pin.read_approved() == ([] if bad == "own" or folder else [rec])
+    assert pin.read_approved() == ([] if bad.startswith("own") or folder else [rec])
     if not stray:  # a prompt is blocked, and the reason does not blame the repo config
         from phiward import promptscan
         verdict = promptscan.prompt_verdict("hello", config.load(str(tree / "repo")),
@@ -579,6 +597,9 @@ def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, 
     _code, text = _doctor(monkeypatch, tree, capsys, "--show-paths")
     said = "not a node's pins file, never read" if stray else "cannot be read"
     assert f"{said}: {target[bad]}" in text, text
+    why = {"own, a link to a plain file": "a link"}.get(bad, "[pinned] derived" if bad in shape
+                                                        else "")
+    assert why in text.split(f"{said}: {target[bad]}", 1)[1].split("\n", 1)[0], text
 
 
 def test_the_pinned_fingerprint_follows_the_approved_list(tree, home, monkeypatch, capsys):

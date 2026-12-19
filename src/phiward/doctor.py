@@ -948,8 +948,8 @@ def main(argv: List[str]) -> int:
             print(f"  detail: {cfg.problem_detail}")
         if show:
             from phiward import pin
-            for f in pin.unreadable_pins():
-                print(f"  cannot be read: {f}")
+            for f, why in pin.pins_why()[1].items():
+                print(f"  cannot be read: {f} ({why})")
         print("Every guarded action is refused until this is fixed.")
         return 1
     if cfg.ignored:

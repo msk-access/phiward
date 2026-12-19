@@ -28,7 +28,7 @@ import functools
 import os
 import re
 import sys
-from typing import Any, Iterator, List, Optional, Sequence, TextIO, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, TextIO, Tuple
 
 from phiward import config
 
@@ -76,20 +76,44 @@ def _node_files(env: Optional[dict] = None) -> List[str]:
             if n.endswith(".toml") and _NODE.fullmatch(n[:-5])]
 
 
+# what a pins file may hold: phiward writes [pinned] derived and [programs] approved (and wrote
+# [approved_on] before 0.2.0); another key (a misspelt table) would pin nothing without a word
+KEYS = {"pinned": {"derived"}, "programs": None, "approved_on": None}
+SHAPE = ("its [pinned] derived is not a list of folders, each starting with /, or it has a key "
+         "phiward does not write (a misspelt table)")
+
+
+def _shape_ok(raw: Any) -> bool:
+    """A pins file's keys are ones phiward writes, and its [pinned] derived a list of folders
+    (each starting with "/"). The other tables' values are checked where they are read."""
+    if not isinstance(raw, dict) or set(raw) - set(KEYS):
+        return False
+    pinned = raw.get("pinned", {})
+    if not isinstance(pinned, dict) or set(pinned) - KEYS["pinned"]:
+        return False
+    v = pinned.get("derived", [])
+    return isinstance(v, list) and all(isinstance(x, str) and x.startswith("/") for x in v)
+
+
 def _parse(path: str, follow: bool = False) -> Tuple[str, Any]:
-    """("none", None) when there is no file, ("bad", None) when it cannot be read, else ("ok",
-    the parsed file)."""
+    """("none", None) when there is no file; ("bad", why) when it cannot be read or does not
+    hold what a pins file holds (`_shape_ok`); else ("ok", the parsed file). One read gives
+    both the verdict and its cause."""
+    import stat
     from phiward import _toml
     try:
-        os.lstat(path)
+        st = os.lstat(path)
     except FileNotFoundError:
         return "none", None
-    except OSError:
-        return "bad", None
+    except OSError as exc:
+        return "bad", f"cannot be looked at ({type(exc).__name__})"
+    if not follow and stat.S_ISLNK(st.st_mode):
+        return "bad", "a link: put the file it leads to in its place"
     try:
-        return "ok", _toml.load_file(path, follow=follow)[0]
-    except Exception:  # noqa: BLE001 - a file there that cannot be read
-        return "bad", None
+        raw = _toml.load_file(path, follow=follow)[0]
+    except Exception as exc:  # noqa: BLE001 - a file there that cannot be read
+        return "bad", f"cannot be read or parsed ({exc})"
+    return ("ok", raw) if _shape_ok(raw) else ("bad", SHAPE)
 
 
 def _derived(raw: Any) -> List[str]:
@@ -112,6 +136,12 @@ def _stamp(env: Optional[dict] = None) -> list:
 
 
 def pins_view(env: Optional[dict] = None) -> Tuple[List[str], List[str]]:
+    """`pins_why`, with the files that cannot be read named only."""
+    folders, bad = pins_why(env)
+    return folders, list(bad)
+
+
+def pins_why(env: Optional[dict] = None) -> Tuple[List[str], Dict[str, str]]:
     """The pinned folders of every node and of the file from before, and the pins files that
     cannot be read (or the nodes' folder, when it cannot be listed, or when its files kept
     changing while they were read). Each file is read once per pass: a file read twice could
@@ -130,24 +160,30 @@ def pins_view(env: Optional[dict] = None) -> Tuple[List[str], List[str]]:
             pass
         if before is None and pins_folder(env) in view[1]:
             return view  # the folder cannot be listed: reported as such
-    return view[0], view[1] + [pins_folder(env)]
+    return view[0], dict(view[1], **{pins_folder(env): "its files kept changing while they "
+                                     "were read: run doctor again"})
 
 
-def _pins_pass(env: Optional[dict] = None) -> Tuple[List[str], List[str]]:
-    out, bad = set(), []
+def _pins_pass(env: Optional[dict] = None) -> Tuple[List[str], Dict[str, str]]:
+    """One read of every pins file: the folders they pin, and each that cannot be read (or the
+    nodes' folder) with why."""
+    out, bad = set(), {}
     state, raw = _parse(pins_path(env), follow=True)
-    out.update(_derived(raw))
     if state == "bad":
-        bad.append(pins_path(env))
+        bad[pins_path(env)] = raw
+    else:
+        out.update(_derived(raw))
     try:
         files = _node_files(env)
     except OSError:
-        return sorted(out), bad + [pins_folder(env)]
+        bad[pins_folder(env)] = "cannot be listed: make it a folder of yours that you can read"
+        return sorted(out), bad
     for f in files:
         state, raw = _parse(f)
-        out.update(_derived(raw))
         if state == "bad":
-            bad.append(f)
+            bad[f] = raw
+        else:
+            out.update(_derived(raw))
     return sorted(out), bad
 
 
@@ -366,18 +402,18 @@ def _read_for_write(path: str) -> Any:
     """This node's pins file, parsed for a rewrite: {} when there is none. One that is there and
     cannot be read refuses (safeio.CheckFailed): a rewrite would drop this node's approvals and
     pinned folders."""
-    from phiward import _toml, safeio
-    try:
-        return _toml.load_file(path)[0]
-    except FileNotFoundError:
+    from phiward import safeio
+    state, raw = _parse(path)  # the same verdict as a load's, never a second reader
+    if state == "none":
         return {}
-    except Exception as exc:  # noqa: BLE001 - refused, never taken for an empty file
+    if state == "bad":  # refused, never taken for an empty file
         raise safeio.CheckFailed(
-            f"{path} cannot be read ({exc}). Repair it (an editor shows what it holds), then "
+            f"{path} cannot be read ({raw}). Repair it (an editor shows what it holds), then "
             "run `phiward pin` again. Only if it cannot be repaired, replace it with an empty "
             "file, add the folders you know it pinned to a `[pinned] derived` list there by "
             "hand (`phiward pin` adds back only the folders it finds), and run `phiward pin` "
-            "again at once: until then this node approves nothing") from None
+            "again at once: until then this node approves nothing")
+    return raw
 
 
 def _readable(path: str) -> str:

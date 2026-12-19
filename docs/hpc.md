@@ -477,8 +477,10 @@ what is there (it does not find again a folder only a node's file held). After t
 the config unusable: every guarded action is refused until you repair it (`doctor --show-paths`
 names it; an editor shows what it holds). Only if it cannot be repaired, replace it with an
 empty file, add the folders you know it pinned to a `[pinned] derived` list there by hand
-(`phiward pin` adds back only the folders it finds now), then run
-`phiward pin` on its node at once: until then that node approves nothing. A `pinned/` that
+(`phiward pin` adds back only the folders it finds now), then run `phiward pin` on its node at
+once: until then that node approves nothing. A link there, a key phiward does not write (a
+misspelt table), or a `[pinned] derived` that is not a list of folders, each starting with /,
+counts as a file that cannot be read; `doctor --show-paths` says why for each. A `pinned/` that
 cannot be listed makes the config unusable too: make it a folder you can read, never a file.
 Another name in `pinned/` (an editor's backup) is never read and blocks nothing; `doctor` names
 it. A pin also refuses, and leaves its file as it is, when the file would grow past what phiward

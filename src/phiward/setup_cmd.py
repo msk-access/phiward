@@ -1682,7 +1682,10 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
             if fresh and no_gateway:
                 approve = False  # the gateway's question: skipped, nothing new approved
             elif fresh:
-                before = bool(pin.read_approved(pe))
+                # None: this node's approvals cannot be read (or it has no name): never a
+                # first approval, and a "no" keeps none, as the write's refusal then says
+                known = pin.this_node_approvals(pe)
+                before = known is None or bool(known)
                 shown, default, found, missing = approval(lines, home_of(env), before)
                 ask.say("")
                 ask.say(f"Programs of [broker] commands, as they are now ({found} found, "
@@ -1692,7 +1695,7 @@ def _dialogue(ask: Ask, path: str, home: str, env: Dict[str, str],
                     ask.say("  (A program not installed here is added when you run `phiward pin` "
                             "from a terminal where it is found.)")
                 approve = ask.yes(f"Approve these {found} program(s) as they are now?", default)
-                if not approve:
+                if not approve and known is not None:
                     ask.say("Kept your earlier approvals. While a listed program is not approved, "
                             "the broker refuses every gateway command: run `phiward pin`." if before
                             else

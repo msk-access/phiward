@@ -202,8 +202,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `doctor --show-paths` names it, and the fix is to repair it; only one that cannot be repaired
   is replaced with an empty file (never removed), the folders you know it pinned are added to a
   `[pinned] derived` list there by hand (`phiward pin` adds back only the folders it finds), and
-  `phiward pin` runs on its node at once. Setup's "no" to the approval keeps the approvals made
-  before; when they cannot be read, setup does not pin and says to run `phiward pin`.
+  `phiward pin` runs on its node at once. A pins file with a key phiward does not write (a
+  misspelt table), a `[pinned] derived` that is not a list of folders each starting with / (a
+  `~/` or relative entry, which was ignored before), or a node's file that is a link, counts as
+  one that cannot be read; `doctor --show-paths` says why for each. Setup's "no" to the approval
+  keeps the approvals made before; when they cannot be read, setup does not pin and says to run
+  `phiward pin`.
   A `pinned/` that cannot be listed (also a link to nowhere) is a problem too, and a load whose
   pins files change while it reads them reads them again. Another name in
   `pinned/` blocks nothing; `doctor` names it. A pin (or setup) refuses, and keeps its file as

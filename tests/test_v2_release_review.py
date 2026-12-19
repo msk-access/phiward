@@ -1422,7 +1422,8 @@ def test_an_unusable_approval_entry_approves_nothing(tree, monkeypatch, host, en
     assert pin.unapproved(cfg)
 
 
-@pytest.mark.parametrize("why", ["unreadable", "too large after", "the file from before"])
+@pytest.mark.parametrize("why", ["unreadable", "too large after", "the file from before",
+                                 "wrong shape"])
 def test_a_pin_never_leaves_a_pins_file_that_cannot_be_read(tree, monkeypatch, why):
     # a node's pins file that cannot be read is never taken for an empty one, and a pin never
     # writes one past what its readers read: either would drop that node's approvals and pinned
@@ -1442,6 +1443,8 @@ def test_a_pin_never_leaves_a_pins_file_that_cannot_be_read(tree, monkeypatch, w
     head = '[pinned]\nderived = ["/FAKE/pinned", "/FAKE/'
     if why == "too large after":  # readable now (under 1 MiB); the comments push it past
         before = (head + "x" * (1024 * 1024 - 200 - len(head)) + '"]\n').encode()
+    elif why == "wrong shape":  # parses, but its list of folders is text: it pins nothing
+        before = b'[pinned]\nderived = "/FAKE/pinned"\n'
     else:
         before = (head + 'x"]\n[[[\n').encode()
     os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -1823,3 +1826,24 @@ def test_a_folder_that_moves_between_nodes_files_during_a_load_is_never_missed(t
     monkeypatch.setattr(_toml, "load_file", load_file)
     cfg = config.load(str(tree / "repo"))
     assert done and str(moved) in cfg.derived_roots, (cfg.problem, cfg.derived_roots)
+
+
+def test_a_load_whose_pins_files_never_stop_changing_refuses(tree, monkeypatch):
+    # (a regression test, from the review of #190) a pins file replaced during every read pass:
+    # after 3 passes the load refuses, never uses a pass during which a file changed
+    from phiward import _toml, pin
+    monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
+    os.makedirs(pin.pins_folder(), exist_ok=True)
+    f = os.path.join(pin.pins_folder(), "fake-node2.example.toml")
+    Path(f).write_text("[pinned]\nderived = []\n")
+    real = _toml.load_file
+
+    def load_file(path, *a, **k):
+        out = real(path, *a, **k)
+        if os.fspath(path) == f:
+            Path(f + ".n").write_text("[pinned]\nderived = []\n")
+            os.replace(f + ".n", f)
+        return out
+    monkeypatch.setattr(_toml, "load_file", load_file)
+    cfg = config.load(str(tree / "repo"))
+    assert "kept changing" in cfg.problem, cfg.problem
