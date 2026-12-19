@@ -1707,7 +1707,8 @@ cancelled.</p>
 <p>Nothing asks the operator for a grant. A grant that is not in the user config is refused. The
 agent tool's permission mode does not change this.</p>
 <p>A gateway command cannot read credentials or traces either: the same list that <code>launch</code> hides
-(<code>~/.ssh</code>, <code>~/.aws</code>, Kerberos tickets and keytabs, histories, other tools' logins, …). A command
+(<code>~/.ssh</code>, <code>~/.aws</code>, Claude Code's config folder, Kerberos tickets and keytabs, histories,
+other tools' logins, …). A command
 that needs one is not one for the gateway. This includes settings files that may hold a token:
 <code>~/.Renviron</code> (R libraries set there are not found), pip and npm settings, <code>~/.m2/settings.xml</code>,
 <code>~/.ipython</code>, <code>~/.gnupg</code>. Pass what a script needs as arguments, or set it in the script. On

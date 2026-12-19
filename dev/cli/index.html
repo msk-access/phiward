@@ -2227,7 +2227,7 @@ Guide: <a href="../setup/#7-check-with-doctor">Check with doctor</a>.</p>
 </tr>
 <tr>
 <td><code>--show-paths</code></td>
-<td>Also print the protected paths (by default only their counts), and the project files the project scan found (masked, with line numbers).</td>
+<td>Also print the protected paths and the recorded Claude Code config folders (by default only their counts), and the project files the project scan found (masked, with line numbers).</td>
 </tr>
 <tr>
 <td><code>--headless</code></td>
@@ -2288,8 +2288,8 @@ apply depends on <code>platform</code>, <code>mode</code> and <code>machine</cod
 <p>When doctor itself cannot finish, the exit status is 1. When doctor finishes but the object
 cannot be built, the exit status is doctor's. In both cases <code>config</code> and every field after it
 are <code>"unknown"</code>, and <code>steps</code> is the step to run <code>phiward doctor</code>. A relative
-<code>$CLAUDE_CONFIG_DIR</code> gives the same object with exit 1, and <code>steps</code> is the one step that fixes
-it: set it to an absolute path. <code>versions</code> and <code>report</code> stay objects in every case: their values
+<code>$CLAUDE_CONFIG_DIR</code> (or one with a <code>..</code> part) gives the same object with exit 1, and <code>steps</code> is
+the one step that fixes it: set it to an absolute path with no <code>..</code> part. <code>versions</code> and <code>report</code> stay objects in every case: their values
 are <code>"unknown"</code> then (but <code>versions.phiward</code>).</p>
 <table>
 <thead>
@@ -2325,7 +2325,7 @@ are <code>"unknown"</code> then (but <code>versions.phiward</code>).</p>
 </tr>
 <tr>
 <td><code>mcp</code></td>
-<td>The MCP servers of <code>.claude.json</code> (in <code>$CLAUDE_CONFIG_DIR</code> when that is set, else the home folder; also this project's entry; a relative <code>$CLAUDE_CONFIG_DIR</code> is refused, as said above) and the project's <code>.mcp.json</code>, by name (a name defined in two places counts once): <code>servers</code>, and how many are <code>wrapped</code>, <code>remote</code>, <code>not_wrapped</code> (<code>phiward mcp wrap</code> can wrap them) and <code>cannot_wrap</code> (they run with your rights and phiward cannot wrap them). <code>"unknown"</code> when one of those files cannot be read. Servers from plugins, managed settings and claude.ai connectors are not counted. The counts are the config files as they are now: a Claude Code session started before a change runs its servers as they were until it starts again. With <code>not_wrapped</code> above 0, a step says to run <code>phiward mcp wrap --all</code> in the project folder.</td>
+<td>The MCP servers of <code>.claude.json</code> (in <code>$CLAUDE_CONFIG_DIR</code> when that is set, else the home folder; also this project's entry; a relative <code>$CLAUDE_CONFIG_DIR</code>, or one with a <code>..</code> part, is refused, as said above) and the project's <code>.mcp.json</code>, by name (a name defined in two places counts once): <code>servers</code>, and how many are <code>wrapped</code>, <code>remote</code>, <code>not_wrapped</code> (<code>phiward mcp wrap</code> can wrap them) and <code>cannot_wrap</code> (they run with your rights and phiward cannot wrap them). <code>"unknown"</code> when one of those files cannot be read. Servers from plugins, managed settings and claude.ai connectors are not counted. The counts are the config files as they are now: a Claude Code session started before a change runs its servers as they were until it starts again. With <code>not_wrapped</code> above 0, a step says to run <code>phiward mcp wrap --all</code> in the project folder.</td>
 </tr>
 <tr>
 <td><code>protected</code></td>

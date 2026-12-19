@@ -1710,7 +1710,7 @@ So, before the tool starts, <code>launch</code> reads the project for subject an
 <tr>
 <td>Files</td>
 <td>read and write the project and the <a href="#more-folders-to-write"><code>[launch] write_to</code></a> folders (user config); write its own session folder and the spool</td>
-<td>read protected roots, patterns or derived folders (<code>.git</code>, snapshots, and on Linux other mounts of the same data); read credentials (<code>~/.ssh</code>, <code>~/.aws</code>, <code>~/.claude</code>, other agent tools' logins, browser profiles, Kerberos tickets and keytabs, SSH keys your SSH config names, research-data and registry logins), shell histories, the Trash, or the gateway's <code>write_to</code> folders; write anywhere else</td>
+<td>read protected roots, patterns or derived folders (<code>.git</code>, snapshots, and on Linux other mounts of the same data); read credentials (<code>~/.ssh</code>, <code>~/.aws</code>, <code>~/.claude</code> or <code>$CLAUDE_CONFIG_DIR</code>, other agent tools' logins, browser profiles, Kerberos tickets and keytabs, SSH keys your SSH config names, research-data and registry logins), shell histories, the Trash, or the gateway's <code>write_to</code> folders; write anywhere else</td>
 </tr>
 <tr>
 <td>Files that run later</td>
@@ -1750,6 +1750,8 @@ List those folders in your user config (a repo's <code>.phiward.toml</code> cann
     <code>~/.claude</code>, <code>~/.phiward</code>), in <code>~/Library</code>, or a folder that is, holds or is inside a
     <code>PATH</code> folder (files there run later, outside launch);</li>
 <li>a folder that holds a phiward file (the config, its code) or is the spool;</li>
+<li>inside Claude Code's config folder (<code>CLAUDE_CONFIG_DIR</code>; the project too), which no session
+    can read;</li>
 <li>a <code>[broker] write_to</code> folder, or one that holds or is inside one, or a credential;</li>
 <li><code>/tmp</code> (Linux): it holds the default Kerberos ticket cache, a credential.</li>
 </ul>

@@ -1653,9 +1653,9 @@ phiward<span class="w"> </span>launch<span class="w"> </span>--tool<span class="
 in <code>CLAUDE_CODE_OAUTH_TOKEN</code> or <code>ANTHROPIC_API_KEY</code> (the agent can read it).</p>
 <p><code>--report</code> writes a JSON file when <code>launch</code> ends, also when nothing could run. Some ends write
 none: <code>launch</code> refuses before it can check the report's place (the place is refused, or
-<code>CLAUDE_CONFIG_DIR</code> is a relative path; the exit status is 2), <code>launch</code> does not start, crashes or
-is killed before the tool starts, or the file cannot be written. A report an earlier run left at
-that path would then look like this run's. So remove it before each run, and stop when that fails
+<code>CLAUDE_CONFIG_DIR</code> is a relative path or has a <code>..</code> part; the exit status is 2), <code>launch</code> does
+not start, crashes or is killed before the tool starts, or the file cannot be written. A report
+an earlier run left at that path would then look like this run's. So remove it before each run, and stop when that fails
 (<code>rm -f ... || exit 1</code>, as above), or give each run a new path. Runs that may overlap each need a
 path of their own: removing the file does not keep two runs that share a path apart. No report
 after the run means this run wrote none: stop, and read what <code>launch</code> printed. A report that says
