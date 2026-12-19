@@ -478,13 +478,13 @@ the config unusable: every guarded action is refused until you repair it (`docto
 names it; an editor shows what it holds). Only if it cannot be repaired, replace it with an
 empty file, add the folders you know it pinned to a `[pinned] derived` list there by hand
 (`phiward pin` adds back only the folders it finds now), then run `phiward pin` on its node at
-once: until then that node approves nothing. A link there, a key phiward does not write (a
-misspelt table), or a `[pinned] derived` that is not a list of folders, each starting with /,
-counts as a file that cannot be read; `doctor --show-paths` says why for each. A `pinned/` that
-cannot be listed makes the config unusable too: make it a folder you can read, never a file.
-Another name in `pinned/` (an editor's backup) is never read and blocks nothing; `doctor` names
-it. A pin also refuses, and leaves its file as it is, when the file would grow past what phiward
-reads (1 MiB).
+once: until then that node approves nothing. A node's file that is a link, a key phiward does
+not write (a misspelt table), or a `[pinned] derived` that is not a list of folders, each
+starting with /, counts as a file that cannot be read; `doctor --show-paths` says why for each.
+A `pinned/` that cannot be listed makes the config unusable too: make it a folder you can read,
+never a file. Another name in `pinned/` (an editor's backup) is never read and blocks nothing;
+`doctor` names it. A pin also refuses, and leaves its file as it is, when the file would grow
+past what phiward reads (1 MiB).
 
 A probe of Claude Code's sandbox engine (`@anthropic-ai/sandbox-runtime` 0.0.81) on a RHEL 8
 login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:

@@ -1847,3 +1847,22 @@ def test_a_load_whose_pins_files_never_stop_changing_refuses(tree, monkeypatch):
     monkeypatch.setattr(_toml, "load_file", load_file)
     cfg = config.load(str(tree / "repo"))
     assert "kept changing" in cfg.problem, cfg.problem
+
+
+def test_a_pin_on_a_node_file_that_is_a_link_says_to_put_the_file_in_its_place(tree,
+                                                                              monkeypatch):
+    # a load refuses a node's file that is a link (it is never followed there); a write that
+    # meets one refuses too, leaves it as it is, and says the true next step: an editor would
+    # show the good file it leads to, so "repair it" or "an empty file" would mislead
+    from phiward import pin, safeio
+    monkeypatch.setattr(pin, "node_name", lambda: "fake-node1.example")
+    cfg = config.load(str(tree / "repo"))
+    os.makedirs(pin.pins_folder(), exist_ok=True)
+    (tree / "FAKE-pins.toml").write_text('[pinned]\nderived = ["/FAKE/a"]\n')
+    os.symlink(str(tree / "FAKE-pins.toml"), pin.node_file())
+    with pytest.raises(safeio.CheckFailed) as err:
+        pin.write_pins(cfg)
+    said = str(err.value)
+    assert "a link" in said and "in its place" in said, said
+    assert "repair" not in said.lower() and "empty file" not in said, said
+    assert os.path.islink(pin.node_file())

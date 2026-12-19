@@ -79,6 +79,7 @@ def _node_files(env: Optional[dict] = None) -> List[str]:
 # what a pins file may hold: phiward writes [pinned] derived and [programs] approved (and wrote
 # [approved_on] before 0.2.0); another key (a misspelt table) would pin nothing without a word
 KEYS = {"pinned": {"derived"}, "programs": None, "approved_on": None}
+LINK = "a link: put the file it leads to in its place"
 SHAPE = ("its [pinned] derived is not a list of folders, each starting with /, or it has a key "
          "phiward does not write (a misspelt table)")
 
@@ -108,7 +109,7 @@ def _parse(path: str, follow: bool = False) -> Tuple[str, Any]:
     except OSError as exc:
         return "bad", f"cannot be looked at ({type(exc).__name__})"
     if not follow and stat.S_ISLNK(st.st_mode):
-        return "bad", "a link: put the file it leads to in its place"
+        return "bad", LINK
     try:
         raw = _toml.load_file(path, follow=follow)[0]
     except Exception as exc:  # noqa: BLE001 - a file there that cannot be read
@@ -406,6 +407,9 @@ def _read_for_write(path: str) -> Any:
     state, raw = _parse(path)  # the same verdict as a load's, never a second reader
     if state == "none":
         return {}
+    if raw == LINK:  # an editor would show the good file it leads to: never "repair it"
+        raise safeio.CheckFailed(f"{path} is {LINK} (a file of yours, not a link), then run "
+                                 "`phiward pin` again")
     if state == "bad":  # refused, never taken for an empty file
         raise safeio.CheckFailed(
             f"{path} cannot be read ({raw}). Repair it (an editor shows what it holds), then "

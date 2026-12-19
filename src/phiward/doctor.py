@@ -949,7 +949,7 @@ def main(argv: List[str]) -> int:
         if show:
             from phiward import pin
             for f, why in pin.pins_why()[1].items():
-                print(f"  cannot be read: {f} ({why})")
+                print(f"  cannot be read: {pin._shown_path(f)} ({pin._shown_path(why)})")
         print("Every guarded action is refused until this is fixed.")
         return 1
     if cfg.ignored:
