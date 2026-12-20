@@ -1016,22 +1016,33 @@ def test_what_a_process_leaves_in_its_group_ends_with_it(tree, hpc, monkeypatch,
             asking, gate = [True], threading.Lock()
 
             def interrupt():
-                if _wait_for(lambda: _running(word), 20):
+                # it stops waiting once the query is done, so it never outlives this test
+                # (its `ps` calls, or a late Ctrl-C, would land in a later test)
+                if _wait_for(lambda: not asking[0] or _running(word), 20) and asking[0]:
                     time.sleep(0.5)
                     with gate:
                         if asking[0]:
                             os.kill(os.getpid(), signal.SIGINT)
-            threading.Thread(target=interrupt, daemon=True).start()
+            sender = threading.Thread(target=interrupt, daemon=True)
+            sender.start()
             try:
                 try:
-                    remote.ssh_print(str(tree / "home" / "phiward-ssh"), "hpc-test",
-                                     timeout=600)
-                finally:
-                    with gate:
-                        asking[0] = False
-                time.sleep(0.2)  # a Ctrl-C sent just before is handled here
-            except KeyboardInterrupt:
-                pass
+                    try:
+                        remote.ssh_print(str(tree / "home" / "phiward-ssh"), "hpc-test",
+                                         timeout=600)
+                    finally:
+                        with gate:
+                            asking[0] = False
+                    time.sleep(0.2)  # a Ctrl-C sent just before is handled here
+                except KeyboardInterrupt:
+                    pass
+            finally:
+                # on every path: also when the Ctrl-C came while this thread waited for
+                # `gate` (the sender held it then, and has sent its one Ctrl-C), and when
+                # the query raised
+                asking[0] = False
+                sender.join(30)
+            assert not sender.is_alive(), "the Ctrl-C thread outlived the query"
             assert signal.getsignal(signal.SIGINT) is handler  # put back
         assert _wait_for(lambda: not _running(word), 3), f"{what}: its helper runs on"
     finally:
