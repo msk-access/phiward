@@ -1032,10 +1032,13 @@ def test_what_a_process_leaves_in_its_group_ends_with_it(tree, hpc, monkeypatch,
                 finally:
                     with gate:
                         asking[0] = False
-                    sender.join(30)
                 time.sleep(0.2)  # a Ctrl-C sent just before is handled here
             except KeyboardInterrupt:
                 pass
+            # here too when the Ctrl-C came while this thread waited for `gate` (the sender
+            # held it then, and has sent its one Ctrl-C)
+            asking[0] = False
+            sender.join(30)
             assert not sender.is_alive(), "the Ctrl-C thread outlived the query"
             assert signal.getsignal(signal.SIGINT) is handler  # put back
         assert _wait_for(lambda: not _running(word), 3), f"{what}: its helper runs on"
