@@ -323,8 +323,10 @@ a subagent's own tool calls reach the hook. For a write, in this order:
    server runs with your rights anyway: wrap it.
 2. Asked or refused: what Claude Code runs as code, and what an editor or a tool runs. Claude Code's
    code is skills, subagents, commands, hooks, workflows, plugins, routines, `launch.json` and
-   `scheduled_tasks.json`, under any `.claude` folder but its `worktrees`, and under the user config
-   folder. An editor's or a tool's is any `.vscode`, `.idea`, `.cursor`, `.gemini` or `.codex`
+   `scheduled_tasks.json`, under any `.claude` folder but its `worktrees`, and under the config
+   folder of every Claude Code profile phiward knows (this one, `~/.claude`, each folder in
+   `~/.phiward/claude-config-dirs`). Another profile's `settings.json` and `.claude.json` are
+   refused. An editor's or a tool's is any `.vscode`, `.idea`, `.cursor`, `.gemini` or `.codex`
    folder, `.gitmodules`, `.ripgreprc`, `.Rprofile`, `.Renviron`.
    The hook asks you in the modes known to prompt (`default`, `acceptEdits`, `plan`). It refuses in
    every other (`bypassPermissions`, `dontAsk`, `auto`, a missing mode). A skill or subagent may
