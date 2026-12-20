@@ -262,6 +262,10 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
         hook_cmd, note_cmd, prompt_cmd = ({"command": c} for c in (
             PROJECT_HOOK, PROJECT_NOTE, PROJECT_PROMPT_HOOK))
         secret = [h for h in secret if h.startswith(home.rstrip("/") + "/")]
+        # not the account home's own profile (a job's own HOME): this file is the same for
+        # every writer; the user wiring names it
+        acct = hidden.account_claude(dict(os.environ))
+        secret = [h for h in secret if not any(pathid.inside(h, a) for a in acct)]
         rel, _other = _project_split(cfg, project_dir or os.getcwd())
         roots_sb, roots_rules = rel, [f"Read({r})" for r in rel] + [f"Read({r}/**)" for r in rel] \
             + [f"Edit({r})" for r in rel] + [f"Edit({r}/**)" for r in rel]
