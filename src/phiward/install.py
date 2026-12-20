@@ -262,11 +262,11 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
         hook_cmd, note_cmd, prompt_cmd = ({"command": c} for c in (
             PROJECT_HOOK, PROJECT_NOTE, PROJECT_PROMPT_HOOK))
         secret = [h for h in secret if h.startswith(home.rstrip("/") + "/")]
-        # no profile but the default ~/.claude: this file is the same for every writer; the
-        # local file names this writer's own (_own_profiles)
-        mine = _own_profiles(home)
+        # no profile's login files but the default ~/.claude's: this file is the same for
+        # every writer; the local file names this writer's own (_own_logins)
+        mine = _own_logins(home)
         # sorted: the order must not depend on which profile this writer uses
-        secret = sorted(h for h in secret if not any(pathid.inside(h, m) for m in mine))
+        secret = sorted(h for h in secret if h not in mine)
         rel, _other = _project_split(cfg, project_dir or os.getcwd())
         roots_sb, roots_rules = rel, [f"Read({r})" for r in rel] + [f"Read({r}/**)" for r in rel] \
             + [f"Edit({r})" for r in rel] + [f"Edit({r}/**)" for r in rel]
@@ -737,6 +737,18 @@ def _own_profiles(home: str) -> List[str]:
     return out
 
 
+def _own_logins(home: str) -> Set[str]:
+    """What the hidden list names only for this writer's own profiles (`_own_profiles`): each
+    folder and the login files inside it. Not the standard entries that happen to be inside
+    one (a CLAUDE_CONFIG_DIR of ~/.config holds ~/.config/gh): every writer has those."""
+    from phiward import hidden
+    out: Set[str] = set()
+    for m in _own_profiles(home):
+        out.add(m)
+        out.update(x for x in hidden._logins(m, home) if pathid.inside(x, m))
+    return out
+
+
 def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     """What `--project` writes into `.claude/settings.local.json` (personal, not committed):
     everything the committed file leaves out: the user's own protected roots (and repo roots
@@ -748,11 +760,11 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     sp = (lambda xs: _sandbox_paths(list(xs), home))
     _rel, roots = _project_split(cfg, project_dir or os.getcwd())
     # and this writer's own profiles under the home folder, which the committed file leaves out
-    mine = _own_profiles(home)
+    mine = _own_logins(home)
     machine = [h for h in dict.fromkeys(hidden.paths(None, cfg, session=True)
                                         + hidden.profile_logins(dict(os.environ)))
                if h not in cfg.all_roots and (not h.startswith(home.rstrip("/") + "/")
-                                              or any(pathid.inside(h, m) for m in mine))]
+                                              or h in mine)]
     guard = [g for g in config.guard_files() + config.command_paths(cfg) + config.listed_in_home(cfg) if g not in cfg.all_roots]
     globs = hidden.sandbox_ticket_globs()
     spool = config.spool_dir()
@@ -1180,9 +1192,9 @@ def preview(p: Prepared) -> "Preview | int":
     shown: Dict[str, str] = {}
     for t, w in ([] if p.project else p.targets[1:]):
         c, bt, cur, _d = _read(t)
-        if c:  # changed since prepare looked: named by _read, and skipped
+        aft = None if c else _merged(t, cur, w)
+        if aft is None:  # changed since prepare looked, or cannot be merged: named, skipped
             continue
-        aft = merge(cur, w)
         warn += [f"{t}: {n}" for n in _env_notes(cur, aft) + _own_notes(cur, aft)
                  + _network_notes(cur, aft)]
         if aft != cur:
@@ -1206,14 +1218,29 @@ def write_others(pv: Preview) -> int:
             print(f"install: {t} changed after it was shown; not written. Run "
                   "`(cd ~ && phiward install claude --user --write)` for that profile.")
             continue
-        after = merge(current, pv.want) if not c else current
-        if not c and after != current:
+        after = (_merged(t, current, pv.want) if not c else current)
+        if after is None:
+            c = 3
+        elif not c and after != current:
             c = _put(t, before_text, _text(after))
         if c:
             print(f"install: {t} was not written; run "
                   "`(cd ~ && phiward install claude --user --write)` to write it.")
         code = code or c
     return code
+
+
+def _merged(target: str, current: Dict[str, Any],
+            want: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """`merge(current, want)`, or None after the refusal is printed: a settings object whose
+    parts have another shape than Claude Code's (`"hooks": []`) cannot take the wiring."""
+    try:
+        return merge(current, want)
+    except (AttributeError, TypeError, KeyError, IndexError) as exc:
+        print(f"install: not written: {target}: its settings have a part of another shape than "
+              f"Claude Code's ({type(exc).__name__}). Fix it, then run install again.",
+              file=sys.stderr)
+        return None
 
 
 def _write_shown(target: str, want: Dict[str, Any], before_text: str) -> int:
@@ -1227,17 +1254,27 @@ def _write_shown(target: str, want: Dict[str, Any], before_text: str) -> int:
     if now_text != before_text:
         print(f"install: {target} changed after it was shown; nothing was written.")
         return CHANGED
-    return _put(target, before_text, _text(merge(current, want)))
+    after = _merged(target, current, want)
+    return 3 if after is None else _put(target, before_text, _text(after))
 
 
 def _put(target: str, before_text: str, after_text: str) -> int:
-    """Write `after_text` to `target`, `before_text` to its backup when there was a file."""
+    """Write `after_text` to `target`, only while it still holds `before_text`, the text it was
+    read with (else CHANGED: another program's edit since is kept); `before_text` to its backup
+    when there was a file."""
     from phiward import safeio
     os.makedirs(os.path.dirname(target), exist_ok=True)
     try:
-        if before_text:
+        seen = before_text.encode("utf-8") if before_text else safeio.snapshot(target)
+        if seen:  # read as empty or missing: still so, else another program wrote it
+            if not before_text:
+                raise safeio.Changed(f"{target} changed since it was read")
             safeio.write_new(target + ".phiward.bak", before_text, mode=0o600)
-        safeio.write_new(target, after_text, mode=0o644)
+        safeio.replace_checked(target, seen, after_text, mode=0o644)
+    except safeio.Changed:
+        print(f"install: {target} changed after it was read; nothing was written. Run install "
+              "again to see its changes.", file=sys.stderr)
+        return CHANGED
     except OSError as exc:
         print(f"install refused: {target} cannot be written ({exc})", file=sys.stderr)
         return 3
@@ -1250,7 +1287,9 @@ def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str])
     code, before_text, current, _dup = _read(target)
     if code:
         return code
-    after = merge(current, want)
+    after = _merged(target, current, want)
+    if after is None:
+        return 3
     after_text = _text(after)
     if after_text == before_text or after == current:
         print(f"{target} already has the phiward wiring.")

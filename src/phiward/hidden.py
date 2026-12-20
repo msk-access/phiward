@@ -302,13 +302,19 @@ def record_config_dir(env: Dict[str, str], own_home: bool = True) -> None:
     if _CONTROL.search(conf):
         raise RecordError(f"{what} holds a control character, so {path} cannot name "
                           "it; set the folder's path without one")
-    line = pathid.canon_new(os.path.normpath(conf))
-    if _CONTROL.search(line):  # a link to a folder whose name has one
-        raise RecordError(f"{what} leads (through a link) to a folder whose name "
-                          f"holds a control character, so {path} cannot name it; use a folder "
-                          "without one")
-    if len(line.encode("utf-8")) >= 1 << 20:  # the folder's path alone is too long
-        raise RecordError(f"{what} is too long for {path} to name it; set a shorter path")
+    lines = [pathid.canon_new(os.path.normpath(conf))]
+    if what == "HOME":
+        # a $HOME/.claude that is a link: Claude Code keeps that profile's .claude.json beside
+        # the link, not beside its target, so the record names the link's own place too
+        here = os.path.join(pathid.canon_new(os.path.dirname(os.path.normpath(conf))), ".claude")
+        lines = list(dict.fromkeys([here] + lines))
+    for line in lines:
+        if _CONTROL.search(line):  # a link to a folder whose name has one
+            raise RecordError(f"{what} leads (through a link) to a folder whose name "
+                              f"holds a control character, so {path} cannot name it; use a "
+                              "folder without one")
+        if len(line.encode("utf-8")) >= 1 << 20:  # the folder's path alone is too long
+            raise RecordError(f"{what} is too long for {path} to name it; set a shorter path")
     acct = _account_record(env)
     for p in [path] + ([acct] if acct else []):
         # only for $HOME/.claude: a session with HOME set to the account's home folder, or
@@ -316,7 +322,8 @@ def record_config_dir(env: Dict[str, str], own_home: bool = True) -> None:
         step = "" if p == path or what != "HOME" else (
             f". Or set HOME to your account's home folder ({_other_account_home(env)}), or "
             "run Claude Code under `phiward launch`")
-        _add(p, line, step)
+        for line in lines:
+            _add(p, line, step)
 
 
 def _add(path: str, line: str, step: str) -> None:

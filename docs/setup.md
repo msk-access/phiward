@@ -694,7 +694,11 @@ Notes:
   and of each other Claude Code profile phiward recorded, when the folder exists, only you can
   write it, it is not right inside a temporary folder and it is not another `HOME`'s
   `~/.claude`: each profile's sessions hide the token files of all of them (docs/configuration.md). `phiward setup` writes them with the same
-  yes.
+  yes. It names each profile it skips (also one whose `settings.json` is a link, is not a JSON
+  object, or changed after setup showed it): that profile's sessions do not get this protection
+  until you mend it and run install again.
+- `install --write` writes a file only while it holds what was read: when another program writes
+  it meanwhile (while the question waits), nothing is written there; run install again.
 - `install` only adds entries. When you remove a root from the config, remove it from
   `denyRead` and `denyWrite` by hand.
 - Without a terminal, `install --write` refuses unless `--yes` is given. The guided first run

@@ -459,11 +459,18 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   others' sessions (also the `.claude.json` beside another home's `~/.claude`, where that home
   keeps it); the hook asks before a write to another profile's skills, hooks or plugins. The
   committed project settings (`--project`) name only the default `~/.claude`'s login files, so
-  they are the same for every writer; the local file names this writer's own other profiles. When a new profile gets a token file, run install again and start Claude Code
+  they are the same for every writer; the local file names this writer's own other profiles
+  (only their login files: the standard entries inside a profile folder, such as
+  `~/.config/gh` under a `CLAUDE_CONFIG_DIR` of `~/.config`, stay in the committed file). A
+  profile whose settings have a part of another shape than Claude Code's (`"hooks": []`) is
+  named and skipped; it no longer stops setup. `install --write` writes each settings file
+  only while it holds what was read: an edit another program makes while the question waits is
+  kept, and nothing is written there. When a new profile gets a token file, run install again and start Claude Code
   again: until then the hook refuses the other profiles' shell commands, with that step.
 - A job that sets its own `HOME`: Claude Code's folder there (`$HOME/.claude`) was not
   recorded, so a gateway command from a broker in your account's home folder could read its
-  login. The hook and install now record it, also in the record of your account's home folder
+  login. The hook and install now record it (when it is a link, both the link's place, beside
+  which that home keeps its `.claude.json`, and its target), also in the record of your account's home folder
   (when its `~/.phiward` is there); such a session hides the token file of the account's own
   `~/.claude`; and a gateway grant can no longer be a folder that holds or
   is inside that home folder's `~/.phiward`, `~/claude-env` or Claude Code's own install. The

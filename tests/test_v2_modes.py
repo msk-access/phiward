@@ -12,7 +12,7 @@ from helpers import launcher_by_path
 
 PHIWARD = "phiward"  # the launcher by its path, set by launcher_by_path
 
-from phiward import config, doctor, hidden, install
+from phiward import claude_settings, config, doctor, hidden, install
 from phiward.core import DENY, FILE_READ, FILE_SEARCH, FILE_WRITE, SHELL, Action
 from phiward.guards import protected_paths
 
@@ -220,7 +220,8 @@ def test_launch_and_the_gateway_hide_the_config_dir_wherever_it_is(tree, where):
                                   "control-char", "control-char-link", "fifo", "too-large",
                                   "dangling-link", "dangling-dir-link", "dangling-home",
                                   "link-back", "dotdot-line", "dir-link", "dir-space-home",
-                                  "own-home", "default-bad-record", "account-unwritable"])
+                                  "own-home", "own-home-link", "default-bad-record",
+                                  "account-unwritable"])
 def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     # a broker started from an older login service does not know the folder: phiward keeps a
     # record of it, which the hook writes before each tool call (not under launch)
@@ -272,14 +273,19 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
         monkeypatch.setenv("HOME", str(home))
         rec = home / ".phiward" / "claude-config-dirs"
         rec.mkdir()
-    if case in ("own-home", "account-unwritable"):
+    if case in ("own-home", "own-home-link", "account-unwritable"):
         # a job that sets its own HOME (no CLAUDE_CONFIG_DIR): Claude Code's folder is
         # $HOME/.claude there; a broker or session in the account's home folder must hide it too
         from phiward import pathid
         monkeypatch.setattr(pathid, "account_home", lambda: str(home))
         monkeypatch.delenv("CLAUDE_CONFIG_DIR")
         job = tree / "jobhome"
-        (job / ".claude").mkdir(parents=True)
+        if case == "own-home-link":  # $HOME/.claude is a link to a folder elsewhere
+            (tree / "profiles" / "cfg").mkdir(parents=True)
+            job.mkdir()
+            os.symlink(tree / "profiles" / "cfg", job / ".claude")
+        else:
+            (job / ".claude").mkdir(parents=True)
         (job / ".claude" / ".credentials.json").write_text("FAKE-CRED-0001\n")
         monkeypatch.setenv("HOME", str(job))
         if case == "account-unwritable":  # the account's record can be read, not written
@@ -349,10 +355,14 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
                 hidden.paths({"HOME": str(home)})
         return
     assert code == 0, err.getvalue()
-    if case == "own-home":
-        own = str(tree / "jobhome" / ".claude")
+    if case in ("own-home", "own-home-link"):
+        own = str(tree / ("profiles/cfg" if case == "own-home-link" else "jobhome/.claude"))
         for h in (home, tree / "jobhome"):  # the account's record and the job's
             assert own in hidden.paths({"HOME": str(h)}), h
+            # Claude Code keeps that profile's .claude.json beside $HOME/.claude, link or not:
+            # no session in either home may rewrite the MCP servers it starts
+            beside = str(tree / "jobhome" / ".claude.json")
+            assert beside in claude_settings.profile_settings(str(h), {"HOME": str(h)}), h
         # a Mode A session in the account's home folder: the job's token file, not its folder
         session = hidden.paths({"HOME": str(home)}, session=True)
         assert os.path.join(own, ".credentials.json") in session and own not in session

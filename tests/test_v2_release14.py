@@ -780,8 +780,15 @@ def test_install_writes_the_user_settings_where_claude_code_reads_them(tree, mon
         os.chmod(shared, 0o777)
         rec = home / ".phiward" / "claude-config-dirs"
         rec.parent.mkdir(exist_ok=True)
-        rec.write_text(f"{other}\n{tree / 'gone'}\n{shared}\n{linked}\n{hop}\n{temp}\n{job}\n")
+        bad = tree / "badshape"  # settings phiward cannot merge into: named, not written
+        bad.mkdir(mode=0o700)
+        (bad / "settings.json").write_text('{"hooks": []}\n')
+        rec.write_text(f"{other}\n{tree / 'gone'}\n{shared}\n{linked}\n{hop}\n{temp}\n{job}\n"
+                       f"{bad}\n")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfgdir))
+    if case == "profiles":  # setup's screen: the same profiles, none stops it
+        assert isinstance(install.preview(install.prepare(["claude", "--user", "--write"])),
+                          install.Preview)
     assert install.main(["claude", "--user", "--write", "--yes"]) == 0
     assert (cfgdir / "settings.json").is_file()
     assert (home / ".claude" / "settings.json").exists() == (case == "profiles")
@@ -819,6 +826,8 @@ def test_install_writes_the_user_settings_where_claude_code_reads_them(tree, mon
         assert str(shared) in out and str(linked / "settings.json") in out, out
         assert str(hop) in out and not (tree / "real" / "settings.json").exists(), out
         assert f"HOME={job.parent}" in out and not (job / "settings.json").exists(), out
+        assert str(bad / "settings.json") in out, out
+        assert (bad / "settings.json").read_text() == '{"hooks": []}\n'
     # recorded: the gateway hides it even from a broker started without CLAUDE_CONFIG_DIR
     from phiward import hidden
     assert str(cfgdir) in hidden.paths({"HOME": str(home)})

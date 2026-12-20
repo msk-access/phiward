@@ -94,13 +94,23 @@ def test_a_file_changed_after_the_screen_is_not_written(mac, monkeypatch):
     assert "changed" in text
 
 
-def test_write_stops_when_the_file_differs_from_the_preview(tree, home, monkeypatch, capsys):
+@pytest.mark.parametrize("when", ["after-the-screen", "at-the-question"])
+def test_write_stops_when_the_file_differs_from_the_preview(tree, home, monkeypatch, capsys,
+                                                            when):
     from helpers import Tty
     monkeypatch.setattr(sys, "stdin", Tty())
     monkeypatch.chdir(tree / "repo")
     s = _settings(home)
     s.parent.mkdir()
     s.write_text("{}\n")
+    if when == "at-the-question":  # `install --write` by hand: another program writes the file
+        def answer(_q=""):        # while the question waits; its edit is kept
+            s.write_text('{"model": "FAKE-other"}\n')
+            return "y"
+        monkeypatch.setattr("builtins.input", answer)
+        assert install.main(["claude", "--user", "--write"]) != 0
+        assert json.loads(s.read_text()) == {"model": "FAKE-other"}
+        return
     p = install.prepare(["claude", "--user", "--write"])
     pv = install.preview(p)
     s.write_text('{"model": "FAKE-other"}\n')
@@ -264,22 +274,6 @@ def test_the_merge_removing_an_empty_excluded_commands_is_on_the_screen(tree, ho
     assert after != cur
     lines = install.summary(cur, after)
     assert lines is None or any("excludedCommands" in ln for ln in lines), lines
-
-
-def test_the_hand_run_write_writes_after_its_question_as_before(tree, home, monkeypatch):
-    import builtins
-    from helpers import Tty
-    monkeypatch.setattr(sys, "stdin", Tty())
-    monkeypatch.chdir(tree / "repo")
-    s = _settings(home)
-    s.parent.mkdir()
-    s.write_text("{}\n")
-
-    def answer(prompt):
-        s.write_text('{"model": "FAKE-other"}\n')  # another program writes it meanwhile
-        return "y"
-    monkeypatch.setattr(builtins, "input", answer)
-    assert install.main(["claude", "--user", "--write"]) == 0
 
 
 @pytest.mark.parametrize("own", [{"sandbox": {"allowUnsandboxedCommands": True}},

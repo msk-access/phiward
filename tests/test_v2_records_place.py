@@ -122,6 +122,9 @@ def test_the_project_file_names_no_account_home_inside_home(tree, monkeypatch):
     os.symlink(tree / "home" / ".claude", tree / "home" / "cl")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tree / "home" / "cl"))
     assert install.wiring(config.load(str(tree / "repo")), project=True) == project
+    # nor drops the standard entries inside a profile folder (~/.config/gh): only its logins
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tree / "home" / ".config"))
+    assert install.wiring(config.load(str(tree / "repo")), project=True) == project
     # a project wired alone (no user wiring) still covers this writer's own profile: the
     # local file names it
     from phiward import claude_settings, hidden
