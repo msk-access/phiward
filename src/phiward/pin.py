@@ -510,7 +510,7 @@ def _locked(path: str) -> Iterator[None]:
     import hashlib
     import stat
     from phiward import safeio
-    name = f"pins-{hashlib.sha256(os.path.realpath(path).encode()).hexdigest()[:16]}.lock"
+    name = f"pins-{hashlib.sha256(os.fsencode(os.path.realpath(path))).hexdigest()[:16]}.lock"
     folder, dfd = _lock_folder()
     lock = os.path.join(folder, name)
     fd = -1

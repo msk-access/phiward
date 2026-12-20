@@ -1277,6 +1277,22 @@ def test_two_pins_at_once_both_keep_their_folders_and_approvals(tree, monkeypatc
     assert Path(pin.pins_path()).read_bytes() == before
 
 
+def test_a_pin_whose_path_is_not_utf8_takes_its_lock_or_refuses(tree, monkeypatch):
+    # a node's pins file whose path holds a byte that is not UTF-8 (\xff in a folder name) is
+    # hashed as the bytes the file system holds (os.fsencode), not encoded as text, which
+    # raised UnicodeEncodeError. The pin writes, or refuses with an OSError or CheckFailed.
+    from phiward import pin
+    cfg = config.load(str(tree / "repo"))
+    odd = os.path.join(pin.pins_folder(), os.fsdecode(b"fake-\xff.toml"))
+    monkeypatch.setattr(pin, "node_file", lambda env=None: odd)
+    try:
+        pin.write_pins(cfg)
+    except OSError:  # (safeio.CheckFailed is one too) macOS cannot make such a name
+        assert os.uname().sysname == "Darwin"
+    else:
+        assert os.path.exists(odd)
+
+
 @pytest.mark.parametrize("why", ["another pin holds the lock", "the disk cannot lock",
                                  "the lock folder is open to others",
                                  "the lock folder is a link", "the lock folder cannot be opened",
