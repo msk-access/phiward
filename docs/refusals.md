@@ -55,6 +55,15 @@ An entry that does not exist is skipped with a NOTE. With a listed folder, `--to
 `--add-dir` after your arguments, so a `--` among them is refused with the message below, on
 every platform. Details: [launch.md](launch.md#more-folders-to-write).
 
+**A `PHIWARD_SPOOL` the session may not write.** The spool is one of the session's write
+places, so launch checks it like a `[launch] write_to` folder. It must be an absolute path and
+not a link. It may not be your home folder or a folder above it, a dot-folder in it (the default
+`~/.phiward-spool` is the one allowed), `~/Library`, or a `PATH` folder. It may not be inside or
+above `~/.phiward`, a phiward file, a `[broker] commands` script, a names or pack file, a
+protected path or a credential. A link above it is followed, and the place it leads to is
+checked too. The message names the spool and why, and ends:
+; unset it (the default is ~/.phiward-spool) or name a folder of its own
+
 **A wrapper, a shim or an old Claude Code** (`module load` scripts, asdf, mise, volta, a site
 `claude` script). Launch needs Claude Code's own program, at the version whose hooks it writes,
 and never starts a script to ask. The step:

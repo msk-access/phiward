@@ -429,6 +429,41 @@ def default_spool(home: str) -> str:
     return os.path.join(home, ".phiward-spool")
 
 
+def spool_problem(cfg: "Config", env: Optional[Dict[str, str]] = None) -> str:
+    """Why the spool may not be the agent's write place, or "". It is one, so `$PHIWARD_SPOOL`
+    gets the checks of a `[launch] write_to` folder, by path, also before the folder exists: an
+    absolute value, not itself a link; not the home folder or above it, a startup place, a
+    dot-folder of the home folder (the default spool is the one allowed), `~/Library` or a PATH
+    folder; not inside or above what the sandbox denies in full, a phiward file, a gateway
+    command, names or pack file, a protected path or a credential. Both the path as given and
+    the path its links lead to are checked."""
+    env = os.environ if env is None else env
+    named = env.get("PHIWARD_SPOOL", "")
+    if named and not named.startswith("/"):
+        return "it is not an absolute path"
+    from phiward import claude_settings, hidden  # both import this module
+    spool = spool_dir(env)
+    if os.path.islink(spool):  # launch would not use it (write_places): name the real folder
+        return "it is a link; name the real folder"
+    home = pathid.home(env)
+    default = default_spool(home)
+    banned = (sandbox_denied(env) + guard_files(env) + command_paths(cfg)
+              + [os.path.realpath(os.path.expanduser(f)) for f in cfg.names_from]
+              + [os.path.realpath(os.path.expanduser(p)) for p in cfg.packs if "/" in p]
+              + list(cfg.all_roots) + hidden.credentials(env, cfg))
+    for full in dict.fromkeys([os.path.normpath(spool), os.path.realpath(spool)]):
+        why = claude_settings.startup_write_problem(full, home)
+        if not why and full not in (default, os.path.realpath(default)):
+            why = runs_later_problem(full, env)
+        if why:
+            return why
+        for b in banned:
+            if _deny_inside(full, b) or _deny_inside(b, full):
+                return (f"it is, holds or is inside {b}, which no session may write (phiward's "
+                        "own files, a protected path or a credential)")
+    return ""
+
+
 def sandbox_denied(env: Optional[Dict[str, str]] = None, account_home: bool = True) -> List[str]:
     """Folders Claude Code's sandbox denies in full (not guard files: `phiward launch`'s own
     profile writes in them): `~/.phiward`, phiward's own state (the launch records, wrap's
