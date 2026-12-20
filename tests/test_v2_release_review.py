@@ -1277,20 +1277,60 @@ def test_two_pins_at_once_both_keep_their_folders_and_approvals(tree, monkeypatc
     assert Path(pin.pins_path()).read_bytes() == before
 
 
+def _lock_names(tree, monkeypatch):
+    """Point the pin lock at a made-up node disk; return the folder that will hold its locks."""
+    from phiward import pin
+    monkeypatch.setattr(pin, "LOCK_WAIT", 0.3)
+    monkeypatch.setattr(pin, "LOCK_ROOT", str(tree / "node-disk"))
+    (tree / "node-disk").mkdir()
+    return Path(pin.LOCK_ROOT) / f"phiward-{os.getuid()}"
+
+
 def test_a_pin_whose_path_is_not_utf8_takes_its_lock_or_refuses(tree, monkeypatch):
     # a node's pins file whose path holds a byte that is not UTF-8 (\xff in a folder name) is
-    # hashed as the bytes the file system holds (os.fsencode), not encoded as text, which
-    # raised UnicodeEncodeError. The pin writes, or refuses with an OSError or CheckFailed.
-    from phiward import pin
+    # keyed by the bytes the file system holds, not encoded as text, which raised
+    # UnicodeEncodeError. The pin takes that lock: while another pin holds it, this one refuses
+    # (macOS cannot make such a name, so there the pin refuses after taking the lock).
+    import fcntl
+    import hashlib
+    from phiward import pin, safeio
+    folder = _lock_names(tree, monkeypatch)
     cfg = config.load(str(tree / "repo"))
     odd = os.path.join(pin.pins_folder(), os.fsdecode(b"fake-\xff.toml"))
     monkeypatch.setattr(pin, "node_file", lambda env=None: odd)
     try:
         pin.write_pins(cfg)
-    except OSError:  # (safeio.CheckFailed is one too) macOS cannot make such a name
+    except OSError:  # macOS: no such name
         assert os.uname().sysname == "Darwin"
     else:
         assert os.path.exists(odd)
+    want = hashlib.sha256(os.path.realpath(odd).encode("utf-8", "surrogateescape")).hexdigest()
+    locks = list(folder.glob("pins-*.lock"))
+    assert [x.name for x in locks] == [f"pins-{want[:16]}.lock"], locks
+    held = os.open(locks[0], os.O_RDWR)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with pytest.raises(safeio.CheckFailed, match="still holds the lock"):
+            pin.write_pins(cfg)
+    finally:
+        os.close(held)
+
+
+@pytest.mark.parametrize("name", ["fake-\u00e9.toml", "fake-node.toml"])
+def test_the_lock_of_a_path_that_utf8_can_encode_is_keyed_as_it_always_was(tree, monkeypatch, name):
+    # the key is the sha256 of the path's UTF-8 bytes, whatever the file system's encoding
+    # (os.fsencode follows the locale: under latin-1 it gave another key for an "\u00e9", so an
+    # older and a newer phiward pinning at once took two locks). Simulated by making
+    # os.fsencode a latin-1 one.
+    import hashlib
+    from phiward import pin
+    folder = _lock_names(tree, monkeypatch)
+    monkeypatch.setattr(os, "fsencode", lambda p: p.encode("latin-1", "surrogateescape"))
+    path = os.path.join(pin.pins_folder(), name)
+    monkeypatch.setattr(pin, "node_file", lambda env=None: path)
+    pin.write_pins(config.load(str(tree / "repo")))
+    want = hashlib.sha256(os.path.realpath(path).encode()).hexdigest()[:16]
+    assert [x.name for x in folder.glob("pins-*.lock")] == [f"pins-{want}.lock"]
 
 
 @pytest.mark.parametrize("why", ["another pin holds the lock", "the disk cannot lock",

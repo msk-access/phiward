@@ -510,7 +510,10 @@ def _locked(path: str) -> Iterator[None]:
     import hashlib
     import stat
     from phiward import safeio
-    name = f"pins-{hashlib.sha256(os.fsencode(os.path.realpath(path))).hexdigest()[:16]}.lock"
+    # UTF-8, not the locale's encoding (os.fsencode): the key of a path stays the same under
+    # any locale; a byte that is not UTF-8 (a surrogate) maps back to itself
+    key = hashlib.sha256(os.path.realpath(path).encode("utf-8", "surrogateescape"))
+    name = f"pins-{key.hexdigest()[:16]}.lock"
     folder, dfd = _lock_folder()
     lock = os.path.join(folder, name)
     fd = -1
