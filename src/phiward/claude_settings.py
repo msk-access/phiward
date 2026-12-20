@@ -152,9 +152,11 @@ def profile_dirs(home: str, env: Optional[Mapping[str, str]] = None) -> List[str
 
 
 def profile_settings(home: str, env: Optional[Mapping[str, str]] = None) -> List[str]:
-    """The user settings file of every profile phiward knows: no session may rewrite another
-    profile's wiring (install writes the same wiring into each)."""
-    return [os.path.join(c, "settings.json") for c in profile_dirs(home, env)]
+    """The user settings file of every profile phiward knows, and its `.claude.json` (the MCP
+    servers its sessions start): no session may rewrite another profile's wiring (install
+    writes the same wiring into each)."""
+    return [os.path.join(c, n) for c in profile_dirs(home, env)
+            for n in ("settings.json", ".claude.json")]
 
 
 # variables a project's `env` must not set: they choose what the hook reads (where phiward's

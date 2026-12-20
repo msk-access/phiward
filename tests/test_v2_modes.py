@@ -187,6 +187,8 @@ def test_the_config_dirs_own_account_file_is_hidden(tree, creds, monkeypatch, se
     # nor rewrite that profile's wiring (install writes the same wiring into each profile), nor
     # its code places (skills, hooks, plugins), which that profile's sessions run later
     assert file_action(tree, FILE_WRITE, str(other / "settings.json")).verdict == DENY
+    # its .claude.json names MCP servers that profile's sessions start
+    assert file_action(tree, FILE_WRITE, str(other / ".claude.json")).verdict == DENY
     for rel in ("skills/x/SKILL.md", "hooks/h.sh", "plugins/p/hooks/hooks.json"):
         assert file_action(tree, FILE_WRITE, str(other / rel)).verdict != "allow", rel
 

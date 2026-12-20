@@ -112,6 +112,11 @@ def test_the_project_file_names_no_account_home_inside_home(tree, monkeypatch):
     assert "~/.phiward" in deny and not any("acct" in x for x in deny), deny
     rules = project["permissions"]["deny"]
     assert not any("acct" in x for x in rules), rules
+    # nor a profile this writer recorded: another writer has none
+    (tree / "home" / ".phiward").mkdir(exist_ok=True)
+    (tree / "home" / ".phiward" / "claude-config-dirs").write_text(
+        f"{tree / 'home' / '.claude-work'}\n")
+    assert install.wiring(config.load(str(tree / "repo")), project=True) == project
 
 
 @pytest.mark.parametrize("linked", [False, True])

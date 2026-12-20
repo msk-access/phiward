@@ -453,7 +453,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   MCP server env values. `install claude --user --write` and `phiward setup` write the same
   wiring into the settings of `~/.claude` and of each recorded folder that only you can write
   (not one right inside a temporary folder, nor another `HOME`'s `~/.claude`), name the ones
-  they skip, and keep every profile's `settings.json` out of reach of the others' sessions. When a new profile gets a token file, run install again and start Claude Code
+  they skip, and keep every profile's `settings.json` and `.claude.json` out of reach of the
+  others' sessions; the hook asks before a write to another profile's skills, hooks or
+  plugins. When a new profile gets a token file, run install again and start Claude Code
   again: until then the hook refuses the other profiles' shell commands, with that step.
 - A job that sets its own `HOME`: Claude Code's folder there (`$HOME/.claude`) was not
   recorded, so a gateway command from a broker in your account's home folder could read its
