@@ -262,16 +262,11 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
         hook_cmd, note_cmd, prompt_cmd = ({"command": c} for c in (
             PROJECT_HOOK, PROJECT_NOTE, PROJECT_PROMPT_HOOK))
         secret = [h for h in secret if h.startswith(home.rstrip("/") + "/")]
-        # no profile but the default ~/.claude (this writer's CLAUDE_CONFIG_DIR, its recorded
-        # ones, the account home's): this file is the same for every writer; the user wiring
-        # names them. Not a folder that is the home folder or above it (only its login files
-        # are hidden then, and they are the default's)
-        from phiward import claude_settings as _cs
-        default = os.path.normpath(os.path.join(home, ".claude"))
-        mine = [s for c in _cs.profile_dirs(home) if os.path.normpath(c) != default
-                for s in dict.fromkeys((os.path.normpath(c), os.path.realpath(c)))
-                if not pathid.inside(os.path.realpath(home), os.path.realpath(c))]
-        secret = [h for h in secret if not any(pathid.inside(h, m) for m in mine)]
+        # no profile but the default ~/.claude: this file is the same for every writer; the
+        # local file names this writer's own (_own_profiles)
+        mine = _own_profiles(home)
+        # sorted: the order must not depend on which profile this writer uses
+        secret = sorted(h for h in secret if not any(pathid.inside(h, m) for m in mine))
         rel, _other = _project_split(cfg, project_dir or os.getcwd())
         roots_sb, roots_rules = rel, [f"Read({r})" for r in rel] + [f"Read({r}/**)" for r in rel] \
             + [f"Edit({r})" for r in rel] + [f"Edit({r}/**)" for r in rel]
@@ -725,6 +720,23 @@ def user_wiring_current(cfg: config.Config, home: str) -> bool:
     return merge(current, wiring(cfg, version=version)) == current
 
 
+def _own_profiles(home: str) -> List[str]:
+    """This writer's Claude Code profile folders other than the default `~/.claude`, in each
+    spelling (as named, and where it leads): its CLAUDE_CONFIG_DIR, its recorded folders, the
+    account home's. Not one that is the home folder or above it (only its login files are
+    hidden then, and they are the default's)."""
+    from phiward import claude_settings
+    default = os.path.normpath(os.path.join(home, ".claude"))
+    default_real = os.path.realpath(default)
+    out: List[str] = []
+    for c in claude_settings.profile_dirs(home):
+        n, r = os.path.normpath(c), os.path.realpath(c)
+        if pathid.inside(os.path.realpath(home), r):
+            continue
+        out += [x for x in (n, r) if x not in (default, default_real) and x not in out]
+    return out
+
+
 def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     """What `--project` writes into `.claude/settings.local.json` (personal, not committed):
     everything the committed file leaves out: the user's own protected roots (and repo roots
@@ -735,9 +747,12 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     home = pathid.home()
     sp = (lambda xs: _sandbox_paths(list(xs), home))
     _rel, roots = _project_split(cfg, project_dir or os.getcwd())
+    # and this writer's own profiles under the home folder, which the committed file leaves out
+    mine = _own_profiles(home)
     machine = [h for h in dict.fromkeys(hidden.paths(None, cfg, session=True)
                                         + hidden.profile_logins(dict(os.environ)))
-               if h not in cfg.all_roots and not h.startswith(home.rstrip("/") + "/")]
+               if h not in cfg.all_roots and (not h.startswith(home.rstrip("/") + "/")
+                                              or any(pathid.inside(h, m) for m in mine))]
     guard = [g for g in config.guard_files() + config.command_paths(cfg) + config.listed_in_home(cfg) if g not in cfg.all_roots]
     globs = hidden.sandbox_ticket_globs()
     spool = config.spool_dir()
@@ -1320,9 +1335,9 @@ Options:
                $CLAUDE_CONFIG_DIR; also those of each Claude Code config folder phiward
                recorded (~/.phiward/claude-config-dirs) and of ~/.claude, when they exist
                and only you can write them (not one right inside a temporary folder, which
-               it counts, nor a folder named .claude outside this HOME: run install with
-               that HOME, or with CLAUDE_CONFIG_DIR set to it); it names a folder it
-               skips, and a settings file that is a link or not JSON
+               it counts, nor another folder named .claude: run install with that HOME,
+               or with CLAUDE_CONFIG_DIR set to it); it names a folder it skips, and a
+               settings file that is a link or not JSON
   --project    the project settings: .claude/settings.json for what every contributor
                shares, and .claude/settings.local.json for this machine's own entries
   --no-hooks   write only the sandbox and permission settings, not the hooks (the hooks

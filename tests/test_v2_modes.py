@@ -179,7 +179,9 @@ def test_the_config_dirs_own_account_file_is_hidden(tree, creds, monkeypatch, se
     other = tree / "other"
     other.mkdir()
     (creds / ".phiward").mkdir(exist_ok=True)
-    (creds / ".phiward" / "claude-config-dirs").write_text(f"{other}\n")
+    job = tree / "jobhome" / ".claude"  # another HOME's default folder: .claude.json beside it
+    job.mkdir(parents=True)
+    (creds / ".phiward" / "claude-config-dirs").write_text(f"{other}\n{job}\n")
     if session == "default":
         monkeypatch.delenv("CLAUDE_CONFIG_DIR")
     assert file_action(tree, FILE_READ, str(other / ".credentials.json")).verdict == DENY
@@ -189,6 +191,7 @@ def test_the_config_dirs_own_account_file_is_hidden(tree, creds, monkeypatch, se
     assert file_action(tree, FILE_WRITE, str(other / "settings.json")).verdict == DENY
     # its .claude.json names MCP servers that profile's sessions start
     assert file_action(tree, FILE_WRITE, str(other / ".claude.json")).verdict == DENY
+    assert file_action(tree, FILE_WRITE, str(job.parent / ".claude.json")).verdict == DENY
     for rel in ("skills/x/SKILL.md", "hooks/h.sh", "plugins/p/hooks/hooks.json"):
         assert file_action(tree, FILE_WRITE, str(other / rel)).verdict != "allow", rel
 

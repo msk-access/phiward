@@ -117,6 +117,30 @@ def test_the_project_file_names_no_account_home_inside_home(tree, monkeypatch):
     (tree / "home" / ".phiward" / "claude-config-dirs").write_text(
         f"{tree / 'home' / '.claude-work'}\n")
     assert install.wiring(config.load(str(tree / "repo")), project=True) == project
+    # nor its CLAUDE_CONFIG_DIR, also when that is another spelling of ~/.claude
+    (tree / "home" / ".claude").mkdir(exist_ok=True)
+    os.symlink(tree / "home" / ".claude", tree / "home" / "cl")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tree / "home" / "cl"))
+    assert install.wiring(config.load(str(tree / "repo")), project=True) == project
+    # a project wired alone (no user wiring) still covers this writer's own profile: the
+    # local file names it
+    from phiward import claude_settings, hidden
+    work = tree / "home" / ".claude-work"
+    work.mkdir()
+    for n in (".credentials.json", ".claude.json"):
+        (work / n).write_text("FAKE-CRED-0001\n")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(work))
+    cfg = config.load(str(tree / "repo"))
+    (tree / "repo" / ".claude").mkdir(exist_ok=True)
+    (tree / "repo" / ".claude" / "settings.json").write_text(
+        json.dumps(install.wiring(cfg, project=True)))
+    (tree / "repo" / ".claude" / "settings.local.json").write_text(
+        json.dumps(install.local_wiring(cfg, str(tree / "repo"))))
+    secret = [h for h in hidden.for_sandbox(hidden.paths(None, cfg, session=True), cfg)
+              if os.path.lexists(h)]
+    r = claude_settings.shell_reason(str(tree / "repo"), str(tree / "home"), cfg.all_roots, [],
+                                     config.guard_files(), hidden=secret)
+    assert r is None or "credential" not in r.text, r.text
 
 
 @pytest.mark.parametrize("linked", [False, True])

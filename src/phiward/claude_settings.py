@@ -155,8 +155,13 @@ def profile_settings(home: str, env: Optional[Mapping[str, str]] = None) -> List
     """The user settings file of every profile phiward knows, and its `.claude.json` (the MCP
     servers its sessions start): no session may rewrite another profile's wiring (install
     writes the same wiring into each)."""
-    return [os.path.join(c, n) for c in profile_dirs(home, env)
-            for n in ("settings.json", ".claude.json")]
+    out = []
+    for c in profile_dirs(home, env):
+        out += [os.path.join(c, "settings.json"), os.path.join(c, ".claude.json")]
+        # a home's default folder: Claude Code keeps that profile's .claude.json beside it
+        if os.path.basename(os.path.normpath(c)) == ".claude":
+            out.append(os.path.join(os.path.dirname(os.path.normpath(c)), ".claude.json"))
+    return list(dict.fromkeys(out))
 
 
 # variables a project's `env` must not set: they choose what the hook reads (where phiward's
