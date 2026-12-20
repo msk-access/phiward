@@ -1332,7 +1332,7 @@ def test_the_lock_of_a_file_is_keyed_by_its_bytes_on_disk_under_any_locale(
     path = os.path.join(pin.pins_folder(), raw.decode(decoding))
     monkeypatch.setattr(pin, "node_file", lambda env=None: path)
     pin.write_pins(config.load(str(tree / "repo")))
-    real = os.path.realpath(pin.pins_folder()).encode("ascii")
+    real = os.path.realpath(pin.pins_folder()).encode(decoding, "surrogateescape")
     want = hashlib.sha256(real + b"/" + raw).hexdigest()[:16]
     assert [x.name for x in folder.glob("pins-*.lock")] == [f"pins-{want}.lock"]
 
