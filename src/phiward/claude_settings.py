@@ -116,7 +116,8 @@ _ZSH_STARTUP = (".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout")
 def shell_code_paths(home: str, env: Optional[Mapping[str, str]] = None) -> List[str]:
     """What a shell runs before an agent's command: the bash, zsh and tcsh startup files (also under
     `$ZDOTDIR`), the files `$BASH_ENV` and `$ENV` name, Claude Code's shell snapshots (it
-    sources one before each Bash command), and its `session-env` folder (the files its hooks
+    sources one before each Bash command) and its `session-env` folder, of this profile,
+    `~/.claude` and each recorded one (the files its hooks
     write through `$CLAUDE_ENV_FILE`, which it also sources before each Bash command). A `phiward` function or alias planted there would
     stand in for phiward in a shell no kernel confines, so no file tool and no `exec` command
     may write them."""
@@ -129,8 +130,15 @@ def shell_code_paths(home: str, env: Optional[Mapping[str, str]] = None) -> List
         v = env.get(name, "")
         if v.startswith("/"):
             out.append(v)
-    out.append(os.path.join(user_dir(home, env), "shell-snapshots"))
-    out.append(os.path.join(user_dir(home, env), "session-env"))
+    # of every Claude Code profile phiward knows (install writes the same wiring into each)
+    confs = [user_dir(home, env), os.path.join(home, ".claude")]
+    from phiward import hidden
+    try:
+        confs += hidden.recorded(dict(env, HOME=home))
+    except hidden.RecordError:
+        pass  # this profile's and ~/.claude's; install refuses a record it cannot read
+    for c in confs:
+        out += [os.path.join(c, "shell-snapshots"), os.path.join(c, "session-env")]
     return list(dict.fromkeys(os.path.normpath(p) for p in out))
 
 

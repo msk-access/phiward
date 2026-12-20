@@ -2707,9 +2707,10 @@ def _launch(tool: str, memory: bool, rest: List[str], env: Dict[str, str], run: 
         return 2
     if not server and int(env.get("PHIWARD_LAUNCH_DEPTH", "0") or 0) == 0:
         # the operator's own CLAUDE_CONFIG_DIR, for the gateway (a broker started from an older
-        # login service does not know it); never an MCP entry's, whose env the project writes
+        # login service does not know it); never an MCP entry's, whose env the project writes.
+        # Not $HOME/.claude of a job's own HOME: the tool's folder here is launch's own
         try:
-            _record_config_dir(env)
+            _record_config_dir(env, own_home=False)
         except RecordError as exc:
             run.say(f"phiward launch: {exc}; nothing runs")
             return 126

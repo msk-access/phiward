@@ -166,11 +166,24 @@ def test_a_non_file_ticket_cache_is_reported(monkeypatch):
     assert hidden.non_file_tickets() == ""
 
 
-def test_the_config_dirs_own_account_file_is_hidden(tree, creds, monkeypatch):
+@pytest.mark.parametrize("session", ["own", "config-dir", "default"])
+def test_the_config_dirs_own_account_file_is_hidden(tree, creds, monkeypatch, session):
     conf = tree / "cfgdir"
     conf.mkdir()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(conf))
-    assert file_action(tree, FILE_READ, str(conf / ".claude.json")).verdict == DENY
+    if session == "own":
+        assert file_action(tree, FILE_READ, str(conf / ".claude.json")).verdict == DENY
+        return
+    # another profile phiward recorded: its sign-in token file is hidden from every session
+    # (Mode A), whichever profile the session is in; its .claude.json is not (docs)
+    other = tree / "other"
+    other.mkdir()
+    (creds / ".phiward").mkdir(exist_ok=True)
+    (creds / ".phiward" / "claude-config-dirs").write_text(f"{other}\n")
+    if session == "default":
+        monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    assert file_action(tree, FILE_READ, str(other / ".credentials.json")).verdict == DENY
+    assert file_action(tree, FILE_READ, str(other / "projects" / "p.md")).verdict != DENY
 
 
 @pytest.mark.parametrize("where", ["outside-home", "in-home", "home", "home/", "home-link", "/"])
@@ -196,7 +209,8 @@ def test_launch_and_the_gateway_hide_the_config_dir_wherever_it_is(tree, where):
 @pytest.mark.parametrize("case", ["mode-a", "launched", "unwritable", "bad-line", "stale",
                                   "control-char", "control-char-link", "fifo", "too-large",
                                   "dangling-link", "dangling-dir-link", "dangling-home",
-                                  "link-back", "dotdot-line", "dir-link", "dir-space-home"])
+                                  "link-back", "dotdot-line", "dir-link", "dir-space-home",
+                                  "own-home", "default-bad-record", "account-unwritable"])
 def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     # a broker started from an older login service does not know the folder: phiward keeps a
     # record of it, which the hook writes before each tool call (not under launch)
@@ -248,6 +262,21 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
         monkeypatch.setenv("HOME", str(home))
         rec = home / ".phiward" / "claude-config-dirs"
         rec.mkdir()
+    if case in ("own-home", "account-unwritable"):
+        # a job that sets its own HOME (no CLAUDE_CONFIG_DIR): Claude Code's folder is
+        # $HOME/.claude there; a broker or session in the account's home folder must hide it too
+        from phiward import pathid
+        monkeypatch.setattr(pathid, "account_home", lambda: str(home))
+        monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+        job = tree / "jobhome"
+        (job / ".claude").mkdir(parents=True)
+        (job / ".claude" / ".credentials.json").write_text("FAKE-CRED-0001\n")
+        monkeypatch.setenv("HOME", str(job))
+        if case == "account-unwritable":  # the account's record can be read, not written
+            (rec.parent / "claude-config-dirs.lock").mkdir()
+    if case == "default-bad-record":  # the default profile reads the record too (fail closed)
+        monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+        rec.write_text("rel/cc\n")
     if case == "link-back":  # the link comes back (a volume mounts) while the gateway reads
         rec.parent.rmdir()
         os.symlink(tree / "gone.d", rec.parent)
@@ -269,15 +298,19 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
     code = claude.main(io.StringIO(json.dumps(p)), io.StringIO(), err)
     if case in ("unwritable", "bad-line", "control-char", "control-char-link", "fifo",
                 "too-large", "dangling-link", "dangling-dir-link", "dangling-home",
-                "dotdot-line", "dir-link", "dir-space-home"):
+                "dotdot-line", "dir-link", "dir-space-home", "default-bad-record",
+                "account-unwritable"):
         assert code == 2 and "claude-config-dirs" in err.getvalue(), err.getvalue()
+        if case == "account-unwritable":
+            assert "set HOME to" in err.getvalue() and "phiward launch" in err.getvalue()
         # the step keeps the folders still in use, and the record is never missing on the
         # way: a gateway command in that window would not hide them
         assert "remove it" not in err.getvalue() and "aside" not in err.getvalue()
         text = err.getvalue()
         if case in ("dangling-dir-link", "dangling-home"):  # no place for a new file there
             assert "target of" in text and "next to" not in text, text
-        elif case not in ("control-char", "control-char-link", "too-large"):  # a read error
+        elif case not in ("control-char", "control-char-link", "too-large",
+                          "account-unwritable"):  # a read error
             # nothing adds a folder between the new file and the `mv` (it would be dropped)
             assert "close every Claude Code session" in text and "`mv`" in text, text
         # `mv` onto a folder puts the file inside it
@@ -301,6 +334,14 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
                 hidden.paths({"HOME": str(home)})
         return
     assert code == 0, err.getvalue()
+    if case == "own-home":
+        own = str(tree / "jobhome" / ".claude")
+        for h in (home, tree / "jobhome"):  # the account's record and the job's
+            assert own in hidden.paths({"HOME": str(h)}), h
+        # a Mode A session in the account's home folder: the job's token file, not its folder
+        session = hidden.paths({"HOME": str(home)}, session=True)
+        assert os.path.join(own, ".credentials.json") in session and own not in session
+        return
     listed = hidden.paths({"HOME": str(home)})
     assert (str(conf) in listed) == (case != "launched")
     assert (str(tree / "gone") in listed) == (case == "stale")

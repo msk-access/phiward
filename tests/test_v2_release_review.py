@@ -385,10 +385,22 @@ def test_a_grant_that_holds_a_names_file_is_refused(tree):
     assert "names" in config.load(str(tree / "repo")).problem
 
 
-def test_a_grant_where_code_runs_later_is_refused(tree, monkeypatch):
+@pytest.mark.parametrize("where", ["path", "account-phiward", "account-claude-env",
+                                   "account-home"])
+def test_a_grant_where_code_runs_later_is_refused(tree, monkeypatch, where):
     bindir = tree / "home" / "bin"
-    bindir.mkdir()
-    monkeypatch.setenv("PATH", f"{bindir}:/usr/bin:/bin")
+    if where == "path":
+        bindir.mkdir()
+        monkeypatch.setenv("PATH", f"{bindir}:/usr/bin:/bin")
+    else:
+        # a broker whose HOME is not the account's home folder (a job's own HOME): the
+        # account's phiward state and setup's claude-env are no write place either
+        from phiward import pathid
+        acct = tree / "acct"
+        bindir = {"account-phiward": acct / ".phiward", "account-home": acct,
+                  "account-claude-env": acct / "claude-env"}[where]
+        bindir.mkdir(parents=True)
+        monkeypatch.setattr(pathid, "account_home", lambda: str(acct))
     user = Path(os.environ["PHIWARD_CONFIG"])
     user.write_text(user.read_text() + f'\n[broker]\nwrite_to = ["{bindir}"]\n')
     assert config.load(str(tree / "repo")).problem

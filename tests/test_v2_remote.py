@@ -539,7 +539,8 @@ def test_a_names_file_inside_a_protected_root_is_accepted(tree):
 
 @needs_confine
 @pytest.mark.parametrize("where", ["ssh", "config-dir-outside-home", "config-dir-in-home",
-                                   "config-dir-recorded", "bad-record", "relative-config-dir"])
+                                   "config-dir-recorded", "bad-record", "relative-config-dir",
+                                   "job-home"])
 def test_a_gateway_command_cannot_read_credentials(tree, monkeypatch, where):
     # an SSH key, and Claude Code's login in a config folder that is not ~/.claude: named by
     # the broker's own env, or only by the record the hook keeps (a broker from an older
@@ -547,8 +548,9 @@ def test_a_gateway_command_cannot_read_credentials(tree, monkeypatch, where):
     folder = {"ssh": tree / "home" / ".ssh", "config-dir-outside-home": tree / "claude-conf",
               "config-dir-in-home": tree / "home" / "myconf", "bad-record": tree / "pub" / "x",
               "config-dir-recorded": tree / "claude-conf",
-              "relative-config-dir": tree / "home" / "relcc"}[where]
-    folder.mkdir()
+              "relative-config-dir": tree / "home" / "relcc",
+              "job-home": tree / "jobhome" / ".claude"}[where]
+    folder.mkdir(parents=True)
     secret = folder / ("id_fake" if where == "ssh" else ".credentials.json")
     secret.write_text("FAKE-PRIVATE-KEY\n")
     if where.startswith("config-dir"):
@@ -560,6 +562,21 @@ def test_a_gateway_command_cannot_read_credentials(tree, monkeypatch, where):
              "permission_mode": "default", "tool_name": "Bash", "tool_input": {"command": "ls"}}
         claude.main(io.StringIO(json.dumps(p)), io.StringIO(), io.StringIO())
         monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    if where == "job-home":
+        # a job that sets its own HOME: the hook records $HOME/.claude in the account's record
+        # too, which a broker started in the account's home folder reads
+        import json
+        from phiward import pathid
+        from phiward.adapters import claude
+        home = str(tree / "home")
+        monkeypatch.setattr(pathid, "account_home", lambda: home)
+        (tree / "home" / ".phiward").mkdir(exist_ok=True)
+        monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+        monkeypatch.setenv("HOME", str(tree / "jobhome"))
+        p = {"session_id": "s", "hook_event_name": "PreToolUse", "cwd": str(tree / "repo"),
+             "permission_mode": "default", "tool_name": "Bash", "tool_input": {"command": "ls"}}
+        claude.main(io.StringIO(json.dumps(p)), io.StringIO(), io.StringIO())
+        monkeypatch.setenv("HOME", home)
     if where == "relative-config-dir":  # which folder is unknown: refused, with the step
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", "rel/cc")
     if where == "bad-record":

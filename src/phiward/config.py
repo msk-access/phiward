@@ -945,6 +945,11 @@ def runs_later_problem(full: str, env: Optional[Dict[str, str]] = None) -> str:
             return "it is in a dot-folder of the home folder (startup and settings files live there)"
         if pathid.fold(top) == pathid.fold("Library"):
             return "it is in ~/Library (settings and login items live there)"
+    # also those of the account's home folder when HOME is another one (a job's own HOME):
+    # phiward's state and record, setup's claude-env, Claude Code's own install
+    for d in sandbox_denied(env):
+        if _deny_inside(full, d) or _deny_inside(d, full):
+            return f"it holds, or is inside, {d} (phiward's state or the programs it runs)"
     for entry in (env.get("PATH") or "").split(":"):
         if not entry.startswith("/"):
             continue

@@ -70,8 +70,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   (not a `--remote` request with `use_shared_connection = false`, whose ssh logs in itself
   and can read your credentials).
   `doctor` gives the number of recorded folders (`--show-paths` lists them). When it cannot
-  be read or written, `launch`, gateway commands and install refuse, the hook refuses while
-  `CLAUDE_CONFIG_DIR` is set, the project scan warns, `doctor` fails, and a `[no_phi]`
+  be read or written, `launch`, gateway commands, install and the hook refuse, the project
+  scan warns, `doctor` fails, and a `[no_phi]`
   folder is not relaxed (docs/configuration.md). The step to mend it keeps every folder
   still in use and never leaves the record missing: close every Claude Code session that
   uses the home folder (a folder it adds meanwhile would be dropped), write a new file, then
@@ -445,6 +445,22 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Security
 
+- A Claude Code session that is not launched could read the sign-in token file
+  (`.credentials.json`) of another Claude Code profile: it hid only its own profile's login
+  files. It now also hides the token file of `~/.claude` and of each folder in
+  `~/.phiward/claude-config-dirs`. Another profile's `.claude.json` stays readable: it can hold
+  an API key saved by `/login`, and MCP server env values. `install claude --user --write` and
+  `phiward setup` write the same wiring into the settings of `~/.claude` and of each recorded
+  folder that only you can write (not one right inside a temporary folder), and name the ones
+  they skip. When a new profile gets a token file, run install again and start Claude Code
+  again: until then the hook refuses the other profiles' shell commands, with that step.
+- A job that sets its own `HOME`: Claude Code's folder there (`$HOME/.claude`) was not
+  recorded, so a gateway command from a broker in your account's home folder could read its
+  login. The hook and install now record it, also in the record of your account's home folder
+  (when its `~/.phiward` is there), and a gateway grant can no longer be a folder that holds or
+  is inside that home folder's `~/.phiward`, `~/claude-env` or Claude Code's own install. The
+  hook now reads the record on every call, also with no `CLAUDE_CONFIG_DIR`, and refuses when
+  it cannot.
 - Upgrade if you set `CLAUDE_CONFIG_DIR`. `launch` and gateway commands hid only `~/.claude`
   and `~/.claude.json`, so a `launch` session or a gateway command could read Claude Code's
   login in the folder `CLAUDE_CONFIG_DIR` names. They now hide that folder (see Changed),

@@ -49,13 +49,22 @@ def test_enter_writes_nothing(mac):
     assert "not wired" in text, text
 
 
-def test_the_screen_comes_before_the_question_and_yes_writes(mac):
+def test_the_screen_comes_before_the_question_and_yes_writes(mac, tree):
+    other = tree / "other"  # another Claude Code profile phiward recorded: the same yes
+    other.mkdir(mode=0o700)
+    (other / "settings.json").write_text(json.dumps({"env": {"CLAUDE_CODE_SHELL": "zsh"}}))
+    (mac / ".phiward").mkdir(exist_ok=True)
+    (mac / ".phiward" / "claude-config-dirs").write_text(f"{other}\n")
     text = _finish(mac, ["y", "n"])
     before = text.split("Write these changes?")[0]
-    assert "~/.claude/settings.json" in before
+    assert "~/.claude/settings.json" in before and str(other / "settings.json") in before
+    # what the yes overwrites there is on the screen too
+    assert f"{other / 'settings.json'}: env.CLAUDE_CODE_SHELL was 'zsh'" in " ".join(
+        before.split()), before
     assert "hooks (PreToolUse" in before and "deny rules" in before, before
     assert "(now)" not in text  # no full diff: the screen sums it up
-    assert json.loads(_settings(mac).read_text())["sandbox"]["enabled"] is True
+    for s in (_settings(mac), other / "settings.json"):
+        assert json.loads(s.read_text())["sandbox"]["enabled"] is True
 
 
 def test_question_mark_shows_the_full_diff_then_asks_again(mac):
