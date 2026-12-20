@@ -448,14 +448,18 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - A Claude Code session that is not launched could read the sign-in token file
   (`.credentials.json`) of another Claude Code profile: it hid only its own profile's login
   files. It now also hides the token file of `~/.claude` and of each folder in
-  `~/.phiward/claude-config-dirs`. Another profile's `.claude.json` is not counted: until
-  install runs again, a session can read it, and it can hold an API key saved by `/login`, and
-  MCP server env values. `install claude --user --write` and `phiward setup` write the same
+  `~/.phiward/claude-config-dirs`. Another profile's `.claude.json` is not counted, and it can
+  hold an API key saved by `/login`, and MCP server env values: until install runs again, a
+  session can read it. Install denies the token file of every profile it knows and the
+  `.claude.json` inside each profile's folder; the `.claude.json` beside another home's
+  `~/.claude` stays readable. `install claude --user --write` and `phiward setup` write the same
   wiring into the settings of `~/.claude` and of each recorded folder that only you can write
   (not one right inside a temporary folder, nor another `HOME`'s `~/.claude`), name the ones
   they skip, and keep every profile's `settings.json` and `.claude.json` out of reach of the
-  others' sessions; the hook asks before a write to another profile's skills, hooks or
-  plugins. When a new profile gets a token file, run install again and start Claude Code
+  others' sessions (also the `.claude.json` beside another home's `~/.claude`, where that home
+  keeps it); the hook asks before a write to another profile's skills, hooks or plugins. The
+  committed project settings (`--project`) name only the default `~/.claude`'s login files, so
+  they are the same for every writer; the local file names this writer's own other profiles. When a new profile gets a token file, run install again and start Claude Code
   again: until then the hook refuses the other profiles' shell commands, with that step.
 - A job that sets its own `HOME`: Claude Code's folder there (`$HOME/.claude`) was not
   recorded, so a gateway command from a broker in your account's home folder could read its
