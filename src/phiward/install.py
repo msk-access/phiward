@@ -278,6 +278,9 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
         roots_sb = sp(cfg.all_roots)
         roots_rules = permission_rules(list(cfg.all_roots), home)
         guard = [g for g in config.guard_files() + config.command_paths(cfg) + config.listed_in_home(cfg) if g not in cfg.all_roots]
+        # every profile's own wiring: a session in one profile must not rewrite another's
+        from phiward import claude_settings as _cs
+        guard += [g for g in _cs.profile_settings(home) if g not in guard]
         allow = sp([config.spool_dir()])
         # Kerberos caches made later with other names (sssd: krb5cc_<uid>_XXXX); on Linux only
         # the operator's: the sandbox mounts every match (hidden.sandbox_ticket_globs)
@@ -902,29 +905,36 @@ def _other_targets(target: str, confs: List[str]) -> List[str]:
     temporary = 0
     for c in confs:
         t = os.path.join(c, "settings.json")
-        if not os.path.isdir(c) or os.path.realpath(t) in seen:
-            continue
-        seen.add(os.path.realpath(t))
-        if c != confs[0] and _temporary(c):
-            temporary += 1
-            continue
-        st = os.stat(c)
+        try:
+            if not os.path.isdir(c) or os.path.realpath(t) in seen:
+                continue
+            seen.add(os.path.realpath(t))
+            if c != confs[0] and _temporary(c):
+                temporary += 1
+                continue
+            st = os.stat(c)
+        except OSError:
+            continue  # gone meanwhile
         why = ("the folder is not one only you can write"
                if st.st_uid != os.getuid() or st.st_mode & 0o022 else
                # recorded by its real path: one that became a link is not written through
                "the folder is a link now" if os.path.islink(c) and c != confs[0] else
+               # the default folder of another HOME (a job's own): its wiring names that
+               # HOME's files, which only an install with that HOME knows
+               f"it is the folder of another HOME; run install with HOME={os.path.dirname(c)}"
+               if c != confs[0] and os.path.basename(c) == ".claude" else
                _other_problem(t))
         if why:
             # the wiring names every protected path: never into a folder another can write;
             # and a profile's own file problem does not stop this one's install
             print(f"install: not written: {t}: {why}. Fix it, or if you no longer use that "
                   "profile, remove its line from ~/.phiward/claude-config-dirs; then run "
-                  "install again.")
+                  "install again.", file=sys.stderr)
             continue
         out.append(t)
     if temporary:
-        print(f"install: not written: the settings of {temporary} profile(s) in a temporary "
-              "folder (a script's one run).")
+        print(f"install: not written: the settings of {temporary} profile(s) right inside a "
+              "temporary folder (a script's one run).", file=sys.stderr)
     return out
 
 
@@ -1295,8 +1305,9 @@ Options:
   --user       the user settings, ~/.claude/settings.json (the default), or the one in
                $CLAUDE_CONFIG_DIR; also those of each Claude Code config folder phiward
                recorded (~/.phiward/claude-config-dirs) and of ~/.claude, when they exist
-               and only you can write them (not one right inside a temporary folder); it
-               names a folder it skips, and a settings file that is a link or not JSON
+               and only you can write them (not one right inside a temporary folder, which
+               it counts, nor the ~/.claude of another HOME); it names a folder it skips,
+               and a settings file that is a link or not JSON
   --project    the project settings: .claude/settings.json for what every contributor
                shares, and .claude/settings.local.json for this machine's own entries
   --no-hooks   write only the sandbox and permission settings, not the hooks (the hooks
@@ -1393,9 +1404,15 @@ def main(argv: List[str]) -> int:
                 print(f"// {n}")
             print(json.dumps(w, indent=2))
         return 0
-    code = 0
-    for t, w in p.targets:
-        code = code or _write(t, w, p.notes, argv)
+    (t0, w0), others = p.targets[0], p.targets[1:]
+    code = _write(t0, w0, p.notes, argv)
+    for t, w in ([] if code else others):
+        # another profile's file: declined or not writable, it does not stop this one's install
+        code_other = _write(t, w, p.notes, argv)
+        if code_other and not p.project:
+            print(f"install: {t} was not written; run install again to write it.")
+        if p.project:
+            code = code or code_other
     return code or after_write(p.project)
 
 

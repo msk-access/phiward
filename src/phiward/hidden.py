@@ -85,12 +85,13 @@ def credentials(env: Dict[str, str], cfg: Optional[config.Config] = None,
             others = recorded(env)
         except RecordError:
             others = []
+        others += account_claude(env)
         out += [t for t in dict.fromkeys(os.path.join(c, ".credentials.json") for c in others)
                 if t not in out]
     else:
         # the copy Claude Code keeps of ~/.claude.json, which is not in a config folder
         out.append(os.path.join(home, ".claude.json.backup"))
-        for c in [conf] + recorded(env):
+        for c in [conf] + recorded(env) + account_claude(env):
             whole = _whole(c, home)
             # Claude Code's own folder as a whole, wherever CLAUDE_CONFIG_DIR puts it; the home
             # folder or above it: hidden whole, it would hide everything; its login files
@@ -115,7 +116,15 @@ def profile_logins(env: Dict[str, str]) -> List[str]:
         confs = [os.path.join(home, ".claude")] + recorded(env)
     except RecordError:
         confs = [os.path.join(home, ".claude")]
+    confs += account_claude(env)
     return list(dict.fromkeys(p for c in confs for p in _logins(c, home)))
+
+
+def account_claude(env: Dict[str, str]) -> List[str]:
+    """`~/.claude` of the account's home folder when `HOME` is another folder (a job's own
+    HOME): Claude Code's default profile, which no record names. Else none."""
+    acct = _other_account_home(env)
+    return [os.path.join(acct, ".claude")] if acct else []
 
 
 def _logins(conf: str, home: str) -> List[str]:
@@ -302,10 +311,11 @@ def record_config_dir(env: Dict[str, str], own_home: bool = True) -> None:
         raise RecordError(f"{what} is too long for {path} to name it; set a shorter path")
     acct = _account_record(env)
     for p in [path] + ([acct] if acct else []):
-        # where the account's record cannot be written, a session started there writes none
-        step = "" if p == path else (
-            f". Or, with CLAUDE_CONFIG_DIR unset, set HOME to your account's home folder "
-            f"({_other_account_home(env)}), or run Claude Code under `phiward launch`")
+        # only for $HOME/.claude: a session with HOME set to the account's home folder, or
+        # under launch, records nothing then; a CLAUDE_CONFIG_DIR is recorded there too
+        step = "" if p == path or what != "HOME" else (
+            f". Or set HOME to your account's home folder ({_other_account_home(env)}), or "
+            "run Claude Code under `phiward launch`")
         _add(p, line, step)
 
 

@@ -131,15 +131,30 @@ def shell_code_paths(home: str, env: Optional[Mapping[str, str]] = None) -> List
         if v.startswith("/"):
             out.append(v)
     # of every Claude Code profile phiward knows (install writes the same wiring into each)
+    for c in profile_dirs(home, env):
+        out += [os.path.join(c, "shell-snapshots"), os.path.join(c, "session-env")]
+    return list(dict.fromkeys(os.path.normpath(p) for p in out))
+
+
+def profile_dirs(home: str, env: Optional[Mapping[str, str]] = None) -> List[str]:
+    """The config folders of every Claude Code profile phiward knows: this one, `~/.claude` and
+    each recorded one (only the first two when the record cannot be read: install refuses it,
+    and the hook refuses before any guard)."""
+    env = os.environ if env is None else env
     confs = [user_dir(home, env), os.path.join(home, ".claude")]
     from phiward import hidden
     try:
         confs += hidden.recorded(dict(env, HOME=home))
     except hidden.RecordError:
-        pass  # this profile's and ~/.claude's; install refuses a record it cannot read
-    for c in confs:
-        out += [os.path.join(c, "shell-snapshots"), os.path.join(c, "session-env")]
-    return list(dict.fromkeys(os.path.normpath(p) for p in out))
+        pass
+    confs += hidden.account_claude(dict(env, HOME=home))
+    return list(dict.fromkeys(os.path.normpath(c) for c in confs))
+
+
+def profile_settings(home: str, env: Optional[Mapping[str, str]] = None) -> List[str]:
+    """The user settings file of every profile phiward knows: no session may rewrite another
+    profile's wiring (install writes the same wiring into each)."""
+    return [os.path.join(c, "settings.json") for c in profile_dirs(home, env)]
 
 
 # variables a project's `env` must not set: they choose what the hook reads (where phiward's

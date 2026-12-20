@@ -184,6 +184,8 @@ def test_the_config_dirs_own_account_file_is_hidden(tree, creds, monkeypatch, se
         monkeypatch.delenv("CLAUDE_CONFIG_DIR")
     assert file_action(tree, FILE_READ, str(other / ".credentials.json")).verdict == DENY
     assert file_action(tree, FILE_READ, str(other / "projects" / "p.md")).verdict != DENY
+    # nor rewrite that profile's wiring (install writes the same wiring into each profile)
+    assert file_action(tree, FILE_WRITE, str(other / "settings.json")).verdict == DENY
 
 
 @pytest.mark.parametrize("where", ["outside-home", "in-home", "home", "home/", "home-link", "/"])
@@ -303,6 +305,11 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
         assert code == 2 and "claude-config-dirs" in err.getvalue(), err.getvalue()
         if case == "account-unwritable":
             assert "set HOME to" in err.getvalue() and "phiward launch" in err.getvalue()
+            # with CLAUDE_CONFIG_DIR set, neither would help: not offered
+            monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(conf))
+            with pytest.raises(hidden.RecordError) as exc:
+                hidden.record_config_dir(dict(os.environ))
+            assert "phiward launch" not in str(exc.value), exc.value
         # the step keeps the folders still in use, and the record is never missing on the
         # way: a gateway command in that window would not hide them
         assert "remove it" not in err.getvalue() and "aside" not in err.getvalue()
@@ -341,6 +348,9 @@ def test_the_hook_records_claude_codes_config_folder(tree, monkeypatch, case):
         # a Mode A session in the account's home folder: the job's token file, not its folder
         session = hidden.paths({"HOME": str(home)}, session=True)
         assert os.path.join(own, ".credentials.json") in session and own not in session
+        # and a session in the job's HOME: the account's own default profile's token file
+        session = hidden.paths({"HOME": str(tree / "jobhome")}, session=True)
+        assert str(home / ".claude" / ".credentials.json") in session
         return
     listed = hidden.paths({"HOME": str(home)})
     assert (str(conf) in listed) == (case != "launched")

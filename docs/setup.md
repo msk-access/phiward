@@ -692,8 +692,8 @@ Notes:
   when you set that variable (an absolute path: phiward refuses a relative one), else in
   `~/.claude` (the file `doctor` reads too). It also writes the `settings.json` of `~/.claude`
   and of each other Claude Code profile phiward recorded, when the folder exists, only you can
-  write it, and it is not right inside a temporary folder: each profile's sessions hide the
-  token files of all of them (docs/configuration.md). `phiward setup` writes them with the same
+  write it, it is not right inside a temporary folder and it is not another `HOME`'s
+  `~/.claude`: each profile's sessions hide the token files of all of them (docs/configuration.md). `phiward setup` writes them with the same
   yes.
 - `install` only adds entries. When you remove a root from the config, remove it from
   `denyRead` and `denyWrite` by hand.
