@@ -1,5 +1,6 @@
 """Fixes from the final review before the first public release."""
 
+import errno
 import os
 from pathlib import Path
 
@@ -1300,8 +1301,9 @@ def test_a_pin_whose_path_is_not_utf8_takes_its_lock_or_refuses(tree, monkeypatc
     monkeypatch.setattr(pin, "node_file", lambda env=None: odd)
     try:
         pin.write_pins(cfg)
-    except OSError:  # macOS: no such name
+    except OSError as exc:  # macOS: no such name (EILSEQ, errno 92, observed on macOS)
         assert os.uname().sysname == "Darwin"
+        assert exc.errno == errno.EILSEQ, exc
     else:
         assert os.path.exists(odd)
     want = hashlib.sha256(os.path.realpath(odd).encode("utf-8", "surrogateescape")).hexdigest()
