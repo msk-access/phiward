@@ -513,7 +513,7 @@ def _approved(records):
                                  "not a node's file", "an editor's backup", "the folder",
                                  "the folder, a link to nowhere", "own, derived is text",
                                  "own, a misspelt table", "own, a relative folder",
-                                 "own, a link to a plain file"])
+                                 "own, pinned is not a table", "own, a link to a plain file"])
 def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, home, monkeypatch,
                                                                          capsys, bad):
     # every node's pinned folders protect this node, so a pins file that cannot be read changes
@@ -540,12 +540,14 @@ def test_a_pins_file_that_cannot_be_read_is_reported_and_stops_the_broker(tree, 
     # taken for no folder at all, so every node's folders were dropped with no refusal)
     target["the folder"] = target["the folder, a link to nowhere"] = pin.pins_folder()
     for case in ("derived is text", "a misspelt table", "a relative folder",
-                 "a link to a plain file"):
+                 "pinned is not a table", "a link to a plain file"):
         target["own, " + case] = pin.node_file()
     # a list by hand that pins nothing (the recovery says to write one) is never taken for none
     shape = {"own, derived is text": '[pinned]\nderived = "/FAKE/x"\n\n',
              "own, a misspelt table": '[pined]\nderived = ["/FAKE/x"]\n\n',
-             "own, a relative folder": '[pinned]\nderived = ["FAKE/x"]\n\n'}
+             "own, a relative folder": '[pinned]\nderived = ["FAKE/x"]\n\n',
+             # [pinned] given as a value, not a table: read_pins gave [] and refused, never raised
+             "own, pinned is not a table": 'pinned = "/FAKE/x"\n\n'}
     stray = bad in ("not a node's file", "an editor's backup")
     folder = bad.startswith("the folder")
     if folder:

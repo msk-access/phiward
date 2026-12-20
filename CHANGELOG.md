@@ -183,6 +183,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- `phiward pin` no longer crashes when the path of its pins file holds a byte that is not
+  UTF-8. The lock is keyed by the path's bytes on disk, so a pin under any locale takes the same
+  lock for the same file. (A pin of an older phiward and one of this version, run at the same
+  moment under a non-UTF-8 locale on a non-ASCII path, can still take two locks.)
 - A pull that is killed partway (a cancel, a broker stop) no longer leaves a partial file
   under its real name, which the next pull kept as if it were whole. Each file is written under
   a hidden name (`.phiward-part-…`) and linked to its name once whole. The hidden file of a
