@@ -435,8 +435,9 @@ def spool_problem(cfg: "Config", env: Optional[Dict[str, str]] = None) -> str:
     absolute value, not itself a link; not the home folder or above it, a startup place, a
     dot-folder of the home folder (the default spool is the one allowed), `~/Library` or a PATH
     folder; not inside or above what the sandbox denies in full, a phiward file, a gateway
-    command, names or pack file, a protected path or a credential. Both the path as given and
-    the path its links lead to are checked."""
+    command, names or pack file, a protected path or a credential; not in, and not holding, a
+    `.git` or what other tools run code from later (RUNS_LATER_DIRS, RUNS_LATER_FILES). Both the
+    path as given and the path its links lead to are checked."""
     env = os.environ if env is None else env
     named = env.get("PHIWARD_SPOOL", "")
     if named and not named.startswith("/"):
@@ -451,17 +452,38 @@ def spool_problem(cfg: "Config", env: Optional[Dict[str, str]] = None) -> str:
               + [os.path.realpath(os.path.expanduser(f)) for f in cfg.names_from]
               + [os.path.realpath(os.path.expanduser(p)) for p in cfg.packs if "/" in p]
               + list(cfg.all_roots) + hidden.credentials(env, cfg))
+    # what tools run later from a folder (a repository's hooks, an editor's tasks): launch makes
+    # it read-only in the project and the write_to folders only, so the spool holds none
+    later = {pathid.fold(n) for n in (".git",) + claude_settings.RUNS_LATER_DIRS
+             + claude_settings.RUNS_LATER_FILES}
     for full in dict.fromkeys([os.path.normpath(spool), os.path.realpath(spool)]):
         why = claude_settings.startup_write_problem(full, home)
         if not why and full not in (default, os.path.realpath(default)):
             why = runs_later_problem(full, env)
         if why:
             return why
+        if any(pathid.fold(part) in later for part in full.split("/")):
+            return "it is in a git folder or a folder other tools run code from"
         for b in banned:
             if _deny_inside(full, b) or _deny_inside(b, full):
                 return (f"it is, holds or is inside {b}, which no session may write (phiward's "
                         "own files, a protected path or a credential)")
+    seen = 0
+    unread: List[OSError] = []
+    for top, dirs, files in os.walk(spool, onerror=unread.append):  # links listed, not followed
+        for name in dirs + files:
+            seen += 1
+            if seen > SPOOL_WALK:
+                return f"it holds more than {SPOOL_WALK} entries, too many to check"
+            if pathid.fold(name) in later:
+                return (f"it holds {os.path.join(top, name)}, a git folder or a file other tools "
+                        "run code from")
+    if unread and os.path.lexists(spool):  # a folder that cannot be read is not known to be clean
+        return "a folder in it cannot be read to check it"
     return ""
+
+
+SPOOL_WALK = 10000  # a spool holds a few requests; more than this is not one
 
 
 def sandbox_denied(env: Optional[Dict[str, str]] = None, account_home: bool = True) -> List[str]:

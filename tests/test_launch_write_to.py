@@ -253,6 +253,16 @@ def _spool_holds_a_command(tree):
     return str(d)
 
 
+def _spool_holds(*entry):
+    def make(tree):
+        d = folder(tree, "other")
+        (d / "sub").mkdir()
+        e = d.joinpath(*entry)
+        e.mkdir() if "." not in entry[-1][1:] else e.write_text("{}")
+        return str(d)
+    return make
+
+
 SPOOL_REFUSALS = {
     "relative": lambda t: "spool", "/": lambda t: "/", "HOME": lambda t: str(t / "home"),
     "HOME/": lambda t: str(t / "home") + "/", "HOME/.config": lambda t: str(t / "home" / ".config"),
@@ -263,7 +273,11 @@ SPOOL_REFUSALS = {
     "in HOME/.ssh": lambda t: str(t / "home" / ".ssh" / "sp"),
     "a dot-folder of HOME": lambda t: str(t / "home" / ".zshrc.d"),
     "in HOME/Library": lambda t: str(t / "home" / "Library" / "Preferences"),
-    "a PATH folder": _spool_on_path, "holds a [broker] command": _spool_holds_a_command}
+    "a PATH folder": _spool_on_path, "holds a [broker] command": _spool_holds_a_command,
+    "in another repository's .git": lambda t: str(folder(t, "other/.git") / "hooks"),
+    "in a .vscode folder": lambda t: str(folder(t, "other/.vscode") / "sp"),
+    "holds a .git": _spool_holds(".git"), "holds a nested .vscode": _spool_holds("sub", ".vscode"),
+    "holds a .mcp.json": _spool_holds(".mcp.json")}
 
 
 @pytest.mark.parametrize("case", sorted(SPOOL_REFUSALS))
