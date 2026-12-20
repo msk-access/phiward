@@ -153,9 +153,10 @@ writes the tool's profile there the same way and runs `/usr/bin/sandbox-exec -f 
 no program in between; the file is removed when the tool ends. No session can write
 that folder (Claude Code's sandbox denies `~/.phiward`; under `launch` it is not a write place),
 and the hidden list keeps the session's shell, its file tools and the gateway commands from
-reading it; under `launch` the tool's own profile denies reading it. Two gateway commands run
-without the hidden list: a `--remote` request with `[remote] use_shared_connection = false`
-(its ssh must read your key), and the `ssh -G` lookup that reads your ssh config. A request is refused when
+reading it; under `launch` the tool's own profile denies reading it. Two kinds of gateway
+command run without the hidden list: any remote request with `[remote] use_shared_connection =
+false` (`run --remote`, a `copy` push or a `copy` pull; its ssh must read your key), and the
+`ssh -G` lookup that reads your ssh config. A request is refused when
 `~/.phiward` is a link, another account's, or writable by other accounts, or when `profiles` is a
 link or another account's; `profiles` is made 0700.
 
