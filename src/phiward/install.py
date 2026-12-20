@@ -921,7 +921,8 @@ def _other_targets(target: str, confs: List[str]) -> List[str]:
                "the folder is a link now" if os.path.islink(c) and c != confs[0] else
                # the default folder of another HOME (a job's own): its wiring names that
                # HOME's files, which only an install with that HOME knows
-               f"it is the folder of another HOME; run install with HOME={os.path.dirname(c)}"
+               f"it may be the ~/.claude of another HOME: run install with HOME="
+               f"{os.path.dirname(c)}, or with CLAUDE_CONFIG_DIR={c} if you use it so"
                if c != confs[0] and os.path.basename(c) == ".claude" else
                _other_problem(t))
         if why:
@@ -1154,8 +1155,8 @@ def preview(p: Prepared) -> "Preview | int":
     shown: Dict[str, str] = {}
     for t, w in ([] if p.project else p.targets[1:]):
         c, bt, cur, _d = _read(t)
-        if c:
-            return c
+        if c:  # changed since prepare looked: named by _read, and skipped
+            continue
         aft = merge(cur, w)
         warn += [f"{t}: {n}" for n in _env_notes(cur, aft) + _own_notes(cur, aft)
                  + _network_notes(cur, aft)]
@@ -1183,6 +1184,8 @@ def write_others(pv: Preview) -> int:
         after = merge(current, pv.want) if not c else current
         if not c and after != current:
             c = _put(t, before_text, _text(after))
+        if c:
+            print(f"install: {t} was not written; run install again to write it.")
         code = code or c
     return code
 

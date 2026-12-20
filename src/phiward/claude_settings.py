@@ -1233,7 +1233,8 @@ def _claude_places(path: str, home: str, bases: Sequence[str],
                    memo: Optional[Dict[Any, Any]] = None) -> "Tuple[List[str], List[Tuple[str, str, bool]]]":
     """The Claude Code config folders that may hold `path`, and their settings and code
     places, by what they are, not their names: (the folders, [(place, kind, is a folder)]).
-    The folders: the user config folder, and the `.claude` of every folder above `path` (as
+    The folders: the user config folder of every known profile (`profile_dirs`), and the
+    `.claude` of every folder above `path` (as
     written and as it really leads) and above each of `bases` (the project, the working
     folder), each where it really leads (a `.claude` that is a link to `cfg` makes `cfg` one,
     also before `cfg` exists). The places: each child named in SETTINGS_NAMES, CODE_DIRS and
@@ -1254,7 +1255,12 @@ def _claude_places(path: str, home: str, bases: Sequence[str],
         if real and real not in real_folders:
             real_folders.append(real)
 
-    add(os.path.realpath(user_dir(home, env)))
+    # every profile phiward knows, not only this session's: install writes the same wiring
+    # into each, and each one's sessions run its skills, hooks and plugins
+    if ("pd", home) not in memo:
+        memo[("pd", home)] = profile_dirs(home, env)
+    for c in memo[("pd", home)]:
+        add(os.path.realpath(c))
     starts = [os.path.dirname(os.path.normpath(path)), os.path.dirname(os.path.realpath(path))]
     starts += [b for b in bases if b]
     for s in starts:
