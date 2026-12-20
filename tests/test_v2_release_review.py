@@ -1306,7 +1306,7 @@ def test_a_pin_whose_path_is_not_utf8_takes_its_lock_or_refuses(tree, monkeypatc
         assert exc.errno == errno.EILSEQ, exc
     else:
         assert os.path.exists(odd)
-    want = hashlib.sha256(os.path.realpath(odd).encode("utf-8", "surrogateescape")).hexdigest()
+    want = hashlib.sha256(os.fsencode(os.path.realpath(odd))).hexdigest()
     locks = list(folder.glob("pins-*.lock"))
     assert [x.name for x in locks] == [f"pins-{want[:16]}.lock"], locks
     held = os.open(locks[0], os.O_RDWR)
@@ -1318,20 +1318,22 @@ def test_a_pin_whose_path_is_not_utf8_takes_its_lock_or_refuses(tree, monkeypatc
         os.close(held)
 
 
-@pytest.mark.parametrize("name", ["fake-\u00e9.toml", "fake-node.toml"])
-def test_the_lock_of_a_path_that_utf8_can_encode_is_keyed_as_it_always_was(tree, monkeypatch, name):
-    # the key is the sha256 of the path's UTF-8 bytes, whatever the file system's encoding
-    # (os.fsencode follows the locale: under latin-1 it gave another key for an "\u00e9", so an
-    # older and a newer phiward pinning at once took two locks). Simulated by making
-    # os.fsencode a latin-1 one.
+@pytest.mark.parametrize("decoding", ["utf-8", "latin-1"])
+def test_the_lock_of_a_file_is_keyed_by_its_bytes_on_disk_under_any_locale(
+        tree, monkeypatch, decoding):
+    # the same file (the bytes of "\u00e9" in UTF-8) seen by a writer under a UTF-8 locale and by
+    # one under a latin-1 locale: the str differs, os.fsencode gives the disk bytes back, so
+    # both take the same lock. Simulated by decoding the name and making os.fsencode match.
     import hashlib
     from phiward import pin
     folder = _lock_names(tree, monkeypatch)
-    monkeypatch.setattr(os, "fsencode", lambda p: p.encode("latin-1", "surrogateescape"))
-    path = os.path.join(pin.pins_folder(), name)
+    raw = b"fake-\xc3\xa9.toml"
+    monkeypatch.setattr(os, "fsencode", lambda p: p.encode(decoding, "surrogateescape"))
+    path = os.path.join(pin.pins_folder(), raw.decode(decoding))
     monkeypatch.setattr(pin, "node_file", lambda env=None: path)
     pin.write_pins(config.load(str(tree / "repo")))
-    want = hashlib.sha256(os.path.realpath(path).encode()).hexdigest()[:16]
+    real = os.path.realpath(pin.pins_folder()).encode("ascii")
+    want = hashlib.sha256(real + b"/" + raw).hexdigest()[:16]
     assert [x.name for x in folder.glob("pins-*.lock")] == [f"pins-{want}.lock"]
 
 
