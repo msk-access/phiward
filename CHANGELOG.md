@@ -194,8 +194,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `PATH` (or write it as the folder it leads to, when that is outside the project), then start
   again. An activated `.venv` written with `..` still gets the `deactivate` step. Without
   `--show-paths`, doctor names an absolute `..` entry that leads out of the project as "an
-  entry" (a relative entry is named as written, as before). For a `[launch] write_to` folder, launch
-  and the write-place check now give the same reason.
+  entry" (a relative entry is named as written, as before). For a `[launch] write_to` folder,
+  launch and the write-place check now give the same reason.
 - A `[broker] write_to` folder, a `[launch] write_to` folder and a copy's destination are
   refused while `PATH` holds an empty, relative or `..` entry. Such an entry names a folder by
   where your shell stands (it may stand in a results folder later) or by a link on the way, so
