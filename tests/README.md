@@ -92,7 +92,7 @@ says what it holds. By feature:
 | `launch`'s network: the proxy (token, the address check, an upstream proxy, limits, refusals that name `[launch] private_networks` and the list at exit), the macOS profile's one port, Linux's network namespace and relay, the `ANTHROPIC_BASE_URL` check at start | test_v2_launch_network |
 | `[network] limit` under `launch`: the proxy allows only `[network] allowed_domains` (names, `*.`, IP literals, `:port`, read as Mode A reads them) and the model provider's host; one config gives Mode A and the proxy the same list | test_launch_network_limit |
 | `launch`'s start step for a project folder on `PATH` (an activated `.venv`) | test_v2_launch_path_step |
-| `launch`'s refusal of an empty or relative `PATH` entry (`::`, a leading or trailing `:`, `.`, `bin`), in doctor and for `[launch] write_to` | test_launch_path_relative |
+| `launch`'s refusal of an empty or relative `PATH` entry (`::`, a leading or trailing `:`, `.`, `bin`) or one with `..`, in doctor and for `[launch] write_to` | test_launch_path_relative |
 | The one-line step of each typical refusal, doctor's launch section, the session note's limits, doctor's Mode A notes (package caches, Grep above a root, programs not on the broker's PATH) | test_v2_refusal_next_steps |
 | Each refusal names a step its reader can take: the operator's doctor step for a config problem, the operator's step when the hook cannot run, doctor WARNINGs with their fix, the note's loader keys | test_v2_refusal_reader_steps |
 | phiward's own bubblewrap is the system one: a bwrap on PATH is never the backend, and the gateway runs /usr/bin/bwrap or /bin/bwrap | test_v2_system_bwrap |

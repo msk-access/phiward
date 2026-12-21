@@ -10,10 +10,10 @@ import pytest
 from phiward import config, projectscan, wholetool
 
 
-def _env(tree, venv=True):
+def _env(tree, venv=True, entry="{p}/.venv/bin"):
     proj = tree / "repo"
     (proj / ".venv" / "bin").mkdir(parents=True)
-    env = dict(os.environ, PATH=f"{proj}/.venv/bin:/usr/bin:/bin")
+    env = dict(os.environ, PATH=entry.format(p=proj) + ":/usr/bin:/bin")
     env.pop("VIRTUAL_ENV", None)
     if venv:
         env["VIRTUAL_ENV"] = str(proj / ".venv")
@@ -26,8 +26,10 @@ def _refusal(tree, env):
     return str(exc.value)
 
 
-def test_an_activated_venv_names_the_entry_and_deactivate(tree):
-    msg = _refusal(tree, _env(tree))
+# an entry written with `..` that leads to the venv still gets the venv's step
+@pytest.mark.parametrize("entry", ["{p}/.venv/bin", "{p}/src/../.venv/bin"])
+def test_an_activated_venv_names_the_entry_and_deactivate(tree, entry):
+    msg = _refusal(tree, _env(tree, entry=entry))
     assert ".venv/bin" in msg and "deactivate" in msg, msg
     assert "start the tool in a project folder" not in msg, msg
 

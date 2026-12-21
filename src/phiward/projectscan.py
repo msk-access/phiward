@@ -28,7 +28,7 @@ import collections
 from collections import Counter
 from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
-from phiward import config, sanitize
+from phiward import config, pathid, sanitize
 
 BUDGET = 2.0  # seconds: launch, `doctor --headless` and the SessionStart note
 HEAD = 1 << 20  # bytes of a file's content read (after gzip), by doctor
@@ -344,6 +344,14 @@ def place_problem(cfg: config.Config, project: str) -> str:
     env = dict(os.environ)
     from phiward import hidden
     hidden.recorded(env)  # one that cannot be read raises RecordError: the scan fails, not skipped
+    # a `..` entry that leads out of the project now: launch refuses it (a link may lead in
+    # later), but the scan is not skipped for it
+    path = env.pop("PATH", None)
+    kept = [] if path is None else [
+        e for e in path.split(":") if not e.startswith("/") or not config.path_entry_unknown(e)
+        or pathid.inside(os.path.realpath(e), real)]
+    if kept:  # none kept: no entry can lead into the project
+        env["PATH"] = ":".join(kept)
     entry = wholetool._path_entry_inside(real, env)
     return wholetool._project_problem(real, env) or (
         wholetool._path_reason(entry) if entry else "")

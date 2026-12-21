@@ -4,7 +4,10 @@ and the operator's own shell stands in the project or a folder of it after the s
 such an entry names a folder of the project, and a program the session wrote there runs later.
 Which folder a later command stands in cannot be known (a subfolder turns `../bin` into the
 project's `bin`), so launch refuses every empty or relative entry, fail-closed, and its step says
-to remove it. An absolute entry outside the project is not refused. Made-up trees only."""
+to remove it. An entry with a `..` part is refused the same way: a link on the way decides where
+it leads, and the session can make one (`<project>/x/../../bin` leads into the project once `x`
+is a link to a folder two levels down in it). An absolute entry outside the project is not
+refused. Made-up trees only."""
 
 import os
 
@@ -13,7 +16,7 @@ import pytest
 from phiward import config, doctor, projectscan, wholetool
 
 RELATIVE = [":/usr/bin", "/usr/bin:", "/usr/bin::/bin", ".:/usr/bin", "bin:/usr/bin",
-            "../elsewhere/bin:/usr/bin", "~/bin:/usr/bin", ""]
+            "../elsewhere/bin:/usr/bin", "~/bin:/usr/bin", "", "/usr/bin/../bin:/usr/bin"]
 
 
 def _env(path):
@@ -38,16 +41,22 @@ def test_an_empty_or_relative_entry_is_found(tree, path):
 @pytest.mark.parametrize("path", RELATIVE)
 def test_launch_refuses_an_empty_or_relative_entry_and_says_to_remove_it(tree, path):
     msg = _refusal(tree, _env(path))
-    assert "empty or relative" in msg and "remove" in msg.lower(), msg
-    assert "deactivate" not in msg, msg
+    dotdot = path.startswith("/") and ".." in path
+    assert ("with `..`" if dotdot else "empty or relative") in msg, msg
+    assert "remove" in msg.lower() and "deactivate" not in msg, msg
 
 
-def test_doctor_warns_about_an_empty_entry(tree):
+@pytest.mark.parametrize("kind", ["empty", "dotdot"])
+def test_doctor_warns_about_an_empty_or_dotdot_entry(tree, kind):
     project = str(tree / "repo")
+    entry = f"{tree}/FAKE-PT-0001/x/../bin"
+    path = {"empty": "/usr/bin::/bin", "dotdot": f"{entry}:/usr/bin"}[kind]
     out = "\n".join(doctor.launch_report(project, str(tree / "home"), config.load(project),
-                                         env=_env("/usr/bin::/bin"), platform="darwin",
+                                         env=_env(path), platform="darwin",
                                          version=(2, 1, 300), installed=True))
-    assert "WARNING" in out and "empty or relative" in out, out
+    assert "WARNING" in out, out
+    assert ("empty or relative" if kind == "empty" else "with `..`") in out, out
+    assert "FAKE-PT-0001" not in out, out  # named in full only with --show-paths
 
 
 def test_a_write_to_folder_refuses_an_empty_entry_and_names_it(tree):
@@ -58,10 +67,17 @@ def test_a_write_to_folder_refuses_an_empty_entry_and_names_it(tree):
     assert why == wholetool.PATH_RELATIVE and "empty or relative" in why, why
 
 
-def test_the_project_scan_names_an_empty_entry(tree, monkeypatch):
-    monkeypatch.setenv("PATH", "/usr/bin::/bin")
+# the scan skips a project an entry may lead into; a `..` entry that leads out of it is launch's
+# concern only, and must not turn the scan off
+@pytest.mark.parametrize("path, skipped", [
+    ("/usr/bin::/bin", True), ("{p}/src/../bin:/usr/bin", True), ("/usr/bin/../bin:/bin", False)])
+def test_the_project_scan_names_an_empty_entry(tree, monkeypatch, path, skipped):
+    (tree / "repo" / "src").mkdir(parents=True, exist_ok=True)
+    (tree / "repo" / "bin").mkdir(exist_ok=True)
+    monkeypatch.setenv("PATH", path.format(p=tree / "repo"))
     cfg = config.load(str(tree / "repo"))
-    assert projectscan.place_problem(cfg, str(tree / "repo")) == wholetool.PATH_RELATIVE
+    why = projectscan.place_problem(cfg, str(tree / "repo"))
+    assert bool(why) is skipped, why
 
 
 def test_the_step_names_the_entry_once():
