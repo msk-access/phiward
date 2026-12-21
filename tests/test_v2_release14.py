@@ -6,6 +6,7 @@ cannot exist (a folder another program could write would let it plant a .pyc the
 import importlib.util
 import json
 import os
+import stat
 import subprocess
 import sys
 
@@ -775,6 +776,8 @@ def test_install_writes_the_user_settings_where_claude_code_reads_them(tree, mon
         other.mkdir(mode=0o700)
         (other / ".credentials.json").write_text("FAKE-CRED-0001\n")
         (other / ".claude.json").write_text("{}\n")  # its own session hides it too
+        (other / "settings.json").write_text("{}\n")  # private settings: stay private
+        os.chmod(other / "settings.json", 0o600)
         (home / ".claude" / "backups").mkdir(parents=True)  # the default profile, with a login
         shared.mkdir()
         os.chmod(shared, 0o777)
@@ -828,6 +831,8 @@ def test_install_writes_the_user_settings_where_claude_code_reads_them(tree, mon
         assert f"HOME={job.parent}" in out and not (job / "settings.json").exists(), out
         assert str(bad / "settings.json") in out, out
         assert (bad / "settings.json").read_text() == '{"hooks": []}\n'
+        assert '"PreToolUse"' in (other / "settings.json").read_text()
+        assert stat.S_IMODE(os.stat(other / "settings.json").st_mode) == 0o600
     # recorded: the gateway hides it even from a broker started without CLAUDE_CONFIG_DIR
     from phiward import hidden
     assert str(cfgdir) in hidden.paths({"HOME": str(home)})

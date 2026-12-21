@@ -698,7 +698,9 @@ Notes:
   object, or changed after setup showed it): that profile's sessions do not get this protection
   until you mend it and run install again.
 - `install --write` writes a file only while it holds what was read: when another program writes
-  it meanwhile (while the question waits), nothing is written there; run install again.
+  it meanwhile (while the question waits), nothing is written there; run install again. This
+  covers edits made while install waits, not a write in the short moment between its last check
+  and the replacement.
 - `install` only adds entries. When you remove a root from the config, remove it from
   `denyRead` and `denyWrite` by hand.
 - Without a terminal, `install --write` refuses unless `--yes` is given. The guided first run

@@ -1267,10 +1267,12 @@ def _put(target: str, before_text: str, after_text: str) -> int:
     try:
         seen = before_text.encode("utf-8") if before_text else safeio.snapshot(target)
         if seen:  # read as empty or missing: still so, else another program wrote it
-            if not before_text:
-                raise safeio.Changed(f"{target} changed since it was read")
+            if not before_text or safeio.snapshot(target) != seen:  # a stale read keeps
+                raise safeio.Changed(f"{target} changed since it was read")  # the old backup
             safeio.write_new(target + ".phiward.bak", before_text, mode=0o600)
-        safeio.replace_checked(target, seen, after_text, mode=0o644)
+        # a private file stays private: its own bits, never more than 0644
+        mode = stat.S_IMODE(os.lstat(target).st_mode) & 0o644 if seen else 0o644
+        safeio.replace_checked(target, seen, after_text, mode=mode)
     except safeio.Changed:
         print(f"install: {target} changed after it was read; nothing was written. Run install "
               "again to see its changes.", file=sys.stderr)

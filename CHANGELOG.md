@@ -463,9 +463,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   (only their login files: the standard entries inside a profile folder, such as
   `~/.config/gh` under a `CLAUDE_CONFIG_DIR` of `~/.config`, stay in the committed file). A
   profile whose settings have a part of another shape than Claude Code's (`"hooks": []`) is
-  named and skipped; it no longer stops setup. `install --write` writes each settings file
-  only while it holds what was read: an edit another program makes while the question waits is
-  kept, and nothing is written there. When a new profile gets a token file, run install again and start Claude Code
+  named and skipped; it no longer stops setup. That is for the other profiles: when the main
+  profile's settings have such a part, install writes nothing and stops, as before. `install
+  --write` writes each settings file only while it holds what was read: an edit another program
+  makes while the question waits is kept, nothing is written there, and its earlier backup stays.
+  A settings file only you can read stays so after the write (before, it became `0644`).
+  A write in the short moment between that check and the replacement is not caught. When a new profile gets a token file, run install again and start Claude Code
   again: until then the hook refuses the other profiles' shell commands, with that step.
 - A job that sets its own `HOME`: Claude Code's folder there (`$HOME/.claude`) was not
   recorded, so a gateway command from a broker in your account's home folder could read its

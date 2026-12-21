@@ -103,6 +103,8 @@ def test_write_stops_when_the_file_differs_from_the_preview(tree, home, monkeypa
     s = _settings(home)
     s.parent.mkdir()
     s.write_text("{}\n")
+    bak = s.parent / (s.name + ".phiward.bak")  # an earlier backup: a stopped write keeps it
+    bak.write_text('{"model": "FAKE-earlier"}\n')
     if when == "at-the-question":  # `install --write` by hand: another program writes the file
         def answer(_q=""):        # while the question waits; its edit is kept
             s.write_text('{"model": "FAKE-other"}\n')
@@ -110,12 +112,14 @@ def test_write_stops_when_the_file_differs_from_the_preview(tree, home, monkeypa
         monkeypatch.setattr("builtins.input", answer)
         assert install.main(["claude", "--user", "--write"]) != 0
         assert json.loads(s.read_text()) == {"model": "FAKE-other"}
+        assert json.loads(bak.read_text()) == {"model": "FAKE-earlier"}
         return
     p = install.prepare(["claude", "--user", "--write"])
     pv = install.preview(p)
     s.write_text('{"model": "FAKE-other"}\n')
     assert install._write_shown(pv.target, pv.want, pv.before_text) == install.CHANGED
     assert json.loads(s.read_text()) == {"model": "FAKE-other"}
+    assert json.loads(bak.read_text()) == {"model": "FAKE-earlier"}
 
 
 def test_the_hand_run_write_keeps_its_full_diff(tree, home, monkeypatch, capsys):
