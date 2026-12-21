@@ -1949,8 +1949,11 @@ random name, made only if no file has that name, mode 0600, read back before use
 writes the tool's profile there the same way and runs <code>/usr/bin/sandbox-exec -f FILE TOOL</code>, with
 no program in between; the file is removed when the tool ends. No session can write
 that folder (Claude Code's sandbox denies <code>~/.phiward</code>; under <code>launch</code> it is not a write place),
-and the hidden list keeps the session's shell, its file tools and every gateway command from
-reading it; under <code>launch</code> the tool's own profile denies reading it. A request is refused when
+and the hidden list keeps the session's shell, its file tools and the gateway commands from
+reading it; under <code>launch</code> the tool's own profile denies reading it. Two kinds of gateway
+command run without the hidden list: any remote request with <code>[remote] use_shared_connection =
+false</code> (<code>run --remote</code>, a <code>copy</code> push or a <code>copy</code> pull; its ssh must read your key), and the
+<code>ssh -G</code> lookup that reads your ssh config. A request is refused when
 <code>~/.phiward</code> is a link, another account's, or writable by other accounts, or when <code>profiles</code> is a
 link or another account's; <code>profiles</code> is made 0700.</p>
 <p>On macOS phiward puts no code in a local command line: no <code>python -c</code>, no <code>sh -c</code> of its own, no
@@ -2330,8 +2333,11 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
 <li>The hook also runs on automatic turns (<code>/loop</code>, scheduled tasks, a background subagent's
     report, a message from another session); a blocked one stalls the loop, and the user sees
     the reason.</li>
-<li>A blocked prompt stays in the local transcript and the prompt history, which are not
-    guarded paths in Mode A.</li>
+<li>A blocked prompt can stay in the local transcript, which is not a guarded path in Mode A.
+    Measured with a stand-in model on Claude Code 2.1.329 and 2.1.351: after a block, <code>--continue</code>
+    and <code>--resume</code> sent 0 requests that held the blocked text (under <code>-p</code> the text stays in one
+    <code>queue-operation</code> line of the transcript). Older versions, <code>/compact</code> and a real model were
+    not measured.</li>
 <li>
 <p>Under <code>phiward launch</code>, a user pack file inside a protected root cannot be read, so every
     prompt is refused (<code>doctor</code> warns). Below Claude Code 2.1.295 the hook fails open (no
