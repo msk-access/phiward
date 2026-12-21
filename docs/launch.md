@@ -68,8 +68,8 @@ phiward launch --tool claude
   it off PATH), then start again`. Run `deactivate` before `launch`; inside the session, use
   `.venv/bin/python` or `uv run`. For another entry (direnv), take it off `PATH` (`direnv deny`).
   An empty entry (a leading or trailing `:`, or `::`), `.` or another relative entry is refused
-  too: it names the folder your shell is in, the project or a folder of it. Remove it from
-  `PATH`, then start again.
+  too: it names the folder your shell is in, the project or a folder of it. So is an entry with a
+  `..` part (a link on the way decides where it leads). Remove it from `PATH`, then start again.
 - `--resume` and `-c` find this project's earlier `launch` sessions
   ([When a session ends](#when-a-session-ends)).
 - `launch` refuses to start when the masking check fails: `the masking check failed: ...; run

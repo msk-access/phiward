@@ -4,7 +4,10 @@ and the operator's own shell stands in the project or a folder of it after the s
 such an entry names a folder of the project, and a program the session wrote there runs later.
 Which folder a later command stands in cannot be known (a subfolder turns `../bin` into the
 project's `bin`), so launch refuses every empty or relative entry, fail-closed, and its step says
-to remove it. An absolute entry outside the project is not refused. Made-up trees only."""
+to remove it. An entry with a `..` part is refused the same way: a link on the way decides where
+it leads, and the session can make one (`<project>/x/../../bin` leads into the project once `x`
+is a link to a folder two levels down in it). An absolute entry outside the project is not
+refused. Made-up trees only."""
 
 import os
 
@@ -13,7 +16,7 @@ import pytest
 from phiward import config, doctor, projectscan, wholetool
 
 RELATIVE = [":/usr/bin", "/usr/bin:", "/usr/bin::/bin", ".:/usr/bin", "bin:/usr/bin",
-            "../elsewhere/bin:/usr/bin", "~/bin:/usr/bin", ""]
+            "../elsewhere/bin:/usr/bin", "~/bin:/usr/bin", "", "/usr/bin/../bin:/usr/bin"]
 
 
 def _env(path):

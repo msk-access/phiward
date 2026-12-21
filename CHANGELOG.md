@@ -183,6 +183,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- `phiward launch` refuses a `PATH` entry with a `..` part, as it refuses an empty or relative
+  one: a link on the way decides where it leads, and the session could make that link lead into
+  the project (before, `<project>/x/../../bin` passed the start check). The step: remove it from
+  `PATH`, then start again. launch and the write-place check now say the same message.
 - A `[broker] write_to` folder, a `[launch] write_to` folder and a copy's destination are
   refused while `PATH` holds an empty, relative or `..` entry. Such an entry names a folder by
   where your shell stands (it may stand in a results folder later) or by a link on the way, so
