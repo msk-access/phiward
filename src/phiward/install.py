@@ -1271,7 +1271,7 @@ def _put(target: str, before_text: str, after_text: str) -> int:
                 raise safeio.Changed(f"{target} changed since it was read")  # the old backup
             safeio.write_new(target + ".phiward.bak", before_text, mode=0o600)
         # a private file stays private: its own bits, never more than 0644
-        mode = stat.S_IMODE(os.lstat(target).st_mode) & 0o644 if seen else 0o644
+        mode = stat.S_IMODE(os.lstat(target).st_mode) & 0o644 if seen is not None else 0o644
         safeio.replace_checked(target, seen, after_text, mode=mode)
     except safeio.Changed:
         print(f"install: {target} changed after it was read; nothing was written. Run install "

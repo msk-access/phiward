@@ -467,12 +467,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   profile's settings have such a part, install writes nothing and stops, as before. `install
   --write` writes each settings file only while it holds what was read: an edit another program
   makes while the question waits is kept, nothing is written there, and its earlier backup stays.
-  A settings file only you can read stays so after the write (before, it became `0644`).
+  A settings file only you can read, an empty one too, stays so after the write (before, it
+  became `0644`).
   A write in the short moment between that check and the replacement is not caught. When a new profile gets a token file, run install again and start Claude Code
   again: until then the hook refuses the other profiles' shell commands, with that step.
 - A job that sets its own `HOME`: Claude Code's folder there (`$HOME/.claude`) was not
   recorded, so a gateway command from a broker in your account's home folder could read its
-  login. The hook and install now record it (when it is a link, both the link's place, beside
+  login. When `CLAUDE_CONFIG_DIR` is not set, the hook and install now record it (when it is a link, both the link's place, beside
   which that home keeps its `.claude.json`, and its target), also in the record of your account's home folder
   (when its `~/.phiward` is there); such a session hides the token file of the account's own
   `~/.claude`; and a gateway grant can no longer be a folder that holds or

@@ -779,6 +779,8 @@ def test_install_writes_the_user_settings_where_claude_code_reads_them(tree, mon
         (other / "settings.json").write_text("{}\n")  # private settings: stay private
         os.chmod(other / "settings.json", 0o600)
         (home / ".claude" / "backups").mkdir(parents=True)  # the default profile, with a login
+        (home / ".claude" / "settings.json").write_text("")  # empty and private: stays so
+        os.chmod(home / ".claude" / "settings.json", 0o600)
         shared.mkdir()
         os.chmod(shared, 0o777)
         rec = home / ".phiward" / "claude-config-dirs"
@@ -831,8 +833,9 @@ def test_install_writes_the_user_settings_where_claude_code_reads_them(tree, mon
         assert f"HOME={job.parent}" in out and not (job / "settings.json").exists(), out
         assert str(bad / "settings.json") in out, out
         assert (bad / "settings.json").read_text() == '{"hooks": []}\n'
-        assert '"PreToolUse"' in (other / "settings.json").read_text()
-        assert stat.S_IMODE(os.stat(other / "settings.json").st_mode) == 0o600
+        for private in (other / "settings.json", home / ".claude" / "settings.json"):
+            assert '"PreToolUse"' in private.read_text(), private
+            assert stat.S_IMODE(os.stat(private).st_mode) == 0o600, private
     # recorded: the gateway hides it even from a broker started without CLAUDE_CONFIG_DIR
     from phiward import hidden
     assert str(cfgdir) in hidden.paths({"HOME": str(home)})
