@@ -215,8 +215,8 @@ limit: `project scan: ok (N files)`, or `WARNING: project scan: found <SUBJECT> 
 <SAMPLEID> in 1 file name; ...`. With `--show-paths`, it lists each file as
 `data/<SUBJECT>.csv: line 2: <SUBJECT>` (the path masked, at most 50 files). A NOTE counts
 what it did not read. In `/`, the home folder or above it, it says `project scan: skipped (not
-a project folder)` (a folder on `PATH`, such as an activated `.venv`, does not skip it); with
-no rule for subject IDs, `project scan: off`. A finding does not
+a project folder)` (an activated `.venv`, on `PATH` or with phiward installed in it, does not
+skip it); with no rule for subject IDs, `project scan: off`. A finding does not
 change the exit status; `--headless` lists it as a reason (it scans for 2 s at most).
 
 Before the `Claude Code:` section, doctor warns when the hook layer cannot be on for a reason

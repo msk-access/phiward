@@ -340,8 +340,25 @@ def _write_at(dfd: int, name: str, text: str) -> None:
 
 
 def _project_problem(project: str, env: Dict[str, str]) -> str:
-    """The project folder is writable as a whole: it may not be `/`, the home folder or above
-    it, a dot-folder in it, or hold a phiward folder."""
+    """The project folder is writable as a whole: `_place_problem`, and it may not hold a
+    phiward file or folder (a session could change what runs phiward)."""
+    why = _place_problem(project, env)
+    if why:
+        return why
+    home = os.path.realpath(pathid.home(env))
+    for g in config.guard_files(env) + [os.path.join(home, ".phiward"),
+                                        os.path.join(home, config.LEGACY_STATE),
+                                        os.path.dirname(config.legacy_user_config_path(env))]:
+        if _inside(os.path.realpath(g), project):
+            return "it holds a phiward file or folder"
+    return ""
+
+
+def _place_problem(project: str, env: Dict[str, str]) -> str:
+    """The folder itself is no project: `/`, not absolute, the home folder or above it, a
+    dot-folder in it, Claude Code's config folder, or in ~/Library. The project scan asks only
+    this: it reads, so a phiward file or folder inside (such as the launcher or `sys.prefix` of
+    an activated `.venv`) does not stop it."""
     home = os.path.realpath(pathid.home(env))
     if project == "/":
         return "it is /"
@@ -357,11 +374,6 @@ def _project_problem(project: str, env: Dict[str, str]) -> str:
         return str(exc)
     if any(config._deny_inside(project, c) for c in confs):
         return CONFIG_FOLDER_INSIDE
-    for g in config.guard_files(env) + [os.path.join(home, ".phiward"),
-                                        os.path.join(home, config.LEGACY_STATE),
-                                        os.path.dirname(config.legacy_user_config_path(env))]:
-        if _inside(os.path.realpath(g), project):
-            return "it holds a phiward file or folder"
     if sys.platform == "darwin" and _inside(project, os.path.join(home, "Library")):
         return "it is in ~/Library (LaunchAgents and preferences run later)"
     return ""

@@ -184,10 +184,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 ### Fixed
 
 - The project scan (the session note, `doctor`, `doctor --headless`) runs while an activated
-  `.venv`, or another folder of the project, is on `PATH`, and while `PATH` holds an empty,
-  relative or `..` entry. Before, it skipped such a project, and doctor said `project scan:
-  skipped (not a project folder)`: in a typical Python project in Mode A, nothing warned of
-  subject IDs outside the protected roots. `phiward launch` still refuses to start there.
+  `.venv`, or another folder of the project, is on `PATH`, while `PATH` holds an empty,
+  relative or `..` entry, and while the project holds a phiward file or folder (such as
+  phiward's launcher, installed in the project's `.venv`). Before, it skipped such a project, and doctor
+  said `project scan: skipped (not a project folder)`: in a typical Python project in Mode A,
+  nothing warned of subject IDs outside the protected roots. `phiward launch` still refuses
+  to start there.
 - `phiward launch` refuses a `PATH` entry with a `..` part, as it refuses an empty or relative
   one: a link on the way decides where it leads, and the session could make that link lead into
   the project (before, `<project>/x/../../bin` passed the start check). The step: remove it from

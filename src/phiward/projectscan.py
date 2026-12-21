@@ -337,8 +337,9 @@ PARTIAL = (HEAD_ONLY, CAPPED, LONG, UNREADABLE)
 def place_problem(cfg: config.Config, project: str) -> str:
     """Why `project` is not a folder to scan (doctor, the note): `/`, the home folder or above
     it, and the rest of launch's rules for the folder itself, or inside or above a protected
-    path; "" when it is. Not launch's PATH rule: an entry on PATH is about where a session may
-    write, and an activated `.venv` must not turn the scan off."""
+    path; "" when it is. Not launch's rules about what a session may change (a PATH entry, a
+    phiward file or folder inside): a scan only reads, and an activated `.venv` must
+    not turn it off."""
     from phiward import paths, wholetool
     real = os.path.realpath(project)
     if paths.ProtectedSet(cfg.all_roots, cfg.patterns).relation(real):
@@ -346,4 +347,4 @@ def place_problem(cfg: config.Config, project: str) -> str:
     env = dict(os.environ)
     from phiward import hidden
     hidden.recorded(env)  # one that cannot be read raises RecordError: the scan fails, not skipped
-    return wholetool._project_problem(real, env)
+    return wholetool._place_problem(real, env)

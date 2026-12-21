@@ -410,16 +410,22 @@ def test_a_wrapped_server_is_not_scanned(tree):
 
 # --- 6. doctor and the session note -------------------------------------------------------------
 
-# an activated `.venv` puts a folder of the project on PATH: launch refuses to start there, but
-# the scan still runs (where a session may write is launch's question, not the scan's)
-VENV = pytest.mark.parametrize("venv", [False, True], ids=["plain", "activated-venv"])
+# an activated `.venv` puts a folder of the project on PATH, and one that phiward is installed
+# in holds its launcher (which the test finds on PATH): launch refuses to start there, but the
+# scan still runs (where a session may write is launch's question; a scan only reads)
+VENV = pytest.mark.parametrize("venv", ["", "venv", "phiward"],
+                               ids=["plain", "activated-venv", "venv-with-phiward"])
 
 
 def _activate(tree, monkeypatch, venv):
     if venv:
-        (tree / "repo" / ".venv" / "bin").mkdir(parents=True)
+        bin_ = tree / "repo" / ".venv" / "bin"
+        bin_.mkdir(parents=True)
         monkeypatch.setenv("VIRTUAL_ENV", str(tree / "repo" / ".venv"))
-        monkeypatch.setenv("PATH", f"{tree / 'repo' / '.venv' / 'bin'}:{os.environ['PATH']}")
+        monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    if venv == "phiward":
+        (bin_ / "phiward").write_text("#!/bin/sh\n")
+        (bin_ / "phiward").chmod(0o755)
 
 
 @VENV
