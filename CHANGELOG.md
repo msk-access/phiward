@@ -449,6 +449,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Security
 
+- `PHIWARD_SPOOL` is checked as a place the session writes. `launch` does not start, and
+  `install` refuses, when it is a link, the home folder or a folder above it, another
+  dot-folder of the home folder, `~/Library` or a `PATH` folder. They also refuse when it is
+  inside or above `~/.phiward`, a phiward file, a protected root or pattern, or a credential,
+  or when it is in or holds a `.git`, `.vscode`, `.claude` or `.mcp.json`. `doctor` reports
+  it. A session that leaves such entries in its spool blocks later starts. Empty the spool
+  from your own terminal to recover (docs/refusals.md).
 - A Claude Code session that is not launched could read the sign-in token file
   (`.credentials.json`) of another Claude Code profile: it hid only its own profile's login
   files. It now also hides the token file of `~/.claude` and of each folder in

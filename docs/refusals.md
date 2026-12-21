@@ -63,7 +63,11 @@ not a link. It may not be your home folder or a folder above it, a dot-folder in
 above `~/.phiward`, a phiward file, a `[broker] commands` script, a names or pack file, a
 protected path or a credential. It may not be in or hold a `.git` folder or a folder or file
 that other tools run code from (`.vscode`, `.claude`, `.mcp.json` and the like). A link above it
-is followed, and the place it leads to is checked too. The message names the spool and why, and ends:
+is followed, and the place it leads to is checked too. A spool that holds more than 10,000
+entries, or a folder that cannot be read, is refused too. A session can write there, so it can
+also leave such entries in the default spool. Then, from your own terminal, empty the spool, or
+point `PHIWARD_SPOOL` at a new empty folder, for the broker as well. Restarting the broker does
+not clear it. The message names the spool and why, and ends:
 ; unset it (the default is ~/.phiward-spool) or name a folder of its own
 
 **A wrapper, a shim or an old Claude Code** (`module load` scripts, asdf, mise, volta, a site
