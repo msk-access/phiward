@@ -1452,7 +1452,8 @@ the agent useful for real research work.</p>
 <li><strong>Tokens in the environment kept from the sandboxed shell,</strong> where Claude Code supports it.</li>
 <li><strong>The last typical refusals,</strong> each with a clear next step:</li>
 <li>a write to a file that runs later gets a one-line answer;</li>
-<li>"don't ask again" and similar answers can stay under launch;</li>
+<li>"don't ask again" under launch: the limit is stated, with the step to keep an answer
+    yourself (keeping it for you is planned for 0.3);</li>
 <li>a linked file that phiward should allow (from a dotfile manager, for example) works, or is
     refused with a step.</li>
 <li><strong>Small fixes to stated limits:</strong></li>
@@ -1486,6 +1487,12 @@ the agent useful for real research work.</p>
 <li><strong>Lab rollout:</strong> one config for the whole lab, from a managed place, that can only tighten
   protection; a page for organizations (managed Claude Code settings, a plugin turned on for
   everyone); a Linux dev container for a first trial.</li>
+<li><strong>Claude Code's answers and worktrees under launch:</strong></li>
+<li>on Linux, a "don't ask again" answer given in a <code>launch</code> session is kept for later <code>launch</code>
+    sessions once you confirm it at the end of the session. Only permission rules are kept, never
+    other settings, and nothing is written into the project;</li>
+<li>Claude Code's <code>--worktree</code> and agent worktrees work under <code>launch</code>, with each worktree's own
+    settings and git files read-only, as in the project.</li>
 <li><strong>macOS profiles tested on a set of real research workloads.</strong></li>
 </ul>
 <h2 id="later-or-when-asked">Later, or when asked<a class="headerlink" href="#later-or-when-asked" title="Permanent link">&para;</a></h2>

@@ -1984,7 +1984,14 @@ when in doubt, reinstall: the step names the command for the tool that installed
   <code>.cursor</code>, <code>.gemini</code>, <code>.codex</code>), cannot be written inside <code>launch</code>: edit them in your own
   terminal, or bring them in with <code>phiward carryover add</code>. Claude Code's <code>--worktree</code> and agent worktrees
   (<code>isolation: worktree</code>; both write <code>.claude/worktrees/</code>) and <code>/loop</code> durable tasks (<code>.claude/scheduled_tasks.json</code>) do not work
-  inside <code>launch</code>. A folder that a link in them leads to (<code>.claude/skills -&gt; ../.agents/skills</code>)
+  inside <code>launch</code>: <code>--worktree</code> stops with an error, and a durable task fails with an error (a
+  task for this session only works). A "don't ask again" answer (Claude Code writes it to
+  <code>.claude/settings.local.json</code>) holds for the rest of the session only, and Claude Code says it
+  could not save it. To keep it, add the rule yourself in your own terminal, to
+  <code>.claude/settings.local.json</code> at the repository's root (in a linked worktree, the main
+  checkout's root), for example <code>{"permissions": {"allow":
+  ["Bash(python3 *)"]}}</code>, and keep that file out of git (Claude Code ignores it in git only when
+  it made the file itself); <code>launch</code> reads it. A folder that a link in them leads to (<code>.claude/skills -&gt; ../.agents/skills</code>)
   is read-only too; <code>launch</code> refuses to start when such a link leads to a folder that holds the
   project, to one that does not exist (Linux), or when one of these folders has more entries than
   it walks for links (50,000 in one tree; it names the folder). Trees of installed code

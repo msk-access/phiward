@@ -3244,7 +3244,13 @@ test</code>), or read the change before you run it outside.</p>
   Repositories created during a session and git hook managers (<code>.husky/</code>) are not: see the rule
   above. <code>.claude</code> is read-only as a whole (its settings can hold hooks), so Claude Code's "don't
   ask again" answers, <code>--worktree</code> and <code>/loop</code> durable tasks do not stay in the project under
-  <code>launch</code>;
+  <code>launch</code>. An answer holds for the rest of the session, and Claude Code says it could not save
+  it. A durable <code>/loop</code> task fails with an error (a task for this session only works), and
+  <code>--worktree</code> stops with an error. To keep an answer, add the rule yourself, in your own
+  terminal, to <code>.claude/settings.local.json</code> at the repository's root (in a linked worktree,
+  the main checkout's root; <code>"permissions": {"allow":
+  ["Bash(python3 *)"]}</code>), and keep that file out of git: Claude Code ignores it in git only when
+  it made the file itself. <code>launch</code> reads it;
 - <a id="open-unix-sockets"></a>Linux: unix sockets are limited by the kernel, not by their names.
   The session's network namespace is its own, so no abstract unix socket outside is reachable,
   on every kernel.
