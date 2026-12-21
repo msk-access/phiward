@@ -398,14 +398,17 @@ def _path_entry_inside(project: str, env: Dict[str, str]) -> str:
 def _path_step(entry: str, env: Dict[str, str], shown: str = "") -> str:
     """The refusal for a PATH entry inside the project, with the way out; `shown` is how the
     entry is named (doctor names it relative to the project)."""
-    if entry.startswith("/") and config.path_entry_unknown(entry):
+    venv = env.get("VIRTUAL_ENV") or ""
+    activated = bool(venv) and entry.startswith("/") and \
+        os.path.realpath(venv) == os.path.dirname(os.path.realpath(entry))
+    if entry.startswith("/") and config.path_entry_unknown(entry) and not activated:
         # `shown`: doctor names it without its full path unless --show-paths
         return (f"PATH holds {shown or f'the entry {entry}'}, with `..`: a link on the way "
                 "decides where it leads, and the session can make one that leads into the "
                 "project, so programs there could run in your terminal after the session. Remove "
-                "it from PATH, or write it without `..` (the folder it leads to), then start "
-                "again")
-    if entry == EMPTY_PATH_ENTRY or config.path_entry_unknown(entry):
+                "it from PATH (or write it as the folder it leads to, when that is outside the "
+                "project), then start again")
+    if not entry.startswith("/"):  # empty (EMPTY_PATH_ENTRY) or relative
         name = entry if entry == EMPTY_PATH_ENTRY else f"the relative entry {entry}"
         return (f"PATH holds {name}: it names a folder of the "
                 "project when your shell is in it, and programs there run in your terminal after "
@@ -414,8 +417,7 @@ def _path_step(entry: str, env: Dict[str, str], shown: str = "") -> str:
     name = shown or entry
     why = (f"PATH holds {name}, inside the project; programs there run in your terminal after "
            "the session. ")
-    venv = env.get("VIRTUAL_ENV") or ""
-    if venv and os.path.realpath(venv) == os.path.dirname(os.path.realpath(entry)):
+    if activated:
         return why + (f"Run `deactivate` (or take {name} off PATH), then start again; in the "
                       "session, use .venv/bin/python or uv run")
     return why + f"Take {name} off PATH (direnv: `direnv deny`), then start again"

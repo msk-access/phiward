@@ -1444,9 +1444,10 @@ def launch_report(project: str, home: str, cfg: config.Config,
     # the project folder: launch's own checks, and its step for each
     kind, what = wt._folder_checks(real, cfg, env)
     if kind:
+        # named relative to the project; a `..` entry that leads out of it: not named at all
         shown = what if kind != "path" or show or not os.path.isabs(what) else \
-            "an entry" if config.path_entry_unknown(what) else \
-            os.path.relpath(os.path.realpath(what), real)  # a `..` entry: not named in full
+            os.path.relpath(os.path.realpath(what), real) \
+            if pathid.inside(os.path.realpath(what), real) else "an entry"
         refused(wt.folder_step(kind, what, env, shown))
     # [launch] write_to: launch's own start check of each entry
     listed, missing, _dropped, cannot = wt._sort_write_to(cfg, env, real)
