@@ -758,7 +758,7 @@ or set of roots.
 | `PHIWARD_CONFIG` | The user config file. Must name an existing file. |
 | `XDG_CONFIG_HOME` | The base of the default user config place. |
 | `XDG_CACHE_HOME` | The base of the cache folder. |
-| `PHIWARD_SPOOL` | The broker's spool folder (default `~/.phiward-spool`). |
+| `PHIWARD_SPOOL` | The broker's spool folder (default `~/.phiward-spool`). The agent writes its requests there, so it must be a folder of its own: an absolute path, not a link, not your home folder or above it, not another dot-folder of it, `~/Library` or a `PATH` folder, not in or above `~/.phiward`, phiward's files, a protected path or a credential, and not in or holding a `.git` folder or files other tools run code from (`.vscode`, `.claude`, `.mcp.json`). `install` and `launch` refuse another one, and `doctor` reports it: [the full list](refusals.md). |
 | `PHIWARD_BROKER_WAIT` | Seconds a client waits for the broker to claim its request (default 10). |
 | `PHIWARD_DEV` | `1`: `launch` and `install --user --write` work from a source checkout, without phiward's check of its own installed files. For development only. |
 | `CLAUDE_PROJECT_DIR` | Set by Claude Code for hooks. Without it, the hook cannot find the project settings, so it does not treat the shell as confined. |

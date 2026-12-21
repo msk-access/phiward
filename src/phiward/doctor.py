@@ -1030,6 +1030,10 @@ def main(argv: List[str]) -> int:
               "(check PHIWARD_SPOOL on both sides)" if show else
               "WARNING: a broker is running with another spool than this shell's (check "
               "PHIWARD_SPOOL on both sides; `--show-paths` in your own terminal names them)")
+    why = config.spool_problem(cfg)
+    if why:  # install refuses it, and launch does not start
+        print(f"PROBLEM: PHIWARD_SPOOL{f' ({spool})' if show else ''}: {why}; unset it (the "
+              "default is ~/.phiward-spool) or name a folder of its own")
     from phiward import service
     dropped = service.dropped_path_entries(os.environ.get("PATH", ""))
     if dropped:

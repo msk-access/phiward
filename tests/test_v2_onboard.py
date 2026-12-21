@@ -293,10 +293,32 @@ def test_init_refuses_a_claude_folder_that_is_a_link(tree):
     assert "not written" in r.stdout and not (elsewhere / "settings.json").exists(), r.stdout
 
 
-def test_install_refuses_an_agent_chosen_spool(tree, monkeypatch):
-    monkeypatch.setenv("PHIWARD_SPOOL", str(tree / "home" / "Library" / "LaunchAgents"))
-    r = ph(["install", "claude", "--project", "--write", "--yes"], tree / "repo", stdin="")
-    assert r.returncode == 2 and "PHIWARD_SPOOL" in r.stderr
+def _holds_a_git_deeper(home):
+    (home / "data" / "FAKE-PT-0001" / ".git").mkdir(parents=True)
+    return home / "data"
+
+
+def _link_into_phiward(home):
+    (home / ".phiward" / "sp").mkdir(parents=True, exist_ok=True)
+    os.symlink(home / ".phiward", home / "sp-link")
+    return home / "sp-link" / "sp"
+
+
+@pytest.mark.parametrize("spool", [lambda h: h / "Library" / "LaunchAgents", _link_into_phiward,
+                                   lambda h: h, lambda h: h.parent / "phi" / "sp",
+                                   _holds_a_git_deeper],
+                         ids=["LaunchAgents", "a link into ~/.phiward", "the home folder",
+                              "in a protected root", "holds a .git deeper"])
+def test_install_refuses_an_agent_chosen_spool(tree, monkeypatch, spool):
+    # without a terminal --write stops at the override check first: print, to reach the spool's
+    monkeypatch.setenv("PHIWARD_SPOOL", str(spool(tree / "home")))
+    r = ph(["install", "claude", "--project"], tree / "repo", stdin="")
+    assert r.returncode == 2 and "PHIWARD_SPOOL" in r.stderr, r.stderr
+    d = ph(["doctor"], tree / "repo", stdin="")
+    assert "PROBLEM: PHIWARD_SPOOL" in d.stdout, d.stdout
+    # both may reach the model: they name no protected root and no folder in the spool
+    said = (r.stderr + d.stdout).replace(os.environ["PHIWARD_SPOOL"], "")  # the caller's own
+    assert str(tree / "phi") not in said and "FAKE-PT-0001" not in said, said
 
 
 def test_the_service_refuses_an_xdg_override(tree, monkeypatch):

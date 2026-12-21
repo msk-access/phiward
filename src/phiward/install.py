@@ -1503,13 +1503,6 @@ def prepare(argv: List[str]) -> "Prepared | int":
     if why:
         print(f"install refused: {why}", file=sys.stderr)
         return 2
-    spool = os.path.normpath(config.spool_dir())
-    for d in config.sandbox_denied():
-        if spool == d or spool.startswith(d.rstrip("/") + "/"):
-            print(f"install refused: PHIWARD_SPOOL ({spool}) is inside {d}, which the sandbox "
-                  "denies in full, so the agent could not write its requests; choose a spool "
-                  "outside it (the default is ~/.phiward-spool)", file=sys.stderr)
-            return 2
     # the user wiring is for every session: from the user config only, never from the repo
     # config of the folder it happens to run in (its roots would land in the user settings)
     cfg = config.load(cwd if "--project" in argv else "/")
@@ -1517,6 +1510,12 @@ def prepare(argv: List[str]) -> "Prepared | int":
         print(f"install refused: the phiward config cannot be used: {cfg.problem}",
               file=sys.stderr)
         return 3
+    why = config.spool_problem(cfg)  # the sandbox's allowWrite would hold it: as launch checks it
+    if why:
+        from phiward import wholetool  # it imports this module
+        print("install refused: " + wholetool.SPOOL_STEP.format(config.spool_dir(), why),
+              file=sys.stderr)
+        return 2
     if "--write" not in argv and not sys.stdin.isatty():
         # the wiring names every protected root: printed, it is for the operator's own eyes
         print("install refused: printing the wiring shows your protected paths, so it runs "

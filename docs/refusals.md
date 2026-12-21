@@ -56,7 +56,8 @@ An entry that does not exist is skipped with a NOTE. With a listed folder, `--to
 every platform. Details: [launch.md](launch.md#more-folders-to-write).
 
 **A `PHIWARD_SPOOL` the session may not write.** The spool is one of the session's write
-places, so launch checks it like a `[launch] write_to` folder. It must be an absolute path and
+places, so launch checks it like a `[launch] write_to` folder; `install` refuses it too (Mode A's
+sandbox would let the agent write it), and `doctor` reports it. It must be an absolute path and
 not a link. It may not be your home folder or a folder above it, a dot-folder in it (the default
 `~/.phiward-spool` is the one allowed), `~/Library`, or a `PATH` folder. It may not be inside or
 above `~/.phiward`, a phiward file, a `[broker] commands` script, a names or pack file, a
