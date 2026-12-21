@@ -2815,7 +2815,7 @@ or set of roots.</p>
 </tr>
 <tr>
 <td><code>PHIWARD_SPOOL</code></td>
-<td>The broker's spool folder (default <code>~/.phiward-spool</code>).</td>
+<td>The broker's spool folder (default <code>~/.phiward-spool</code>). The agent writes its requests there, so it must be a folder of its own: an absolute path, not a link, not your home folder or above it, not another dot-folder of it, <code>~/Library</code> or a <code>PATH</code> folder, not in or above <code>~/.phiward</code>, phiward's files, a protected path or a credential, and not in or holding a <code>.git</code> folder or files other tools run code from (<code>.vscode</code>, <code>.claude</code>, <code>.mcp.json</code>). <code>install</code> and <code>launch</code> refuse another one, and <code>doctor</code> reports it: <a href="../refusals/">the full list</a>.</td>
 </tr>
 <tr>
 <td><code>PHIWARD_BROKER_WAIT</code></td>

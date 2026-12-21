@@ -1451,6 +1451,20 @@ inside a protected path, your home or a dot-folder in it, a <code>PATH</code> fo
 <p>An entry that does not exist is skipped with a NOTE. With a listed folder, <code>--tool claude</code> gets
 <code>--add-dir</code> after your arguments, so a <code>--</code> among them is refused with the message below, on
 every platform. Details: <a href="../launch/#more-folders-to-write">launch.md</a>.</p>
+<p><strong>A <code>PHIWARD_SPOOL</code> the session may not write.</strong> The spool is one of the session's write
+places, so launch checks it like a <code>[launch] write_to</code> folder; <code>install</code> refuses it too (Mode A's
+sandbox would let the agent write it), and <code>doctor</code> reports it. It must be an absolute path and
+not a link. It may not be your home folder or a folder above it, a dot-folder in it (the default
+<code>~/.phiward-spool</code> is the one allowed), <code>~/Library</code>, or a <code>PATH</code> folder. It may not be inside or
+above <code>~/.phiward</code>, a phiward file, a <code>[broker] commands</code> script, a names or pack file, a
+protected path or a credential. It may not be in or hold a <code>.git</code> folder or a folder or file
+that other tools run code from (<code>.vscode</code>, <code>.claude</code>, <code>.mcp.json</code> and the like). A link above it
+is followed, and the place it leads to is checked too. A spool that holds more than 10,000
+entries, or a folder that cannot be read, is refused too. A session can write there, so it can
+also leave such entries in the default spool. Then, from your own terminal, empty the spool, or
+point <code>PHIWARD_SPOOL</code> at a new empty folder, for the broker as well. Restarting the broker does
+not clear it. The message names the spool and why, and ends:
+; unset it (the default is ~/.phiward-spool) or name a folder of its own</p>
 <p><strong>A wrapper, a shim or an old Claude Code</strong> (<code>module load</code> scripts, asdf, mise, volta, a site
 <code>claude</code> script). Launch needs Claude Code's own program, at the version whose hooks it writes,
 and never starts a script to ask. The step:
