@@ -50,7 +50,8 @@ The plan can change. What is built is in the CHANGELOG. What is not protected is
 - **Tokens in the environment kept from the sandboxed shell,** where Claude Code supports it.
 - **The last typical refusals,** each with a clear next step:
   - a write to a file that runs later gets a one-line answer;
-  - "don't ask again" and similar answers can stay under launch;
+  - "don't ask again" under launch: the limit is stated, with the step to keep an answer
+    yourself (keeping it for you is planned for 0.3);
   - a linked file that phiward should allow (from a dotfile manager, for example) works, or is
     refused with a step.
 - **Small fixes to stated limits:**
@@ -84,6 +85,12 @@ The plan can change. What is built is in the CHANGELOG. What is not protected is
 - **Lab rollout:** one config for the whole lab, from a managed place, that can only tighten
   protection; a page for organizations (managed Claude Code settings, a plugin turned on for
   everyone); a Linux dev container for a first trial.
+- **Claude Code's answers and worktrees under launch:**
+  - on Linux, a "don't ask again" answer given in a `launch` session is kept for later `launch`
+    sessions once you confirm it at the end of the session. Only permission rules are kept, never
+    other settings, and nothing is written into the project;
+  - Claude Code's `--worktree` and agent worktrees work under `launch`, with each worktree's own
+    settings and git files read-only, as in the project.
 - **macOS profiles tested on a set of real research workloads.**
 
 ## Later, or when asked
