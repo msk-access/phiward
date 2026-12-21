@@ -1451,11 +1451,12 @@ def _temp_roots() -> List[str]:
     return [tempfile.gettempdir(), "/tmp"]
 
 
-def agent_writable(project: str, home: str) -> List[str]:
+def agent_writable(project: str, home: str, local: str = "") -> List[str]:
     """The folders Claude Code lets the agent write, from its own settings (as its sandbox reads
     them): the project, the temp folders, phiward's spool, `sandbox.filesystem.allowWrite` (a
-    pattern: its fixed part) and `permissions.additionalDirectories`. Real paths."""
-    lv = levels(project, home)
+    pattern: its fixed part) and `permissions.additionalDirectories`. Real paths. `local`: the
+    `settings.local.json` to take as the one read (default: `local_file`)."""
+    lv = levels(project, home, local=local)
     roots = [project, config.spool_dir()] + _temp_roots()
     for p in _paths(lv, project, home, None, "allowWrite", deny=False):
         cut = min([p.index(c) for c in "*?[" if c in p] or [len(p)])
@@ -1497,11 +1498,12 @@ def startup_write_problem(root: str, home: str) -> str:
     return ""
 
 
-def session_write_places(project: str, home: str) -> List[str]:
+def session_write_places(project: str, home: str, local: str = "") -> List[str]:
     """The write places a session's own settings give: the project, `allowWrite` and
-    `additionalDirectories` (not phiward's spool or the temp folders). Real paths."""
+    `additionalDirectories` (not phiward's spool or the temp folders). Real paths. `local`: as
+    for `agent_writable`."""
     skip = {os.path.realpath(p) for p in [config.spool_dir()] + _temp_roots()}
-    return [w for w in agent_writable(project, home)
+    return [w for w in agent_writable(project, home, local)
             if w not in skip or os.path.realpath(w) == os.path.realpath(project)]
 
 
@@ -1516,9 +1518,11 @@ def wiring_in_write_places(project: str, home: str, cfg: "config.Config") -> Lis
     """What install's user wiring denies the sandbox besides `config.guard_files` that does not
     depend on PATH or on which config is loaded (every profile's settings, what the shell runs
     before a command), the part inside one of the session's write places
-    (`session_write_places`): the hook requires that part in denyWrite. The sandbox cannot write
-    the rest, so an older wiring without it still confines the shell."""
-    places = session_write_places(project, home)
+    (`session_write_places`, with each `settings.local.json` Claude Code may read): the hook
+    requires that part in denyWrite. The sandbox cannot write the rest, so an older wiring
+    without it still confines the shell."""
+    places = list(dict.fromkeys(w for local in local_candidates(project, home)
+                                for w in session_write_places(project, home, local)))
     want = profile_settings(home) + shell_code_paths(home)
     return [g for g in dict.fromkeys(want) if g not in cfg.all_roots and any(
         s == w or s.startswith(w.rstrip("/") + "/") for s in _spell(g) for w in places)]

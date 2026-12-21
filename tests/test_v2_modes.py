@@ -203,19 +203,29 @@ def test_the_config_dirs_own_account_file_is_hidden(tree, creds, monkeypatch, se
         assert file_action(tree, FILE_WRITE, str(other / rel)).verdict != "allow", rel
 
 
-@pytest.mark.parametrize("where", ["in-project", "outside"])
+@pytest.mark.parametrize("where", ["in-project", "outside", "other-local-file"])
 def test_the_shell_needs_another_profiles_wiring_denied_where_the_sandbox_writes(
         tree, monkeypatch, where):
     # install denies every profile's settings to the sandbox; the hook counts the shell as
     # confined only when that entry is there for a profile the sandbox could write (one in the
-    # project), not for one it cannot (no step for a folder outside every write place)
-    from helpers import protect
+    # project, or in an allowWrite of any settings.local.json Claude Code may read), not for
+    # one it cannot (no step for a folder outside every write place)
+    from helpers import git_repo, protect
     from phiward import adapters
     from phiward.core import ALLOW, SHELL, Action, Decision
     protect(tree, [], best_effort=False)
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tree / "repo"))
+    project = tree / "repo"
     other = tree / "repo" / "cfg-other" if where == "in-project" else tree / "other"
     other.mkdir()
+    if where == "other-local-file":
+        # a folder of a work tree: Claude Code reads the root's settings.local.json, and may
+        # read the folder's own, which lets the sandbox write the other profile
+        git_repo(tree / "repo")
+        project = tree / "repo" / "sub"
+        (project / ".claude").mkdir(parents=True)
+        (project / ".claude" / "settings.local.json").write_text(json.dumps(
+            {"sandbox": {"filesystem": {"allowWrite": [str(other)]}}}))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
     (tree / "home" / ".phiward").mkdir(exist_ok=True)
     (tree / "home" / ".phiward" / "claude-config-dirs").write_text(f"{other}\n")
     cfg = config.load(str(tree / "repo"))
@@ -234,14 +244,14 @@ def test_the_shell_needs_another_profiles_wiring_denied_where_the_sandbox_writes
         s = tree / "home" / ".claude" / "settings.json"
         s.parent.mkdir(parents=True, exist_ok=True)
         s.write_text(json.dumps(want))
-        adapters.decide(Action(SHELL, str(tree / "repo"), command="ls", tool="Bash"),
+        adapters.decide(Action(SHELL, str(project), command="ls", tool="Bash"),
                         claude_sandbox=True, claude_code=True)
         return seen["action"].confined, seen["action"].unconfined_why
     assert gone in deny
     ok, why = confined(deny)
     assert ok, why  # what install writes counts as confined
     ok, why = confined([d for d in deny if d != gone])  # an install from before the change
-    if where == "in-project":
+    if where != "outside":
         assert not ok and "denyWrite" in why, why
     else:
         assert ok, why

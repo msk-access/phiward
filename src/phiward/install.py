@@ -764,8 +764,11 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     _rel, roots = _project_split(cfg, project_dir or os.getcwd())
     # and this writer's own profiles under the home folder, which the committed file leaves out
     mine = _own_logins(home)
-    machine = [h for h in dict.fromkeys(hidden.paths(None, cfg, session=True)
-                                        + hidden.profile_logins(dict(os.environ)))
+    # and the account home's entries (a job's own HOME), which the committed file leaves out even
+    # when that home lies below HOME
+    every = hidden.paths(None, cfg, session=True)
+    mine |= set(every) - set(hidden.paths(None, cfg, session=True, account=False))
+    machine = [h for h in dict.fromkeys(every + hidden.profile_logins(dict(os.environ)))
                if h not in cfg.all_roots and (not h.startswith(home.rstrip("/") + "/")
                                               or h in mine)]
     guard = [g for g in config.guard_files() + config.command_paths(cfg) + config.listed_in_home(cfg) if g not in cfg.all_roots]

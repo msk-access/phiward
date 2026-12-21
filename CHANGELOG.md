@@ -519,7 +519,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   and install's `denyRead`; before, only `HOME`'s were hidden. Your account's home folder and its
   dot-folders, `~/Library` and the startup places in it are now refused as write places (a
   spool, a `[broker]` or `[launch] write_to` folder, an `allowWrite` entry), as `HOME`'s are.
-  The committed project settings (`--project`) still name no account home.
+  The committed project settings (`--project`) still name no account home; its personal file
+  (`settings.local.json`) denies them, also when the account's home folder lies below `HOME`.
 - The hook counts the shell as confined only when `denyWrite` also holds what install denies
   beyond phiward's own files (every profile's `settings.json` and `.claude.json`, the shell's
   startup files), where that lies in a folder the session may write (the project, `allowWrite`,

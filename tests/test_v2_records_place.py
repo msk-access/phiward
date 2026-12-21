@@ -168,10 +168,10 @@ def test_the_list_is_unchanged_when_home_is_the_account_home(tree, monkeypatch, 
             config.runs_later_problem(os.path.join(home, ".ssh"))) == before
 
 
-def _job_home_account(tree, monkeypatch):
+def _job_home_account(tree, monkeypatch, acct=None):
     """A job that sets its own HOME (the tree's home): the account's home folder is another
-    one, with made-up credentials."""
-    acct = tree / "acct"
+    one (`tree/acct` by default), with made-up credentials."""
+    acct = acct or tree / "acct"
     (acct / ".ssh").mkdir(parents=True)
     (acct / ".ssh" / "id_fake").write_text("FAKE-KEY-0001\n")
     (acct / ".netrc").write_text("machine fake login FAKE password FAKE\n")
@@ -180,20 +180,26 @@ def _job_home_account(tree, monkeypatch):
     return acct
 
 
-def test_a_job_home_hides_the_account_homes_credentials(tree, monkeypatch):
+@pytest.mark.parametrize("where", ["beside-home", "below-home"])
+def test_a_job_home_hides_the_account_homes_credentials(tree, monkeypatch, where):
     # the hidden list was built under HOME only: a session, launch or a gateway command with a
     # job's own HOME could read the account home's keys and passwords
     from phiward import hidden
     from phiward.core import DENY, FILE_READ, Action
     from phiward.guards import protected_paths
-    acct = _job_home_account(tree, monkeypatch)
+    acct = _job_home_account(tree, monkeypatch,
+                             tree / "home" / "acct" if where == "below-home" else None)
     cfg = config.load(str(tree / "repo"))
-    deny_read = install.wiring(cfg)["sandbox"]["filesystem"]["denyRead"]
+    home = str(tree / "home")
+
+    def deny_read(wiring):  # as Claude Code reads it: ~/ is HOME
+        return [d.replace("~", home, 1) if d.startswith("~/") else d
+                for d in wiring["sandbox"]["filesystem"]["denyRead"]]
     for rel in (".ssh", ".netrc"):
         p = str(acct / rel)
         assert p in hidden.paths(dict(os.environ)), rel  # launch and the gateway
         assert p in hidden.paths(dict(os.environ), session=True), rel  # the hook (Mode A)
-        assert p in deny_read, rel  # Claude Code's sandbox
+        assert p in deny_read(install.wiring(cfg)), rel  # Claude Code's sandbox
     for f in (acct / ".ssh" / "id_fake", acct / ".netrc"):
         d = protected_paths.check(Action(FILE_READ, str(tree / "repo"), paths=[str(f)]), cfg)
         assert d.verdict == DENY, f
@@ -201,8 +207,12 @@ def test_a_job_home_hides_the_account_homes_credentials(tree, monkeypatch):
     session = hidden.paths(dict(os.environ), session=True)
     assert str(acct / ".claude.json") not in session
     assert str(acct / ".claude.json.backup") not in session
-    # the committed project file stays the same for every writer: no account home in it
-    assert str(acct) not in json.dumps(install.wiring(cfg, project=True))
+    # the committed project file stays the same for every writer: no account home in it; the
+    # personal file of a project-only install denies them, also below HOME
+    assert "acct" not in json.dumps(install.wiring(cfg, project=True))
+    local = deny_read(install.local_wiring(cfg, str(tree / "repo")))
+    for rel in (".ssh", ".netrc"):
+        assert str(acct / rel) in local, rel
 
 
 @pytest.mark.parametrize("sub", [".ssh", ".config/autostart", "Library/LaunchAgents"])
