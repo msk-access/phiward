@@ -2107,8 +2107,10 @@ a subagent's own tool calls reach the hook. For a write, in this order:
    server runs with your rights anyway: wrap it.
 2. Asked or refused: what Claude Code runs as code, and what an editor or a tool runs. Claude Code's
    code is skills, subagents, commands, hooks, workflows, plugins, routines, <code>launch.json</code> and
-   <code>scheduled_tasks.json</code>, under any <code>.claude</code> folder but its <code>worktrees</code>, and under the user config
-   folder. An editor's or a tool's is any <code>.vscode</code>, <code>.idea</code>, <code>.cursor</code>, <code>.gemini</code> or <code>.codex</code>
+   <code>scheduled_tasks.json</code>, under any <code>.claude</code> folder but its <code>worktrees</code>, and under the config
+   folder of every Claude Code profile phiward knows (this one, <code>~/.claude</code>, each folder in
+   <code>~/.phiward/claude-config-dirs</code>). Another profile's <code>settings.json</code> and <code>.claude.json</code> are
+   refused. An editor's or a tool's is any <code>.vscode</code>, <code>.idea</code>, <code>.cursor</code>, <code>.gemini</code> or <code>.codex</code>
    folder, <code>.gitmodules</code>, <code>.ripgreprc</code>, <code>.Rprofile</code>, <code>.Renviron</code>.
    The hook asks you in the modes known to prompt (<code>default</code>, <code>acceptEdits</code>, <code>plan</code>). It refuses in
    every other (<code>bypassPermissions</code>, <code>dontAsk</code>, <code>auto</code>, a missing mode). A skill or subagent may

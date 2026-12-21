@@ -2664,7 +2664,17 @@ contributor (it can be committed) and puts the personal part into <code>.claude/
   the project's <code>.phiward.toml</code>.</li>
 <li><code>install --user</code> writes <code>settings.json</code> where Claude Code reads it: in <code>$CLAUDE_CONFIG_DIR</code>
   when you set that variable (an absolute path: phiward refuses a relative one), else in
-  <code>~/.claude</code> (the file <code>doctor</code> reads too).</li>
+  <code>~/.claude</code> (the file <code>doctor</code> reads too). It also writes the <code>settings.json</code> of <code>~/.claude</code>
+  and of each other Claude Code profile phiward recorded, when the folder exists, only you can
+  write it, it is not right inside a temporary folder and it is not another <code>HOME</code>'s
+  <code>~/.claude</code>: each profile's sessions hide the token files of all of them (docs/configuration.md). <code>phiward setup</code> writes them with the same
+  yes. It names each profile it skips (also one whose <code>settings.json</code> is a link, is not a JSON
+  object, or changed after setup showed it): that profile's sessions do not get this protection
+  until you mend it and run install again.</li>
+<li><code>install --write</code> writes a file only while it holds what was read: when another program writes
+  it meanwhile (while the question waits), nothing is written there; run install again. This
+  covers edits made while install waits, not a write in the short moment between its last check
+  and the replacement.</li>
 <li><code>install</code> only adds entries. When you remove a root from the config, remove it from
   <code>denyRead</code> and <code>denyWrite</code> by hand.</li>
 <li>Without a terminal, <code>install --write</code> refuses unless <code>--yes</code> is given. The guided first run
