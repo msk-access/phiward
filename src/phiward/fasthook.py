@@ -140,10 +140,10 @@ def _named(tool: str, inp: dict, error: str, cwd: str) -> str:
     for top in tops:
         if not (isinstance(top, str) and top.startswith("/")):
             continue
-        top = top.rstrip("/") or "/"
-        t, k = (target.casefold(), top.casefold()) if fold else (target, top)
-        if t.startswith(k.rstrip("/") + "/"):
-            return _later_name(target[len(top.rstrip("/")) + 1:].split("/"))
+        prefix = top.rstrip("/") + "/"
+        if (target.casefold().startswith(prefix.casefold()) if fold
+                else target.startswith(prefix)):
+            return _later_name(target[len(prefix):].split("/"))
     return ""
 
 
