@@ -177,7 +177,8 @@ write_to = ["~/work/shared-results", "/data/me/scratch"]
   - inside or above a protected root, a derived folder or a pattern match;
   - `/`, the home folder or above it, a dot-folder of the home folder (`~/.config`,
     `~/.claude`, `~/.phiward`), in `~/Library`, or a folder that is, holds or is inside a
-    `PATH` folder (files there run later, outside launch);
+    `PATH` folder (files there run later, outside launch; your home folder on `PATH` makes that
+    every folder in it, and an empty, relative or `..` `PATH` entry refuses every folder);
   - a folder that holds a phiward file (the config, its code) or is the spool;
   - inside Claude Code's config folder (`CLAUDE_CONFIG_DIR`; the project too), which no session
     can read;

@@ -479,8 +479,9 @@ folder inside one. Use this for result folders, for example `~/projects/study-a/
   made there later makes phiward skip the entry.) `setup` shows
   the real path when you give a link.
 - A write place cannot be `/`, your home folder or above it, in a dot-folder of your home folder
-  (`~/.ssh`, `~/.config`), in `~/Library` or a `PATH` folder, above a protected root, in a
-  derived protected folder or a pattern match, hold a names or pack file of the config, or hold
+  (`~/.ssh`, `~/.config`), in `~/Library` or a `PATH` folder (your home folder on `PATH` puts
+  every folder in it there; an empty, relative or `..` `PATH` entry refuses every place), above
+  a protected root, in a derived protected folder or a pattern match, hold a names or pack file of the config, or hold
   or be inside a phiward file or folder. It **may** sit inside a protected root: what is written
   there stays protected.
 - Gateway commands write only in their own scratch folder and in these places: protected roots
