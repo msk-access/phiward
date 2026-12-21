@@ -1018,41 +1018,47 @@ def _placeholders(project: str, gits: Sequence[Tuple[str, str]] = ()) -> List[st
 def _make_at(folder: str, name: str, text: Optional[str], whole: bool = False) -> bool:
     """Make `name` in `folder` (a file holding `text`, or an empty folder for None), by
     descriptor, never through a link; False when it is there already (another launch made it
-    meanwhile, or the user's own) or it cannot be made. With `whole`, the file appears whole or
-    not at all (an empty `commondir`, left by a full disk or a power loss, would stop git): it
-    is written and flushed under a random name, then linked into place, which never replaces
-    one; on a file system without hard links it is not made."""
+    meanwhile, or the user's own) or it cannot be made; a file whose write fails is removed.
+    With `whole`, the file appears whole or not at all, and under one name only (an empty
+    `commondir`, left by a full disk or a power loss, would stop git; a second name would stay
+    writable): it is written and flushed with no name (O_TMPFILE, Linux), then linked into
+    place, which never replaces one. Where that is refused it is not made."""
     nofollow = os.O_NOFOLLOW | os.O_CLOEXEC
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow
     try:
         top = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | nofollow)
     except OSError:
         return False
+    made = False
     try:
         if text is None:
             os.mkdir(name, 0o755, dir_fd=top)
             return True
-        tmp = f".{name}.phiward-{secrets.token_hex(8)}" if whole else name
-        fd = os.open(tmp, flags, 0o644, dir_fd=top)
+        if whole:
+            tmpfile = getattr(os, "O_TMPFILE", 0)
+            if not tmpfile:
+                return False
+            fd = os.open(".", tmpfile | os.O_WRONLY | os.O_CLOEXEC, 0o644, dir_fd=top)
+        else:
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o644,
+                         dir_fd=top)
+            made = True
         try:
-            try:
-                data = text.encode()
-                while data:
-                    data = data[os.write(fd, data):]
-                if whole:
-                    os.fsync(fd)
-            finally:
-                os.close(fd)
+            data = text.encode()
+            while data:
+                data = data[os.write(fd, data):]
             if whole:
-                os.link(tmp, name, src_dir_fd=top, dst_dir_fd=top, follow_symlinks=False)
-            return True
+                os.fsync(fd)
+                os.link(f"/proc/self/fd/{fd}", name, dst_dir_fd=top, follow_symlinks=True)
         finally:
-            if whole:  # this launch made it: the open above was O_EXCL
-                with contextlib.suppress(OSError):
-                    os.unlink(tmp, dir_fd=top)
+            os.close(fd)
+        made = False
+        return True
     except OSError:
         return False
     finally:
+        if made:  # this launch made it (O_EXCL), and its write failed
+            with contextlib.suppress(OSError):
+                os.unlink(name, dir_fd=top)
         os.close(top)
 
 

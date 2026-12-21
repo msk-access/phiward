@@ -525,8 +525,9 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
                                                                              case):
     """Each branch of making them: missing ones are made; one that is there (Claude Code's own
     `.`, a user's hooks) is kept; a folder git would not use (a `.git` file can name any
-    folder), or one behind a link, gets nothing; a write that fails leaves nothing behind, so
-    git never meets an empty `commondir`."""
+    folder), or one behind a link, gets nothing; a write that fails leaves no file with content
+    missing (git never meets an empty `commondir` or `.mcp.json`) and no second name. Only
+    Linux makes `commondir`, the one platform that calls this (it needs O_TMPFILE)."""
     from phiward import wholetool
     repo = tree / "repo"
     gd = repo / ".git"
@@ -554,15 +555,20 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
     made = wholetool._placeholders(str(repo), [(str(gd), str(gd))])
     names = sorted(os.listdir(gd))
     if case == "missing":
-        assert (gd / "commondir").read_text() == ".\n" and (gd / "config.worktree").read_text() == ""
-        assert list((gd / "hooks").iterdir()) == [] and ".git/commondir" in made, made
+        assert (gd / "config.worktree").read_text() == "" and list((gd / "hooks").iterdir()) == []
+        if LINUX:  # one name only: nothing left to write it through
+            assert (gd / "commondir").read_text() == ".\n" and ".git/commondir" in made, made
+            assert os.stat(gd / "commondir").st_nlink == 1 and len(names) == len(before) + 3
+        else:
+            assert "commondir" not in names, names
     elif case == "there":
         assert (gd / "commondir").read_text() == "." and (gd / "hooks" / "pre-commit").exists()
         assert (gd / "config.worktree").read_text() == "", names
-    elif case == "write-fails":  # an empty file needs no write; no `commondir`, nor a temp one
-        assert "commondir" not in names and not any(".phiward-" in n for n in names), names
+    elif case == "write-fails":  # an empty file needs no write; no `commondir` nor `.mcp.json`
+        assert "commondir" not in names and len(names) <= len(before) + 2, names
+        assert not (repo / ".mcp.json").exists(), made
     elif case == "no-hard-links":
         assert (repo / ".mcp.json").read_text() == "{}\n" and "config.worktree" in names, made
-        assert "commondir" not in names and not any(".phiward-" in n for n in names), names
+        assert "commondir" not in names and len(names) == len(before) + 2, names
     else:
         assert names == before, names
