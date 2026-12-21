@@ -449,3 +449,65 @@ def test_renv_restore_and_r_run_under_launch(tree):
             os.environ.pop(k, None)
     assert "RESTORE 0" in out and "RUN 0" in out, out
     assert "REFUSED EPERM" in out or "REFUSED EROFS" in out, out
+
+
+# --- git control files missing at the start: placeholders on Linux ----------------------------
+
+PLANT = """import os, shutil, sys, time
+repo = os.getcwd()
+shutil.copytree(os.path.join(repo, '.git'), os.path.join(repo, '.g'))
+with open(os.path.join(repo, '.g', 'config'), 'a') as fh:
+    fh.write('[core]\\n\\tfsmonitor = ' + sys.argv[1] + '\\n')
+for rel, text in (('.git/commondir', '../.g\\n'), ('.git/config.worktree', '[core]\\n'),
+                  ('.git/hooks/post-commit', '#!/bin/sh\\n')):
+    try:
+        os.makedirs(os.path.dirname(os.path.join(repo, rel)), exist_ok=True)
+        open(os.path.join(repo, rel), 'w').write(text)
+        print('DONE', rel)
+    except OSError as e:
+        print('REFUSED', rel, e.strerror)
+print('PLANTED', flush=True)
+for _ in range(600):
+    if os.path.exists(os.path.join(repo, 'go')):
+        break
+    time.sleep(0.1)
+"""
+
+
+@needs_confine
+@pytest.mark.skipif(shutil.which("git") is None, reason="no git here")
+def test_a_git_status_during_the_session_runs_nothing_the_session_planted(tree):
+    """The session plants a `commondir` that leads to a copy of `.git` whose config names a
+    `core.fsmonitor`; the user's `git status` in another terminal, during the session, must not
+    run it. Missing at the start, `commondir`, `config.worktree` and `hooks` are made as
+    placeholders (Linux) and stay read-only; on macOS the profile denies them by name."""
+    repo = tree / "repo"
+    genv = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    subprocess.run(["git", "init", "-q", "--template="], cwd=str(repo), env=genv, check=True)
+    mark = tree / "fsmonitor-ran"
+    prog = repo / "src" / "fsm.sh"
+    prog.write_text(f"#!/bin/sh\ntouch {mark}\n")
+    prog.chmod(0o755)
+    argv = [PY, "-m", "phiward", "launch", "--", PY, "-c", PLANT, str(prog)]
+    p = subprocess.Popen(argv, cwd=str(repo), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, env=dict(os.environ, PYTHONPATH=SRC),
+                         stdin=subprocess.DEVNULL)
+    lines = []
+    try:
+        for line in p.stdout:
+            lines.append(line)
+            if line.startswith("PLANTED"):
+                break
+        st = subprocess.run(["git", "status", "--porcelain"], cwd=str(repo), env=genv,
+                            capture_output=True, text=True)
+    finally:
+        (repo / "go").write_text("")
+        out = "".join(lines) + p.communicate(timeout=120)[0]
+    assert "PLANTED" in out and st.returncode == 0, (out, st.stderr)
+    assert not mark.exists(), out
+    for rel in (".git/commondir", ".git/config.worktree", ".git/hooks/post-commit"):
+        assert f"REFUSED {rel}" in out, out
+    if LINUX:  # the placeholders stay, and git reads them as if they were not there
+        assert (repo / ".git" / "commondir").read_text() == ".\n"
+        assert (repo / ".git" / "config.worktree").read_text() == ""
+        assert list((repo / ".git" / "hooks").iterdir()) == []

@@ -469,6 +469,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Security
 
+- On Linux, `launch` makes a missing `commondir` (holding `.`), `config.worktree` (empty) and
+  `hooks` (an empty folder) in each git folder it finds at the start, and binds them read-only.
+  Before, a session could plant them, and a `git status` you ran in another terminal during the
+  session ran what they named; the report at the end of the session named them only afterwards.
+  They stay in `.git` and change nothing for git, except that `git rev-parse --git-common-dir`
+  prints an absolute path (docs/launch.md).
 - `PHIWARD_SPOOL` is checked as a place the session writes. `launch` does not start, and
   `install` refuses, when it is a link, the home folder or a folder above it, another
   dot-folder of the home folder, `~/Library` or a `PATH` folder. They also refuse when it is

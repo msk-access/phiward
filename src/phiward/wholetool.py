@@ -11,7 +11,8 @@ that other tools run later stay read-only: git's control files and `.git` entrie
 (`claude_settings.RUNS_LATER_DIRS`, `RUNS_LATER_FILES`) as a whole, at any depth, with the targets
 of the links inside them. The tool and a wrapped MCP server differ only in the whole `.git`
 folder. On Linux, `.claude`, `.vscode` and `.idea` are made at start and `.mcp.json` as a
-read-only `{}` placeholder; nested ones are bound when they exist at start. The git control files
+read-only `{}` placeholder, and in each git folder found at start a missing `commondir` (`.`),
+`config.worktree` and `hooks`; nested ones are bound when they exist at start. The git control files
 are compared after the session.
 
 Carry-over (see carryover): each session runs in its own config folder, built from a trusted
@@ -994,26 +995,44 @@ def _ci_rx(name: str) -> str:
     return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else _rx(c) for c in name)
 
 
-def _placeholders(project: str) -> List[str]:
+def _placeholders(project: str, gits: Sequence[Tuple[str, str]] = ()) -> List[str]:
     """D15: a missing `.mcp.json` is made as a read-only `{}` placeholder, so bubblewrap can
-    cover it (the folders of the one list are bound as a whole)."""
+    cover it (the folders of the one list are bound as a whole). In each git folder found at the
+    start (`gits`, from `git_dirs_in`), a missing `commondir` (`.`: git's own folder),
+    `config.worktree` (empty) and `hooks` (an empty folder) are made too: git reads them as if
+    they were not there, and a session cannot plant them for a `git status` run outside it."""
+    made = [".mcp.json"] if _make_at(project, ".mcp.json", "{}\n") else []
+    for gd, _entry in gits:
+        if not os.path.isdir(gd) or not _no_link_on_path(gd):
+            continue
+        rel = os.path.relpath(gd, project)
+        made += [os.path.join(rel, n) for n, text in (("commondir", ".\n"),
+                                                     ("config.worktree", ""), ("hooks", None))
+                 if _make_at(gd, n, text)]
+    return made
+
+
+def _make_at(folder: str, name: str, text: Optional[str]) -> bool:
+    """Make `name` in `folder` (a file holding `text`, or an empty folder for None), by
+    descriptor, never through a link; False when it is there already (another launch made it
+    meanwhile, or the user's own) or it cannot be made."""
     nofollow = os.O_NOFOLLOW | os.O_CLOEXEC
-    # by descriptor, never through a link, and a file another launch made meanwhile is simply
-    # there already (two wrapped MCP servers start at once)
     try:
-        top = os.open(project, os.O_RDONLY | os.O_DIRECTORY | nofollow)
+        top = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | nofollow)
     except OSError:
-        return []
+        return False
     try:
-        fd = os.open(".mcp.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o644,
-                     dir_fd=top)
+        if text is None:
+            os.mkdir(name, 0o755, dir_fd=top)
+            return True
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o644, dir_fd=top)
     except OSError:
-        return []
+        return False
     finally:
         os.close(top)
     with os.fdopen(fd, "w") as fh:
-        fh.write("{}\n")
-    return [".mcp.json"]
+        fh.write(text)
+    return True
 
 
 def _open_no_follow(path: str) -> int:
@@ -2543,7 +2562,8 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         if made:
             sys.stderr.write("phiward launch: made empty, read-only folders in the project: "
                              f"{', '.join(made)}\n")
-        made = _placeholders(project)
+        # a wrapped MCP server's git folders are bound read-only as a whole: nothing to make
+        made = _placeholders(project, [] if server else git_dirs_in(project))
         if made:
             sys.stderr.write("phiward launch: made read-only placeholders in the project: "
                              f"{', '.join(made)}\n")
