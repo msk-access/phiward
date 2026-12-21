@@ -274,9 +274,11 @@ code from its subfolders. Two cases have a step of their own:
   take that entry off PATH and keep programs in ~/bin
 - An empty, relative or `..` entry on `PATH` names a folder by where your shell stands (you may
   stand in a results folder later) or by a link on the way, so no write place is known to be
-  safe. The message ends:
+  safe. For a `[broker] write_to` folder and a copy's destination, the message ends:
   so programs there could run later; remove it from PATH, then start Claude Code or your
   terminal again
+  For a `[launch] write_to` folder, launch says it as for the project (above): remove the empty
+  or relative entry from PATH, then start again.
 
 **Linux below Landlock ABI 2.** The gateway uses Landlock as a second layer for its writes and
 runs nothing without it. It needs Linux 5.19 or newer with Landlock turned on
