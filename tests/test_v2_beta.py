@@ -126,7 +126,8 @@ def test_b12_a_refused_write_to_a_file_that_runs_later_gets_the_step(tree, tool,
 
 @pytest.mark.parametrize("case", ["other-error", "plain-name", "name-above-the-top",
                                   "outside-the-tops", "no-tops", "tops-not-json", "nul",
-                                  "not-json", "interrupt", "read"])
+                                  "not-json", "interrupt", "read", "bash-name-above-the-top",
+                                  "bash-outside-the-tops", "bash-command-names-it"])
 def test_b13_other_failures_get_no_runs_later_step(tree, case):
     repo = tree / "repo"
     env, cwd = _tops(tree), repo
@@ -148,8 +149,19 @@ def test_b13_other_failures_get_no_runs_later_step(tree, case):
         inp = {"file_path": str(repo / ".vscode" / "a\x00b")}
     elif case == "read":
         tool = "Read"
+    elif case == "bash-name-above-the-top":
+        cwd = tree / "w" / ".claude" / "worktrees" / "p"
+        env, tool = _tops(tree, cwd), "Bash"
+        inp = {"command": "echo x > data/FAKE-PT-0001.txt"}
+        error = f"bash: {cwd}/data/FAKE-PT-0001.txt: Operation not permitted"
+    elif case == "bash-outside-the-tops":
+        t = tree / "other" / ".vscode" / "settings.json"
+        tool, inp, error = "Bash", {"command": f"echo x > {t}"}, f"bash: {t}: Operation not permitted"
+    elif case == "bash-command-names-it":  # the error names a file elsewhere
+        tool, inp = "Bash", {"command": "python3 .claude/hooks/gen.py > /etc/out.txt"}
+        error = "bash: /etc/out.txt: Operation not permitted"
     stdin = "{not json" if case == "not-json" else failed(
-        tree, tool, inp, error.format(inp["file_path"]), cwd)
+        tree, tool, inp, error.format(inp.get("file_path")), cwd)
     if case == "interrupt":
         stdin = json.dumps(dict(json.loads(stdin), is_interrupt=True))
     code, out, err = ag(["hook", "claude", "--launched", "--failed"], repo, env, stdin)

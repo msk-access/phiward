@@ -33,9 +33,8 @@ REFUSED = re.compile(r"operation not permitted|read-only file system|\bEPERM\b|\
 LATER_STEP = ("phiward: {} is read-only in a launch session (other tools or git run it later); "
               "ask the user to change it in their own terminal, outside launch, or to bring "
               "Claude Code's own files in with `phiward carryover add`")
-_NAMES = sorted([re.escape(".git/" + c) for c in GIT_CONTROL] +
-                [re.escape(n) for n in LATER_DIRS + LATER_FILES], key=len, reverse=True)
-LATER_IN_TEXT = re.compile(r"(?<![\w.-])(" + "|".join(_NAMES) + r")(?![\w.-])", re.IGNORECASE)
+# the words of an error that can be a path: cut at blanks, quotes, colons and brackets
+PATH_WORDS = re.compile(r"[^\s'\"`:,;()\[\]<>]+")
 
 
 PATH_FIELDS = ("file_path", "path", "notebook_path", "pattern")
@@ -121,19 +120,10 @@ def _later_name(parts) -> str:
     return ""
 
 
-def _named(tool: str, inp: dict, error: str, cwd: str) -> str:
-    """What a failed call wrote to that runs later, or "": for a file tool its target below one
-    of launch's tops (PHIWARD_HOOK_TOPS; a name above the project, as in a worktree under
-    `.claude`, does not count); for Bash the first such name in the error, else in the command."""
-    if tool in ("Bash", "bash"):
-        for text in (error, inp.get("command")):
-            m = LATER_IN_TEXT.search(text) if isinstance(text, str) else None
-            if m:
-                return m.group(1)
-        return ""
-    s = next((inp[f] for f in ("file_path", "notebook_path") if isinstance(inp.get(f), str)), "")
-    tops = json.loads(os.environ.get("PHIWARD_HOOK_TOPS", "[]"))
-    if not s or "\x00" in s or not isinstance(tops, list):
+def _below_a_top(s: str, cwd: str, tops: list) -> str:
+    """What the path `s` (resolved against `cwd`) names that runs later, below one of launch's
+    tops; or "". A name above a top (the project of a worktree under `.claude`) does not count."""
+    if "\x00" in s:
         return ""
     target = os.path.normpath(os.path.join(cwd, os.path.expanduser(s)))
     fold = sys.platform == "darwin"
@@ -145,6 +135,21 @@ def _named(tool: str, inp: dict, error: str, cwd: str) -> str:
                 else target.startswith(prefix)):
             return _later_name(target[len(prefix):].split("/"))
     return ""
+
+
+def _named(tool: str, inp: dict, error: str, cwd: str) -> str:
+    """What a failed call wrote to that runs later, below one of launch's tops
+    (PHIWARD_HOOK_TOPS), or "": for a file tool its target; for Bash the first path in the error
+    (the shell, cp or Python names the file it could not write), never one the command names."""
+    tops = json.loads(os.environ.get("PHIWARD_HOOK_TOPS", "[]"))
+    if not isinstance(tops, list):
+        return ""
+    if tool in ("Bash", "bash"):
+        paths = PATH_WORDS.findall(error)
+    else:
+        paths = [next((inp[f] for f in ("file_path", "notebook_path")
+                       if isinstance(inp.get(f), str)), "")]
+    return next((n for n in (_below_a_top(s, cwd, tops) for s in paths if s) if n), "")
 
 
 def failed() -> int:
@@ -170,7 +175,7 @@ def failed() -> int:
         sys.stdout.write(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PostToolUseFailure",
             "additionalContext": LATER_STEP.format(name)}}) + "\n")
-    except Exception:  # noqa: BLE001 - context only: never stop or change what happened
+    except Exception:  # noqa: BLE001, S110 - context only: never stop or change what happened
         pass
     return 0
 
