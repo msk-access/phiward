@@ -843,7 +843,7 @@ def _after_install(project: str, home: str, cfg: config.Config,
         want = install.merge(claude_settings._read(path) or {},
                              install.wiring(cfg, version=version))
         return claude_settings.confinement_reason(project, home, cfg.all_roots, cfg.patterns,
-                                                  config.guard_files(), hidden=hidden,
+                                                  claude_settings.hook_guard(project, home, cfg), hidden=hidden,
                                                   user_data=want, version=version)
     except Exception as exc:  # noqa: BLE001 - doctor reports; a failure here only unfolds a line
         return claude_settings.Reason(f"cannot tell ({type(exc).__name__})",
@@ -859,7 +859,7 @@ def _confinement(project: str, home: str, cfg: config.Config
                   if os.path.lexists(h)]
     version = _pattern_version(cfg)
     return claude_settings.confinement_reason(
-        project, home, cfg.all_roots, cfg.patterns, config.guard_files(), hidden=hidden_now,
+        project, home, cfg.all_roots, cfg.patterns, claude_settings.hook_guard(project, home, cfg), hidden=hidden_now,
         version=version), hidden_now, version
 
 
@@ -1270,7 +1270,7 @@ def main(argv: List[str]) -> int:
         # not confined only by excludedCommands: the hook text-checks every call (b1), as its
         # own reading (`shell_reason`) says
         where = "" if ok or claude_settings.shell_reason(
-            project, home, cfg.all_roots, cfg.patterns, config.guard_files(),
+            project, home, cfg.all_roots, cfg.patterns, claude_settings.hook_guard(project, home, cfg),
             hidden=hidden_now) is not None else claude_settings.excluded_step(project, home)[0]
         show("  sandbox confines the shell: yes" if ok else
              f"  WARNING: sandbox confines the shell: NO ({why_not})" +
@@ -1573,7 +1573,7 @@ def headless_problems(project: str, home: str) -> List[str]:
         out.append(f"{len(missing)} permission deny rule(s) for protected and hidden paths are "
                    "missing (the file tools' second check)")
     reason = claude_settings.confinement_reason(project, home, cfg.all_roots, cfg.patterns,
-                                                config.guard_files(),
+                                                claude_settings.hook_guard(project, home, cfg),
                                                 hidden=hidden.for_sandbox(secret, cfg),
                                                 version=_pattern_version(cfg))
     if reason is not None:

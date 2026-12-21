@@ -65,7 +65,8 @@ CREDENTIALS = (".ssh", ".aws", ".kube", ".config/gh", ".netrc", ".gnupg", ".dock
 OWN_CONFIG = (".claude", ".claude.json")
 
 def credentials(env: Dict[str, str], cfg: Optional[config.Config] = None,
-                write_to: bool = True, own_config: bool = True) -> List[str]:
+                write_to: bool = True, own_config: bool = True,
+                account: bool = True) -> List[str]:
     """What no session may read, besides the protected paths: credentials, histories, the
     Trash, Kerberos caches and keytabs, SSH keys named outside ~/.ssh, and the gateway's
     write_to folders (what the gateway writes there is unmasked).
@@ -74,10 +75,15 @@ def credentials(env: Dict[str, str], cfg: Optional[config.Config] = None,
     when it is the home folder or above it. `own_config=False` (Mode A): of Claude Code's own
     folder, only its login files; of each recorded folder, only its sign-in token file (a
     temporary or a job's profile that signs in by a variable has none, so no session is refused
-    for it); none when the record cannot be read (the hook refuses then, before any guard)."""
+    for it); none when the record cannot be read (the hook refuses then, before any guard).
+    Under each home folder (`pathid.homes`): `HOME`, and the account's own when `HOME` is another
+    folder (a job's own HOME runs as the account, which can read the account's credentials);
+    `account=False` leaves the account's out (the committed project file, the same for every
+    writer). Mode A leaves the account's `.claude.json` readable as another profile's."""
     home = pathid.home(env)
+    homes = pathid.homes(env) if account else [home]
     names = [c for c in CREDENTIALS if own_config or c not in OWN_CONFIG]
-    out = [os.path.join(home, c) for c in names]
+    out = [os.path.join(h, c) for h in homes for c in names]
     conf = pathid.claude_config_dir(env) or os.path.join(home, ".claude")
     if not own_config:
         out += _logins(conf, home)
@@ -90,7 +96,7 @@ def credentials(env: Dict[str, str], cfg: Optional[config.Config] = None,
                 if t not in out]
     else:
         # the copy Claude Code keeps of ~/.claude.json, which is not in a config folder
-        out.append(os.path.join(home, ".claude.json.backup"))
+        out += [os.path.join(h, ".claude.json.backup") for h in homes]
         for c in [conf] + recorded(env) + account_claude(env):
             whole = _whole(c, home)
             # Claude Code's own folder as a whole, wherever CLAUDE_CONFIG_DIR puts it; the home
@@ -99,9 +105,10 @@ def credentials(env: Dict[str, str], cfg: Optional[config.Config] = None,
             out += [p for p in dict.fromkeys(more) if p not in out]
     # the broker's log holds the real exit status of gateway commands
     from phiward import service
-    out.append(service.log_folder(home))
+    out += [service.log_folder(h) for h in homes]
     out += _kerberos_caches(env)
-    out += _ssh_identity_files(env, cfg)
+    for h in homes:  # what each home's ssh config names (the account's own ssh reads its own)
+        out += [p for p in _ssh_identity_files(dict(env, HOME=h), cfg) if p not in out]
     if cfg is not None and write_to:
         out += [w for w in cfg.write_to if w not in out]
     return out
@@ -168,7 +175,9 @@ RECORD_CAP = 256
 
 class RecordError(OSError):
     """The record of Claude Code's config folders cannot be read or written: what reads it
-    refuses (launch and the gateway hide what it names)."""
+    refuses (launch and the gateway hide what it names). `account_home`: set when the error is
+    the write of a job's `$HOME/.claude` to the account's record (the hook's step names it)."""
+    account_home = ""
 
 
 def record_file(env: Dict[str, str]) -> str:
@@ -177,13 +186,8 @@ def record_file(env: Dict[str, str]) -> str:
 
 def _other_account_home(env: Dict[str, str]) -> str:
     """The account's home folder (the password database) when `HOME` is another folder (a job
-    that sets its own HOME), else "" (also when it cannot be found)."""
-    acct = pathid.account_home()
-    home = pathid.home(env)
-    if not acct or os.path.realpath(home) == acct or (
-            pathid.identity(acct) is not None and pathid.identity(acct) == pathid.identity(home)):
-        return ""
-    return acct
+    that sets its own HOME), else "" (also when it cannot be found): `pathid.other_home`."""
+    return pathid.other_home(env)
 
 
 def _account_record(env: Dict[str, str]) -> str:
@@ -317,18 +321,19 @@ def record_config_dir(env: Dict[str, str], own_home: bool = True) -> None:
             raise RecordError(f"{what} is too long for {path} to name it; set a shorter path")
     acct = _account_record(env)
     for p in [path] + ([acct] if acct else []):
-        # only for $HOME/.claude: a session with HOME set to the account's home folder, or
-        # under launch, records nothing then; a CLAUDE_CONFIG_DIR is recorded there too
-        step = "" if p == path or what != "HOME" else (
-            f". Or set HOME to your account's home folder ({_other_account_home(env)}), or "
-            "run Claude Code under `phiward launch`")
         for line in lines:
-            _add(p, line, step)
+            try:
+                _add(p, line)
+            except RecordError as exc:
+                # $HOME/.claude in the account's record: a session with HOME set to the
+                # account's home folder, or under launch, writes nothing there (the hook says so)
+                if p != path and what == "HOME":
+                    exc.account_home = _other_account_home(env)
+                raise
 
 
-def _add(path: str, line: str, step: str) -> None:
-    """Add `line` to the record at `path`, under its lock, unless that record holds it already.
-    `step` ends the message of a write that fails."""
+def _add(path: str, line: str) -> None:
+    """Add `line` to the record at `path`, under its lock, unless that record holds it already."""
     if line in _recorded_at(path):
         return
     import fcntl
@@ -347,7 +352,7 @@ def _add(path: str, line: str, step: str) -> None:
                 # without a lock, two writers could each drop the other's folder
                 raise RecordError(f"{path}.lock cannot be locked (the file system of the home "
                                   "folder has no file locks): ask your admin for a home folder "
-                                  f"with file locks{step}") from None
+                                  "with file locks") from None
             have = _recorded_at(path)
             if line not in have:
                 have.append(line)
@@ -375,8 +380,7 @@ def _add(path: str, line: str, step: str) -> None:
     except (OSError, UnicodeError) as exc:
         raise RecordError(f"{path} cannot be written ({type(exc).__name__}): check that you "
                           f"can write {os.path.dirname(path)} and that it has space (the record "
-                          f"and its `.lock` must be plain files), then run `phiward doctor`"
-                          f"{step}") from None
+                          f"and its `.lock` must be plain files), then run `phiward doctor`") from None
     if line not in _recorded_at(path):
         raise RecordError(f"{path} does not hold {line} after it was written; "
                           f"{_record_step(path)}")
@@ -578,15 +582,16 @@ KRB5_NAME_PATTERNS = ("/tmp/krb5cc*", "/private/tmp/krb5cc*", "/var/tmp/krb5cc*"
 
 
 def paths(env: Optional[Dict[str, str]] = None, cfg: Optional[config.Config] = None,
-          session: bool = False) -> List[str]:
+          session: bool = False, account: bool = True) -> List[str]:
     """The hidden list as absolute paths: credentials (from the operator's environment, never a
     request's), SSH keys and certificates the ssh configs name, local IPC sockets. Not the
     write_to folders (the gateway writes there). `session=True` is the list for a Claude Code
-    session that is not launched (Mode A): its own folder stays usable, its login files not."""
+    session that is not launched (Mode A): its own folder stays usable, its login files not.
+    `account=False`: not the account's home folder's entries (`credentials`)."""
     env = dict(os.environ) if env is None else env
     # write_to folders hold unmasked gateway output: hidden from a session, never from the
     # gateway itself, which writes there
-    out = credentials(env, cfg, write_to=session, own_config=not session)
+    out = credentials(env, cfg, write_to=session, own_config=not session, account=account)
     out += [p for p in IPC_PATHS if p not in out]
     # the folders of `launch` sessions (their config folders hold a login and transcripts): a
     # launch session hides the others from itself; the gateway and a Mode A session must not

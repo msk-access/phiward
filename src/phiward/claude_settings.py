@@ -9,7 +9,8 @@ Confined means all of these hold, from the merged settings:
   too), and `network.allowMachLookup` is empty;
 - `sandbox.filesystem.denyRead` and `denyWrite` cover every protected root (the root or a
   folder above it);
-- `sandbox.filesystem.denyWrite` covers the phiward config and code (config.guard_files);
+- `sandbox.filesystem.denyWrite` covers the phiward config and code (config.guard_files), and
+  the rest of what install denies where the session may write (`wiring_in_write_places`);
 - `sandbox.excludedCommands` is empty (gateway calls are clients of the broker; they run in the
   sandbox like any command). `shell_reason`, the hook's reading, leaves this one out: while the
   list is non-empty (`excluded_entries`), the hook checks the text of every shell call instead;
@@ -122,7 +123,10 @@ def shell_code_paths(home: str, env: Optional[Mapping[str, str]] = None) -> List
     stand in for phiward in a shell no kernel confines, so no file tool and no `exec` command
     may write them."""
     env = os.environ if env is None else env
-    out = [os.path.join(home, n) for n in SHELL_STARTUP]
+    from phiward import pathid
+    # also the account's own startup files when HOME is another folder (a job's own HOME): the
+    # account's login shells run them later
+    out = [os.path.join(h, n) for h in pathid.homes({"HOME": home}) for n in SHELL_STARTUP]
     zdot = env.get("ZDOTDIR", "")
     if zdot.startswith("/"):
         out += [os.path.join(zdot, n) for n in _ZSH_STARTUP]
@@ -158,9 +162,11 @@ def profile_settings(home: str, env: Optional[Mapping[str, str]] = None) -> List
     out = []
     for c in profile_dirs(home, env):
         out += [os.path.join(c, "settings.json"), os.path.join(c, ".claude.json")]
-        # a home's default folder: Claude Code keeps that profile's .claude.json beside it
-        if os.path.basename(os.path.normpath(c)) == ".claude":
-            out.append(os.path.join(os.path.dirname(os.path.normpath(c)), ".claude.json"))
+        # a home's default folder: Claude Code keeps that profile's .claude.json beside it. Both
+        # spellings: a recorded link to another home's `.claude` names that home by its target
+        for spelled in dict.fromkeys((os.path.normpath(c), os.path.realpath(c))):
+            if os.path.basename(spelled) == ".claude":
+                out.append(os.path.join(os.path.dirname(spelled), ".claude.json"))
     return list(dict.fromkeys(out))
 
 
@@ -931,7 +937,7 @@ def no_phi_relaxed(cfg: "config.Config", project: str, home: str,
     secret = [h for h in hidden.for_sandbox(hidden.paths(None, cfg, session=True), cfg)
               if os.path.lexists(h)]
     for p in folders:
-        r = no_phi_reason(p, home, cfg.all_roots, cfg.patterns, config.guard_files(),
+        r = no_phi_reason(p, home, cfg.all_roots, cfg.patterns, hook_guard(p, home, cfg),
                           hidden=secret)
         if r is not None:
             return entry, r
@@ -1475,17 +1481,19 @@ STARTUP_PLACES = (".config", ".local/bin", "Library/LaunchAgents")
 def startup_write_problem(root: str, home: str) -> str:
     """Why the write place `root` reaches files that start programs later, or "": the home folder
     or a folder above it, or a STARTUP_PLACES folder, a folder inside one, or one above it under
-    the home folder (`~/.local`, `~/Library`)."""
+    the home folder (`~/.local`, `~/Library`). Of `home` and, when `home` is not the account's
+    home folder (a job's own HOME), of the account's too (`pathid.homes`)."""
     from phiward import pathid
     r = pathid.fold(os.path.realpath(root)).rstrip("/") or "/"
-    h = pathid.fold(os.path.realpath(home)).rstrip("/")
-    if h == r or h.startswith(r + "/") or r == "/":
-        return "it is your home folder or above it"
-    for s in STARTUP_PLACES:
-        place = pathid.fold(os.path.join(h, s))
-        if r == place or r.startswith(place + "/") or (
-                place.startswith(r + "/") and r.startswith(h + "/")):
-            return f"it holds ~/{s}, where programs that start later are set up"
+    for each in pathid.homes({"HOME": home}):
+        h = pathid.fold(os.path.realpath(each)).rstrip("/")
+        if h == r or h.startswith(r + "/") or r == "/":
+            return "it is your home folder or above it"
+        for s in STARTUP_PLACES:
+            place = pathid.fold(os.path.join(h, s))
+            if r == place or r.startswith(place + "/") or (
+                    place.startswith(r + "/") and r.startswith(h + "/")):
+                return f"it holds ~/{s}, where programs that start later are set up"
     return ""
 
 
@@ -1495,6 +1503,25 @@ def session_write_places(project: str, home: str) -> List[str]:
     skip = {os.path.realpath(p) for p in [config.spool_dir()] + _temp_roots()}
     return [w for w in agent_writable(project, home)
             if w not in skip or os.path.realpath(w) == os.path.realpath(project)]
+
+
+def hook_guard(project: Optional[str], home: str, cfg: "config.Config") -> List[str]:
+    """What the hook's shell check requires in denyWrite (the `guard` of `shell_reason`): the
+    phiward config and code (`config.guard_files`), and `wiring_in_write_places`. The one list
+    of the hook, the `[no_phi]` relaxing, the session note and doctor."""
+    return config.guard_files() + (wiring_in_write_places(project, home, cfg) if project else [])
+
+
+def wiring_in_write_places(project: str, home: str, cfg: "config.Config") -> List[str]:
+    """What install's user wiring denies the sandbox besides `config.guard_files` that does not
+    depend on PATH or on which config is loaded (every profile's settings, what the shell runs
+    before a command), the part inside one of the session's write places
+    (`session_write_places`): the hook requires that part in denyWrite. The sandbox cannot write
+    the rest, so an older wiring without it still confines the shell."""
+    places = session_write_places(project, home)
+    want = profile_settings(home) + shell_code_paths(home)
+    return [g for g in dict.fromkeys(want) if g not in cfg.all_roots and any(
+        s == w or s.startswith(w.rstrip("/") + "/") for s in _spell(g) for w in places)]
 
 
 def agent_writable_anywhere(home: str) -> List[str]:

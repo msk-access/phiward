@@ -57,7 +57,8 @@ def decide(action: Action, claude_sandbox: bool = False, claude_code: bool = Fal
             r = None
             for p in folders:
                 r = claude_settings.shell_reason(p, home, cfg.all_roots, cfg.patterns,
-                                                 config.guard_files(), hidden=secret)
+                                                 claude_settings.hook_guard(p, home, cfg),
+                                                 hidden=secret)
                 if r is not None:
                     break
             if r is not None and cfg.no_phi_folders:

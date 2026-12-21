@@ -148,7 +148,13 @@ def test_the_project_file_names_no_account_home_inside_home(tree, monkeypatch):
 
 @pytest.mark.parametrize("linked", [False, True])
 def test_the_list_is_unchanged_when_home_is_the_account_home(tree, monkeypatch, linked):
+    from phiward import hidden
     home = os.environ["HOME"]
+    cfg = config.load(str(tree / "repo"))
+    # what each list is with no account home of its own (conftest: the account home is HOME)
+    before = (hidden.paths(dict(os.environ)), hidden.paths(dict(os.environ), session=True),
+              install.wiring(cfg), install.wiring(cfg, project=True),
+              config.runs_later_problem(os.path.join(home, ".ssh")))
     pw_dir = tree / "home-link" if linked else tree / "home"
     if linked:
         os.symlink(home, pw_dir)
@@ -156,6 +162,79 @@ def test_the_list_is_unchanged_when_home_is_the_account_home(tree, monkeypatch, 
     assert config.sandbox_denied() == [
         os.path.join(home, x) for x in (".phiward", "claude-env", ".local/share/claude",
                                         ".local/bin/claude")]
+    # the account home is HOME (in any spelling): no list gains an entry, no refusal changes
+    assert (hidden.paths(dict(os.environ)), hidden.paths(dict(os.environ), session=True),
+            install.wiring(cfg), install.wiring(cfg, project=True),
+            config.runs_later_problem(os.path.join(home, ".ssh"))) == before
+
+
+def _job_home_account(tree, monkeypatch):
+    """A job that sets its own HOME (the tree's home): the account's home folder is another
+    one, with made-up credentials."""
+    acct = tree / "acct"
+    (acct / ".ssh").mkdir(parents=True)
+    (acct / ".ssh" / "id_fake").write_text("FAKE-KEY-0001\n")
+    (acct / ".netrc").write_text("machine fake login FAKE password FAKE\n")
+    (acct / ".phiward").mkdir()
+    _account_home(monkeypatch, acct)
+    return acct
+
+
+def test_a_job_home_hides_the_account_homes_credentials(tree, monkeypatch):
+    # the hidden list was built under HOME only: a session, launch or a gateway command with a
+    # job's own HOME could read the account home's keys and passwords
+    from phiward import hidden
+    from phiward.core import DENY, FILE_READ, Action
+    from phiward.guards import protected_paths
+    acct = _job_home_account(tree, monkeypatch)
+    cfg = config.load(str(tree / "repo"))
+    deny_read = install.wiring(cfg)["sandbox"]["filesystem"]["denyRead"]
+    for rel in (".ssh", ".netrc"):
+        p = str(acct / rel)
+        assert p in hidden.paths(dict(os.environ)), rel  # launch and the gateway
+        assert p in hidden.paths(dict(os.environ), session=True), rel  # the hook (Mode A)
+        assert p in deny_read, rel  # Claude Code's sandbox
+    for f in (acct / ".ssh" / "id_fake", acct / ".netrc"):
+        d = protected_paths.check(Action(FILE_READ, str(tree / "repo"), paths=[str(f)]), cfg)
+        assert d.verdict == DENY, f
+    # Mode A keeps the account's .claude.json readable (the accepted residual), as before
+    session = hidden.paths(dict(os.environ), session=True)
+    assert str(acct / ".claude.json") not in session
+    assert str(acct / ".claude.json.backup") not in session
+    # the committed project file stays the same for every writer: no account home in it
+    assert str(acct) not in json.dumps(install.wiring(cfg, project=True))
+
+
+@pytest.mark.parametrize("sub", [".ssh", ".config/autostart", "Library/LaunchAgents"])
+def test_a_job_home_refuses_write_places_in_the_account_homes_startup_places(tree, monkeypatch,
+                                                                             sub):
+    # a gateway grant, a copy's destination, a sandbox write place: never where the account's
+    # own tools load code later, whichever HOME the job set
+    acct = _job_home_account(tree, monkeypatch)
+    (acct / sub).mkdir(parents=True, exist_ok=True)
+    assert config.runs_later_problem(str(acct / sub))
+    cfg_path = os.environ["PHIWARD_CONFIG"]
+    with open(cfg_path, "a") as fh:
+        fh.write(f"[broker]\nwrite_to = [{json.dumps(str(acct / sub))}]\n")
+    cfg = config.load(str(tree / "repo"))
+    assert cfg.problem and "write_to" in cfg.problem, cfg.problem
+    if sub == ".ssh":  # in the hidden list: install's denyWrite holds inside an allowWrite
+        return
+    # a session whose sandbox may write a startup place there is not confined
+    protect(tree, [], best_effort=False)
+    cfg = config.load(str(tree / "repo"))
+    fs = install.wiring(cfg)["sandbox"]["filesystem"]
+    fs["allowWrite"] = list(fs.get("allowWrite", [])) + [str(acct / sub)]
+    _settings(tree, fs)
+    ok, why = _confined(tree)
+    assert not ok, why
+
+
+def test_a_job_home_may_use_the_account_homes_default_spool(tree, monkeypatch):
+    # the spool a broker started in the account's home folder uses: not refused as a dot-folder
+    acct = _job_home_account(tree, monkeypatch)
+    monkeypatch.setenv("PHIWARD_SPOOL", str(acct / ".phiward-spool"))
+    assert config.spool_problem(config.load(str(tree / "repo"))) == ""
 
 
 def test_a_sandbox_that_leaves_the_account_homes_phiward_folder_open_is_not_confined(

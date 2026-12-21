@@ -254,7 +254,10 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
     from phiward import hidden
     home = pathid.home()
     sp = (lambda xs: _sandbox_paths(list(xs), home))  # ~/... under the home folder
-    secret = [h for h in hidden.paths(None, cfg, session=True) if h not in cfg.all_roots]
+    # the committed project file names no account home's entries (a job's own HOME): it is the
+    # same for every writer, and the account home may lie below HOME
+    secret = [h for h in hidden.paths(None, cfg, session=True, account=not project)
+              if h not in cfg.all_roots]
     # and the login files of every other profile: the same wiring goes into each one's settings
     secret += [h for h in hidden.profile_logins(dict(os.environ))
                if h not in secret and h not in cfg.all_roots]

@@ -447,7 +447,10 @@ def spool_problem(cfg: "Config", env: Optional[Dict[str, str]] = None) -> str:
     if os.path.islink(spool):  # launch would not use it (write_places): name the real folder
         return "it is a link; name the real folder"
     home = pathid.home(env)
-    default = default_spool(home)
+    # the default spool of each home folder (a job with its own HOME may use the one a broker
+    # started in the account's home folder serves): the one dot-folder allowed
+    defaults = {p for h in pathid.homes(env) for p in (default_spool(h),
+                                                        os.path.realpath(default_spool(h)))}
     banned = (sandbox_denied(env) + guard_files(env) + command_paths(cfg)
               + [os.path.realpath(os.path.expanduser(f)) for f in cfg.names_from]
               + [os.path.realpath(os.path.expanduser(p)) for p in cfg.packs if "/" in p]
@@ -467,8 +470,7 @@ def spool_problem(cfg: "Config", env: Optional[Dict[str, str]] = None) -> str:
                 protected.relation(full) in (paths.INSIDE, paths.ABOVE):
             return ("it is, holds or is inside a place no session may write (phiward's own "
                     "files, a protected path or a credential)")
-        why = runs_later_problem(full, env) if full not in (default, os.path.realpath(default)) \
-            else ""
+        why = runs_later_problem(full, env) if full not in defaults else ""
         if why:
             return why
         if any(pathid.fold(part) in later for part in full.split("/")):
@@ -530,12 +532,7 @@ def sandbox_denied(env: Optional[Dict[str, str]] = None, account_home: bool = Tr
     claude-env there, and launch's start check reads `.phiward` there. `account_home=False`: those
     under `HOME` only (the committed project file, the same for every writer)."""
     env = os.environ if env is None else env
-    home = pathid.home(env)
-    homes = [home]
-    acct = pathid.account_home() if account_home else ""
-    if acct and os.path.realpath(home) != acct and (
-            pathid.identity(acct) is None or pathid.identity(acct) != pathid.identity(home)):
-        homes.append(acct)
+    homes = pathid.homes(env) if account_home else [pathid.home(env)]
     return [p for h in homes for p in (
         os.path.join(h, ".phiward"), os.path.join(h, "claude-env"),  # claude_env.env_dir
         os.path.join(h, ".local", "share", "claude"), os.path.join(h, ".local", "bin", "claude"))]
@@ -1022,17 +1019,20 @@ def runs_later_problem(full: str, env: Optional[Dict[str, str]] = None) -> str:
     commands just cannot write in it."""
     env = os.environ if env is None else env
     home = pathid.home(env)
-    if _deny_inside(home, full):
-        return "it is the home folder or above it (startup and settings files live there)"
-    if _deny_inside(full, home):
-        rel = os.path.relpath(pathid.canon(full), pathid.canon(home))
-        top = rel.split("/")[0]
-        if top.startswith("."):
-            return "it is in a dot-folder of the home folder (startup and settings files live there)"
-        if pathid.fold(top) == pathid.fold("Library"):
-            return "it is in ~/Library (settings and login items live there)"
-    # also those of the account's home folder when HOME is another one (a job's own HOME):
-    # phiward's state and record, setup's claude-env, Claude Code's own install
+    # HOME, and the account's home folder when HOME is another one (a job's own HOME): the
+    # account's own tools load code from its dot-folders, whatever HOME a job set
+    for h in pathid.homes(env):
+        if _deny_inside(h, full):
+            return "it is the home folder or above it (startup and settings files live there)"
+        if _deny_inside(full, h):
+            rel = os.path.relpath(pathid.canon(full), pathid.canon(h))
+            top = rel.split("/")[0]
+            if top.startswith("."):
+                return ("it is in a dot-folder of the home folder (startup and settings files "
+                        "live there)")
+            if pathid.fold(top) == pathid.fold("Library"):
+                return "it is in ~/Library (settings and login items live there)"
+    # and phiward's state and record, setup's claude-env, Claude Code's own install, in both
     for d in sandbox_denied(env):
         if _deny_inside(full, d) or _deny_inside(d, full):
             return f"it holds, or is inside, {d} (phiward's state or the programs it runs)"

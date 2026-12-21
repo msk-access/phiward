@@ -63,7 +63,10 @@ not a link. It may not be your home folder or a folder above it, a dot-folder in
 above `~/.phiward`, a phiward file, a `[broker] commands` script, a names or pack file, a
 protected path or a credential. It may not be in or hold a `.git` folder or a folder or file
 that other tools run code from (`.vscode`, `.claude`, `.mcp.json` and the like). A link above it
-is followed, and the place it leads to is checked too. A spool that holds more than 10,000
+is followed, and the place it leads to is checked too. When `HOME` is not your account's home
+folder (a job that sets its own `HOME`), these rules for the home folder hold for both: a write
+place may not be your account's home folder or a dot-folder of it either (its default
+`~/.phiward-spool` is allowed). A spool that holds more than 10,000
 entries, or a folder that cannot be read, is refused too. A session can write there, so it can
 also leave such entries in the default spool. Then, from your own terminal, empty the spool, or
 point `PHIWARD_SPOOL` at a new empty folder, for the broker as well. Restarting the broker does
