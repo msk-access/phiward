@@ -183,6 +183,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- When a job's own `HOME` cannot add its folder to the record in your account's home folder,
+  `install` no longer gives the step meant for a Claude Code session (set `HOME` to your
+  account's home folder, or use `phiward launch`); the hook still gives it.
 - `phiward launch` refuses a `PATH` entry with a `..` part, as it refuses an empty or relative
   one: a link on the way decides where it leads, and the session could make that link lead into
   the project (before, `<project>/x/../../bin` passed the start check). The step: remove it from
@@ -511,6 +514,21 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   is inside that home folder's `~/.phiward`, `~/claude-env` or Claude Code's own install. The
   hook now reads the record on every call, also with no `CLAUDE_CONFIG_DIR`, and refuses when
   it cannot.
+- A job that sets its own `HOME` also hides the login files of your account's home folder
+  (`~/.ssh`, `~/.netrc` and the rest of the hidden list), in the hook, `launch`, gateway commands
+  and install's `denyRead`; before, only `HOME`'s were hidden. Your account's home folder and its
+  dot-folders, `~/Library` and the startup places in it are now refused as write places (a
+  spool, a `[broker]` or `[launch] write_to` folder, an `allowWrite` entry), as `HOME`'s are.
+  The committed project settings (`--project`) still name no account home; its personal file
+  (`settings.local.json`) denies them, also when the account's home folder lies below `HOME`.
+- The hook counts the shell as confined only when `denyWrite` also holds what install denies
+  beyond phiward's own files (every profile's `settings.json` and `.claude.json`, the shell's
+  startup files), where that lies in a folder the session may write (the project, `allowWrite`,
+  `additionalDirectories`; not a temporary folder). `doctor` and the `[no_phi]` relaxing judge
+  the shell the same way. Before, a shell command could rewrite a profile kept in the project.
+  With settings from an older install, run install again.
+- A recorded link to another home's `~/.claude` did not guard the `.claude.json` beside its
+  target (that home's own): the hook let a file tool write it. It now refuses that write too.
 - Upgrade if you set `CLAUDE_CONFIG_DIR`. `launch` and gateway commands hid only `~/.claude`
   and `~/.claude.json`, so a `launch` session or a gateway command could read Claude Code's
   login in the folder `CLAUDE_CONFIG_DIR` names. They now hide that folder (see Changed),

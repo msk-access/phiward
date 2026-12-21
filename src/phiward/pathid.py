@@ -379,6 +379,28 @@ def home(env=None) -> str:
     return env.get("HOME") or os.path.expanduser("~")
 
 
+def other_home(env=None) -> str:
+    """The account's home folder (the password database) when `HOME` of `env` is another folder
+    (a job that sets its own HOME), else "" (also when it cannot be found). The one lookup: a
+    folder whose identity cannot be read counts as another one, so more is hidden, never less."""
+    acct = account_home()
+    h = home(env)
+    if not acct or os.path.realpath(h) == acct:
+        return ""
+    ident = identity(acct)
+    if ident is not None and ident == identity(h):
+        return ""
+    return acct
+
+
+def homes(env=None) -> List[str]:
+    """`HOME`, and the account's home folder when it is another one (`other_home`): the home
+    folders whose credentials, startup places and phiward state every list covers. A job that
+    sets its own HOME still runs as the account, whose own tools read the account's home."""
+    acct = other_home(env)
+    return [home(env)] + ([acct] if acct else [])
+
+
 class RelativeConfigDir(ValueError):
     """$CLAUDE_CONFIG_DIR is set to a relative path, or one with a `..` part: which folder
     Claude Code reads is unknown."""
