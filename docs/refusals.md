@@ -277,8 +277,10 @@ code from its subfolders. Two cases have a step of their own:
   safe. For a `[broker] write_to` folder and a copy's destination, the message ends:
   so programs there could run later; remove it from PATH, then start Claude Code or your
   terminal again
-  For a `[launch] write_to` folder, launch says it as for the project (above): remove the empty
-  or relative entry from PATH, then start again.
+  For a `[launch] write_to` folder, the reason sits in launch's own message for the entry, which
+  ends "fix or remove it in [launch] write_to of the user config": an empty or relative entry
+  gets launch's words for the project (above, "remove it from PATH"), and an entry with `..`
+  gets the words above.
 
 **Linux below Landlock ABI 2.** The gateway uses Landlock as a second layer for its writes and
 runs nothing without it. It needs Linux 5.19 or newer with Landlock turned on
