@@ -1641,6 +1641,21 @@ the listed programs. Restart the broker. <code>phiward doctor</code> warns when 
 is not the current one, and says when it cannot tell (an older broker).</p>
 <p><strong>A copy out of a root.</strong> A copy may not take protected data out of the protected folders:
 the destination is not inside a protected path of the user config; results leave a root only as <code>phiward run</code> output (counts and summaries)</p>
+<p><strong>A write place and PATH.</strong> A <code>[broker] write_to</code> folder, a <code>[launch] write_to</code> folder and a
+copy's destination may not be a <code>PATH</code> folder, hold one or be inside one: a program there loads
+code from its subfolders. Two cases have a step of their own:
+- Your home folder (or a folder above it) on <code>PATH</code> makes every folder in your home folder count
+  as inside a <code>PATH</code> folder. The message says why and ends:
+  take that entry off PATH and keep programs in ~/bin
+- An empty, relative or <code>..</code> entry on <code>PATH</code> names a folder by where your shell stands (you may
+  stand in a results folder later) or by a link on the way, so no write place is known to be
+  safe. For a <code>[broker] write_to</code> folder and a copy's destination, the message ends:
+  so programs there could run later; remove it from PATH, then start Claude Code or your
+  terminal again
+  For a <code>[launch] write_to</code> folder, the reason sits in launch's own message for the entry, which
+  ends "fix or remove it in [launch] write_to of the user config": an empty or relative entry
+  gets launch's words for the project (above, "remove it from PATH"), and an entry with <code>..</code>
+  gets the words above.</p>
 <p><strong>Linux below Landlock ABI 2.</strong> The gateway uses Landlock as a second layer for its writes and
 runs nothing without it. It needs Linux 5.19 or newer with Landlock turned on
 (<a href="../setup/#1-requirements">setup.md</a>). The broker checks this when it starts, and its start line

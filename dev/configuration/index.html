@@ -2389,9 +2389,10 @@ and the derived protected folders. Details and limits:
 <li>An entry inside the project is dropped (the project is written already).</li>
 <li>launch refuses to start, naming the entry, for one that is a file or a link, has a link on
     its path, is inside or above a protected path, a derived folder or a pattern match, is <code>/</code>,
-    the home folder or above it, a dot-folder of the home folder, in <code>~/Library</code>, holds or is a
-    <code>PATH</code> folder, holds a phiward file (the config, the spool), or overlaps a <code>[broker]
-    write_to</code> folder or a credential. On Linux that refuses <code>/tmp</code>: it holds the default
+    the home folder or above it, a dot-folder of the home folder, in <code>~/Library</code>, is, holds or is
+    inside a <code>PATH</code> folder (your home folder on <code>PATH</code> makes that every folder in it; an empty,
+    relative or <code>..</code> <code>PATH</code> entry refuses every folder), holds a phiward file (the config, the
+    spool), or overlaps a <code>[broker] write_to</code> folder or a credential. On Linux that refuses <code>/tmp</code>: it holds the default
     Kerberos ticket cache.</li>
 <li>Not <code>[broker] write_to</code>: that one is the gateway's grant to write <em>inside</em> roots, hidden
     from a session; this one is what the session itself writes, and may never overlap a root or
@@ -2413,7 +2414,10 @@ and the derived protected folders. Details and limits:
     <code>~/Library</code> or a <code>PATH</code> folder, above a protected root, in a derived protected folder or a
     pattern match, that holds a names or pack file of the config, or that holds or is inside a
     phiward file or folder (the config, the code, the spool, the status file, the interpreter
-    folder) is a problem: the config is bad.</li>
+    folder) is a problem: the config is bad. So is every entry while <code>PATH</code> holds an empty,
+    relative or <code>..</code> entry; with your home folder on <code>PATH</code>, every entry in your home folder is
+    inside a <code>PATH</code> folder. Each message says the step
+    (<a href="../refusals/#the-gateway-phiward-run-and-phiward-copy">refusals.md</a>);</li>
 <li>an entry <strong>inside</strong> a protected root is fine: gateway commands write only in <code>write_to</code>
     folders (protected roots are read only for them), and what they write there stays
     protected.</li>

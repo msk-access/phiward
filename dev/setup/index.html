@@ -2484,8 +2484,9 @@ folder inside one. Use this for result folders, for example <code>~/projects/stu
   made there later makes phiward skip the entry.) <code>setup</code> shows
   the real path when you give a link.</li>
 <li>A write place cannot be <code>/</code>, your home folder or above it, in a dot-folder of your home folder
-  (<code>~/.ssh</code>, <code>~/.config</code>), in <code>~/Library</code> or a <code>PATH</code> folder, above a protected root, in a
-  derived protected folder or a pattern match, hold a names or pack file of the config, or hold
+  (<code>~/.ssh</code>, <code>~/.config</code>), in <code>~/Library</code> or a <code>PATH</code> folder (your home folder on <code>PATH</code> puts
+  every folder in it there; an empty, relative or <code>..</code> <code>PATH</code> entry refuses every place), above
+  a protected root, in a derived protected folder or a pattern match, hold a names or pack file of the config, or hold
   or be inside a phiward file or folder. It <strong>may</strong> sit inside a protected root: what is written
   there stays protected.</li>
 <li>Gateway commands write only in their own scratch folder and in these places: protected roots

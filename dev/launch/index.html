@@ -1748,7 +1748,8 @@ List those folders in your user config (a repo's <code>.phiward.toml</code> cann
 <li>inside or above a protected root, a derived folder or a pattern match;</li>
 <li><code>/</code>, the home folder or above it, a dot-folder of the home folder (<code>~/.config</code>,
     <code>~/.claude</code>, <code>~/.phiward</code>), in <code>~/Library</code>, or a folder that is, holds or is inside a
-    <code>PATH</code> folder (files there run later, outside launch);</li>
+    <code>PATH</code> folder (files there run later, outside launch; your home folder on <code>PATH</code> makes that
+    every folder in it, and an empty, relative or <code>..</code> <code>PATH</code> entry refuses every folder);</li>
 <li>a folder that holds a phiward file (the config, its code) or is the spool;</li>
 <li>inside Claude Code's config folder (<code>CLAUDE_CONFIG_DIR</code>; the project too), which no session
     can read;</li>
