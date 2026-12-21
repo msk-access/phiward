@@ -376,7 +376,8 @@ The grants. Nothing asks the operator at run time: what is not written here is r
     phiward file or folder (the config, the code, the spool, the status file, the interpreter
     folder) is a problem: the config is bad. So is every entry while `PATH` holds an empty,
     relative or `..` entry; with your home folder on `PATH`, every entry in your home folder is
-    inside a `PATH` folder. Each message says the step ([refusals.md](refusals.md#the-gateway-phiward-run-and-phiward-copy));
+    inside a `PATH` folder. Each message says the step
+    ([refusals.md](refusals.md#the-gateway-phiward-run-and-phiward-copy));
   - an entry **inside** a protected root is fine: gateway commands write only in `write_to`
     folders (protected roots are read only for them), and what they write there stays
     protected.

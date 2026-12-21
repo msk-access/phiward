@@ -187,7 +187,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   refused while `PATH` holds an empty, relative or `..` entry. Such an entry names a folder by
   where your shell stands (it may stand in a results folder later) or by a link on the way, so
   a program the gateway writes there could run in your shell. Before, these entries were
-  skipped. The message says to remove the entry from `PATH`.
+  skipped. The message says to remove the entry from `PATH`. With a `[broker] write_to` set,
+  that makes the whole config unusable while the entry is there: every guarded action, install
+  and pin refuse until it is removed (a trailing `:`, as `PATH=$X:$PATH` with `X` unset, is
+  one).
 - With your home folder (or a folder above it) on `PATH`, every write place in your home folder
   is still refused (a program there loads code from its subfolders), but the message now says
   why and the step: take that entry off `PATH` and keep programs in `~/bin`.

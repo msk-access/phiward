@@ -967,10 +967,10 @@ def runs_later_problem(full: str, env: Optional[Dict[str, str]] = None) -> str:
 PATH_UNKNOWN = ("PATH holds an empty, relative or `..` entry (a leading or trailing `:`, `::`, "
                 "`.`, a name without a leading `/`): it names a folder by where your shell "
                 "stands or by a link on the way, so programs there could run later; remove it "
-                "from PATH")
-PATH_HOME = ("PATH holds your home folder or a folder above it, so every folder in it counts as "
-             "inside a PATH folder (programs there load code from their subfolders); take that "
-             "entry off PATH and keep programs in ~/bin")
+                "from PATH, then start Claude Code or your terminal again")
+PATH_HOME = ("PATH holds your home folder or a folder above it, so every folder below that "
+             "entry counts as inside a PATH folder (programs there load code from their "
+             "subfolders); take that entry off PATH and keep programs in ~/bin")
 
 
 def no_phi_match(cfg: "Config", project: str,
