@@ -442,7 +442,7 @@ def spool_problem(cfg: "Config", env: Optional[Dict[str, str]] = None) -> str:
     named = env.get("PHIWARD_SPOOL", "")
     if named and not named.startswith("/"):
         return "it is not an absolute path"
-    from phiward import claude_settings  # it imports this module
+    from phiward import claude_settings, paths  # they import this module
     spool = spool_dir(env)
     if os.path.islink(spool):  # launch would not use it (write_places): name the real folder
         return "it is a link; name the real folder"
@@ -452,6 +452,7 @@ def spool_problem(cfg: "Config", env: Optional[Dict[str, str]] = None) -> str:
               + [os.path.realpath(os.path.expanduser(f)) for f in cfg.names_from]
               + [os.path.realpath(os.path.expanduser(p)) for p in cfg.packs if "/" in p]
               + list(cfg.all_roots) + _spool_credentials(env, cfg))
+    protected = paths.ProtectedSet(cfg.all_roots, cfg.patterns)  # the patterns too
     # what tools run later from a folder (a repository's hooks, an editor's tasks): launch makes
     # it read-only in the project and the write_to folders only, so the spool holds none
     later = {pathid.fold(n) for n in (".git",) + claude_settings.RUNS_LATER_DIRS
@@ -462,10 +463,10 @@ def spool_problem(cfg: "Config", env: Optional[Dict[str, str]] = None) -> str:
             return why
         # before runs_later_problem, which names the place: install and doctor say it to an
         # agent too, and a protected path is not for its eyes
-        for b in banned:
-            if _deny_inside(full, b) or _deny_inside(b, full):
-                return ("it is, holds or is inside a place no session may write (phiward's own "
-                        "files, a protected path or a credential)")
+        if any(_deny_inside(full, b) or _deny_inside(b, full) for b in banned) or \
+                protected.relation(full) in (paths.INSIDE, paths.ABOVE):
+            return ("it is, holds or is inside a place no session may write (phiward's own "
+                    "files, a protected path or a credential)")
         why = runs_later_problem(full, env) if full not in (default, os.path.realpath(default)) \
             else ""
         if why:
@@ -474,14 +475,26 @@ def spool_problem(cfg: "Config", env: Optional[Dict[str, str]] = None) -> str:
             return "it is in a git folder or a folder other tools run code from"
     seen = 0
     unread: List[OSError] = []
-    for _top, dirs, files in os.walk(spool, onerror=unread.append):  # links listed, not followed
-        for name in dirs + files:
+    todo = [spool]  # a list, not os.walk: before 3.12 it recursed, and deep folders raised
+    while todo:
+        try:
+            with os.scandir(todo.pop()) as found:
+                entries = list(found)
+        except OSError as exc:
+            unread.append(exc)
+            continue
+        for entry in entries:
             seen += 1
             if seen > SPOOL_WALK:
                 return f"it holds more than {SPOOL_WALK} entries, too many to check"
-            if pathid.fold(name) in later:  # its name only, not the folders above it
-                return (f"it holds a {pathid.fold(name)} entry, a git folder or a file other tools "
-                        "run code from")
+            if pathid.fold(entry.name) in later:  # its name only, not the folders above it
+                return (f"it holds a {pathid.fold(entry.name)} entry, a git folder or a file "
+                        "other tools run code from")
+            try:
+                if entry.is_dir(follow_symlinks=False):  # links listed, not followed
+                    todo.append(entry.path)
+            except OSError as exc:
+                unread.append(exc)
     if os.path.lexists(spool) and not os.path.isdir(spool):
         return "it is not a folder"
     if unread and os.path.lexists(spool):  # a folder that cannot be read is not known to be clean

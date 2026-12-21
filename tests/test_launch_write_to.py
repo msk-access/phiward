@@ -20,10 +20,12 @@ Made-up trees only (`FAKE-PT-0001`; tests/conftest.py)."""
 
 import json
 import os
+import shutil
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -269,6 +271,8 @@ SPOOL_REFUSALS = {
     "in HOME/.phiward": lambda t: str(t / "home" / ".phiward" / "sp"),
     "a link into HOME/.phiward": _spool_link_into_phiward, "a link": _spool_a_link,
     "in a protected root": lambda t: str(t / "phi" / "sp"),
+    "in a protected pattern": lambda t: str(t / "runs" / "run1" / "panel" / "sp"),
+    "above a protected pattern": lambda t: str(t / "runs"),
     "above phiward's code": lambda t: str(Path(config.__file__).parents[1]),
     "in HOME/.ssh": lambda t: str(t / "home" / ".ssh" / "sp"),
     "a dot-folder of HOME": lambda t: str(t / "home" / ".zshrc.d"),
@@ -294,14 +298,25 @@ def test_a_spool_the_session_may_not_write_stops_the_start(tree, monkeypatch, ca
 
 
 @pytest.mark.parametrize("spool", [(), ("own-spool",), ("home", "spool"), ("home", ".phiward-spool"),
-                                   ("/tmp", "phiward-own-spool")])
+                                   ("/tmp",), ("deep",)])
 def test_a_spool_of_its_own_is_no_problem(tree, spool):
-    """The default (unset, or named as it is), one under /tmp (a link on macOS) or the home."""
+    """The default (unset, or named as it is), one under /tmp (a link on macOS) or the home, and
+    one with folders nested deeper than Python's recursion limit (os.walk recursed before 3.12)."""
     cfg = config.load(str(tree / "repo"))
     env = {k: v for k, v in os.environ.items() if k != "PHIWARD_SPOOL"}
-    if spool:
-        env["PHIWARD_SPOOL"] = str(tree.joinpath(*spool))
-    assert config.spool_problem(cfg, env) == ""
+    made = tempfile.mkdtemp(prefix="phiward-own-spool-", dir="/tmp") if spool == ("/tmp",) else ""
+    if spool:  # under /tmp: a folder of this test's own, nothing else of the host's
+        env["PHIWARD_SPOOL"] = made or str(tree.joinpath(*spool))
+    if spool == ("deep",):
+        os.makedirs(str(tree.joinpath("deep", *["d"] * 250)))
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(200)
+    try:
+        assert config.spool_problem(cfg, env) == ""
+    finally:
+        sys.setrecursionlimit(limit)
+        if made:
+            shutil.rmtree(made)
 
 
 def test_launch_write_problem_answers_for_one_folder(tree):

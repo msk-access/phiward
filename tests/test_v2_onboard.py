@@ -321,6 +321,16 @@ def test_install_refuses_an_agent_chosen_spool(tree, monkeypatch, spool):
     assert str(tree / "phi") not in said and "FAKE-PT-0001" not in said, said
 
 
+def test_doctor_reports_a_bad_spool_before_setup(tree, monkeypatch):
+    # with no protected paths doctor stops at the setup step: the spool is reported before it
+    empty = tree / "home" / "empty.toml"
+    empty.write_text("")
+    monkeypatch.setenv("PHIWARD_CONFIG", str(empty))
+    monkeypatch.setenv("PHIWARD_SPOOL", str(tree / "home" / "Library" / "LaunchAgents"))
+    d = ph(["doctor"], tree / "repo", stdin="")
+    assert "PROBLEM: PHIWARD_SPOOL" in d.stdout and "phiward setup" in d.stdout, d.stdout
+
+
 def test_the_service_refuses_an_xdg_override(tree, monkeypatch):
     monkeypatch.delenv("PHIWARD_CONFIG", raising=False)
     monkeypatch.delenv("PHIWARD_SPOOL", raising=False)
