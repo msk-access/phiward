@@ -187,8 +187,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   one: a link on the way decides where it leads, and the session could make that link lead into
   the project (before, `<project>/x/../../bin` passed the start check). The step: remove it from
   `PATH` (or write it as the folder it leads to, when that is outside the project), then start
-  again. An activated `.venv` written with `..` still gets the `deactivate` step. doctor does
-  not name a `..` entry that leads out of the project. For a `[launch] write_to` folder, launch
+  again. An activated `.venv` written with `..` still gets the `deactivate` step. Without
+  `--show-paths`, doctor names an absolute `..` entry that leads out of the project as "an
+  entry" (a relative entry is named as written, as before). The project scan still runs while
+  such an entry is on `PATH`. For a `[launch] write_to` folder, launch
   and the write-place check now give the same reason.
 - A `[broker] write_to` folder, a `[launch] write_to` folder and a copy's destination are
   refused while `PATH` holds an empty, relative or `..` entry. Such an entry names a folder by
