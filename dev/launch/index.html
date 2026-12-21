@@ -1616,8 +1616,9 @@ team.</p>
   it off PATH), then start again</code>. Run <code>deactivate</code> before <code>launch</code>; inside the session, use
   <code>.venv/bin/python</code> or <code>uv run</code>. For another entry (direnv), take it off <code>PATH</code> (<code>direnv deny</code>).
   An empty entry (a leading or trailing <code>:</code>, or <code>::</code>), <code>.</code> or another relative entry is refused
-  too: it names the folder your shell is in, the project or a folder of it. Remove it from
-  <code>PATH</code>, then start again.</li>
+  too: it names the folder your shell is in, the project or a folder of it. So is an entry with a
+  <code>..</code> part (a link on the way decides where it leads). Remove it from <code>PATH</code> (or write a <code>..</code>
+  entry as the folder it leads to, when that is outside the project), then start again.</li>
 <li><code>--resume</code> and <code>-c</code> find this project's earlier <code>launch</code> sessions
   (<a href="#when-a-session-ends">When a session ends</a>).</li>
 <li><code>launch</code> refuses to start when the masking check fails: <code>the masking check failed: ...; run
