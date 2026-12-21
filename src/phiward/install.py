@@ -255,10 +255,18 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
     home = pathid.home()
     sp = (lambda xs: _sandbox_paths(list(xs), home))  # ~/... under the home folder
     secret = [h for h in hidden.paths(None, cfg, session=True) if h not in cfg.all_roots]
+    # and the login files of every other profile: the same wiring goes into each one's settings
+    secret += [h for h in hidden.profile_logins(dict(os.environ))
+               if h not in secret and h not in cfg.all_roots]
     if project:
         hook_cmd, note_cmd, prompt_cmd = ({"command": c} for c in (
             PROJECT_HOOK, PROJECT_NOTE, PROJECT_PROMPT_HOOK))
         secret = [h for h in secret if h.startswith(home.rstrip("/") + "/")]
+        # no profile's login files but the default ~/.claude's: this file is the same for
+        # every writer; the local file names this writer's own (_own_logins)
+        mine = _own_logins(home)
+        # sorted: the order must not depend on which profile this writer uses
+        secret = sorted(h for h in secret if h not in mine)
         rel, _other = _project_split(cfg, project_dir or os.getcwd())
         roots_sb, roots_rules = rel, [f"Read({r})" for r in rel] + [f"Read({r}/**)" for r in rel] \
             + [f"Edit({r})" for r in rel] + [f"Edit({r}/**)" for r in rel]
@@ -275,6 +283,9 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
         roots_sb = sp(cfg.all_roots)
         roots_rules = permission_rules(list(cfg.all_roots), home)
         guard = [g for g in config.guard_files() + config.command_paths(cfg) + config.listed_in_home(cfg) if g not in cfg.all_roots]
+        # every profile's own wiring: a session in one profile must not rewrite another's
+        from phiward import claude_settings as _cs
+        guard += [g for g in _cs.profile_settings(home) if g not in guard]
         allow = sp([config.spool_dir()])
         # Kerberos caches made later with other names (sssd: krb5cc_<uid>_XXXX); on Linux only
         # the operator's: the sandbox mounts every match (hidden.sandbox_ticket_globs)
@@ -709,6 +720,35 @@ def user_wiring_current(cfg: config.Config, home: str) -> bool:
     return merge(current, wiring(cfg, version=version)) == current
 
 
+def _own_profiles(home: str) -> List[str]:
+    """This writer's Claude Code profile folders other than the default `~/.claude`, in each
+    spelling (as named, and where it leads): its CLAUDE_CONFIG_DIR, its recorded folders, the
+    account home's. Not one that is the home folder or above it (only its login files are
+    hidden then, and they are the default's)."""
+    from phiward import claude_settings
+    default = os.path.normpath(os.path.join(home, ".claude"))
+    default_real = os.path.realpath(default)
+    out: List[str] = []
+    for c in claude_settings.profile_dirs(home):
+        n, r = os.path.normpath(c), os.path.realpath(c)
+        if pathid.inside(os.path.realpath(home), r):
+            continue
+        out += [x for x in (n, r) if x not in (default, default_real) and x not in out]
+    return out
+
+
+def _own_logins(home: str) -> Set[str]:
+    """What the hidden list names only for this writer's own profiles (`_own_profiles`): each
+    folder and the login files inside it. Not the standard entries that happen to be inside
+    one (a CLAUDE_CONFIG_DIR of ~/.config holds ~/.config/gh): every writer has those."""
+    from phiward import hidden
+    out: Set[str] = set()
+    for m in _own_profiles(home):
+        out.add(m)
+        out.update(x for x in hidden._logins(m, home) if pathid.inside(x, m))
+    return out
+
+
 def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     """What `--project` writes into `.claude/settings.local.json` (personal, not committed):
     everything the committed file leaves out: the user's own protected roots (and repo roots
@@ -719,8 +759,12 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     home = pathid.home()
     sp = (lambda xs: _sandbox_paths(list(xs), home))
     _rel, roots = _project_split(cfg, project_dir or os.getcwd())
-    machine = [h for h in hidden.paths(None, cfg, session=True)
-               if h not in cfg.all_roots and not h.startswith(home.rstrip("/") + "/")]
+    # and this writer's own profiles under the home folder, which the committed file leaves out
+    mine = _own_logins(home)
+    machine = [h for h in dict.fromkeys(hidden.paths(None, cfg, session=True)
+                                        + hidden.profile_logins(dict(os.environ)))
+               if h not in cfg.all_roots and (not h.startswith(home.rstrip("/") + "/")
+                                              or h in mine)]
     guard = [g for g in config.guard_files() + config.command_paths(cfg) + config.listed_in_home(cfg) if g not in cfg.all_roots]
     globs = hidden.sandbox_ticket_globs()
     spool = config.spool_dir()
@@ -859,6 +903,77 @@ def _read(target: str) -> "Tuple[int, str, Dict[str, Any], bool]":
     except _Dup:
         dup = True
     return 0, text, current, dup
+
+
+def _other_problem(target: str) -> str:
+    """Why another profile's settings file cannot be merged (as `_read` refuses it: a link, not
+    a plain file, not a JSON object); "" when it can, or is missing."""
+    from phiward import safeio
+    try:
+        text = safeio.read_text(target)
+        if text.strip() and not isinstance(json.loads(text), dict):
+            return "it is not a JSON object"
+    except FileNotFoundError:
+        return ""
+    except safeio.UnsafeFile as exc:
+        return f"{exc}; make it a plain file"
+    except (OSError, ValueError) as exc:
+        return f"it cannot be read as JSON ({type(exc).__name__})"
+    return ""
+
+
+def _temporary(folder: str) -> bool:
+    """Whether `folder` is right inside a temporary folder (`mktemp -d`): a profile a script
+    makes for one run, whose settings are not written."""
+    import tempfile
+    temps = {os.path.realpath(t) for t in (tempfile.gettempdir(), "/tmp", "/var/tmp",
+                                          os.environ.get("TMPDIR", "")) if t.startswith("/")}
+    return any(os.path.realpath(os.path.dirname(f)) in temps
+               for f in (os.path.normpath(folder), os.path.realpath(folder)))
+
+
+def _other_targets(target: str, confs: List[str]) -> List[str]:
+    """The settings files of the other Claude Code profiles (`confs`: ~/.claude, then each
+    recorded folder) that get the same wiring: each folder that exists and that only you can
+    write, not one right inside a temporary folder. A skipped folder, or a settings file that
+    is a link or not JSON, is named."""
+    out: List[str] = []
+    seen = {os.path.realpath(target)}
+    temporary = 0
+    for c in confs:
+        t = os.path.join(c, "settings.json")
+        try:
+            if not os.path.isdir(c) or os.path.realpath(t) in seen:
+                continue
+            seen.add(os.path.realpath(t))
+            if c != confs[0] and _temporary(c):
+                temporary += 1
+                continue
+            st = os.stat(c)
+        except OSError:
+            continue  # gone meanwhile
+        why = ("the folder is not one only you can write"
+               if st.st_uid != os.getuid() or st.st_mode & 0o022 else
+               # recorded by its real path: one that became a link is not written through
+               "the folder is a link now" if os.path.islink(c) and c != confs[0] else
+               # the default folder of another HOME (a job's own): its wiring names that
+               # HOME's files, which only an install with that HOME knows
+               f"it may be the ~/.claude of another HOME: run install with HOME="
+               f"{os.path.dirname(c)}, or with CLAUDE_CONFIG_DIR={c} if you use it so"
+               if c != confs[0] and os.path.basename(c) == ".claude" else
+               _other_problem(t))
+        if why:
+            # the wiring names every protected path: never into a folder another can write;
+            # and a profile's own file problem does not stop this one's install
+            print(f"install: not written: {t}: {why}. Fix it, or if you no longer use that "
+                  "profile, remove its line from ~/.phiward/claude-config-dirs; then run "
+                  "install again.", file=sys.stderr)
+            continue
+        out.append(t)
+    if temporary:
+        print(f"install: not written: the settings of {temporary} profile(s) right inside a "
+              "temporary folder (a script's one run).", file=sys.stderr)
+    return out
 
 
 def _diff(target: str, before_text: str, after_text: str) -> List[str]:
@@ -1047,10 +1162,14 @@ class Preview:
     instead), the notes of the operator's own values it overwrites, and the full diff."""
 
     def __init__(self, target: str, want: Dict[str, Any], before_text: str,
-                 lines: Optional[List[str]], warn: List[str], diff: List[str], notes: List[str]):
+                 lines: Optional[List[str]], warn: List[str], diff: List[str], notes: List[str],
+                 others: Optional[List[str]] = None):
         self.target, self.want, self.before_text = target, want, before_text
         self.lines, self.warn, self.diff, self.notes = lines, warn, diff, notes
         self.unchanged = not diff
+        # the settings of the other Claude Code profiles: the same wiring, with the same yes
+        self.others = others or []
+        self.others_text: Dict[str, str] = {}  # what each of them held when it was shown
 
 
 def preview(p: Prepared) -> "Preview | int":
@@ -1067,8 +1186,61 @@ def preview(p: Prepared) -> "Preview | int":
     lines = None if dup else summary(current, after)
     if diff and not lines:
         lines = None  # a change with no line: the full diff (fail-closed)
-    return Preview(target, want, before_text, lines, warn + p.kept, diff,
-                   [n for n in p.notes if n not in p.kept])
+    # the other profiles' files: their notes on the screen, their diffs in the full diff, so
+    # the yes covers what is written there too
+    others: List[str] = []
+    shown: Dict[str, str] = {}
+    for t, w in ([] if p.project else p.targets[1:]):
+        c, bt, cur, _d = _read(t)
+        aft = None if c else _merged(t, cur, w)
+        if aft is None:  # changed since prepare looked, or cannot be merged: named, skipped
+            continue
+        warn += [f"{t}: {n}" for n in _env_notes(cur, aft) + _own_notes(cur, aft)
+                 + _network_notes(cur, aft)]
+        if aft != cur:
+            diff += _diff(t, bt, _text(aft))
+        others.append(t)
+        shown[t] = bt
+    pv = Preview(target, want, before_text, lines, warn + p.kept, diff,
+                 [n for n in p.notes if n not in p.kept], others)
+    pv.unchanged = same  # of the first file: the others are written by write_others
+    pv.others_text = shown
+    return pv
+
+
+def write_others(pv: Preview) -> int:
+    """setup, after the yes for `pv`: merge the same wiring into the other profiles' settings
+    (`Preview.others`), each only while it holds what was shown."""
+    code = 0
+    for t in pv.others:
+        c, before_text, current, _dup = _read(t)
+        if not c and before_text != pv.others_text.get(t):
+            print(f"install: {t} changed after it was shown; not written. Run "
+                  "`(cd ~ && phiward install claude --user --write)` for that profile.")
+            continue
+        after = (_merged(t, current, pv.want) if not c else current)
+        if after is None:
+            c = 3
+        elif not c and after != current:
+            c = _put(t, before_text, _text(after))
+        if c:
+            print(f"install: {t} was not written; run "
+                  "`(cd ~ && phiward install claude --user --write)` to write it.")
+        code = code or c
+    return code
+
+
+def _merged(target: str, current: Dict[str, Any],
+            want: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """`merge(current, want)`, or None after the refusal is printed: a settings object whose
+    parts have another shape than Claude Code's (`"hooks": []`) cannot take the wiring."""
+    try:
+        return merge(current, want)
+    except (AttributeError, TypeError, KeyError, IndexError) as exc:
+        print(f"install: not written: {target}: its settings have a part of another shape than "
+              f"Claude Code's ({type(exc).__name__}). Fix it, then run install again.",
+              file=sys.stderr)
+        return None
 
 
 def _write_shown(target: str, want: Dict[str, Any], before_text: str) -> int:
@@ -1082,17 +1254,29 @@ def _write_shown(target: str, want: Dict[str, Any], before_text: str) -> int:
     if now_text != before_text:
         print(f"install: {target} changed after it was shown; nothing was written.")
         return CHANGED
-    return _put(target, before_text, _text(merge(current, want)))
+    after = _merged(target, current, want)
+    return 3 if after is None else _put(target, before_text, _text(after))
 
 
 def _put(target: str, before_text: str, after_text: str) -> int:
-    """Write `after_text` to `target`, `before_text` to its backup when there was a file."""
+    """Write `after_text` to `target`, only while it still holds `before_text`, the text it was
+    read with (else CHANGED: another program's edit since is kept); `before_text` to its backup
+    when there was a file."""
     from phiward import safeio
     os.makedirs(os.path.dirname(target), exist_ok=True)
     try:
-        if before_text:
+        seen = before_text.encode("utf-8") if before_text else safeio.snapshot(target)
+        if seen:  # read as empty or missing: still so, else another program wrote it
+            if not before_text or safeio.snapshot(target) != seen:  # a stale read keeps
+                raise safeio.Changed(f"{target} changed since it was read")  # the old backup
             safeio.write_new(target + ".phiward.bak", before_text, mode=0o600)
-        safeio.write_new(target, after_text, mode=0o644)
+        # a private file stays private: its own bits, never more than 0644
+        mode = stat.S_IMODE(os.lstat(target).st_mode) & 0o644 if seen is not None else 0o644
+        safeio.replace_checked(target, seen, after_text, mode=mode)
+    except safeio.Changed:
+        print(f"install: {target} changed after it was read; nothing was written. Run install "
+              "again to see its changes.", file=sys.stderr)
+        return CHANGED
     except OSError as exc:
         print(f"install refused: {target} cannot be written ({exc})", file=sys.stderr)
         return 3
@@ -1105,7 +1289,9 @@ def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str])
     code, before_text, current, _dup = _read(target)
     if code:
         return code
-    after = merge(current, want)
+    after = _merged(target, current, want)
+    if after is None:
+        return 3
     after_text = _text(after)
     if after_text == before_text or after == current:
         print(f"{target} already has the phiward wiring.")
@@ -1186,7 +1372,13 @@ USAGE = ("usage: phiward install claude [--user|--project] [--no-hooks] "
 HELP = USAGE + """
 
 Options:
-  --user       the user settings, ~/.claude/settings.json (the default)
+  --user       the user settings, ~/.claude/settings.json (the default), or the one in
+               $CLAUDE_CONFIG_DIR; also those of each Claude Code config folder phiward
+               recorded (~/.phiward/claude-config-dirs) and of ~/.claude, when they exist
+               and only you can write them (not one right inside a temporary folder, which
+               it counts, nor another folder named .claude: run install with that HOME,
+               or with CLAUDE_CONFIG_DIR set to it); it names a folder it skips, and a
+               settings file that is a link or not JSON
   --project    the project settings: .claude/settings.json for what every contributor
                shares, and .claude/settings.local.json for this machine's own entries
   --no-hooks   write only the sandbox and permission settings, not the hooks (the hooks
@@ -1283,9 +1475,15 @@ def main(argv: List[str]) -> int:
                 print(f"// {n}")
             print(json.dumps(w, indent=2))
         return 0
-    code = 0
-    for t, w in p.targets:
-        code = code or _write(t, w, p.notes, argv)
+    (t0, w0), others = p.targets[0], p.targets[1:]
+    code = _write(t0, w0, p.notes, argv)
+    for t, w in ([] if code else others):
+        # another profile's file: declined or not writable, it does not stop this one's install
+        code_other = _write(t, w, p.notes, argv)
+        if code_other and not p.project:
+            print(f"install: {t} was not written; run install again to write it.")
+        if p.project:
+            code = code or code_other
     return code or after_write(p.project)
 
 
@@ -1414,16 +1612,22 @@ def prepare(argv: List[str]) -> "Prepared | int":
         if code:
             return code
     targets = [(target, want)]
-    if "--write" in argv and not project:
-        # the record after_write adds this folder to: one that cannot be read refuses now,
-        # before a settings file is written (also with no CLAUDE_CONFIG_DIR set). Printing
-        # writes nothing and its wiring does not read the record
+    if not project:
+        # every Claude Code profile phiward knows gets the same wiring: each session hides the
+        # token file of every recorded folder (hidden.credentials), so a profile whose settings
+        # lack one would have its shell refused as not confined. The record after_write adds
+        # this folder to: one that cannot be read refuses now, before a settings file is
+        # written (also with no CLAUDE_CONFIG_DIR set); printing writes nothing, so it prints
+        # this profile's wiring
         from phiward import hidden
         try:
-            hidden.recorded(dict(os.environ))
+            confs = [os.path.join(home, ".claude")] + hidden.recorded(dict(os.environ))
         except hidden.RecordError as exc:
-            print(f"install refused: {exc}. No settings file was written.", file=sys.stderr)
-            return 3
+            if "--write" in argv:
+                print(f"install refused: {exc}. No settings file was written.", file=sys.stderr)
+                return 3
+            confs = []
+        targets += [(t, want) for t in _other_targets(target, confs)]
     if project:
         # this machine's entries go to the personal file, which is not committed
         targets.append((os.path.join(cwd, ".claude", "settings.local.json"), local_wiring(cfg, cwd)))

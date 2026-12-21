@@ -1123,6 +1123,10 @@ def wire(pv: Any) -> Optional[bool]:
     code = 0 if pv.unchanged else install._write_shown(pv.target, pv.want, pv.before_text)
     if code == install.CHANGED:
         return None
+    # another profile's file that cannot be written does not stop this one's wiring: it is
+    # named (write_others), and install writes it later
+    if code == 0:
+        install.write_others(pv)
     return code == 0 and install.after_write(False) == 0
 
 
@@ -1141,6 +1145,9 @@ def _wiring_screen(ask: Ask, pv: Any, home: str) -> None:
     else:
         ask.items([f"  {ln}" for ln in pv.lines], hang=4)
     ask.items([f"  ! {w}" for w in pv.warn], hang=4)
+    if pv.others:
+        ask.say("  The same wiring goes into the settings of your other Claude Code profiles:")
+        ask.items([f"  {o}" for o in pv.others], hang=4)
     ask.say("  It also writes the file for `claude --settings` and phiward's state folders.")
 
 

@@ -6,6 +6,7 @@ cannot exist (a folder another program could write would let it plant a .pyc the
 import importlib.util
 import json
 import os
+import stat
 import subprocess
 import sys
 
@@ -727,9 +728,10 @@ def test_a_big_real_code_folder_gets_its_own_step(tree, monkeypatch):
 # --- round 15 (UX): install writes the file doctor reads
 
 
-@pytest.mark.parametrize("case", ["one", "bad-record"])
+@pytest.mark.parametrize("case", ["one", "profiles", "declined", "bad-record"])
 def test_install_writes_the_user_settings_where_claude_code_reads_them(tree, monkeypatch, case,
                                                                        capsys):
+    import tempfile
     from phiward import install
     from helpers import Tty
     cfgdir = tree / "home" / "cfgdir"
@@ -747,13 +749,96 @@ def test_install_writes_the_user_settings_where_claude_code_reads_them(tree, mon
         assert "claude-config-dirs" in capsys.readouterr().err
         assert not (tree / "home" / ".claude" / "settings.json").exists()
         return
+    home = tree / "home"
+    other = tree / "other"  # another profile phiward recorded, with a sign-in token file
+    shared = tree / "shared"  # a recorded folder others can write: not written
+    linked = tree / "linked"  # a profile whose settings file is a link: named, not written
+    hop = tree / "hop"  # a recorded folder that became a link: named, not written through
+    if case == "declined":  # no to another profile's file: this one's install still ends
+        (home / ".claude").mkdir()
+        answers = iter(["y", "n"])
+        monkeypatch.setattr("builtins.input", lambda _q="": next(answers))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfgdir))
+        assert install.main(["claude", "--user", "--write"]) == 0
+        assert (cfgdir / "settings.json").is_file()
+        assert not (home / ".claude" / "settings.json").exists()
+        from phiward import hidden
+        assert str(cfgdir) in hidden.paths({"HOME": str(home)})  # after_write ran
+        return
+    job = tree / "jobhome" / ".claude"  # another HOME's default folder: named, not written
+    if case == "profiles":
+        job.mkdir(parents=True, mode=0o700)
+        temp = tempfile.mkdtemp()  # `CLAUDE_CONFIG_DIR=$(mktemp -d) claude`: not written
+        (tree / "real").mkdir(mode=0o700)
+        hop.symlink_to(tree / "real")
+        linked.mkdir(mode=0o700)
+        (linked / "settings.json").symlink_to(tree / "elsewhere.json")
+        other.mkdir(mode=0o700)
+        (other / ".credentials.json").write_text("FAKE-CRED-0001\n")
+        (other / ".claude.json").write_text("{}\n")  # its own session hides it too
+        (other / "settings.json").write_text("{}\n")  # private settings: stay private
+        os.chmod(other / "settings.json", 0o600)
+        (home / ".claude" / "backups").mkdir(parents=True)  # the default profile, with a login
+        (home / ".claude" / "settings.json").write_text("")  # empty and private: stays so
+        os.chmod(home / ".claude" / "settings.json", 0o600)
+        shared.mkdir()
+        os.chmod(shared, 0o777)
+        rec = home / ".phiward" / "claude-config-dirs"
+        rec.parent.mkdir(exist_ok=True)
+        bad = tree / "badshape"  # settings phiward cannot merge into: named, not written
+        bad.mkdir(mode=0o700)
+        (bad / "settings.json").write_text('{"hooks": []}\n')
+        rec.write_text(f"{other}\n{tree / 'gone'}\n{shared}\n{linked}\n{hop}\n{temp}\n{job}\n"
+                       f"{bad}\n")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfgdir))
+    if case == "profiles":  # setup's screen: the same profiles, none stops it
+        assert isinstance(install.preview(install.prepare(["claude", "--user", "--write"])),
+                          install.Preview)
     assert install.main(["claude", "--user", "--write", "--yes"]) == 0
     assert (cfgdir / "settings.json").is_file()
-    assert not (tree / "home" / ".claude" / "settings.json").exists()
+    assert (home / ".claude" / "settings.json").exists() == (case == "profiles")
+    if case == "profiles":
+        # one run: no profile's hook finds a hidden path its settings do not deny (the hook's
+        # own check), so none has its shell refused because another profile was recorded
+        from phiward import claude_settings, config, hidden
+        cfg = config.load("/")
+        for penv in ({"HOME": str(home)}, {"HOME": str(home), "CLAUDE_CONFIG_DIR": str(cfgdir)},
+                     {"HOME": str(home), "CLAUDE_CONFIG_DIR": str(other)}):
+            secret = [h for h in hidden.for_sandbox(hidden.paths(penv, cfg, session=True), cfg)
+                      if os.path.lexists(h)]
+            assert str(other / ".credentials.json") in secret, penv
+            # and its own shell snapshots: Claude Code sources them before each shell command
+            mine = claude_settings.user_dir(str(home), penv)
+            deny = json.loads(open(os.path.join(mine, "settings.json")).read())["sandbox"][
+                "filesystem"]["denyWrite"]
+            # (no patterns: whether this Claude Code takes them is another check)
+            r = claude_settings.shell_reason(str(tree / "repo"), str(home), cfg.all_roots,
+                                             [], config.guard_files(penv), env=penv,
+                                             hidden=secret)
+            assert r is None, (penv, r.text)
+            # and no session may rewrite another profile's wiring
+            for other_settings in claude_settings.profile_settings(str(home), penv):
+                assert any(d.endswith(other_settings) or d == "~/" + os.path.relpath(
+                    other_settings, home) for d in deny), (other_settings, deny)
+            for sub in ("shell-snapshots", "session-env"):
+                p = os.path.join(mine, sub)
+                assert any(d.endswith(p) or d == "~/" + os.path.relpath(p, home) for d in deny), \
+                    (p, deny)
+        assert not (shared / "settings.json").exists() and not (tree / "elsewhere.json").exists()
+        assert not os.path.exists(os.path.join(temp, "settings.json"))
+        os.rmdir(temp)
+        out = capsys.readouterr().err
+        assert str(shared) in out and str(linked / "settings.json") in out, out
+        assert str(hop) in out and not (tree / "real" / "settings.json").exists(), out
+        assert f"HOME={job.parent}" in out and not (job / "settings.json").exists(), out
+        assert str(bad / "settings.json") in out, out
+        assert (bad / "settings.json").read_text() == '{"hooks": []}\n'
+        for private in (other / "settings.json", home / ".claude" / "settings.json"):
+            assert '"PreToolUse"' in private.read_text(), private
+            assert stat.S_IMODE(os.stat(private).st_mode) == 0o600, private
     # recorded: the gateway hides it even from a broker started without CLAUDE_CONFIG_DIR
     from phiward import hidden
-    assert str(cfgdir) in hidden.paths({"HOME": str(tree / "home")})
+    assert str(cfgdir) in hidden.paths({"HOME": str(home)})
 
 
 def test_the_approval_question_defaults_to_yes_only_on_a_clean_first_run(tree):

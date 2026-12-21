@@ -291,6 +291,7 @@ def _guard_places(home: str, cfg: Optional[Config] = None) -> List[str]:
     places = config.guard_files() + [os.path.join(claude_settings.user_dir(home), n)
                                      for n in _SETTINGS]
     places += claude_settings.shell_code_paths(home)  # what the shell runs before a command
+    places += claude_settings.profile_settings(home)  # the other profiles' wiring
     places += claude_settings.sandbox_prefixes(home)  # the bwrap and socat the sandbox runs
     places += config.sandbox_denied()  # ~/.phiward (setup's micromamba, its work folder), ~/claude-env
     if cfg is not None:

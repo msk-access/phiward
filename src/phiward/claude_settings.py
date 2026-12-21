@@ -116,7 +116,8 @@ _ZSH_STARTUP = (".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout")
 def shell_code_paths(home: str, env: Optional[Mapping[str, str]] = None) -> List[str]:
     """What a shell runs before an agent's command: the bash, zsh and tcsh startup files (also under
     `$ZDOTDIR`), the files `$BASH_ENV` and `$ENV` name, Claude Code's shell snapshots (it
-    sources one before each Bash command), and its `session-env` folder (the files its hooks
+    sources one before each Bash command) and its `session-env` folder, of this profile,
+    `~/.claude` and each recorded one (the files its hooks
     write through `$CLAUDE_ENV_FILE`, which it also sources before each Bash command). A `phiward` function or alias planted there would
     stand in for phiward in a shell no kernel confines, so no file tool and no `exec` command
     may write them."""
@@ -129,9 +130,38 @@ def shell_code_paths(home: str, env: Optional[Mapping[str, str]] = None) -> List
         v = env.get(name, "")
         if v.startswith("/"):
             out.append(v)
-    out.append(os.path.join(user_dir(home, env), "shell-snapshots"))
-    out.append(os.path.join(user_dir(home, env), "session-env"))
+    # of every Claude Code profile phiward knows (install writes the same wiring into each)
+    for c in profile_dirs(home, env):
+        out += [os.path.join(c, "shell-snapshots"), os.path.join(c, "session-env")]
     return list(dict.fromkeys(os.path.normpath(p) for p in out))
+
+
+def profile_dirs(home: str, env: Optional[Mapping[str, str]] = None) -> List[str]:
+    """The config folders of every Claude Code profile phiward knows: this one, `~/.claude` and
+    each recorded one (only the first two when the record cannot be read: install refuses it,
+    and the hook refuses before any guard)."""
+    env = os.environ if env is None else env
+    confs = [user_dir(home, env), os.path.join(home, ".claude")]
+    from phiward import hidden
+    try:
+        confs += hidden.recorded(dict(env, HOME=home))
+    except hidden.RecordError:
+        pass
+    confs += hidden.account_claude(dict(env, HOME=home))
+    return list(dict.fromkeys(os.path.normpath(c) for c in confs))
+
+
+def profile_settings(home: str, env: Optional[Mapping[str, str]] = None) -> List[str]:
+    """The user settings file of every profile phiward knows, and its `.claude.json` (the MCP
+    servers its sessions start): no session may rewrite another profile's wiring (install
+    writes the same wiring into each)."""
+    out = []
+    for c in profile_dirs(home, env):
+        out += [os.path.join(c, "settings.json"), os.path.join(c, ".claude.json")]
+        # a home's default folder: Claude Code keeps that profile's .claude.json beside it
+        if os.path.basename(os.path.normpath(c)) == ".claude":
+            out.append(os.path.join(os.path.dirname(os.path.normpath(c)), ".claude.json"))
+    return list(dict.fromkeys(out))
 
 
 # variables a project's `env` must not set: they choose what the hook reads (where phiward's
@@ -1210,7 +1240,8 @@ def _claude_places(path: str, home: str, bases: Sequence[str],
                    memo: Optional[Dict[Any, Any]] = None) -> "Tuple[List[str], List[Tuple[str, str, bool]]]":
     """The Claude Code config folders that may hold `path`, and their settings and code
     places, by what they are, not their names: (the folders, [(place, kind, is a folder)]).
-    The folders: the user config folder, and the `.claude` of every folder above `path` (as
+    The folders: the user config folder of every known profile (`profile_dirs`), and the
+    `.claude` of every folder above `path` (as
     written and as it really leads) and above each of `bases` (the project, the working
     folder), each where it really leads (a `.claude` that is a link to `cfg` makes `cfg` one,
     also before `cfg` exists). The places: each child named in SETTINGS_NAMES, CODE_DIRS and
@@ -1231,7 +1262,12 @@ def _claude_places(path: str, home: str, bases: Sequence[str],
         if real and real not in real_folders:
             real_folders.append(real)
 
-    add(os.path.realpath(user_dir(home, env)))
+    # every profile phiward knows, not only this session's: install writes the same wiring
+    # into each, and each one's sessions run its skills, hooks and plugins
+    if ("pd", home) not in memo:
+        memo[("pd", home)] = profile_dirs(home, env)
+    for c in memo[("pd", home)]:
+        add(os.path.realpath(c))
     starts = [os.path.dirname(os.path.normpath(path)), os.path.dirname(os.path.realpath(path))]
     starts += [b for b in bases if b]
     for s in starts:

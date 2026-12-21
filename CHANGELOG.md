@@ -70,8 +70,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   (not a `--remote` request with `use_shared_connection = false`, whose ssh logs in itself
   and can read your credentials).
   `doctor` gives the number of recorded folders (`--show-paths` lists them). When it cannot
-  be read or written, `launch`, gateway commands and install refuse, the hook refuses while
-  `CLAUDE_CONFIG_DIR` is set, the project scan warns, `doctor` fails, and a `[no_phi]`
+  be read or written, `launch`, gateway commands, install and the hook refuse, the project
+  scan warns, `doctor` fails, and a `[no_phi]`
   folder is not relaxed (docs/configuration.md). The step to mend it keeps every folder
   still in use and never leaves the record missing: close every Claude Code session that
   uses the home folder (a folder it adds meanwhile would be dropped), write a new file, then
@@ -449,6 +449,41 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Security
 
+- A Claude Code session that is not launched could read the sign-in token file
+  (`.credentials.json`) of another Claude Code profile: it hid only its own profile's login
+  files. It now also hides the token file of `~/.claude` and of each folder in
+  `~/.phiward/claude-config-dirs`. Another profile's `.claude.json` is not counted, and it can
+  hold an API key saved by `/login`, and MCP server env values: until install runs again, a
+  session can read it. Install denies the token file of every profile it knows and the
+  `.claude.json` inside each profile's folder; the `.claude.json` beside another home's
+  `~/.claude` stays readable. `install claude --user --write` and `phiward setup` write the same
+  wiring into the settings of `~/.claude` and of each recorded folder that only you can write
+  (not one right inside a temporary folder, nor another `HOME`'s `~/.claude`), name the ones
+  they skip, and keep every profile's `settings.json` and `.claude.json` out of reach of the
+  others' sessions (also the `.claude.json` beside another home's `~/.claude`, where that home
+  keeps it); the hook asks before a write to another profile's skills, hooks or plugins. The
+  committed project settings (`--project`) name only the default `~/.claude`'s login files, so
+  they are the same for every writer; the local file names this writer's own other profiles
+  (only their login files: the standard entries inside a profile folder, such as
+  `~/.config/gh` under a `CLAUDE_CONFIG_DIR` of `~/.config`, stay in the committed file). A
+  profile whose settings have a part of another shape than Claude Code's (`"hooks": []`) is
+  named and skipped; it no longer stops setup. That is for the other profiles: when the main
+  profile's settings have such a part, install writes nothing and stops, as before. `install
+  --write` writes each settings file only while it holds what was read: an edit another program
+  makes while the question waits is kept, nothing is written there, and its earlier backup stays.
+  A settings file only you can read, an empty one too, stays so after the write (before, it
+  became `0644`).
+  A write in the short moment between that check and the replacement is not caught. When a new profile gets a token file, run install again and start Claude Code
+  again: until then the hook refuses the other profiles' shell commands, with that step.
+- A job that sets its own `HOME`: Claude Code's folder there (`$HOME/.claude`) was not
+  recorded, so a gateway command from a broker in your account's home folder could read its
+  login. When `CLAUDE_CONFIG_DIR` is not set, the hook and install now record it (when it is a link, both the link's place, beside
+  which that home keeps its `.claude.json`, and its target), also in the record of your account's home folder
+  (when its `~/.phiward` is there); such a session hides the token file of the account's own
+  `~/.claude`; and a gateway grant can no longer be a folder that holds or
+  is inside that home folder's `~/.phiward`, `~/claude-env` or Claude Code's own install. The
+  hook now reads the record on every call, also with no `CLAUDE_CONFIG_DIR`, and refuses when
+  it cannot.
 - Upgrade if you set `CLAUDE_CONFIG_DIR`. `launch` and gateway commands hid only `~/.claude`
   and `~/.claude.json`, so a `launch` session or a gateway command could read Claude Code's
   login in the folder `CLAUDE_CONFIG_DIR` names. They now hide that folder (see Changed),
