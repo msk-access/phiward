@@ -1038,9 +1038,7 @@ def runs_later_problem(full: str, env: Optional[Dict[str, str]] = None) -> str:
             return f"it holds, or is inside, {d} (phiward's state or the programs it runs)"
     path = env.get("PATH")
     for entry in [] if path is None else path.split(":"):
-        if not entry.startswith("/") or ".." in entry.split("/"):
-            # it names the folder the shell stands in (the operator may stand here later), or
-            # a place a link on the way decides: not known here, so fail closed
+        if path_entry_unknown(entry):
             return PATH_UNKNOWN
         if _deny_inside(full, entry) or _deny_inside(entry, full):
             if _deny_inside(home, entry):
@@ -1049,11 +1047,21 @@ def runs_later_problem(full: str, env: Optional[Dict[str, str]] = None) -> str:
     return ""
 
 
-# runs_later_problem's PATH refusals that name the step (an unset PATH checks nothing)
-PATH_UNKNOWN = ("PATH holds an empty, relative or `..` entry (a leading or trailing `:`, `::`, "
-                "`.`, a name without a leading `/`): it names a folder by where your shell "
-                "stands or by a link on the way, so programs there could run later; remove it "
-                "from PATH, then start Claude Code or your terminal again")
+def path_entry_unknown(entry: str) -> bool:
+    """Whether the PATH entry names a folder that cannot be known here, so it fails closed: an
+    empty or relative entry names the folder the shell stands in (the operator may stand in the
+    project or a write place later), and a `..` part leads wherever a link on the way leads (one
+    the session can make). runs_later_problem and launch's project check
+    (wholetool._path_entry_inside) both use it."""
+    return not entry.startswith("/") or ".." in entry.split("/")
+
+
+# runs_later_problem's PATH refusals that name the step (an unset PATH checks nothing); launch
+# says PATH_UNKNOWN too (wholetool.PATH_RELATIVE)
+PATH_UNKNOWN = ("PATH holds an empty or relative entry, or one with `..` (a leading or trailing "
+                "`:`, `::`, `.`, a name without a leading `/`, a `..` part): it names a folder by "
+                "where your shell stands or by a link on the way, so programs there could run "
+                "later; remove it from PATH, then start Claude Code or your terminal again")
 PATH_HOME = ("PATH holds your home folder or a folder above it, so every folder below that "
              "entry counts as inside a PATH folder (programs there load code from their "
              "subfolders); take that entry off PATH and keep programs in ~/bin")

@@ -39,8 +39,11 @@ off PATH), then start again; in the session, use `.venv/bin/python` or `uv run`.
 entry: take it off PATH (for direnv, `direnv deny`), then start again. Doctor names the entry
 relative to the project (`--show-paths` names it in full). An empty entry (a leading or
 trailing `:`, or `::`), `.` or another relative entry is refused too: it names the folder your
-shell is in, the project or a folder of it. Remove the empty or relative entry from PATH, then
-start again.
+shell is in, the project or a folder of it. So is an entry with a `..` part: a link on the way
+decides where it leads, and the session can make one. Doctor names a relative entry as written.
+It names an absolute entry with `..` by the folder it leads to in the project, or as "an entry"
+when it leads out of the project (`--show-paths` names both in full). Remove the entry from PATH (or write a `..` entry as the folder it leads to,
+when that is outside the project), then start again.
 
 **A settings file or folder that is a link** (`.claude` or `.vscode` linked to a dotfiles
 repository). A session's writes would reach a file a later plain run reads. The message ends:
@@ -289,13 +292,11 @@ code from its subfolders. Two cases have a step of their own:
   take that entry off PATH and keep programs in ~/bin
 - An empty, relative or `..` entry on `PATH` names a folder by where your shell stands (you may
   stand in a results folder later) or by a link on the way, so no write place is known to be
-  safe. For a `[broker] write_to` folder and a copy's destination, the message ends:
+  safe. The message ends:
   so programs there could run later; remove it from PATH, then start Claude Code or your
   terminal again
-  For a `[launch] write_to` folder, the reason sits in launch's own message for the entry, which
-  ends "fix or remove it in [launch] write_to of the user config": an empty or relative entry
-  gets launch's words for the project (above, "remove it from PATH"), and an entry with `..`
-  gets the words above.
+  For a `[launch] write_to` folder, these words are the reason in launch's own message for the
+  entry, which ends "fix or remove it in [launch] write_to of the user config".
 
 **Linux below Landlock ABI 2.** The gateway uses Landlock as a second layer for its writes and
 runs nothing without it. It needs Linux 5.19 or newer with Landlock turned on
