@@ -431,7 +431,8 @@ when in doubt, reinstall: the step names the command for the tool that installed
   task for this session only works). A "don't ask again" answer (Claude Code writes it to
   `.claude/settings.local.json`) holds for the rest of the session only, and Claude Code says it
   could not save it. To keep it, add the rule yourself in your own terminal, to
-  `.claude/settings.local.json` at the repository's root, for example `{"permissions": {"allow":
+  `.claude/settings.local.json` at the repository's root (in a linked worktree, the main
+  checkout's root), for example `{"permissions": {"allow":
   ["Bash(python3 *)"]}}`, and keep that file out of git (Claude Code ignores it in git only when
   it made the file itself); `launch` reads it. A folder that a link in them leads to (`.claude/skills -> ../.agents/skills`)
   is read-only too; `launch` refuses to start when such a link leads to a folder that holds the
