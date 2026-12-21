@@ -188,8 +188,9 @@ L1 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /[^
 L2 argv  /usr/bin/getconf DARWIN_USER_TEMP_DIR
 L2 regex ^/usr/bin/getconf DARWIN_USER_TEMP_DIR$
 L3 argv  <python> -I -S <PKG>/phiward/entry.py hook claude --launched
+L3 argv  <python> -I -S <PKG>/phiward/entry.py hook claude --launched --failed
 L3 argv  <python> -I -S <PKG>/phiward/entry.py prompt-scan claude
-L3 regex ^[^ ]+/bin/python[0-9.]* -I -S [^ ]+/site-packages/phiward/entry\.py (hook claude --launched|prompt-scan claude)$
+L3 regex ^[^ ]+/bin/python[0-9.]* -I -S [^ ]+/site-packages/phiward/entry\.py (hook claude --launched( --failed)?|prompt-scan claude)$
 L4 argv  <python> -I -S -B -X pycache_prefix=/dev/null/phiward <PKG>/phiward/selfcheck.py <record>
 L4 argv  <python> -I -S -B -X pycache_prefix=/dev/null/phiward <PKG>/phiward/selfcheck.py --full <record> <python>
 L4 regex ^[^ ]+/bin/python[0-9.]* -I -S -B -X pycache_prefix=/dev/null/phiward [^ ]+/site-packages/phiward/selfcheck\.py [^ ]

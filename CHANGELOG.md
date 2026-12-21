@@ -36,6 +36,14 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Changed
 
+- `launch`: a write to a file that runs later (`.claude`, `.vscode`, `.Rprofile`, `.mcp.json`
+  and the like) or to a git control file (`.git/hooks`, `.git/config`) still fails, as before,
+  but the agent now gets one line with the next step beside the kernel's error: change it in
+  your own terminal, or use `phiward carryover add`. A new hook in the session's settings,
+  on Claude Code's `PostToolUseFailure` event, adds it; it never refuses anything. It covers
+  the file tools and a shell command that names the file. `doctor` and docs/refusals.md now
+  name the Linux error too ("Read-only file system"; macOS: "Operation not permitted").
+
 - Scratch folders at the top of `~/.cache/phiward` (`run-*` and `pull-*`, left by a broker before
   this release that was killed) are no longer removed when a broker starts: no running broker
   can tell whether they are in use. `doctor` counts them, with the folders of brokers on other

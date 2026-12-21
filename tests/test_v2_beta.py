@@ -82,6 +82,116 @@ def test_b8_writing_a_script_that_names_the_data_folder_is_allowed(tree):
     assert code == 0, err
 
 
+# --- a write the kernel refused to a file that runs later gets the step (T4) --------------------
+
+def failed(tree, tool, inp, error, cwd=None):
+    return json.dumps({"hook_event_name": "PostToolUseFailure", "cwd": str(cwd or tree / "repo"),
+                       "tool_name": tool, "tool_input": inp, "tool_use_id": "FAKE-ID",
+                       "error": error})
+
+
+def _tops(tree, *tops):
+    return dict(_fast(tree), PHIWARD_HOOK_TOPS=json.dumps([str(t) for t in tops or
+                                                           [tree / "repo"]]))
+
+
+EPERM = "EPERM: operation not permitted, open '{}'"
+EROFS = "EROFS: read-only file system, open '{}'"
+
+
+@pytest.mark.parametrize("tool,field,rel,error,named", [
+    ("Write", "file_path", ".vscode/settings.json", EPERM, ".vscode"),
+    ("Edit", "file_path", ".Rprofile", EROFS, ".Rprofile"),
+    ("MultiEdit", "file_path", "sub/.claude/skills/x/SKILL.md", EPERM, ".claude"),
+    ("NotebookEdit", "notebook_path", "sub/.IDEA/x.ipynb", EPERM, ".IDEA"),
+    ("Write", "file_path", ".mcp.json", EPERM, ".mcp.json"),
+    ("Write", "file_path", ".git/hooks/pre-commit", EROFS, ".git/hooks"),
+    ("Edit", "file_path", "sub/.git/config", EPERM, ".git/config"),
+    ("Bash", "command", "echo 'x' > .Rprofile", "/bin/sh: 1: cannot create .Rprofile: "
+                                                 "Operation not permitted", ".Rprofile"),
+    ("Bash", "command", "cp a .git/hooks/post-commit", "cp: cannot create regular file "
+                                                       "'.git/hooks/post-commit': Read-only file "
+                                                       "system", ".git/hooks"),
+])
+def test_b12_a_refused_write_to_a_file_that_runs_later_gets_the_step(tree, tool, field, rel,
+                                                                       error, named):
+    target = rel if tool == "Bash" else str(tree / "repo" / rel)
+    code, out, err = ag(["hook", "claude", "--launched", "--failed"], tree / "repo",
+                        _tops(tree), failed(tree, tool, {field: target}, error.format(target)))
+    assert code == 0, err
+    got = json.loads(out)["hookSpecificOutput"]
+    assert got["hookEventName"] == "PostToolUseFailure", out
+    assert named in got["additionalContext"] and "own terminal" in got["additionalContext"], out
+
+
+@pytest.mark.parametrize("case", ["other-error", "plain-name", "name-above-the-top",
+                                  "outside-the-tops", "no-tops", "tops-not-json", "nul",
+                                  "not-json", "interrupt", "read"])
+def test_b13_other_failures_get_no_runs_later_step(tree, case):
+    repo = tree / "repo"
+    env, cwd = _tops(tree), repo
+    tool, inp, error = "Write", {"file_path": str(repo / ".vscode" / "settings.json")}, EPERM
+    if case == "other-error":
+        error = "ENOENT: no such file or directory, open '{}'"
+    elif case == "plain-name":
+        inp = {"file_path": str(repo / "count.py")}
+    elif case == "name-above-the-top":  # a project below a `.claude` folder (a worktree)
+        cwd = tree / "w" / ".claude" / "worktrees" / "p"
+        env, inp = _tops(tree, cwd), {"file_path": str(cwd / "data.csv")}
+    elif case == "outside-the-tops":
+        inp = {"file_path": str(tree / "other" / ".vscode" / "settings.json")}
+    elif case == "no-tops":
+        env = _fast(tree)
+    elif case == "tops-not-json":
+        env = dict(_fast(tree), PHIWARD_HOOK_TOPS="[not json")
+    elif case == "nul":
+        inp = {"file_path": str(repo / ".vscode" / "a\x00b")}
+    elif case == "read":
+        tool = "Read"
+    stdin = "{not json" if case == "not-json" else failed(
+        tree, tool, inp, error.format(inp["file_path"]), cwd)
+    if case == "interrupt":
+        stdin = json.dumps(dict(json.loads(stdin), is_interrupt=True))
+    code, out, err = ag(["hook", "claude", "--launched", "--failed"], repo, env, stdin)
+    assert code == 0 and out == "", (code, out, err)
+
+
+def test_b15_the_hook_names_what_launch_keeps_read_only():
+    from phiward import fasthook, wholetool  # the hook loads no phiward code: its own copy
+    assert (fasthook.LATER_DIRS, fasthook.LATER_FILES, fasthook.GIT_CONTROL) == (
+        wholetool.RUNS_LATER_DIRS, wholetool.RUNS_LATER_FILES, wholetool.GIT_CONTROL)
+
+
+@needs_confine
+def test_b14_a_launched_write_to_a_file_that_runs_later_is_refused_with_the_step(tree):
+    """End to end: in a session the kernel refuses the write (EPERM on macOS, EROFS on Linux),
+    and the hook launch wires for a failed call turns that error into the step."""
+    entry = str(Path(SRC) / "phiward" / "entry.py")
+    code = (
+        "import json, os, subprocess, sys\n"
+        "t = os.path.join(os.getcwd(), '.vscode', 'settings.json')\n"
+        "try:\n"
+        "    os.makedirs(os.path.dirname(t), exist_ok=True)\n"
+        "    open(t, 'w').close()\n"
+        "    print('WROTE')\n"
+        "except OSError as e:\n"
+        "    p = json.dumps({'hook_event_name': 'PostToolUseFailure', 'cwd': os.getcwd(),\n"
+        "                    'tool_name': 'Write', 'tool_input': {'file_path': t},\n"
+        "                    'error': str(e)})\n"
+        f"    r = subprocess.run([{PY!r}, '-I', '-S', {entry!r}, 'hook', 'claude', '--launched',\n"
+        "                        '--failed'], input=p, capture_output=True, text=True)\n"
+        "    print('HOOK', r.returncode, r.stdout.strip())\n"
+        "print('TOOL-RAN')\n")
+    r = subprocess.run([PY, "-m", "phiward", "launch", "--tool", "claude", "--",
+                        tool_py(tree), "-c", code], cwd=str(tree / "repo"),
+                       capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=SRC),
+                       timeout=120)
+    assert "TOOL-RAN" in r.stdout and "WROTE" not in r.stdout, r.stdout + r.stderr
+    line = next(x for x in r.stdout.splitlines() if x.startswith("HOOK "))
+    got = json.loads(line.split(" ", 2)[2])["hookSpecificOutput"]["additionalContext"]
+    assert line.startswith("HOOK 0 ") and ".vscode" in got and "own terminal" in got, line
+
+
 # --- the output cap holds (finding 11) ----------------------------------------------------------
 
 @needs_confine

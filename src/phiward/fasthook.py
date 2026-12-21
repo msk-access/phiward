@@ -11,10 +11,31 @@ the boundary here, and this layer must never stop work by mistake.
 
 import json
 import os
+import re
 import sys
 
 REASON = ("phiward: that path is protected; read it with `phiward run -- CMD` "
           "(see AGENTS.md)")
+
+# --- after a call the kernel refused (PostToolUseFailure): the step for a file that runs later --
+# What other tools run later (claude_settings.RUNS_LATER_DIRS, RUNS_LATER_FILES) and git's control
+# files (wholetool.GIT_CONTROL): launch keeps them read-only, so a write gets the kernel's bare
+# error. This file loads no phiward code, so it holds the same names (a test compares them).
+LATER_DIRS = (".claude", ".vscode", ".idea", ".cursor", ".gemini", ".codex")
+LATER_FILES = (".mcp.json", ".gitmodules", ".ripgreprc", ".Rprofile", ".Renviron")
+GIT_CONTROL = ("config", "commondir", "gitdir", "hooks", "info", "modules", "worktrees",
+               "config.worktree", "shallow", "objects/info/alternates")
+WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+# the kernel's refusal: EPERM (macOS's sandbox) or EROFS (a read-only bind on Linux), as Node,
+# the shell and Python word it
+REFUSED = re.compile(r"operation not permitted|read-only file system|\bEPERM\b|\bEROFS\b",
+                     re.IGNORECASE)
+LATER_STEP = ("phiward: {} is read-only in a launch session (other tools or git run it later); "
+              "ask the user to change it in their own terminal, outside launch, or to bring "
+              "Claude Code's own files in with `phiward carryover add`")
+_NAMES = sorted([re.escape(".git/" + c) for c in GIT_CONTROL] +
+                [re.escape(n) for n in LATER_DIRS + LATER_FILES], key=len, reverse=True)
+LATER_IN_TEXT = re.compile(r"(?<![\w.-])(" + "|".join(_NAMES) + r")(?![\w.-])", re.IGNORECASE)
 
 
 PATH_FIELDS = ("file_path", "path", "notebook_path", "pattern")
@@ -80,6 +101,77 @@ def main() -> int:
         if _protected(s, keys, cwd, fold):
             sys.stderr.write(REASON + "\n")
             return 2
+    return 0
+
+
+def _later_name(parts) -> str:
+    """The first entry of `parts` (a path below a top, split at `/`) that runs later: a folder of
+    LATER_DIRS, a last name of LATER_FILES or a git control file (`.git/hooks`), as written; or
+    "". Names compare case-folded, as launch's lists do."""
+    folded = [p.casefold() for p in parts]
+    for i, p in enumerate(folded):
+        if p in {n.casefold() for n in LATER_DIRS} or (
+                i == len(parts) - 1 and p in {n.casefold() for n in LATER_FILES}):
+            return parts[i]
+        if p == ".git":
+            rest = "/".join(folded[i + 1:])
+            for c in GIT_CONTROL:
+                if rest == c or rest.startswith(c + "/"):
+                    return "/".join(parts[i:i + 1 + c.count("/") + 1])
+    return ""
+
+
+def _named(tool: str, inp: dict, error: str, cwd: str) -> str:
+    """What a failed call wrote to that runs later, or "": for a file tool its target below one
+    of launch's tops (PHIWARD_HOOK_TOPS; a name above the project, as in a worktree under
+    `.claude`, does not count); for Bash the first such name in the error, else in the command."""
+    if tool in ("Bash", "bash"):
+        for text in (error, inp.get("command")):
+            m = LATER_IN_TEXT.search(text) if isinstance(text, str) else None
+            if m:
+                return m.group(1)
+        return ""
+    s = next((inp[f] for f in ("file_path", "notebook_path") if isinstance(inp.get(f), str)), "")
+    tops = json.loads(os.environ.get("PHIWARD_HOOK_TOPS", "[]"))
+    if not s or "\x00" in s or not isinstance(tops, list):
+        return ""
+    target = os.path.normpath(os.path.join(cwd, os.path.expanduser(s)))
+    fold = sys.platform == "darwin"
+    for top in tops:
+        if not (isinstance(top, str) and top.startswith("/")):
+            continue
+        top = top.rstrip("/") or "/"
+        t, k = (target.casefold(), top.casefold()) if fold else (target, top)
+        if t.startswith(k.rstrip("/") + "/"):
+            return _later_name(target[len(top.rstrip("/")) + 1:].split("/"))
+    return ""
+
+
+def failed() -> int:
+    """PostToolUseFailure, after the kernel refused a call: for a write to a file that runs later
+    (read-only under launch), the step, as context beside the error. It adds context only and
+    never refuses: the call has failed already. Anything it cannot read, and any other failure,
+    gets nothing."""
+    try:
+        payload = json.load(sys.stdin)
+        if not isinstance(payload, dict) or \
+                payload.get("hook_event_name") != "PostToolUseFailure" or \
+                payload.get("is_interrupt") is True:
+            return 0
+        tool = payload.get("tool_name") or ""
+        inp = payload.get("tool_input")
+        error = payload.get("error")
+        if tool not in WRITE_TOOLS + ("Bash", "bash") or not isinstance(inp, dict) or \
+                not isinstance(error, str) or not REFUSED.search(error):
+            return 0
+        name = _named(tool, inp, error, payload.get("cwd") or os.getcwd())
+        if not name:
+            return 0
+        sys.stdout.write(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PostToolUseFailure",
+            "additionalContext": LATER_STEP.format(name)}}) + "\n")
+    except Exception:  # noqa: BLE001 - context only: never stop or change what happened
+        pass
     return 0
 
 
