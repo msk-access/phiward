@@ -33,8 +33,6 @@ REFUSED = re.compile(r"operation not permitted|read-only file system|\bEPERM\b|\
 LATER_STEP = ("phiward: {} is read-only in a launch session (other tools or git run it later); "
               "ask the user to change it in their own terminal, outside launch, or to bring "
               "Claude Code's own files in with `phiward carryover add`")
-# the words of an error that can be a path: cut at blanks, quotes, colons and brackets
-PATH_WORDS = re.compile(r"[^\s'\"`:,;()\[\]<>]+")
 
 
 PATH_FIELDS = ("file_path", "path", "notebook_path", "pattern")
@@ -137,22 +135,13 @@ def _below_a_top(s: str, cwd: str, tops: list) -> str:
     return ""
 
 
-def _named(tool: str, inp: dict, error: str, cwd: str) -> str:
-    """What a failed call wrote to that runs later, below one of launch's tops
-    (PHIWARD_HOOK_TOPS), or "": for a file tool its target; for Bash the first path in the error
-    (the shell, cp or Python names the file it could not write on the line of the refusal),
-    never one the command names."""
+def _named(inp: dict, cwd: str) -> str:
+    """What a failed file tool wrote to that runs later, below one of launch's tops
+    (PHIWARD_HOOK_TOPS), or "". A shell command gets nothing: its error is free text (two paths,
+    a relative name, other output), and a wrong cause would mislead more than the bare error."""
     tops = json.loads(os.environ.get("PHIWARD_HOOK_TOPS", "[]"))
-    if not isinstance(tops, list):
-        return ""
-    if tool in ("Bash", "bash"):
-        # only the lines that hold the refusal: the error is the exit code, then the output
-        paths = [w for line in error.splitlines() if REFUSED.search(line)
-                 for w in PATH_WORDS.findall(line)]
-    else:
-        paths = [next((inp[f] for f in ("file_path", "notebook_path")
-                       if isinstance(inp.get(f), str)), "")]
-    return next((n for n in (_below_a_top(s, cwd, tops) for s in paths if s) if n), "")
+    s = next((inp[f] for f in ("file_path", "notebook_path") if isinstance(inp.get(f), str)), "")
+    return _below_a_top(s, cwd, tops) if s and isinstance(tops, list) else ""
 
 
 def failed() -> int:
@@ -169,10 +158,10 @@ def failed() -> int:
         tool = payload.get("tool_name") or ""
         inp = payload.get("tool_input")
         error = payload.get("error")
-        if tool not in WRITE_TOOLS + ("Bash", "bash") or not isinstance(inp, dict) or \
+        if tool not in WRITE_TOOLS or not isinstance(inp, dict) or \
                 not isinstance(error, str) or not REFUSED.search(error):
             return 0
-        name = _named(tool, inp, error, payload.get("cwd") or os.getcwd())
+        name = _named(inp, payload.get("cwd") or os.getcwd())
         if not name:
             return 0
         sys.stdout.write(json.dumps({"hookSpecificOutput": {

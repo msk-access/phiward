@@ -41,7 +41,7 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   but the agent now gets one line with the next step beside the kernel's error: change it in
   your own terminal, or use `phiward carryover add`. A new hook in the session's settings,
   on Claude Code's `PostToolUseFailure` event, adds it; it never refuses anything. It covers
-  the file tools and a shell command whose error names the file. `doctor` and docs/refusals.md now
+  the file tools; a shell command gets the error alone. `doctor` and docs/refusals.md now
   name the Linux error too ("Read-only file system"; macOS: "Operation not permitted").
 
 - Scratch folders at the top of `~/.cache/phiward` (`run-*` and `pull-*`, left by a broker before

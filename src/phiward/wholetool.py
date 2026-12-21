@@ -205,7 +205,7 @@ class Adapter:
         after = dict(launched(["hook", "claude", "--launched", "--failed"], 5))
         del after["onFailure"]
         failed = others("PostToolUseFailure", "hook claude")
-        failed.append({"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash", "hooks": [after]})
+        failed.append({"matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [after]})
         hooks["PostToolUseFailure"] = failed
         prompt = others("UserPromptSubmit", "prompt-scan claude")
         prompt.append({"hooks": [launched(["prompt-scan", "claude"], 10)]})

@@ -73,7 +73,7 @@ exceptions:
 | P4 | Claude Code | the Python | once per session, with the plugin | phiward's MCP server (the gateway's tools) |
 | L1 | `phiward launch` | `/usr/bin/sandbox-exec` | once per launched session or wrapped MCP server | runs the agent tool, or the server, in the tool's profile |
 | L2 | `phiward launch` | `/usr/bin/getconf` | each launch | asks for the per-user temp folder |
-| L3 | Claude Code, under `launch` | the Python | each tool call and prompt | the hook in a launched session |
+| L3 | Claude Code, under `launch` | the Python | each tool call and prompt, and each refused file write | the hook in a launched session |
 | L4 | `launch`, a wrapped server, `doctor`, the session note | the Python | each start | phiward checks its own installed files, in a separate Python |
 | L5 | `launch --tool claude`, `install`, `doctor` | Claude Code | each start | asks Claude Code its version (`--version`, from `/`) |
 | M1 | Claude Code | the Python | once per session, per wrapped MCP server | starts a wrapped MCP server under `phiward launch` |

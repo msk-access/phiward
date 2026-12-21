@@ -87,10 +87,11 @@ filter. Update to the native build: `claude install`.
 `.git/hooks` and `.git/config`). Other tools, or git, run them later, outside the session. The
 operating system refuses the write: "Operation not permitted" on macOS, "Read-only file system"
 on Linux. Phiward cannot change that error, so doctor says it before the start:
-NOTE: in a launch session the files other tools run later are read-only, at any depth: .claude, .vscode, .idea, .Rprofile, .Renviron, .mcp.json and the like (a write gets 'Operation not permitted' on macOS, 'Read-only file system' on Linux, and the agent is told the step). Edit them in a plain terminal, or `phiward carryover add` for Claude Code's own files; run renv::init() once outside launch.
+NOTE: in a launch session the files other tools run later are read-only, at any depth: .claude, .vscode, .idea, .Rprofile, .Renviron, .mcp.json and the like (a write gets 'Operation not permitted' on macOS, 'Read-only file system' on Linux; after a file tool's write the agent is told the step). Edit them in a plain terminal, or `phiward carryover add` for Claude Code's own files; run renv::init() once outside launch.
 
-After such a refused write, phiward's hook adds one line beside the error, for a file tool, and
-for a shell command whose error names the file. It names the file, and ends:
+After such a refused write by a file tool (Write, Edit, MultiEdit, NotebookEdit), phiward's hook
+adds one line beside the error. A shell command gets the error alone. The line names the folder
+or file that runs later, and ends:
 is read-only in a launch session (other tools or git run it later); ask the user to change it in their own terminal, outside launch, or to bring Claude Code's own files in with `phiward carryover add`
 
 So skills, agents, hooks, editor settings, Claude Code's `--worktree` and `/loop` tasks are not

@@ -107,15 +107,10 @@ EROFS = "EROFS: read-only file system, open '{}'"
     ("Write", "file_path", ".mcp.json", EPERM, ".mcp.json"),
     ("Write", "file_path", ".git/hooks/pre-commit", EROFS, ".git/hooks"),
     ("Edit", "file_path", "sub/.git/config", EPERM, ".git/config"),
-    ("Bash", "command", "echo 'x' > .Rprofile", "/bin/sh: 1: cannot create .Rprofile: "
-                                                 "Operation not permitted", ".Rprofile"),
-    ("Bash", "command", "cp a .git/hooks/post-commit", "cp: cannot create regular file "
-                                                       "'.git/hooks/post-commit': Read-only file "
-                                                       "system", ".git/hooks"),
 ])
 def test_b12_a_refused_write_to_a_file_that_runs_later_gets_the_step(tree, tool, field, rel,
                                                                        error, named):
-    target = rel if tool == "Bash" else str(tree / "repo" / rel)
+    target = str(tree / "repo" / rel)
     code, out, err = ag(["hook", "claude", "--launched", "--failed"], tree / "repo",
                         _tops(tree), failed(tree, tool, {field: target}, error.format(target)))
     assert code == 0, err
@@ -126,9 +121,7 @@ def test_b12_a_refused_write_to_a_file_that_runs_later_gets_the_step(tree, tool,
 
 @pytest.mark.parametrize("case", ["other-error", "plain-name", "name-above-the-top",
                                   "outside-the-tops", "no-tops", "tops-not-json", "nul",
-                                  "not-json", "interrupt", "read", "bash-name-above-the-top",
-                                  "bash-outside-the-tops", "bash-command-names-it",
-                                  "bash-other-line"])
+                                  "not-json", "interrupt", "read", "bash"])
 def test_b13_other_failures_get_no_runs_later_step(tree, case):
     repo = tree / "repo"
     env, cwd = _tops(tree), repo
@@ -150,21 +143,9 @@ def test_b13_other_failures_get_no_runs_later_step(tree, case):
         inp = {"file_path": str(repo / ".vscode" / "a\x00b")}
     elif case == "read":
         tool = "Read"
-    elif case == "bash-name-above-the-top":
-        cwd = tree / "w" / ".claude" / "worktrees" / "p"
-        env, tool = _tops(tree, cwd), "Bash"
-        inp = {"command": "echo x > data/FAKE-PT-0001.txt"}
-        error = f"bash: {cwd}/data/FAKE-PT-0001.txt: Operation not permitted"
-    elif case == "bash-outside-the-tops":
-        t = tree / "other" / ".vscode" / "settings.json"
-        tool, inp, error = "Bash", {"command": f"echo x > {t}"}, f"bash: {t}: Operation not permitted"
-    elif case == "bash-command-names-it":  # the error names a file elsewhere
-        tool, inp = "Bash", {"command": "python3 .claude/hooks/gen.py > /etc/out.txt"}
-        error = "bash: /etc/out.txt: Operation not permitted"
-    elif case == "bash-other-line":  # a listed name on one line, a refused read on another
-        tool, inp = "Bash", {"command": "git status --short; cat /x/FAKE-PT-0001.txt"}
-        error = ("Exit code 1\n M .vscode/settings.json\n"
-                 "cat: /x/FAKE-PT-0001.txt: Operation not permitted")
+    elif case == "bash":  # a shell's error is free text: the step is for the file tools only
+        tool, inp = "Bash", {"command": "echo x > .Rprofile"}
+        error = "Exit code 1\n/bin/sh: 1: cannot create .Rprofile: Operation not permitted"
     stdin = "{not json" if case == "not-json" else failed(
         tree, tool, inp, error.format(inp.get("file_path")), cwd)
     if case == "interrupt":
