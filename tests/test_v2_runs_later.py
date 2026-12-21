@@ -511,3 +511,51 @@ def test_a_git_status_during_the_session_runs_nothing_the_session_planted(tree):
         assert (repo / ".git" / "commondir").read_text() == ".\n"
         assert (repo / ".git" / "config.worktree").read_text() == ""
         assert list((repo / ".git" / "hooks").iterdir()) == []
+
+
+def _git_folder(d):
+    (d / "objects").mkdir(parents=True)
+    (d / "HEAD").write_text("ref: refs/heads/main\n")
+    return d
+
+
+@pytest.mark.parametrize("case", ["missing", "there", "not-a-git-folder", "link-on-path",
+                                  "write-fails"])
+def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree, monkeypatch,
+                                                                             case):
+    """Each branch of making them: missing ones are made; one that is there (Claude Code's own
+    `.`, a user's hooks) is kept; a folder git would not use (a `.git` file can name any
+    folder), or one behind a link, gets nothing; a write that fails leaves nothing behind, so
+    git never meets an empty `commondir`."""
+    from phiward import wholetool
+    repo = tree / "repo"
+    gd = repo / ".git"
+    if case == "not-a-git-folder":
+        gd = repo / "notes"
+        gd.mkdir()
+    else:
+        _git_folder(gd)
+    if case == "there":
+        (gd / "commondir").write_text(".")
+        (gd / "hooks").mkdir()
+        (gd / "hooks" / "pre-commit").write_text("#!/bin/sh\n")
+    before = sorted(os.listdir(gd))
+    if case == "link-on-path":
+        (tree / "via").symlink_to(repo)
+        gd = tree / "via" / ".git"
+    if case == "write-fails":
+        def full(fd, data):
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(wholetool.os, "write", full)
+    made = wholetool._placeholders(str(repo), [(str(gd), str(gd))])
+    names = sorted(os.listdir(gd))
+    if case == "missing":
+        assert (gd / "commondir").read_text() == ".\n" and (gd / "config.worktree").read_text() == ""
+        assert list((gd / "hooks").iterdir()) == [] and ".git/commondir" in made, made
+    elif case == "there":
+        assert (gd / "commondir").read_text() == "." and (gd / "hooks" / "pre-commit").exists()
+        assert (gd / "config.worktree").read_text() == "", names
+    elif case == "write-fails":  # an empty file needs no write; no `commondir`, nor a temp one
+        assert "commondir" not in names and not any(".phiward-" in n for n in names), names
+    else:
+        assert names == before, names

@@ -1000,10 +1000,11 @@ def _placeholders(project: str, gits: Sequence[Tuple[str, str]] = ()) -> List[st
     cover it (the folders of the one list are bound as a whole). In each git folder found at the
     start (`gits`, from `git_dirs_in`), a missing `commondir` (`.`: git's own folder),
     `config.worktree` (empty) and `hooks` (an empty folder) are made too: git reads them as if
-    they were not there, and a session cannot plant them for a `git status` run outside it."""
+    they were not there, and a session cannot plant them for a `git status` run outside it. Only
+    in a folder git itself would use: a `.git` file can name any folder."""
     made = [".mcp.json"] if _make_at(project, ".mcp.json", "{}\n") else []
     for gd, _entry in gits:
-        if not os.path.isdir(gd) or not _no_link_on_path(gd):
+        if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd):
             continue
         rel = os.path.relpath(gd, project)
         made += [os.path.join(rel, n) for n, text in (("commondir", ".\n"),
@@ -1015,24 +1016,37 @@ def _placeholders(project: str, gits: Sequence[Tuple[str, str]] = ()) -> List[st
 def _make_at(folder: str, name: str, text: Optional[str]) -> bool:
     """Make `name` in `folder` (a file holding `text`, or an empty folder for None), by
     descriptor, never through a link; False when it is there already (another launch made it
-    meanwhile, or the user's own) or it cannot be made."""
+    meanwhile, or the user's own) or it cannot be made. A file appears whole or not at all: it
+    is written under a temporary name and linked into place, which never replaces one (an empty
+    `commondir`, left by a full disk, would stop git)."""
     nofollow = os.O_NOFOLLOW | os.O_CLOEXEC
     try:
         top = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | nofollow)
     except OSError:
         return False
+    tmp = f".{name}.phiward-{os.getpid()}"
     try:
         if text is None:
             os.mkdir(name, 0o755, dir_fd=top)
             return True
-        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o644, dir_fd=top)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o644, dir_fd=top)
+        try:
+            data = text.encode()
+            while data:
+                data = data[os.write(fd, data):]
+        finally:
+            os.close(fd)
+        os.link(tmp, name, src_dir_fd=top, dst_dir_fd=top, follow_symlinks=False)
+        return True
     except OSError:
         return False
     finally:
+        if text is not None:
+            try:
+                os.unlink(tmp, dir_fd=top)
+            except OSError:
+                pass
         os.close(top)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(text)
-    return True
 
 
 def _open_no_follow(path: str) -> int:
