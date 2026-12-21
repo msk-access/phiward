@@ -429,6 +429,92 @@ def default_spool(home: str) -> str:
     return os.path.join(home, ".phiward-spool")
 
 
+def spool_problem(cfg: "Config", env: Optional[Dict[str, str]] = None) -> str:
+    """Why the spool may not be the agent's write place, or "". It is one, so `$PHIWARD_SPOOL`
+    gets the checks of a `[launch] write_to` folder, by path, also before the folder exists: an
+    absolute value, not itself a link; not the home folder or above it, a startup place, a
+    dot-folder of the home folder (the default spool is the one allowed), `~/Library` or a PATH
+    folder; not inside or above what the sandbox denies in full, a phiward file, a gateway
+    command, names or pack file, a protected path or a credential; not in, and not holding, a
+    `.git` or what other tools run code from later (RUNS_LATER_DIRS, RUNS_LATER_FILES). Both the
+    path as given and the path its links lead to are checked."""
+    env = os.environ if env is None else env
+    named = env.get("PHIWARD_SPOOL", "")
+    if named and not named.startswith("/"):
+        return "it is not an absolute path"
+    from phiward import claude_settings, paths  # they import this module
+    spool = spool_dir(env)
+    if os.path.islink(spool):  # launch would not use it (write_places): name the real folder
+        return "it is a link; name the real folder"
+    home = pathid.home(env)
+    default = default_spool(home)
+    banned = (sandbox_denied(env) + guard_files(env) + command_paths(cfg)
+              + [os.path.realpath(os.path.expanduser(f)) for f in cfg.names_from]
+              + [os.path.realpath(os.path.expanduser(p)) for p in cfg.packs if "/" in p]
+              + list(cfg.all_roots) + _spool_credentials(env, cfg))
+    protected = paths.ProtectedSet(cfg.all_roots, cfg.patterns)  # the patterns too
+    # what tools run later from a folder (a repository's hooks, an editor's tasks): launch makes
+    # it read-only in the project and the write_to folders only, so the spool holds none
+    later = {pathid.fold(n) for n in (".git",) + claude_settings.RUNS_LATER_DIRS
+             + claude_settings.RUNS_LATER_FILES}
+    for full in dict.fromkeys([os.path.normpath(spool), os.path.realpath(spool)]):
+        why = claude_settings.startup_write_problem(full, home)
+        if why:
+            return why
+        # before runs_later_problem, which names the place: install and doctor say it to an
+        # agent too, and a protected path is not for its eyes
+        if any(_deny_inside(full, b) or _deny_inside(b, full) for b in banned) or \
+                protected.relation(full) in (paths.INSIDE, paths.ABOVE):
+            return ("it is, holds or is inside a place no session may write (phiward's own "
+                    "files, a protected path or a credential)")
+        why = runs_later_problem(full, env) if full not in (default, os.path.realpath(default)) \
+            else ""
+        if why:
+            return why
+        if any(pathid.fold(part) in later for part in full.split("/")):
+            return "it is in a git folder or a folder other tools run code from"
+    seen = 0
+    unread: List[OSError] = []
+    todo = [spool]  # a list, not os.walk: before 3.12 it recursed, and deep folders raised
+    while todo:
+        try:
+            with os.scandir(todo.pop()) as found:
+                entries = list(found)
+        except OSError as exc:
+            unread.append(exc)
+            continue
+        for entry in entries:
+            seen += 1
+            if seen > SPOOL_WALK:
+                return f"it holds more than {SPOOL_WALK} entries, too many to check"
+            if pathid.fold(entry.name) in later:  # its name only, not the folders above it
+                return (f"it holds a {pathid.fold(entry.name)} entry, a git folder or a file "
+                        "other tools run code from")
+            try:
+                if entry.is_dir(follow_symlinks=False):  # links listed, not followed
+                    todo.append(entry.path)
+            except OSError as exc:
+                unread.append(exc)
+    if os.path.lexists(spool) and not os.path.isdir(spool):
+        return "it is not a folder"
+    if unread and os.path.lexists(spool):  # a folder that cannot be read is not known to be clean
+        return "a folder in it cannot be read to check it"
+    return ""
+
+
+SPOOL_WALK = 10000  # a spool holds a few requests; more than this is not one
+
+
+def _spool_credentials(env: Dict[str, str], cfg: "Config") -> List[str]:
+    """hidden.credentials, also when phiward's record of Claude Code folders cannot be read:
+    then without them (launch and install --write refuse on that record, doctor reports it)."""
+    from phiward import hidden  # it imports this module
+    try:
+        return hidden.credentials(env, cfg)
+    except hidden.RecordError:
+        return hidden.credentials(env, cfg, own_config=False)
+
+
 def sandbox_denied(env: Optional[Dict[str, str]] = None, account_home: bool = True) -> List[str]:
     """Folders Claude Code's sandbox denies in full (not guard files: `phiward launch`'s own
     profile writes in them): `~/.phiward`, phiward's own state (the launch records, wrap's

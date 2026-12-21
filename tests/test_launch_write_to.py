@@ -20,10 +20,12 @@ Made-up trees only (`FAKE-PT-0001`; tests/conftest.py)."""
 
 import json
 import os
+import shutil
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -227,6 +229,94 @@ def test_a_listed_folder_that_may_not_be_written_stops_the_start(tree, monkeypat
     assert not os.path.exists(tool_folder(env)), "a run folder was made"
     if "broker" in case:
         assert "[broker] write_to" in msg.split(STEP)[0].split(str(entry), 1)[1], msg
+
+
+def _spool_link_into_phiward(tree):
+    folder(tree, "home/.phiward")
+    os.symlink(tree / "home" / ".phiward", tree / "lnk")
+    return str(tree / "lnk" / "sp")
+
+
+def _spool_a_link(tree):
+    os.symlink(folder(tree, "pub/real"), tree / "sl")
+    return str(tree / "sl")
+
+
+def _spool_on_path(tree):
+    d = folder(tree, "pbin")
+    os.environ["PATH"] = f"{d}:{os.environ.get('PATH', '')}"
+    return str(d)
+
+
+def _spool_holds_a_command(tree):
+    d = folder(tree, "cmds")
+    (d / "tool.sh").write_text("#!/bin/sh\n")
+    user(f"[broker]\ncommands = ['{d / 'tool.sh'}']\n")
+    return str(d)
+
+
+def _spool_holds(*entry):
+    def make(tree):
+        d = folder(tree, "other")
+        (d / "sub").mkdir()
+        e = d.joinpath(*entry)
+        e.mkdir() if "." not in entry[-1][1:] else e.write_text("{}")
+        return str(d)
+    return make
+
+
+SPOOL_REFUSALS = {
+    "relative": lambda t: "spool", "/": lambda t: "/", "HOME": lambda t: str(t / "home"),
+    "HOME/": lambda t: str(t / "home") + "/", "HOME/.config": lambda t: str(t / "home" / ".config"),
+    "in HOME/.phiward": lambda t: str(t / "home" / ".phiward" / "sp"),
+    "a link into HOME/.phiward": _spool_link_into_phiward, "a link": _spool_a_link,
+    "in a protected root": lambda t: str(t / "phi" / "sp"),
+    "in a protected pattern": lambda t: str(t / "runs" / "run1" / "panel" / "sp"),
+    "above a protected pattern": lambda t: str(t / "runs"),
+    "above phiward's code": lambda t: str(Path(config.__file__).parents[1]),
+    "in HOME/.ssh": lambda t: str(t / "home" / ".ssh" / "sp"),
+    "a dot-folder of HOME": lambda t: str(t / "home" / ".zshrc.d"),
+    "in HOME/Library": lambda t: str(t / "home" / "Library" / "Preferences"),
+    "a PATH folder": _spool_on_path, "holds a [broker] command": _spool_holds_a_command,
+    "in another repository's .git": lambda t: str(folder(t, "other/.git") / "hooks"),
+    "in a .vscode folder": lambda t: str(folder(t, "other/.vscode") / "sp"),
+    "holds a .git": _spool_holds(".git"), "holds a nested .vscode": _spool_holds("sub", ".vscode"),
+    "holds a .mcp.json": _spool_holds(".mcp.json")}
+
+
+@pytest.mark.parametrize("case", sorted(SPOOL_REFUSALS))
+def test_a_spool_the_session_may_not_write_stops_the_start(tree, monkeypatch, case):
+    """$PHIWARD_SPOOL becomes a write place: launch vets it as it vets [launch] write_to, so an
+    operator's slip (`$HOME/$UNSET`) never lets a session write startup or phiward files."""
+    monkeypatch.setenv("PATH", os.environ.get("PATH", ""))  # a case may add a folder to it
+    env = dict(os.environ, PHIWARD_SPOOL=SPOOL_REFUSALS[case](tree))
+    with pytest.raises(wholetool.LaunchError) as exc:
+        build(tree, env=env)
+    assert "PHIWARD_SPOOL" in str(exc.value), str(exc.value)
+    assert not os.path.exists(tool_folder(env)), "a run folder was made"
+    assert config.spool_problem(config.load(str(tree / "repo")), env)
+
+
+@pytest.mark.parametrize("spool", [(), ("own-spool",), ("home", "spool"), ("home", ".phiward-spool"),
+                                   ("/tmp",), ("deep",)])
+def test_a_spool_of_its_own_is_no_problem(tree, spool):
+    """The default (unset, or named as it is), one under /tmp (a link on macOS) or the home, and
+    one with folders nested deeper than Python's recursion limit (os.walk recursed before 3.12)."""
+    cfg = config.load(str(tree / "repo"))
+    env = {k: v for k, v in os.environ.items() if k != "PHIWARD_SPOOL"}
+    made = tempfile.mkdtemp(prefix="phiward-own-spool-", dir="/tmp") if spool == ("/tmp",) else ""
+    if spool:  # under /tmp: a folder of this test's own, nothing else of the host's
+        env["PHIWARD_SPOOL"] = made or str(tree.joinpath(*spool))
+    if spool == ("deep",):
+        os.makedirs(str(tree.joinpath("deep", *["d"] * 250)))
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(200)
+    try:
+        assert config.spool_problem(cfg, env) == ""
+    finally:
+        sys.setrecursionlimit(limit)
+        if made:
+            shutil.rmtree(made)
 
 
 def test_launch_write_problem_answers_for_one_folder(tree):

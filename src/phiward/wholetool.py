@@ -297,6 +297,9 @@ WRITE_TO_STEP = "[launch] write_to {}: {}; fix or remove it in [launch] write_to
 WRITE_TO_MISSING = "[launch] write_to {} does not exist, so the session does not write there"
 WRITE_TO_BROKER = ("it is, holds or is inside a [broker] write_to folder: the gateway writes "
                    "unmasked output there; keep the two apart")
+# a $PHIWARD_SPOOL the session may not write (the spool is one of its write places)
+SPOOL_STEP = ("PHIWARD_SPOOL {}: {}; unset it (the default is ~/.phiward-spool) or name a folder "
+              "of its own")
 # the variables that give Claude Code a login without asking (launch and doctor say LOGIN_NOTE when
 # none is set)
 LOGIN_TOKEN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
@@ -2369,6 +2372,9 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
     kind, what = _folder_checks(project, cfg, env)
     if kind:
         raise LaunchError(folder_step(kind, what, env))
+    why = config.spool_problem(cfg, env)
+    if why:
+        raise LaunchError(SPOOL_STEP.format(config.spool_dir(env), why))
     # the `[launch] write_to` folders, and the project scan of them all: not for a wrapped MCP
     # server, which writes only its own folder (not the agent's project)
     listed: List[str] = []

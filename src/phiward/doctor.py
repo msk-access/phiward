@@ -982,6 +982,10 @@ def main(argv: List[str]) -> int:
     ok = gw.answer == "yes"
     print(("" if ok else "WARNING: ") + f"confinement: {confine.backend() or 'none'}: "
           + ("ok" if ok else f"NOT WORKING: {gw.text}"))
+    why = config.spool_problem(cfg)
+    if why:  # install refuses it, and launch does not start; also before setup, which installs
+        print(f"PROBLEM: PHIWARD_SPOOL{f' ({config.spool_dir()})' if show else ''}: {why}; unset "
+              "it (the default is ~/.phiward-spool) or name a folder of its own")
     if not cfg.has_protected_paths:
         # nothing is set up yet: the one step is setup (it writes the config, wires Claude Code
         # and starts the broker); the wiring and broker lines would point the other way
