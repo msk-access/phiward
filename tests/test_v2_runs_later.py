@@ -520,7 +520,7 @@ def _git_folder(d):
 
 
 @pytest.mark.parametrize("case", ["missing", "there", "not-a-git-folder", "link-on-path",
-                                  "write-fails"])
+                                  "write-fails", "no-hard-links"])
 def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree, monkeypatch,
                                                                              case):
     """Each branch of making them: missing ones are made; one that is there (Claude Code's own
@@ -547,6 +547,10 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
         def full(fd, data):
             raise OSError(28, "No space left on device")
         monkeypatch.setattr(wholetool.os, "write", full)
+    if case == "no-hard-links":  # FAT, some network shares: only `commondir` needs a link
+        def no_link(*a, **k):
+            raise OSError(1, "Operation not permitted")
+        monkeypatch.setattr(wholetool.os, "link", no_link)
     made = wholetool._placeholders(str(repo), [(str(gd), str(gd))])
     names = sorted(os.listdir(gd))
     if case == "missing":
@@ -556,6 +560,9 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
         assert (gd / "commondir").read_text() == "." and (gd / "hooks" / "pre-commit").exists()
         assert (gd / "config.worktree").read_text() == "", names
     elif case == "write-fails":  # an empty file needs no write; no `commondir`, nor a temp one
+        assert "commondir" not in names and not any(".phiward-" in n for n in names), names
+    elif case == "no-hard-links":
+        assert (repo / ".mcp.json").read_text() == "{}\n" and "config.worktree" in names, made
         assert "commondir" not in names and not any(".phiward-" in n for n in names), names
     else:
         assert names == before, names

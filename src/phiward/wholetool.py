@@ -27,6 +27,7 @@ be made in the session's own run folder (`PHIWARD_RUN`); on Linux the tool's sec
 gives its fingerprint errno.
 """
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -1007,45 +1008,51 @@ def _placeholders(project: str, gits: Sequence[Tuple[str, str]] = ()) -> List[st
         if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd):
             continue
         rel = os.path.relpath(gd, project)
-        made += [os.path.join(rel, n) for n, text in (("commondir", ".\n"),
-                                                     ("config.worktree", ""), ("hooks", None))
-                 if _make_at(gd, n, text)]
+        made += [os.path.join(rel, n) for n, text, whole in (
+                     ("commondir", ".\n", True), ("config.worktree", "", False),
+                     ("hooks", None, False))
+                 if _make_at(gd, n, text, whole)]
     return made
 
 
-def _make_at(folder: str, name: str, text: Optional[str]) -> bool:
+def _make_at(folder: str, name: str, text: Optional[str], whole: bool = False) -> bool:
     """Make `name` in `folder` (a file holding `text`, or an empty folder for None), by
     descriptor, never through a link; False when it is there already (another launch made it
-    meanwhile, or the user's own) or it cannot be made. A file appears whole or not at all: it
-    is written under a temporary name and linked into place, which never replaces one (an empty
-    `commondir`, left by a full disk, would stop git)."""
+    meanwhile, or the user's own) or it cannot be made. With `whole`, the file appears whole or
+    not at all (an empty `commondir`, left by a full disk or a power loss, would stop git): it
+    is written and flushed under a random name, then linked into place, which never replaces
+    one; on a file system without hard links it is not made."""
     nofollow = os.O_NOFOLLOW | os.O_CLOEXEC
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow
     try:
         top = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | nofollow)
     except OSError:
         return False
-    tmp = f".{name}.phiward-{os.getpid()}"
     try:
         if text is None:
             os.mkdir(name, 0o755, dir_fd=top)
             return True
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o644, dir_fd=top)
+        tmp = f".{name}.phiward-{secrets.token_hex(8)}" if whole else name
+        fd = os.open(tmp, flags, 0o644, dir_fd=top)
         try:
-            data = text.encode()
-            while data:
-                data = data[os.write(fd, data):]
+            try:
+                data = text.encode()
+                while data:
+                    data = data[os.write(fd, data):]
+                if whole:
+                    os.fsync(fd)
+            finally:
+                os.close(fd)
+            if whole:
+                os.link(tmp, name, src_dir_fd=top, dst_dir_fd=top, follow_symlinks=False)
+            return True
         finally:
-            os.close(fd)
-        os.link(tmp, name, src_dir_fd=top, dst_dir_fd=top, follow_symlinks=False)
-        return True
+            if whole:  # this launch made it: the open above was O_EXCL
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp, dir_fd=top)
     except OSError:
         return False
     finally:
-        if text is not None:
-            try:
-                os.unlink(tmp, dir_fd=top)
-            except OSError:
-                pass
         os.close(top)
 
 
