@@ -127,7 +127,8 @@ def test_b12_a_refused_write_to_a_file_that_runs_later_gets_the_step(tree, tool,
 @pytest.mark.parametrize("case", ["other-error", "plain-name", "name-above-the-top",
                                   "outside-the-tops", "no-tops", "tops-not-json", "nul",
                                   "not-json", "interrupt", "read", "bash-name-above-the-top",
-                                  "bash-outside-the-tops", "bash-command-names-it"])
+                                  "bash-outside-the-tops", "bash-command-names-it",
+                                  "bash-other-line"])
 def test_b13_other_failures_get_no_runs_later_step(tree, case):
     repo = tree / "repo"
     env, cwd = _tops(tree), repo
@@ -160,6 +161,10 @@ def test_b13_other_failures_get_no_runs_later_step(tree, case):
     elif case == "bash-command-names-it":  # the error names a file elsewhere
         tool, inp = "Bash", {"command": "python3 .claude/hooks/gen.py > /etc/out.txt"}
         error = "bash: /etc/out.txt: Operation not permitted"
+    elif case == "bash-other-line":  # a listed name on one line, a refused read on another
+        tool, inp = "Bash", {"command": "git status --short; cat /x/FAKE-PT-0001.txt"}
+        error = ("Exit code 1\n M .vscode/settings.json\n"
+                 "cat: /x/FAKE-PT-0001.txt: Operation not permitted")
     stdin = "{not json" if case == "not-json" else failed(
         tree, tool, inp, error.format(inp.get("file_path")), cwd)
     if case == "interrupt":

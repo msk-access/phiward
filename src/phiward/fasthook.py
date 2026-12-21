@@ -140,12 +140,15 @@ def _below_a_top(s: str, cwd: str, tops: list) -> str:
 def _named(tool: str, inp: dict, error: str, cwd: str) -> str:
     """What a failed call wrote to that runs later, below one of launch's tops
     (PHIWARD_HOOK_TOPS), or "": for a file tool its target; for Bash the first path in the error
-    (the shell, cp or Python names the file it could not write), never one the command names."""
+    (the shell, cp or Python names the file it could not write on the line of the refusal),
+    never one the command names."""
     tops = json.loads(os.environ.get("PHIWARD_HOOK_TOPS", "[]"))
     if not isinstance(tops, list):
         return ""
     if tool in ("Bash", "bash"):
-        paths = PATH_WORDS.findall(error)
+        # only the lines that hold the refusal: the error is the exit code, then the output
+        paths = [w for line in error.splitlines() if REFUSED.search(line)
+                 for w in PATH_WORDS.findall(line)]
     else:
         paths = [next((inp[f] for f in ("file_path", "notebook_path")
                        if isinstance(inp.get(f), str)), "")]
