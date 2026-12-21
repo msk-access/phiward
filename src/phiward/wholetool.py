@@ -401,13 +401,16 @@ def _path_step(entry: str, env: Dict[str, str], shown: str = "") -> str:
     venv = env.get("VIRTUAL_ENV") or ""
     activated = bool(venv) and entry.startswith("/") and \
         os.path.realpath(venv) == os.path.dirname(os.path.realpath(entry))
-    if entry.startswith("/") and config.path_entry_unknown(entry) and not activated:
+    if entry.startswith("/") and config.path_entry_unknown(entry):
         # `shown`: doctor names it without its full path unless --show-paths
-        return (f"PATH holds {shown or f'the entry {entry}'}, with `..`: a link on the way "
-                "decides where it leads, and the session can make one that leads into the "
-                "project, so programs there could run in your terminal after the session. Remove "
-                "it from PATH (or write it as the folder it leads to, when that is outside the "
-                "project), then start again")
+        why = (f"PATH holds {shown or f'the entry {entry}'}, with `..`: a link on the way "
+               "decides where it leads, and the session can make one that leads into the "
+               "project, so programs there could run in your terminal after the session. ")
+        if activated:  # the venv may be in the project or not: the step is the same
+            return why + ("Run `deactivate` (or take it off PATH), then start again; in the "
+                          "session, use .venv/bin/python or uv run")
+        return why + ("Remove it from PATH (or write it as the folder it leads to, when that is "
+                      "outside the project), then start again")
     if not entry.startswith("/"):  # empty (EMPTY_PATH_ENTRY) or relative
         name = entry if entry == EMPTY_PATH_ENTRY else f"the relative entry {entry}"
         return (f"PATH holds {name}: it names a folder of the "
