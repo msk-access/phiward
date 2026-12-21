@@ -152,8 +152,11 @@ random name, made only if no file has that name, mode 0600, read back before use
 writes the tool's profile there the same way and runs `/usr/bin/sandbox-exec -f FILE TOOL`, with
 no program in between; the file is removed when the tool ends. No session can write
 that folder (Claude Code's sandbox denies `~/.phiward`; under `launch` it is not a write place),
-and the hidden list keeps the session's shell, its file tools and every gateway command from
-reading it; under `launch` the tool's own profile denies reading it. A request is refused when
+and the hidden list keeps the session's shell, its file tools and the gateway commands from
+reading it; under `launch` the tool's own profile denies reading it. Two kinds of gateway
+command run without the hidden list: any remote request with `[remote] use_shared_connection =
+false` (`run --remote`, a `copy` push or a `copy` pull; its ssh must read your key), and the
+`ssh -G` lookup that reads your ssh config. A request is refused when
 `~/.phiward` is a link, another account's, or writable by other accounts, or when `profiles` is a
 link or another account's; `profiles` is made 0700.
 
@@ -555,8 +558,11 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   - The hook also runs on automatic turns (`/loop`, scheduled tasks, a background subagent's
     report, a message from another session); a blocked one stalls the loop, and the user sees
     the reason.
-  - A blocked prompt stays in the local transcript and the prompt history, which are not
-    guarded paths in Mode A.
+  - A blocked prompt can stay in the local transcript, which is not a guarded path in Mode A.
+    Measured with a stand-in model on Claude Code 2.1.329 and 2.1.351: after a block, `--continue`
+    and `--resume` sent 0 requests that held the blocked text (under `-p` the text stays in one
+    `queue-operation` line of the transcript). Older versions, `/compact` and a real model were
+    not measured.
   - Under `phiward launch`, a user pack file inside a protected root cannot be read, so every
     prompt is refused (`doctor` warns). Below Claude Code 2.1.295 the hook fails open (no
     `onFailure`).
