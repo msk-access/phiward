@@ -349,8 +349,8 @@ For `phiward run --remote HOST -- CMD` ([hpc.md](hpc.md)). User config only.
   - An entry inside the project is dropped (the project is written already).
   - launch refuses to start, naming the entry, for one that is a file or a link, has a link on
     its path, is inside or above a protected path, a derived folder or a pattern match, is `/`,
-    the home folder or above it, a dot-folder of the home folder, in `~/Library`, holds or is a
-    `PATH` folder, holds a phiward file (the config, the spool), or overlaps a `[broker]
+    the home folder or above it, a dot-folder of the home folder, in `~/Library`, is, holds or is
+    inside a `PATH` folder (your home folder on `PATH` makes that every folder in it), holds a phiward file (the config, the spool), or overlaps a `[broker]
     write_to` folder or a credential. On Linux that refuses `/tmp`: it holds the default
     Kerberos ticket cache.
   - Not `[broker] write_to`: that one is the gateway's grant to write *inside* roots, hidden
@@ -374,7 +374,9 @@ The grants. Nothing asks the operator at run time: what is not written here is r
     `~/Library` or a `PATH` folder, above a protected root, in a derived protected folder or a
     pattern match, that holds a names or pack file of the config, or that holds or is inside a
     phiward file or folder (the config, the code, the spool, the status file, the interpreter
-    folder) is a problem: the config is bad.
+    folder) is a problem: the config is bad. So is every entry while `PATH` holds an empty,
+    relative or `..` entry; with your home folder on `PATH`, every entry in your home folder is
+    inside a `PATH` folder. Each message says the step ([refusals.md](refusals.md#the-gateway-phiward-run-and-phiward-copy));
   - an entry **inside** a protected root is fine: gateway commands write only in `write_to`
     folders (protected roots are read only for them), and what they write there stays
     protected.

@@ -950,12 +950,27 @@ def runs_later_problem(full: str, env: Optional[Dict[str, str]] = None) -> str:
     for d in sandbox_denied(env):
         if _deny_inside(full, d) or _deny_inside(d, full):
             return f"it holds, or is inside, {d} (phiward's state or the programs it runs)"
-    for entry in (env.get("PATH") or "").split(":"):
-        if not entry.startswith("/"):
-            continue
+    path = env.get("PATH")
+    for entry in [] if path is None else path.split(":"):
+        if not entry.startswith("/") or ".." in entry.split("/"):
+            # it names the folder the shell stands in (the operator may stand here later), or
+            # a place a link on the way decides: not known here, so fail closed
+            return PATH_UNKNOWN
         if _deny_inside(full, entry) or _deny_inside(entry, full):
+            if _deny_inside(home, entry):
+                return PATH_HOME
             return "it is a PATH folder, or holds or is inside one (programs you run live there)"
     return ""
+
+
+# runs_later_problem's PATH refusals that name the step (an unset PATH checks nothing)
+PATH_UNKNOWN = ("PATH holds an empty, relative or `..` entry (a leading or trailing `:`, `::`, "
+                "`.`, a name without a leading `/`): it names a folder by where your shell "
+                "stands or by a link on the way, so programs there could run later; remove it "
+                "from PATH")
+PATH_HOME = ("PATH holds your home folder or a folder above it, so every folder in it counts as "
+             "inside a PATH folder (programs there load code from their subfolders); take that "
+             "entry off PATH and keep programs in ~/bin")
 
 
 def no_phi_match(cfg: "Config", project: str,

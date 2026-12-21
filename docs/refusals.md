@@ -266,6 +266,17 @@ is not the current one, and says when it cannot tell (an older broker).
 **A copy out of a root.** A copy may not take protected data out of the protected folders:
 the destination is not inside a protected path of the user config; results leave a root only as `phiward run` output (counts and summaries)
 
+**A write place and PATH.** A `[broker] write_to` folder, a `[launch] write_to` folder and a
+copy's destination may not be a `PATH` folder, hold one or be inside one: a program there loads
+code from its subfolders. Two cases have a step of their own:
+- Your home folder (or a folder above it) on `PATH` makes every folder in your home folder count
+  as inside a `PATH` folder. The message says why and ends:
+  take that entry off PATH and keep programs in ~/bin
+- An empty, relative or `..` entry on `PATH` names a folder by where your shell stands (you may
+  stand in a results folder later) or by a link on the way, so no write place is known to be
+  safe. The message ends:
+  so programs there could run later; remove it from PATH
+
 **Linux below Landlock ABI 2.** The gateway uses Landlock as a second layer for its writes and
 runs nothing without it. It needs Linux 5.19 or newer with Landlock turned on
 ([setup.md](setup.md#1-requirements)). The broker checks this when it starts, and its start line

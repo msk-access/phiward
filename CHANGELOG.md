@@ -183,6 +183,14 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- A `[broker] write_to` folder, a `[launch] write_to` folder and a copy's destination are
+  refused while `PATH` holds an empty, relative or `..` entry. Such an entry names a folder by
+  where your shell stands (it may stand in a results folder later) or by a link on the way, so
+  a program the gateway writes there could run in your shell. Before, these entries were
+  skipped. The message says to remove the entry from `PATH`.
+- With your home folder (or a folder above it) on `PATH`, every write place in your home folder
+  is still refused (a program there loads code from its subfolders), but the message now says
+  why and the step: take that entry off `PATH` and keep programs in `~/bin`.
 - `phiward pin` no longer crashes when the path of its pins file holds a byte that is not
   UTF-8. The lock is keyed by the path's bytes on disk, so a pin under any locale takes the same
   lock for the same file. (A pin of an older phiward and one of this version, run at the same

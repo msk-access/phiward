@@ -386,13 +386,33 @@ def test_a_grant_that_holds_a_names_file_is_refused(tree):
     assert "names" in config.load(str(tree / "repo")).problem
 
 
-@pytest.mark.parametrize("where", ["path", "account-phiward", "account-claude-env",
-                                   "account-home"])
+# the PATH each case sets ({h}: the home folder) and the words its refusal must hold; the grant
+# is ~/bin for "path", ~/bin/helpers for "path-inside" (a program in ~/bin imports from it) and
+# ~/out for the rest
+_GRANT_PATHS = {
+    "path": ("{h}/bin:/usr/bin:/bin", ""),
+    "path-inside": ("{h}/bin:/usr/bin:/bin", ""),
+    # $HOME on PATH: every folder in it counts as inside a PATH folder; say why and the step
+    "home-on-path": ("{h}:/usr/bin:/bin", "take that entry off PATH"),
+    # entries that name a folder by where the shell stands, or that a link can move
+    "path-empty": ("/usr/bin::/bin", "remove it from PATH"),
+    "path-relative": ("bin:/usr/bin:/bin", "remove it from PATH"),
+    "path-dot": (".:/usr/bin:/bin", "remove it from PATH"),
+    "path-dotdot": ("{h}/out/x/../../bin:/usr/bin:/bin", "remove it from PATH"),
+}
+
+
+@pytest.mark.parametrize("where", sorted(_GRANT_PATHS) + ["account-phiward",
+                                                          "account-claude-env", "account-home"])
 def test_a_grant_where_code_runs_later_is_refused(tree, monkeypatch, where):
     bindir = tree / "home" / "bin"
-    if where == "path":
-        bindir.mkdir()
-        monkeypatch.setenv("PATH", f"{bindir}:/usr/bin:/bin")
+    words = ""
+    if where in _GRANT_PATHS:
+        value, words = _GRANT_PATHS[where]
+        bindir = {"path": bindir, "path-inside": bindir / "helpers"}.get(where,
+                                                                        tree / "home" / "out")
+        bindir.mkdir(parents=True)
+        monkeypatch.setenv("PATH", value.format(h=tree / "home"))
     else:
         # a broker whose HOME is not the account's home folder (a job's own HOME): the
         # account's phiward state and setup's claude-env are no write place either
@@ -404,7 +424,8 @@ def test_a_grant_where_code_runs_later_is_refused(tree, monkeypatch, where):
         monkeypatch.setattr(pathid, "account_home", lambda: str(acct))
     user = Path(os.environ["PHIWARD_CONFIG"])
     user.write_text(user.read_text() + f'\n[broker]\nwrite_to = ["{bindir}"]\n')
-    assert config.load(str(tree / "repo")).problem
+    problem = config.load(str(tree / "repo")).problem
+    assert problem and words in problem, problem
 
 
 # --- a push checks on the cluster that its destination is not the home folder -----------------
@@ -513,6 +534,17 @@ def test_a_copy_into_a_root_works(tree):
     for dst in (tree / "phi" / "sub" / "new.bam", tree / "phi" / "sub", tree / "phi" / "x.bam"):
         place, why = _place(tree, str(dst))
         assert not why, (dst, why)
+
+
+@pytest.mark.parametrize("path", ["/usr/bin::/bin", "/usr/bin:/bin:", ".:/usr/bin",
+                                  "bin:/usr/bin", "/usr/../usr/bin:/bin"])
+def test_a_copy_destination_is_refused_while_path_holds_an_unknowable_entry(tree, monkeypatch,
+                                                                             path):
+    # an empty, relative or `..` entry: the folder it names depends on where the shell stands
+    # (the operator's shell may stand in the destination) or on links on the way
+    monkeypatch.setenv("PATH", path)
+    _, why = _place(tree, str(tree / "phi" / "x.bam"))
+    assert "remove it from PATH" in why, why
 
 
 def test_a_copy_destination_must_be_inside_a_root_not_a_pattern_match(tree):
