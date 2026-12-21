@@ -1445,7 +1445,8 @@ def launch_report(project: str, home: str, cfg: config.Config,
     kind, what = wt._folder_checks(real, cfg, env)
     if kind:
         shown = what if kind != "path" or show or not os.path.isabs(what) else \
-            os.path.relpath(os.path.realpath(what), real)
+            "an entry" if config.path_entry_unknown(what) else \
+            os.path.relpath(os.path.realpath(what), real)  # a `..` entry: not named in full
         refused(wt.folder_step(kind, what, env, shown))
     # [launch] write_to: launch's own start check of each entry
     listed, missing, _dropped, cannot = wt._sort_write_to(cfg, env, real)

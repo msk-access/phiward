@@ -41,16 +41,22 @@ def test_an_empty_or_relative_entry_is_found(tree, path):
 @pytest.mark.parametrize("path", RELATIVE)
 def test_launch_refuses_an_empty_or_relative_entry_and_says_to_remove_it(tree, path):
     msg = _refusal(tree, _env(path))
-    assert "empty or relative" in msg and "remove" in msg.lower(), msg
-    assert "deactivate" not in msg, msg
+    dotdot = path.startswith("/") and ".." in path
+    assert ("with `..`" if dotdot else "empty or relative") in msg, msg
+    assert "remove" in msg.lower() and "deactivate" not in msg, msg
 
 
-def test_doctor_warns_about_an_empty_entry(tree):
+@pytest.mark.parametrize("kind", ["empty", "dotdot"])
+def test_doctor_warns_about_an_empty_or_dotdot_entry(tree, kind):
     project = str(tree / "repo")
+    entry = f"{tree}/FAKE-PT-0001/x/../bin"
+    path = {"empty": "/usr/bin::/bin", "dotdot": f"{entry}:/usr/bin"}[kind]
     out = "\n".join(doctor.launch_report(project, str(tree / "home"), config.load(project),
-                                         env=_env("/usr/bin::/bin"), platform="darwin",
+                                         env=_env(path), platform="darwin",
                                          version=(2, 1, 300), installed=True))
-    assert "WARNING" in out and "empty or relative" in out, out
+    assert "WARNING" in out, out
+    assert ("empty or relative" if kind == "empty" else "with `..`") in out, out
+    assert "FAKE-PT-0001" not in out, out  # named in full only with --show-paths
 
 
 def test_a_write_to_folder_refuses_an_empty_entry_and_names_it(tree):

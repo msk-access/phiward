@@ -40,8 +40,9 @@ entry: take it off PATH (for direnv, `direnv deny`), then start again. Doctor na
 relative to the project (`--show-paths` names it in full). An empty entry (a leading or
 trailing `:`, or `::`), `.` or another relative entry is refused too: it names the folder your
 shell is in, the project or a folder of it. So is an entry with a `..` part: a link on the way
-decides where it leads, and the session can make one. Remove the entry from PATH, then start
-again.
+decides where it leads, and the session can make one (doctor does not name it without
+`--show-paths`). Remove the entry from PATH, or write a `..` entry as the folder it leads to,
+then start again.
 
 **A settings file or folder that is a link** (`.claude` or `.vscode` linked to a dotfiles
 repository). A session's writes would reach a file a later plain run reads. The message ends:

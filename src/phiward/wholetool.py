@@ -398,14 +398,19 @@ def _path_entry_inside(project: str, env: Dict[str, str]) -> str:
 def _path_step(entry: str, env: Dict[str, str], shown: str = "") -> str:
     """The refusal for a PATH entry inside the project, with the way out; `shown` is how the
     entry is named (doctor names it relative to the project)."""
+    if entry.startswith("/") and config.path_entry_unknown(entry):
+        # `shown`: doctor names it without its full path unless --show-paths
+        return (f"PATH holds {shown or f'the entry {entry}'}, with `..`: a link on the way "
+                "decides where it leads, and the session can make one that leads into the "
+                "project, so programs there could run in your terminal after the session. Remove "
+                "it from PATH, or write it without `..` (the folder it leads to), then start "
+                "again")
     if entry == EMPTY_PATH_ENTRY or config.path_entry_unknown(entry):
-        name = (entry if entry == EMPTY_PATH_ENTRY else f"the relative entry {entry}"
-                if not entry.startswith("/") else f"the entry {entry}, with `..`")
+        name = entry if entry == EMPTY_PATH_ENTRY else f"the relative entry {entry}"
         return (f"PATH holds {name}: it names a folder of the "
-                "project when your shell is in it or a link on the way leads there, and programs "
-                "there run in your terminal after the session. Remove the empty or relative "
-                "entry, or the one with `..`, from PATH (a leading or trailing `:`, `::`, `.`, a "
-                "name without a leading `/`, a `..` part), then start again")
+                "project when your shell is in it, and programs there run in your terminal after "
+                "the session. Remove the empty or relative entry from PATH (a leading or "
+                "trailing `:`, `::`, `.`, a name without a leading `/`), then start again")
     name = shown or entry
     why = (f"PATH holds {name}, inside the project; programs there run in your terminal after "
            "the session. ")
