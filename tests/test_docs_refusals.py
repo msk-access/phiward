@@ -20,7 +20,7 @@ MESSAGES = {
     "launch, a project folder": wholetool.PROJECT_STEP.split("{}")[1],
     "launch, a protected path": wholetool.PROTECTED_STEP,
     "launch, a link": wholetool.LINK_STEP.split("{}")[1],
-    "launch, its commondir": wholetool.COMMONDIR_WHY.split("{2}")[0],
+    "launch, its commondir": wholetool.COMMONDIR_WHY.split(",")[0],
     "launch, its commondir, after the fix": wholetool.COMMONDIR_AFTER,
     "launch, its commondir, an old git": wholetool.COMMONDIR_OLD_GIT,
     "launch, its commondir, settings there": wholetool.COMMONDIR_LOOK.split("{} ")[1],

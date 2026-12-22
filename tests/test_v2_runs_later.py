@@ -655,6 +655,8 @@ REPOS = {
                             "> .git/config", ".", ""),
     "include-is-not-followed": ("git init -q . && printf '[core]\\nbare = true\\n' > .git/more && "
                                 "git config include.path more", ".", ""),
+    "extension-is-on": ("git init -q . && git config core.bare true && "
+                        "git config extensions.worktreeConfig true", ".", ""),
     "work-tree-elsewhere": ("mkdir ct && echo x > ct/f && git init -q . && "
                             "git config core.worktree ../ct && git add -A && git commit -q -m a",
                             ".", "core.worktree"),
@@ -704,7 +706,8 @@ def _answers(repo):
 def test_launch_refuses_where_its_commondir_changes_what_git_does(tree, case):
     """git ignores `core.bare` and `core.worktree` where `commondir` is, and cannot commit to
     reftable refs there: launch refuses, also when `commondir` is there already. It reads the
-    settings as git does. A submodule's `core.worktree` leads to the submodule itself, and a git
+    settings as git does; with `extensions.worktreeConfig` on, git 2.20 or newer honours both, and
+    launch starts. A submodule's `core.worktree` leads to the submodule itself, and a git
     folder outside the project gets no `commondir`: these start."""
     project, names = _repo(tree, case)
     why = _effect(project)
@@ -731,9 +734,9 @@ def test_the_shown_fix_keeps_git_as_it_was_and_lets_launch_start(tree, case):
 
 @needs_git
 @pytest.mark.parametrize("case, reason", [
-    ("old-git", "2.20"), ("config.worktree", ".git/config.worktree"),
+    ("old-git", "2.20"), ("old-git-and-the-extension-on", "2.20"), ("config.worktree", ".git/config.worktree"),
     ("a-worktree's", ".git/worktrees/wt/config.worktree"), ("other-extension", "extensions.foo"),
-    ("control-character", "control character")])
+    ("control-character", "control character"), ("worktrees-is-no-folder", "cannot list")])
 def test_the_fix_is_not_shown_where_it_would_do_harm(tree, case, reason):
     """A git before 2.20 would stop on the repository. The line would turn on what a
     `config.worktree` holds, also a linked worktree's, which a session may have put there. Format
@@ -741,7 +744,9 @@ def test_the_fix_is_not_shown_where_it_would_do_harm(tree, case, reason):
     value could show another line than the one that runs."""
     repo, _names = _repo(tree, "bare-.git")
     gd, env = repo / ".git", {}
-    if case == "old-git":
+    if case.startswith("old-git"):
+        if case != "old-git":
+            _sh(repo, "git config --file .git/config extensions.worktreeConfig true")
         (tree / "old").mkdir()
         git = tree / "old" / "git"
         git.write_text("#!/bin/sh\n[ \"$1\" = --version ] && echo git version 2.18.4 && exit\n"
@@ -750,6 +755,9 @@ def test_the_fix_is_not_shown_where_it_would_do_harm(tree, case, reason):
         env["PATH"] = f"{tree / 'old'}{os.pathsep}{os.environ['PATH']}"
     elif case == "other-extension":
         _sh(repo, "git config --file .git/config extensions.foo 1")
+    elif case == "worktrees-is-no-folder":
+        shutil.rmtree(gd / "worktrees")
+        (gd / "worktrees").write_text("")
     elif case == "control-character":
         (gd / "config").write_text('[core]\nworktree = "a\\nb"\n')
     else:
@@ -757,19 +765,6 @@ def test_the_fix_is_not_shown_where_it_would_do_harm(tree, case, reason):
             "[core]\n\tpager = x\n")
     why = _effect(repo, **env)
     assert reason in why and "git config --file" not in why, why
-
-
-@needs_git
-def test_the_fix_keeps_the_value_git_uses_where_the_extension_is_on(tree):
-    """With the extension on, `config.worktree` wins over `config`: the line leaves it as it is."""
-    repo, _names = _repo(tree, "ordinary")
-    _sh(repo, "git config core.bare true && git config extensions.worktreeConfig true && "
-              "git config --file .git/config.worktree core.bare false")
-    before = _answers(repo)
-    assert before[1] == "false\n"
-    line = [ln for ln in _effect(repo).splitlines() if ln.strip().startswith("git config")]
-    assert _sh(repo, line[0]).returncode == 0
-    assert _answers(repo) == before and _effect(repo) == ""
 
 
 @needs_git

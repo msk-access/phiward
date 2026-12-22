@@ -170,8 +170,11 @@ as a linked worktree's. `launch` does not start where that matters, and shows a 
 ([refusals.md](refusals.md#phiward-launch-mode-b)); `phiward doctor` says so before:
 
 - the config sets `core.bare = true`, or a `core.worktree` that names another folder: git ignores it,
-  and a commit could record the wrong files;
+  and a commit could record the wrong files (not with git 2.20 or newer where
+  `extensions.worktreeConfig` is on: there `launch` starts);
 - the refs are in the reftable format: git cannot commit.
+
+It also refuses these where the file system takes no `commondir` (some network shares).
 
 About 110 git commands were run with and without it (git 2.47; those for submodules also with git
 2.56), in ordinary and shallow repositories, with a submodule and with linked worktrees. These

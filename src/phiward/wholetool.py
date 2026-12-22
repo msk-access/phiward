@@ -1059,7 +1059,7 @@ COMMONDIR_NO_LINE = "Launch shows no one-line fix here: {}"
 COMMONDIR_OLD_GIT = "it needs git 2.20 or newer, first on PATH"
 COMMONDIR_LOOK = ("{} holds settings that git does not read yet, and the fix would turn them on; "
                   "check them, remove those you did not set, then start again")
-COMMONDIR_EXTENSION = "git ignores {} in the config today, and would stop on it after the fix"
+COMMONDIR_EXTENSION = "git may ignore {} in the config today, and may stop on it after the fix"
 COMMONDIR_CONTROL = "the value holds a control character"
 COMMONDIR_MIGRATE = ("To fix it once, run `git refs migrate --ref-format=files` in that repository (git "
                      "2.48 or newer, no linked worktrees), or start in a clone made with `git clone "
@@ -1072,8 +1072,8 @@ COMMONDIR_UNREAD = ("launch cannot read {}/config with git ({}), so it cannot te
 def commondir_effect(project: str, gits: Sequence[Tuple[str, str]], env: Dict[str, str]) -> str:
     """Why launch does not start: in a git folder of the project (`gits`, from `git_dirs_in`) its
     `commondir` would change what git does, with the step; or "". With `commondir` there, git
-    ignores `core.bare` and `core.worktree` of the folder's `config`, and cannot commit to reftable
-    refs. A `core.worktree` that leads to the folder of the `.git` entry (a submodule) is what git
+    ignores `core.bare` and `core.worktree` of the folder's `config` (from 2.20, not where
+    `extensions.worktreeConfig` is on), and cannot commit to reftable refs. A `core.worktree` that leads to the folder of the `.git` entry (a submodule) is what git
     uses anyway. A `commondir` that leads elsewhere (a linked worktree) is not launch's."""
     for gd, entry in gits:
         if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd) or \
@@ -1089,57 +1089,54 @@ def commondir_effect(project: str, gits: Sequence[Tuple[str, str]], env: Dict[st
             return (COMMONDIR_WHY.format("extensions.refStorage", rel, COMMONDIR_REFTABLE)
                     + ". " + COMMONDIR_MIGRATE)
         tree = got.get("core.worktree")
-        if got.get("core.bare", "false").lower() not in ("false", "no", "off", "0", ""):
+        if _git_true(got.get("core.bare", "false")):
             key, value, other = "core.bare", "true", "one of its worktrees"
         elif tree is not None and os.path.realpath(os.path.join(gd, tree)) != \
                 os.path.realpath(os.path.dirname(entry)):
             key, value, other = "core.worktree", tree, "a clone"
         else:
             continue
+        old = _git_version(env) < (2, 20)
+        if not old and _git_true(got.get("extensions.worktreeconfig", "false")):
+            continue  # git honours both settings then, also with `commondir` there
         text = COMMONDIR_WHY.format(key, rel, COMMONDIR_IGNORES.format(key)) + ". "
-        there, no_line = _commondir_no_line(gd, project, got, value + rel, env)
+        no_line = COMMONDIR_OLD_GIT if old else _commondir_no_line(gd, project, got, value + rel, env)
         if no_line:
             return text + COMMONDIR_NO_LINE.format(no_line) + f". Or start in {other}"
         # format version 1: an older git then stops on the repository, where it would silently
-        # drop the moved setting. `--file`: git looks for no repository. A value already in
-        # config.worktree is the one git uses (the extension is on): it stays
-        steps = [] if key in there else [(moved, key, value)]
-        steps += [(conf, "core.repositoryformatversion", "1"),
-                  (conf, "extensions.worktreeConfig", "true"), (conf, "--unset-all", key)]
+        # drop the moved setting. `--file`: git looks for no repository
         line = " && ".join(" ".join(["git", "config", "--file"] + [shlex.quote(w) for w in words])
-                           for words in steps)
+                           for words in ((moved, key, value),
+                                         (conf, "core.repositoryformatversion", "1"),
+                                         (conf, "extensions.worktreeConfig", "true"),
+                                         (conf, "--unset-all", key)))
         return (text + COMMONDIR_MOVE.format(moved) + f"\n    {line}\n" + COMMONDIR_AFTER
                 + f". Or start in {other}")
     return ""
 
 
+def _git_true(value: str) -> bool:
+    return value.lower() not in ("false", "no", "off", "0", "")
+
+
 def _commondir_no_line(gd: str, project: str, got: Dict[str, str], shown: str,
-                       env: Dict[str, str]) -> Tuple[Dict[str, str], str]:
-    """The settings in `config.worktree` of the git folder `gd`, whose `config` holds `got`, and
-    why commondir_effect shows no line there, or ""."""
-    there, why = _git_settings(os.path.join(gd, "config.worktree"), env)
-    if got.get("extensions.worktreeconfig", "false").lower() in ("false", "no", "off", "0", ""):
-        # the line turns the extension on: git then reads each of these files
-        linked = os.path.join(gd, "worktrees")
-        for d in [gd] + sorted(os.path.join(linked, n) for n in _names_in(linked)):
-            path = os.path.join(d, "config.worktree")
-            if any(_git_settings(path, env)):
-                return there, COMMONDIR_LOOK.format(os.path.relpath(path, project))
-    elif why:
-        return there, why
+                       env: Dict[str, str]) -> str:
+    """Why commondir_effect shows no line for the git folder `gd`, whose `config` holds `got` (the
+    extension off), or ""."""
+    # the line turns the extension on: git then reads each of these files
+    linked = os.path.join(gd, "worktrees")
+    try:
+        names = sorted(os.listdir(linked)) if os.path.lexists(linked) else []
+    except OSError as exc:
+        return f"launch cannot list {os.path.relpath(linked, project)} ({exc.strerror})"
+    for d in [gd] + [os.path.join(linked, n) for n in names]:
+        path = os.path.join(d, "config.worktree")
+        if any(_git_settings(path, env)):
+            return COMMONDIR_LOOK.format(os.path.relpath(path, project))
     others = [k for k in got if k.startswith("extensions.") and k != "extensions.worktreeconfig"]
     if others and got.get("core.repositoryformatversion", "0") == "0":
-        return there, COMMONDIR_EXTENSION.format(", ".join(others))
-    if not shown.isprintable():
-        return there, COMMONDIR_CONTROL
-    return there, COMMONDIR_OLD_GIT if _git_version(env) < (2, 20) else ""
-
-
-def _names_in(folder: str) -> List[str]:
-    try:
-        return os.listdir(folder)
-    except FileNotFoundError:
-        return []
+        return COMMONDIR_EXTENSION.format(", ".join(others))
+    return "" if shown.isprintable() else COMMONDIR_CONTROL
 
 
 def _commondir_is_own(gd: str) -> bool:
