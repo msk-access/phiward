@@ -34,7 +34,6 @@ import json
 import os
 import re
 import secrets
-import shlex
 import shutil
 import stat
 import struct
@@ -1046,72 +1045,57 @@ def _placeholders(project: str, gits: Sequence[Tuple[str, str]] = ()) -> List[st
 
 
 # why launch does not start where its `commondir` would change what git does (commondir_effect):
-# the setting, the git folder and what git would do; then the step
+# the setting, the git folder and what git would do; then where to start
 COMMONDIR_WHY = ("launch keeps a read-only `commondir` in each git folder, and with it git {2} "
                  "({0} is set in {1}/config)")
 COMMONDIR_IGNORES = "ignores {}, so a commit could record the wrong files"
 COMMONDIR_REFTABLE = "cannot commit to refs in the reftable format"
-COMMONDIR_MOVE = ("To fix it once, run this line in the project folder, with no session running "
-                  "there; it moves the setting to {}, which git reads too:")
-COMMONDIR_AFTER = "After it, a git older than 2.20 refuses to open this repository"
-# why no line is shown: it would harm the repository, or turn on what a session may have left
-COMMONDIR_NO_LINE = "Launch shows no one-line fix here: {}"
-COMMONDIR_OLD_GIT = "it needs git 2.20 or newer, first on PATH"
-COMMONDIR_LOOK = ("{} holds settings that git does not read yet, and the fix would turn them on; "
-                  "check them, remove those you did not set, then start again")
-COMMONDIR_EXTENSION = "git may ignore {} in the config today, and may stop on it after the fix"
-COMMONDIR_CONTROL = "the value holds a control character"
-COMMONDIR_MIGRATE = ("To fix it once, run `git refs migrate --ref-format=files` in that repository (git "
-                     "2.48 or newer, no linked worktrees), or start in a clone made with `git clone "
-                     "--ref-format=files`")
-COMMONDIR_UNREAD = ("launch cannot read {}/config with git ({}), so it cannot tell whether its "
-                    "`commondir` would change what git does there; make `git config --file {} --list` "
-                    "work, then start again")
+COMMONDIR_BARE_STEP = "start in a linked worktree of that repository, or in a clone"
+COMMONDIR_TREE_STEP = "start in a clone of that repository"
+COMMONDIR_REFTABLE_STEP = "start in a clone made with `git clone --ref-format=files`"
+COMMONDIR_NO_GIT = ("launch reads {}/config with git, and {}; put a git that no session can write "
+                    "first on PATH, then start again")
+COMMONDIR_UNREAD = ("git cannot read {}/config ({}), so launch cannot tell whether its `commondir` "
+                    "would change what git does there; repair that file, then start again")
 
 
-def commondir_effect(project: str, gits: Sequence[Tuple[str, str]], env: Dict[str, str]) -> str:
+def commondir_effect(project: str, gits: Sequence[Tuple[str, str]], env: Dict[str, str],
+                     listed: Sequence[str] = ()) -> str:
     """Why launch does not start: in a git folder of the project (`gits`, from `git_dirs_in`) its
     `commondir` would change what git does, with the step; or "". With `commondir` there, git
     ignores `core.bare` and `core.worktree` of the folder's `config` (from 2.20, not where
-    `extensions.worktreeConfig` is on), and cannot commit to reftable refs. A `core.worktree` that leads to the folder of the `.git` entry (a submodule) is what git
-    uses anyway. A `commondir` that leads elsewhere (a linked worktree) is not launch's."""
+    `extensions.worktreeConfig` is on), and cannot commit to reftable refs. A `core.worktree` that
+    leads to the folder of the `.git` entry (a submodule) is what git uses anyway. A `commondir`
+    that leads elsewhere (a linked worktree) is not launch's. `listed`: the `[launch] write_to`
+    folders."""
+    git = ""
     for gd, entry in gits:
         if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd) or \
                 not _commondir_is_own(gd):
             continue
-        rel = os.path.relpath(gd, project)
-        rel = "./" + rel if rel.startswith("-") else rel
-        conf, moved = os.path.join(rel, "config"), os.path.join(rel, "config.worktree")
-        got, why = _git_settings(os.path.join(gd, "config"), env)
+        # escaped: a session can name a folder, and must not write a line of its own here
+        rel = carryover._esc(os.path.relpath(gd, project))
+        if not git:
+            git, why = _git_program([project, config.spool_dir(env)] + list(listed), env)
+            if why:
+                return COMMONDIR_NO_GIT.format(rel, why)
+        got, why = _git_settings(git, os.path.join(gd, "config"), env)
         if why:
-            return COMMONDIR_UNREAD.format(rel, why, shlex.quote(conf))
-        if got.get("extensions.refstorage", "files").lower() != "files":
-            return (COMMONDIR_WHY.format("extensions.refStorage", rel, COMMONDIR_REFTABLE)
-                    + ". " + COMMONDIR_MIGRATE)
+            return COMMONDIR_UNREAD.format(rel, why)
         tree = got.get("core.worktree")
-        if _git_true(got.get("core.bare", "false")):
-            key, value, other = "core.bare", "true", "one of its worktrees"
+        if got.get("extensions.refstorage", "files").lower() != "files":
+            key, does, step = ("extensions.refStorage", COMMONDIR_REFTABLE, COMMONDIR_REFTABLE_STEP)
+        elif _git_true(got.get("core.bare", "false")):
+            key, does, step = "core.bare", COMMONDIR_IGNORES, COMMONDIR_BARE_STEP
         elif tree is not None and os.path.realpath(os.path.join(gd, tree)) != \
                 os.path.realpath(os.path.dirname(entry)):
-            key, value, other = "core.worktree", tree, "a clone"
+            key, does, step = "core.worktree", COMMONDIR_IGNORES, COMMONDIR_TREE_STEP
         else:
             continue
-        old = _git_version(env) < (2, 20)
-        if not old and _git_true(got.get("extensions.worktreeconfig", "false")):
+        if does == COMMONDIR_IGNORES and _git_version(git, env) >= (2, 20) and \
+                _git_true(got.get("extensions.worktreeconfig", "false")):
             continue  # git honours both settings then, also with `commondir` there
-        text = COMMONDIR_WHY.format(key, rel, COMMONDIR_IGNORES.format(key)) + ". "
-        no_line = COMMONDIR_OLD_GIT if old else _commondir_no_line(gd, project, got, value + rel, env)
-        if no_line:
-            return text + COMMONDIR_NO_LINE.format(no_line) + f". Or start in {other}"
-        # format version 1: an older git then stops on the repository, where it would silently
-        # drop the moved setting. `--file`: git looks for no repository
-        line = " && ".join(" ".join(["git", "config", "--file"] + [shlex.quote(w) for w in words])
-                           for words in ((moved, key, value),
-                                         (conf, "core.repositoryformatversion", "1"),
-                                         (conf, "extensions.worktreeConfig", "true"),
-                                         (conf, "--unset-all", key)))
-        return (text + COMMONDIR_MOVE.format(moved) + f"\n    {line}\n" + COMMONDIR_AFTER
-                + f". Or start in {other}")
+        return COMMONDIR_WHY.format(key, rel, does.format(key)) + "; " + step
     return ""
 
 
@@ -1119,24 +1103,19 @@ def _git_true(value: str) -> bool:
     return value.lower() not in ("false", "no", "off", "0", "")
 
 
-def _commondir_no_line(gd: str, project: str, got: Dict[str, str], shown: str,
-                       env: Dict[str, str]) -> str:
-    """Why commondir_effect shows no line for the git folder `gd`, whose `config` holds `got` (the
-    extension off), or ""."""
-    # the line turns the extension on: git then reads each of these files
-    linked = os.path.join(gd, "worktrees")
+def _git_program(writes: Sequence[str], env: Dict[str, str]) -> Tuple[str, str]:
+    """The git on PATH, or why it is not run: it runs outside the sandbox, so not one that a
+    session can change (it or a folder or link on its way, in the folders `writes`)."""
+    found = shutil.which("git", path=env.get("PATH") or os.defpath)
+    if not found:
+        return "", "git is not on PATH"
+    found = os.path.join(os.getcwd(), found)
     try:
-        names = sorted(os.listdir(linked)) if os.path.lexists(linked) else []
+        way = claude_settings._agent_can_change(found, [os.path.realpath(w) for w in writes])
     except OSError as exc:
-        return f"launch cannot list {os.path.relpath(linked, project)} ({exc.strerror})"
-    for d in [gd] + [os.path.join(linked, n) for n in names]:
-        path = os.path.join(d, "config.worktree")
-        if any(_git_settings(path, env)):
-            return COMMONDIR_LOOK.format(os.path.relpath(path, project))
-    others = [k for k in got if k.startswith("extensions.") and k != "extensions.worktreeconfig"]
-    if others and got.get("core.repositoryformatversion", "0") == "0":
-        return COMMONDIR_EXTENSION.format(", ".join(others))
-    return "" if shown.isprintable() else COMMONDIR_CONTROL
+        return "", f"the git on PATH cannot be looked at ({exc.strerror})"
+    return (found, "") if not way else (
+        "", f"a session can write {carryover._esc(way)}, on the way to the git on PATH")
 
 
 def _commondir_is_own(gd: str) -> bool:
@@ -1151,34 +1130,32 @@ def _commondir_is_own(gd: str) -> bool:
     return "\0" in text or os.path.realpath(os.path.join(gd, text)) == os.path.realpath(gd)
 
 
-def _run_git(args: Sequence[str], env: Dict[str, str]) -> Tuple[bytes, str]:
+def _run_git(git: str, args: Sequence[str], env: Dict[str, str]) -> Tuple[bytes, str]:
     """git's output, or why there is none. It runs from `/`, without the `GIT_*` variables, so it
-    reads no repository; no PATH entry is in the project (launch has checked)."""
+    reads no repository."""
     try:
-        r = subprocess.run(["git"] + list(args), stdin=subprocess.DEVNULL, capture_output=True,
+        r = subprocess.run([git] + list(args), stdin=subprocess.DEVNULL, capture_output=True,
                            timeout=20, cwd="/",
                            env={k: v for k, v in env.items() if not k.startswith("GIT_")})
-    except FileNotFoundError:
-        return b"", "git is not on PATH"
     except (OSError, subprocess.SubprocessError) as exc:
         return b"", type(exc).__name__
-    return r.stdout, "" if r.returncode == 0 else f"git config: exit {r.returncode}"
+    return r.stdout, "" if r.returncode == 0 else f"exit {r.returncode}"
 
 
-def _git_settings(path: str, env: Dict[str, str]) -> Tuple[Dict[str, str], str]:
+def _git_settings(git: str, path: str, env: Dict[str, str]) -> Tuple[Dict[str, str], str]:
     """The settings of one git config file as git reads them to open a repository: the last value
     wins, no include is followed, a key without a value is "true"; or why they cannot be read."""
     if not os.path.lexists(path):
         return {}, ""
-    out, why = _run_git(["config", "--file", path, "--no-includes", "--null", "--list"], env)
+    out, why = _run_git(git, ["config", "--file", path, "--no-includes", "--null", "--list"], env)
     if why:
         return {}, why
     pairs = [x.partition("\n") for x in os.fsdecode(out).split("\0") if x]
     return {k: v if sep else "true" for k, sep, v in pairs}, ""
 
 
-def _git_version(env: Dict[str, str]) -> Tuple[int, int]:
-    m = re.match(rb"git version (\d+)\.(\d+)", _run_git(["--version"], env)[0])
+def _git_version(git: str, env: Dict[str, str]) -> Tuple[int, int]:
+    m = re.match(rb"git version (\d+)\.(\d+)", _run_git(git, ["--version"], env)[0])
     return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
 
@@ -2768,7 +2745,7 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
                 child_env[k] = "/tmp"
         # a wrapped MCP server's git folders are bound read-only as a whole: nothing to make there
         gits = [] if server else git_dirs_in(project)
-        why = commondir_effect(project, gits, env)
+        why = commondir_effect(project, gits, env, listed)
         if why:
             raise LaunchError(why)
         made = _make_folders(project, MADE_ON_LINUX)
@@ -2778,7 +2755,7 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         made = _placeholders(project, gits)
         if made:
             sys.stderr.write("phiward launch: made read-only placeholders in the project: "
-                             f"{', '.join(made)}\n")
+                             f"{carryover._esc(', '.join(made))}\n")
         # unix sockets: Landlock where the kernel can tell the session's own from those
         # outside (ABI 9); below it, Claude Code's own sandbox blocks them for Bash, and a tool
         # without one cannot make any

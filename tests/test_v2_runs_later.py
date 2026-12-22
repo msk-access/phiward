@@ -30,17 +30,17 @@ MADE_ON_LINUX = (".claude", ".vscode", ".idea", ".mcp.json")
 READ_ONLY = ("EPERM", "EROFS", "EACCES")
 
 
-def _launch(tree, code, extra=(), pre=""):
-    """`phiward launch [extra] -- python -c code` in the repo; `pre`: Python run in the launcher
-    before it starts (a smaller walk bound)."""
+def _launch(tree, code, extra=(), pre="", cwd=None):
+    """`phiward launch [extra] -- python -c code` in the repo (or `cwd`); `pre`: Python run in the
+    launcher before it starts (a smaller walk bound)."""
     env = dict(os.environ, PYTHONPATH=SRC)
     if pre:
         argv = [PY, "-c", pre + "\nimport sys\nfrom phiward.cli import main\n"
                 "sys.exit(main(sys.argv[1:]))", "launch", *extra, "--", PY, "-c", code]
     else:
         argv = [PY, "-m", "phiward", "launch", *extra, "--", PY, "-c", code]
-    r = subprocess.run(argv, cwd=str(tree / "repo"), capture_output=True, text=True, env=env,
-                       timeout=120, stdin=subprocess.DEVNULL)
+    r = subprocess.run(argv, cwd=str(cwd or tree / "repo"), capture_output=True, text=True,
+                       env=env, timeout=120, stdin=subprocess.DEVNULL)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -694,13 +694,6 @@ def _effect(project, **env):
                                       dict(os.environ, **env))
 
 
-def _answers(repo):
-    out = [_sh(d, c).stdout for d in (repo, repo / "wt") if d.is_dir()
-           for c in ("git status --porcelain", "git rev-parse --is-bare-repository",
-                     "git rev-parse --show-toplevel")]
-    return out
-
-
 @needs_git
 @pytest.mark.parametrize("case", REPOS)
 def test_launch_refuses_where_its_commondir_changes_what_git_does(tree, case):
@@ -708,85 +701,86 @@ def test_launch_refuses_where_its_commondir_changes_what_git_does(tree, case):
     reftable refs there: launch refuses, also when `commondir` is there already. It reads the
     settings as git does; with `extensions.worktreeConfig` on, git 2.20 or newer honours both, and
     launch starts. A submodule's `core.worktree` leads to the submodule itself, and a git
-    folder outside the project gets no `commondir`: these start."""
+    folder outside the project gets no `commondir`: these start. The refusal names where to
+    start."""
     project, names = _repo(tree, case)
     why = _effect(project)
     assert (names in why) if names else why == "", why
+    if names.startswith("core.") or names == "reftable":
+        assert "clone" in why and ("linked worktree" in why) == (names == "core.bare"), why
+
+
+def _git_stub(folder, text):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "git").write_text(f"#!/bin/sh\n{text}\n")
+    (folder / "git").chmod(0o755)
+    return f"{folder}{os.pathsep}{os.environ['PATH']}"
 
 
 @needs_git
-@pytest.mark.parametrize("case", ["work-tree-elsewhere", ".bare", "bare-.git"])
-def test_the_shown_fix_keeps_git_as_it_was_and_lets_launch_start(tree, case):
-    """The one line the refusal shows, run in the project: git gives the same answers after it,
-    also with `commondir` there, in the project and in a linked worktree; launch starts."""
-    repo, _names = _repo(tree, case)
-    before = _answers(repo)
-    line = [ln.strip() for ln in _effect(repo).splitlines() if ln.strip().startswith("git config")]
-    assert len(line) == 1, line
-    r = _sh(repo, line[0])
-    assert r.returncode == 0, r.stderr
-    assert _answers(repo) == before
-    gd = repo / (".bare" if case == ".bare" else ".git")
-    (gd / "commondir").write_text(".\n")
-    assert _answers(repo) == before
-    assert _effect(repo) == ""
+def test_a_git_before_2_20_ignores_the_settings_also_with_the_extension_on(tree):
+    repo, _names = _repo(tree, "extension-is-on")
+    path = _git_stub(tree / "old", '[ "$1" = --version ] && echo git version 2.18.4 && exit\n'
+                                   f'exec {shutil.which("git")} "$@"')
+    assert "core.bare" in _effect(repo, PATH=path)
 
 
 @needs_git
-@pytest.mark.parametrize("case, reason", [
-    ("old-git", "2.20"), ("old-git-and-the-extension-on", "2.20"), ("config.worktree", ".git/config.worktree"),
-    ("a-worktree's", ".git/worktrees/wt/config.worktree"), ("other-extension", "extensions.foo"),
-    ("control-character", "control character"), ("worktrees-is-no-folder", "cannot list")])
-def test_the_fix_is_not_shown_where_it_would_do_harm(tree, case, reason):
-    """A git before 2.20 would stop on the repository. The line would turn on what a
-    `config.worktree` holds, also a linked worktree's, which a session may have put there. Format
-    version 1 would make git stop on an extension it ignores today. A control character in the
-    value could show another line than the one that runs."""
-    repo, _names = _repo(tree, "bare-.git")
-    gd, env = repo / ".git", {}
-    if case.startswith("old-git"):
-        if case != "old-git":
-            _sh(repo, "git config --file .git/config extensions.worktreeConfig true")
-        (tree / "old").mkdir()
-        git = tree / "old" / "git"
-        git.write_text("#!/bin/sh\n[ \"$1\" = --version ] && echo git version 2.18.4 && exit\n"
-                       f"exec {shutil.which('git')} \"$@\"\n")
-        git.chmod(0o755)
-        env["PATH"] = f"{tree / 'old'}{os.pathsep}{os.environ['PATH']}"
-    elif case == "other-extension":
-        _sh(repo, "git config --file .git/config extensions.foo 1")
-    elif case == "worktrees-is-no-folder":
-        shutil.rmtree(gd / "worktrees")
-        (gd / "worktrees").write_text("")
-    elif case == "control-character":
-        (gd / "config").write_text('[core]\nworktree = "a\\nb"\n')
-    else:
-        (gd / ("worktrees/wt" if case == "a-worktree's" else "") / "config.worktree").write_text(
-            "[core]\n\tpager = x\n")
-    why = _effect(repo, **env)
-    assert reason in why and "git config --file" not in why, why
-
-
-@needs_git
-def test_without_git_on_path_launch_cannot_decide(tree):
+@pytest.mark.parametrize("where", ["none", "linked-into-the-project", "spool"])
+def test_a_git_a_session_can_write_is_never_run(tree, where):
+    """launch and doctor read the config with git outside the sandbox: not with one a session can
+    write (also behind a link in a PATH folder outside the project). Without a git, refused."""
     repo, _names = _repo(tree, "ordinary")
-    assert "git" in _effect(repo, PATH=str(tree / "nothing"))
+    mark, env = tree / "ran", {"PATH": str(tree / "nothing")}
+    if where == "spool":
+        env = {"PATH": _git_stub(tree / "spool", f"touch {mark}"),
+               "PHIWARD_SPOOL": str(tree / "spool")}
+    elif where == "linked-into-the-project":
+        _git_stub(repo / "tools", f"touch {mark}")
+        (tree / "out").mkdir()
+        (tree / "out" / "git").symlink_to(repo / "tools" / "git")
+        env["PATH"] = f"{tree / 'out'}{os.pathsep}{os.environ['PATH']}"
+    why = _effect(repo, **env)
+    assert not mark.exists() and "PATH" in why, why
+
+
+@needs_git
+@pytest.mark.parametrize("name", [b"a\nRun this:\x1b[2K", b"a\xff"], ids=["line-break", "not-utf-8"])
+def test_the_refusal_shows_a_folder_name_escaped(tree, name):
+    """A session names the folder: it cannot write a line of its own into the message, and a name
+    that is not UTF-8 does not stop doctor."""
+    folder = os.fsencode(tree / "repo") + b"/" + name
+    try:
+        os.mkdir(folder)
+    except OSError:
+        pytest.skip("this file system takes no such name")
+    assert _sh(os.fsdecode(folder), "git init -q . && git config core.bare true").returncode == 0
+    why = _effect(tree / "repo")
+    assert "core.bare" in why and why.isprintable() and why.encode("utf-8"), ascii(why)
 
 
 @needs_git
 @linux
 @needs_confine
-def test_launch_makes_nothing_before_it_refuses_and_starts_after_the_fix(tree):
-    repo, _names = _repo(tree, "work-tree-elsewhere")
-    before = sorted(os.listdir(repo)), sorted(os.listdir(repo / ".git"))
+@pytest.mark.parametrize("there", [False, True], ids=["fresh", "commondir-there"])
+@pytest.mark.parametrize("case", [".bare", "bare-.git", "work-tree-elsewhere"])
+def test_launch_refuses_before_it_makes_anything_and_starts_where_it_says(tree, case, there):
+    """A linked worktree of the repository, or a clone: launch starts there, also when the
+    repository has a `commondir` already, and git works there after it."""
+    repo, names = _repo(tree, case)
+    if there:
+        (repo / (".bare" if case == ".bare" else ".git") / "commondir").write_text(".\n")
+    before = sorted(str(p) for p in repo.rglob("*"))
     rc, out = _launch(tree, "print('STARTED')")
-    assert rc != 0 and "STARTED" not in out and "core.worktree" in out, out
-    assert (sorted(os.listdir(repo)), sorted(os.listdir(repo / ".git"))) == before, out
-    line = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("git config")]
-    assert _sh(repo, line[0]).returncode == 0
-    rc, out = _launch(tree, "print('STARTED')")
-    assert rc == 0 and "STARTED" in out, out
-    assert _sh(repo, "git status --porcelain").stdout == ""
+    assert rc != 0 and "STARTED" not in out and names in out, out
+    assert sorted(str(p) for p in repo.rglob("*")) == before, out
+    clone = tree / "clone"
+    assert _sh(tree, "git clone -q repo clone").returncode == 0
+    for place in [clone] + ([repo / "wt"] if names == "core.bare" else []):
+        rc, out = _launch(tree, "print('STARTED')", cwd=place)
+        assert rc == 0 and "STARTED" in out, out
+        r = _sh(place, "git commit -q --allow-empty -m b && git status --porcelain -uno")
+        assert (r.returncode, r.stdout) == (0, ""), r.stderr
 
 
 @needs_git

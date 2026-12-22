@@ -51,29 +51,20 @@ in the project is a link; replace it with a real file or folder
 
 **A repository where launch's `commondir` would change what git does** (Linux). Launch keeps a
 read-only `commondir` in each git folder of the project, so a session cannot plant one that your own
-git would follow ([launch.md](launch.md)). With it, git ignores `core.bare` and `core.worktree`, and
-cannot commit to refs in the reftable format. The message begins: launch keeps a read-only
-`commondir` in each git folder. The cases:
+git would follow ([launch.md](launch.md#what-commondir-changes-in-git)). In some repositories git
+then works otherwise, so launch does not start there. The message begins: launch keeps a read-only
+`commondir` in each git folder. It names the setting and where to start:
 
-- `core.bare = true` (a `.bare` folder behind a `.git` file, or a bare `.git`, with worktrees), or a
-  `core.worktree` that names another folder. The message shows one line to run once in the project
-  folder, with no session running there. It moves the setting to `config.worktree` in the same git
-  folder, which git reads too.
-  After it, a git older than 2.20 refuses to open this repository: do not run it when such a git also
-  uses the repository. Without the line: start launch in one of the worktrees (`core.bare`), or in a
-  clone (`core.worktree`).
-- "Launch shows no one-line fix here", and why:
-  - it needs git 2.20 or newer, first on PATH;
-  - a `config.worktree` (the git folder's, or a linked worktree's) holds settings that git does not
-    read yet, and the fix would turn them on; check them, remove those you did not set, then start
-    again;
-  - git may ignore another extension in the config today, and may stop on it after the fix;
-  - launch cannot list the git folder's `worktrees`;
-  - the value holds a control character.
-- Reftable refs. To fix it once, run `git refs migrate --ref-format=files` in that repository (git
-  2.48 or newer, no linked worktrees), or start in a clone made with `git clone --ref-format=files`.
-- Launch cannot read the config with git (git is not on PATH, or the file has an error). Make `git
-  config --file .git/config --list` work, then start again.
+- `core.bare` is on (a `.bare` folder behind a `.git` file, or a bare `.git`, with worktrees): start
+  in a linked worktree of that repository, or in a clone.
+- `core.worktree` names another folder: start in a clone of that repository.
+- The refs are in the reftable format: start in a clone made with `git clone --ref-format=files`. Or
+  convert the repository once with git's own `git refs migrate --ref-format=files` (git 2.48 or newer,
+  no linked worktrees).
+
+Launch reads these settings with git, outside the sandbox. It also refuses, with the cause, when git
+is not on PATH or a session can change it (put a git that no session can write first on PATH, then
+start again), and when git cannot read the config (repair that file, then start again).
 
 **A `[launch] write_to` folder the session may not write** (a link, a file, a folder above or
 inside a protected path, your home or a dot-folder in it, a `PATH` folder, the spool, a

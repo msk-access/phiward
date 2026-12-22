@@ -1484,8 +1484,9 @@ def launch_report(project: str, home: str, cfg: config.Config,
         if why:
             refused(why)
     if platform.startswith("linux"):
-        # it runs git by name: only when no PATH folder is one a session writes (the checks above)
-        why = "" if kind or cannot else wt.commondir_effect(real, wt.git_dirs_in(real), env)
+        # launch checks the folder and PATH first, and stops there
+        why = "" if kind or cannot else wt.commondir_effect(real, wt.git_dirs_in(real), env,
+                                                            listed)
         if why:
             refused(why)
         abi = wt.landlock_abi()
