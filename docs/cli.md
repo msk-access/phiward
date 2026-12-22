@@ -94,7 +94,7 @@ usage: phiward carryover status [--tool NAME]
 | Command or option | What it does |
 |---|---|
 | `status` | Show the size of each carry-over folder, and what it costs to delete it. |
-| `add PATH` | Put an instruction file or folder of your own into the trusted copy. |
+| `add PATH` | Put an instruction file or folder of your own into the trusted copy. A `settings.json` that launch cannot use is refused, with the place in it. |
 | `show` | List the changes in quarantine, each with its ID and items. |
 | `accept ID [ITEM...]` | Keep a change from quarantine, all of it or the named items. |
 | `reset` | Make the record again from the trusted copy, when it cannot be read. |

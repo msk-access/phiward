@@ -76,6 +76,29 @@ point `PHIWARD_SPOOL` at a new empty folder, for the broker as well. Restarting 
 not clear it. The message names the spool and why, and ends:
 ; unset it (the default is ~/.phiward-spool) or name a folder of its own
 
+**Settings in the trusted copy that launch cannot use.** Claude Code reads strict JSON: no
+comments and no trailing commas. It skips a file it cannot read, so its deny rules and hooks
+would not hold. Launch refuses to start instead. The same goes for a file that is not UTF-8,
+starts with a byte-order mark, is not an object, is larger than 64 MiB or is nested more than 100
+levels deep. It also goes for a
+`sandbox`, a `hooks`, or one of the hook events launch adds its own entry to (`PreToolUse`,
+`PostToolUseFailure`, `UserPromptSubmit`) of another shape than Claude Code's. The message names
+the file and the line, never its content. Doctor warns about it before you start. For
+`settings.json` the step is:
+In your own terminal, put a corrected copy in its place: `phiward carryover add FILE --as settings.json --tool claude` (FILE is outside ~/.phiward)
+
+`add` writes keys into the trusted `.claude.json` and does not replace it, so its step is:
+In your own terminal, first move that file to a folder outside ~/.phiward, then add yours again: `phiward carryover add ~/.claude.json --tool claude`
+
+`phiward carryover add` and `accept` refuse such a file too, and change nothing.
+Correct the file the message names, then run the command again. For `accept`, that is the copy in
+quarantine; you can also accept the other items by name.
+
+**A trusted `.claude.json` that was changed on disk.** Launch does not use it, and says so once.
+`add` and `accept` write keys into that file, so they refuse until you move it away: an edit you
+did not accept must not become trusted, and the moved file still has your old keys.
+PATH was changed on disk, so it is not used. Nothing was changed. In your own terminal, move that file to a folder outside ~/.phiward, then run the same command again. Read the moved file for keys you want back, and add them
+
 **A wrapper, a shim or an old Claude Code** (`module load` scripts, asdf, mise, volta, a site
 `claude` script). Launch needs Claude Code's own program, at the version whose hooks it writes,
 and never starts a script to ask. The step:

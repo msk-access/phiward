@@ -65,23 +65,44 @@ def read_json(path: str) -> Tuple[Optional[Dict[str, Any]], str, List[str]]:
     except FileNotFoundError:
         return None, "", []
     except (OSError, ValueError) as exc:
-        return None, type(exc).__name__, []
+        return None, json_reason(exc), []
+    return parse_json(text)
+
+
+def json_reason(exc: Exception) -> str:
+    """Why a JSON file cannot be read, for a message: the place in it, never its content."""
+    if isinstance(exc, json.JSONDecodeError):
+        return f"not valid JSON (line {exc.lineno}, column {exc.colno})"
+    if isinstance(exc, UnicodeDecodeError):
+        line = exc.object.count(b"\n", 0, exc.start) + 1
+        return f"not UTF-8 text (line {line})"
+    if isinstance(exc, RecursionError):
+        return "nested too deeply"
+    if isinstance(exc, _NoConstant):
+        return str(exc)
+    return "a number is out of range" if type(exc) is ValueError else type(exc).__name__
+
+
+def parse_json(text: str) -> Tuple[Optional[Dict[str, Any]], str, List[str]]:
+    """`read_json` for a text read already."""
     if not text.strip():
         return {}, "", []
-    twice: List[str] = []
+    twice: Dict[str, None] = {}  # in order, each once
 
     def pairs(items: List[Tuple[str, Any]]) -> Dict[str, Any]:
         seen = set()
         for k, _v in items:
-            if k in seen and k not in twice:
-                twice.append(k)
+            if k in seen:
+                twice[k] = None
             seen.add(k)
         return dict(items)
+    if text.startswith("\ufeff"):
+        return None, "it starts with a byte-order mark (save it as UTF-8 without one)", []
     try:
         data = json.loads(text, object_pairs_hook=pairs, parse_constant=_no_constant)
-    except ValueError as exc:
-        return None, type(exc).__name__, []
-    return (data, "", twice) if isinstance(data, dict) else (None, "not a JSON object", [])
+    except (ValueError, RecursionError) as exc:
+        return None, json_reason(exc), []
+    return (data, "", list(twice)) if isinstance(data, dict) else (None, "not a JSON object", [])
 
 
 def read_settings(path: str) -> Tuple[Optional[Dict[str, Any]], str]:
@@ -96,8 +117,12 @@ def _read(path: str) -> Optional[Dict[str, Any]]:
     return read_settings(path)[0]
 
 
+class _NoConstant(ValueError):
+    pass
+
+
 def _no_constant(name: str) -> Any:
-    raise ValueError(f"{name} is not JSON")
+    raise _NoConstant(f"{name} is not JSON")
 
 
 def user_dir(home: str, env: Optional[Mapping[str, str]] = None) -> str:

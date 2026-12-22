@@ -319,14 +319,9 @@ def _record(tree, hpc_home, monkeypatch):  # noqa: C901 - one scenario after ano
                     cli.main(["hook", "claude", "--launched"])
                 except SystemExit:
                     pass
-    folder = tree / "made-up-session"
-    folder.mkdir()
-    fd = os.open(str(folder), os.O_RDONLY)
-    try:
-        wholetool.ADAPTERS["claude"].turn_own_sandbox_off(fd)
-    finally:
-        os.close(fd)
-    written += _entries(json.loads((folder / "settings.json").read_text())["hooks"])
+    data = {}
+    wholetool.ADAPTERS["claude"].turn_own_sandbox_off(data)
+    written += _entries(data["hooks"])
     # --tool claude: the floor asks a native build its version (recorded, not started)
     with _Recording(started):
         assert wholetool.claude_version_problem(str(claude), [], dict(os.environ))
