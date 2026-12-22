@@ -501,9 +501,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   makes and stages into the index (docs/launch.md). Do not remove the placeholders while a session
   runs. Going back to an older phiward needs no step for them: in a submodule's git folder,
   `commondir` is padded with newlines, so an older phiward takes it as missing and still hides the
-  main `.git`. Two exceptions (docs/launch.md): a short `commondir` that `git submodule
-  absorbgitdirs` moved there, and the `doctor` of 0.2.0b1, which warns about `.git/commondir` and
-  says to remove the folder it names. That folder is your `.git`: never remove it.
+  main `.git`. Two exceptions (docs/launch.md): a `commondir` in the git folder of a submodule or
+  worktree that holds only `.` and at most one newline, which `launch` did not make there, and
+  the `doctor` of 0.2.0b1, which warns about `.git/commondir` and says to remove the folder it
+  names. That folder is your `.git`: never remove it.
 - `PHIWARD_SPOOL` is checked as a place the session writes. `launch` does not start, and
   `install` refuses, when it is a link, the home folder or a folder above it, another
   dot-folder of the home folder, `~/Library` or a `PATH` folder. They also refuse when it is

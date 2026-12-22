@@ -657,6 +657,10 @@ REPOS = {
                                 "git config include.path more", ".", ""),
     "extension-is-on": ("git init -q . && git config core.bare true && "
                         "git config extensions.worktreeConfig true", ".", ""),
+    "extension-is-on-as-a-number": ("git init -q . && git config core.worktree /nowhere && "
+                                    "git config extensions.worktreeConfig 2", ".", ""),
+    "bare-is-off-as-a-number": ("git init -q . && git config core.bare 0x0", ".", ""),
+    "bare-is-no-boolean": ("git init -q . && git config core.bare maybe", ".", "bad boolean"),
     "extension-is-off-in-another-spelling": (
         "git init -q . && git config core.bare true && git config extensions.worktreeConfig 00",
         ".", "core.bare"),
@@ -727,6 +731,9 @@ def test_a_git_before_2_20_ignores_the_settings_also_with_the_extension_on(tree,
     path = _git_stub(tree / "old", '[ "$1" = --version ] && echo git version 2.18.4 && exit\n'
                                    f'exec {shutil.which("git")} "$@"')
     assert "core.bare" in _effect(repo, PATH=path)
+    path = _git_stub(tree / "old", '[ "$1" = --version ] && echo no version >&2 && exit 1\n'
+                                   f'exec {shutil.which("git")} "$@"')
+    assert "(no version)" in _effect(repo, PATH=path)  # not taken for an old git
 
 
 @needs_git
@@ -796,8 +803,8 @@ def test_a_git_that_fails_is_the_cause_the_refusal_names(tree, monkeypatch, text
 @needs_git
 @pytest.mark.parametrize("text", [
     '{"sandbox": {"filesystem": {"allowWrite": ["/x\\u0000y"]}}}',
-    '{"permissions": {"additionalDirectories": ["/x\\ud800y"]}}', "[" * 200000],
-    ids=["no-path", "not-utf-8", "too-deep"])
+    '{"permissions": {"additionalDirectories": ["/x\\ud800y"]}}', "[" * 200000, '{"sandbox":', "[]"],
+    ids=["no-path", "not-utf-8", "too-deep", "cut-short", "not-an-object"])
 def test_claude_settings_that_cannot_be_judged_refuse_with_the_cause(tree, text):
     """What an agent may write is not known then, so neither is whether the git is safe to run."""
     repo, _names = _repo(tree, "ordinary")

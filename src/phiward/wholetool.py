@@ -1057,11 +1057,11 @@ COMMONDIR_REFTABLE_STEP = "start in a clone made with `git clone --ref-format=fi
 COMMONDIR_NO_GIT = "launch reads {}/config with git, but {}, then start again"
 COMMONDIR_GIT_STEP = "put a git that no session can write first on PATH"
 COMMONDIR_SETTINGS_STEP = "repair the settings of Claude Code"
+COMMONDIR_SETTINGS = ("the settings of Claude Code {}, so it cannot tell which programs a session "
+                      "can change; " + COMMONDIR_SETTINGS_STEP)
 GIT_SECONDS = 20  # for one `git config` on one file
 COMMONDIR_UNREAD = ("launch reads {}/config with git, but git fails there ({}); repair what it names, "
                     "or put another git first on PATH, then start again")
-# git's spellings; launch takes any other as "bare", and as "the extension is not on"
-GIT_OFF, GIT_ON = ("false", "no", "off", "0", ""), ("true", "yes", "on", "1")
 
 
 def commondir_effect(project: str, gits: Sequence[Tuple[str, str]], env: Dict[str, str],
@@ -1082,22 +1082,31 @@ def commondir_effect(project: str, gits: Sequence[Tuple[str, str]], env: Dict[st
             git, why = _git_program(project, listed, env)
             if why:
                 return COMMONDIR_NO_GIT.format(rel, why)
-        got, why = _git_settings(git, os.path.join(gd, "config"), env)
+        path = os.path.join(gd, "config")
+        got, why = _git_settings(git, path, env)
+        bare = ext = False
+        if not why:
+            bare, why = _git_bool(git, path, "core.bare", got, env)
+        if not why:
+            ext, why = _git_bool(git, path, "extensions.worktreeconfig", got, env)
         if why:
             return COMMONDIR_UNREAD.format(rel, why)
         tree = got.get("core.worktree")
         if got.get("extensions.refstorage", "files").lower() != "files":
             key, does, step = ("extensions.refStorage", COMMONDIR_REFTABLE, COMMONDIR_REFTABLE_STEP)
-        elif got.get("core.bare", "false").lower() not in GIT_OFF:
+        elif bare:
             key, does, step = "core.bare", COMMONDIR_IGNORES, COMMONDIR_BARE_STEP
         elif tree is not None and os.path.realpath(os.path.join(gd, tree)) != \
                 os.path.realpath(os.path.dirname(entry)):
             key, does, step = "core.worktree", COMMONDIR_IGNORES, COMMONDIR_TREE_STEP
         else:
             continue
-        if does == COMMONDIR_IGNORES and _git_version(git, env) >= (2, 20) and \
-                got.get("extensions.worktreeconfig", "").lower() in GIT_ON:
-            continue  # git honours both settings then, also with `commondir` there
+        if does == COMMONDIR_IGNORES and ext:
+            version, why = _git_version(git, env)
+            if why:
+                return COMMONDIR_UNREAD.format(rel, why)
+            if version >= (2, 20):
+                continue  # git honours both settings then, also with `commondir` there
         return COMMONDIR_WHY.format(key, rel, does.format(key)) + "; " + step
     return ""
 
@@ -1111,13 +1120,17 @@ def _git_program(project: str, listed: Sequence[str], env: Dict[str, str]) -> Tu
         return "", f"git is not on PATH; {COMMONDIR_GIT_STEP}"
     writes = [os.path.realpath(p) for p in [config.spool_dir(env)] + list(listed)]
     try:
+        # agent_writable passes over a file it cannot read: what that one allows is not known
+        for _level, path, data in claude_settings.levels(project, _real_home(env)):
+            why = claude_settings.read_settings(path)[1] if data is None else ""
+            if why:
+                return "", COMMONDIR_SETTINGS.format(f"cannot be read ({carryover._esc(path)}: {why})")
         writes += claude_settings.agent_writable(project, _real_home(env))
         if b"\0" in b"".join(os.fsencode(w) for w in writes):  # Python 3.9 takes one silently
             raise ValueError("a NUL")
     except (ValueError, RecursionError) as exc:
-        return "", ("the settings of Claude Code name a folder that is no path, or nest too deep "
-                    f"({type(exc).__name__}), so it cannot tell which programs a session can "
-                    f"change; {COMMONDIR_SETTINGS_STEP}")
+        return "", COMMONDIR_SETTINGS.format("name a folder that is no path, or nest too deep "
+                                             f"({type(exc).__name__})")
     if claude_settings._agent_can_change(found, writes):
         return "", ("a session can change the one first on PATH (`command -v git` names it); "
                     + COMMONDIR_GIT_STEP)
@@ -1156,9 +1169,21 @@ def _git_settings(git: str, path: str, env: Dict[str, str]) -> Tuple[Dict[str, s
     return {k: v if sep else "true" for k, sep, v in pairs}, ""
 
 
-def _git_version(git: str, env: Dict[str, str]) -> Tuple[int, int]:
-    m = re.match(rb"git version (\d+)\.(\d+)", _run_git(git, ["--version"], env)[0])
-    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+def _git_bool(git: str, path: str, key: str, got: Dict[str, str],
+              env: Dict[str, str]) -> Tuple[bool, str]:
+    """A setting as git reads a boolean (`2` is on, `0x0` is off), or why it is none. git is asked
+    only for a value other than the `false` that `git init` writes."""
+    if got.get(key, "false") == "false":
+        return False, ""
+    out, why = _run_git(git, ["config", "--file", path, "--bool", "--get", key], env)
+    return out.strip() == b"true", why
+
+
+def _git_version(git: str, env: Dict[str, str]) -> Tuple[Tuple[int, int], str]:
+    """git's version, or why it does not say one; (0, 0) for one that is not a number."""
+    out, why = _run_git(git, ["--version"], env)
+    m = re.match(rb"git version (\d+)\.(\d+)", out)
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0), why
 
 
 def _make_at(folder: str, name: str, text: Optional[str], whole: bool = False) -> bool:
