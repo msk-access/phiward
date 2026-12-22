@@ -84,6 +84,7 @@ class Walk(NamedTuple):
     ids: List[Tuple[int, int]]  # (dev, ino) of every folder on the way, and of the last part
     complete: bool  # False: some part could not be resolved (callers fail closed)
     stopped: Optional[Tuple[int, int]] = None  # (dev, ino) of a folder found but not opened
+    stopped_at: str = ""  # that folder's path
 
 
 def _file_flags() -> int:
@@ -113,6 +114,7 @@ def walk_full(path: str) -> Walk:
     ids.append((st.st_dev, st.st_ino))
     links = 0
     stopped: Optional[Tuple[int, int]] = None
+    stopped_at = ""
     tail: List[str] = []
     last_name = ""
     base_override = ""
@@ -221,6 +223,7 @@ def walk_full(path: str) -> Walk:
                 except OSError:
                     complete = False
                     stopped = (st.st_dev, st.st_ino)
+                    stopped_at = os.path.join(_from_fd(fd) or "/", part)
                     break
                 os.close(fd)
                 fd = nxt
@@ -242,7 +245,8 @@ def walk_full(path: str) -> Walk:
                 out.pop()
         elif p and p != ".":
             out.append(p)
-    return Walk(os.path.join(base, *out) if out else base, ids, complete, stopped)
+    return Walk(os.path.join(base, *out) if out else base, ids, complete, stopped,
+                stopped_at)
 
 
 _PROC_SUPER_MAGIC = 0x9FA0

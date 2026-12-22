@@ -599,6 +599,16 @@ def _dark_to_tools(t):
     return _tool_link(t, dark / "l")
 
 
+def _dark_to_closed_project(t):
+    """A link through a folder that can be entered but not listed, on into a closed folder in
+    the project: the session could open it and put a program there."""
+    dark = folder(t, "home/dark")
+    _shut(t, "repo/shut")
+    os.symlink(t / "repo" / "shut" / "bin", dark / "l")
+    dark.chmod(0o311)
+    return _tool_link(t, dark / "l")
+
+
 def _dotdot_closed(t):
     """A PATH entry through phiward's closed tool folder, then `..` out of it, to nothing."""
     _shut(t, "home/.phiward/tools")
@@ -639,6 +649,8 @@ UNFOLLOWED = {
     "a link through a folder that can be entered but not listed into a place not made yet":
         (_dark_to_tools, False),
     "a PATH entry with `..` after phiward's closed tool folder": (_dotdot_closed, False),
+    "a link through a folder that can be entered but not listed into a closed place in it":
+        (_dark_to_closed_project, False),
     "a PATH folder that gives another error (EIO)": (lambda t: [_shut(t, "home/shut")], False)}
 
 
@@ -672,7 +684,7 @@ def test_a_path_entry_the_broker_cannot_follow(tree, monkeypatch, case):
             build(tree)
         msg = str(exc.value)
         link = str(tree / "home" / "bin0" / "tool")
-        if "not made yet" in case:  # where phiward follows it (Linux) it names the place
+        if "not made yet" in case or "closed place" in case:  # where phiward follows it (Linux) it names the place
             heads = (wholetool.PATH_LINK, wholetool.PATH_LINK_LOOK)
             assert any(msg.startswith(h.split("{}")[0] + link) for h in heads), msg
         elif "`..`" in case:
@@ -686,7 +698,7 @@ def test_a_path_entry_the_broker_cannot_follow(tree, monkeypatch, case):
         else:
             assert msg.startswith(wholetool.PATH_LINK_LOOK.split("{}")[0] + link), msg
     finally:
-        for d in ("home/shut", "home/.phiward/tools", "home/dark", "opt/shut"):
+        for d in ("home/shut", "home/.phiward/tools", "home/dark", "opt/shut", "repo/shut"):
             if (tree / d).exists():
                 (tree / d).chmod(0o755)
 

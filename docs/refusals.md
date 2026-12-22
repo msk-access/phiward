@@ -78,8 +78,8 @@ program and each folder on its way) by one rule:
   session could open): launch refuses as above;
 - else you cannot follow it either (a folder only root can enter, a link loop, a link to
   nothing; a listed folder too): the broker, which runs as you, finds nothing there, and launch starts;
-- a way phiward cannot follow to its end that leads to nothing refuses all the same: it may
-  lead into a place not made yet;
+- past a folder phiward finds on the way but cannot look into, what lies beyond is unknown:
+  launch skips the path only when you cannot enter that folder either;
 - else, when phiward cannot tell (another error, such as one of an NFS home; a folder you can
   enter but not list, whose links launch cannot see), launch does not start. For a folder, the
   message names it, then says: so it cannot tell whether the session writes it; make that folder readable to you, or take it off that PATH: and the step above. For a link, it names the link, then

@@ -549,11 +549,13 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
         hit = hit or (ids.get(w.stopped, "") if w.stopped else "")  # a place closed to you?
         if hit:
             return hit
+        # can you follow it (a folder: enter it)? Past a folder the walk found but could not
+        # open, what lies beyond is unknown: ask whether you can enter that folder
+        stop = os.path.join(w.stopped_at, ".") if not w.complete and w.stopped_at else ""
         try:
-            os.stat(os.path.join(p, ".") if folder else p)
+            os.stat(stop or (os.path.join(p, ".") if folder else p))
         except OSError as e:
-            # ENOENT past where the walk stopped: it may lead to a place not made yet
-            if e.errno in pathid.UNFOLLOWED and (w.complete or e.errno != errno.ENOENT):
+            if e.errno in pathid.UNFOLLOWED:
                 return None
             raise
         if not w.complete:
