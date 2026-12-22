@@ -480,10 +480,15 @@ def test_a_git_status_during_the_session_runs_nothing_the_session_planted(tree):
     """The session plants a `commondir` that leads to a copy of `.git` whose config names a
     `core.fsmonitor`; the user's `git status` in another terminal, during the session, must not
     run it. Missing at the start, `commondir`, `config.worktree` and `hooks` are made as
-    placeholders (Linux) and stay read-only; on macOS the profile denies them by name."""
+    placeholders (Linux) and stay read-only; on macOS the profile denies them by name. The one
+    in a submodule's git folder is longer than a released phiward reads (4096 bytes), so that
+    one takes it as missing and still hides the main `.git`; git reads it as `.`."""
     repo = tree / "repo"
     genv = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     subprocess.run(["git", "init", "-q", "--template="], cwd=str(repo), env=genv, check=True)
+    (repo / ".git" / "modules").mkdir()
+    subprocess.run(["git", "init", "-q", "--template=", "--separate-git-dir=.git/modules/sub",
+                    "sub"], cwd=str(repo), env=genv, check=True)
     mark = tree / "fsmonitor-ran"
     prog = repo / "src" / "fsm.sh"
     prog.write_text(f"#!/bin/sh\ntouch {mark}\n")
@@ -511,6 +516,12 @@ def test_a_git_status_during_the_session_runs_nothing_the_session_planted(tree):
         assert (repo / ".git" / "commondir").read_text() == ".\n"
         assert (repo / ".git" / "config.worktree").read_text() == ""
         assert list((repo / ".git" / "hooks").iterdir()) == []
+        if _unnamed_files_work(repo / ".git"):
+            sub = (repo / ".git" / "modules" / "sub" / "commondir").read_bytes()
+            assert sub.rstrip(b"\n") == b"." and len(sub) > 4096, len(sub)
+        st = subprocess.run(["git", "-C", "sub", "status"], cwd=str(repo), env=genv,
+                            capture_output=True, text=True)
+        assert st.returncode == 0, st.stderr
 
 
 def _unnamed_files_work(d):
@@ -538,7 +549,8 @@ def _git_folder(d):
     return d
 
 
-@pytest.mark.parametrize("case", ["missing", "there", "not-a-git-folder", "link-on-path",
+@pytest.mark.parametrize("case", ["missing", "submodule", "submodule-named-.git", "there",
+                                  "not-a-git-folder", "link-on-path",
                                   "link-after-check", "write-fails", "no-hard-links",
                                   "pass-through-parent"])
 def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree, monkeypatch,
@@ -548,11 +560,14 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
     folder), or one behind a link (also a link swapped in after the check), gets nothing; a
     write that fails leaves no file with content missing (git never meets an empty `commondir`
     or `.mcp.json`) and no second name. `commondir` is made only where the file system takes
-    an unnamed file (O_TMPFILE: Linux, the one platform that calls this)."""
-    from phiward import wholetool
+    an unnamed file (O_TMPFILE: Linux, the one platform that calls this). In a submodule's git
+    folder it is past the 4096 bytes a released phiward reads, which then takes it as missing."""
+    from phiward import config, wholetool
     repo = tree / "repo"
     gd = repo / ".git"
-    if case == "not-a-git-folder":
+    if case.startswith("submodule"):
+        gd = _git_folder(gd / "modules" / ("sub" if case == "submodule" else "x/.git"))
+    elif case == "not-a-git-folder":
         gd = repo / "notes"
         gd.mkdir()
     else:
@@ -593,6 +608,13 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
             assert os.stat(gd / "commondir").st_nlink == 1 and len(names) == len(before) + 3
         else:
             assert "commondir" not in names, names
+    elif case.startswith("submodule"):
+        if _unnamed_files_work(gd):
+            text = (gd / "commondir").read_text()
+            assert text.rstrip("\n") == "." and len(text) > 4096, len(text)
+            (repo / "sub").mkdir()
+            (repo / "sub" / ".git").write_text(f"gitdir: {gd}\n")
+            assert str(repo / ".git") in config.git_dirs(str(repo / "sub" / ".git"))
     elif case == "there":
         assert (gd / "commondir").read_text() == "." and (gd / "hooks" / "pre-commit").exists()
         assert (gd / "config.worktree").read_text() == "", names

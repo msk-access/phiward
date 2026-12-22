@@ -1498,7 +1498,7 @@ test`), or read the change before you run it outside.
   the sandbox check. `launch` passes `--settings` last and refuses another one, unless it
   says the same, since Claude Code keeps only the last. `launch` makes
   `.claude`, `.vscode` and `.idea` if they are missing, and `.mcp.json` as a read-only `{}`
-  placeholder; in each git folder found at the start, a missing `commondir` (`.`),
+  placeholder; in each git folder found at the start, a missing `commondir` (git reads `.`),
   `config.worktree` and `hooks` too, which stay in `.git` after the session. After a
   session, `launch` reports git control files that changed;
 - <a id="open-hpc"></a>HPC through Kerberos and mounts (the operator's setup): a session cannot read the operator's

@@ -492,10 +492,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   session ran what they named; the report at the end of the session named them only afterwards.
   They stay in `.git` and change nothing for git, except that `git rev-parse --git-common-dir`
   and `--git-path` print absolute paths. Not covered: a nested repository the session makes and
-  stages into the index (docs/launch.md). Before going back to an older phiward, remove each
-  `commondir` that holds only `.` (launch's, or Claude Code's env scrub's). While one is there,
-  an older phiward does not hide the main `.git` of a protected submodule or old worktree.
-  Removing it changes nothing for git.
+  stages into the index (docs/launch.md). Do not remove them while a session runs. Going back
+  to an older phiward needs no step for them: in a submodule's git folder, `commondir` is padded
+  with newlines, so an older phiward takes it as missing and still hides the main `.git`. Two
+  exceptions (docs/launch.md): a short `commondir` that `git submodule absorbgitdirs` moved
+  there, and the `doctor` of 0.2.0b1, which warns about `.git/commondir` and says to remove the
+  folder it names. That folder is your `.git`: never remove it.
 - `PHIWARD_SPOOL` is checked as a place the session writes. `launch` does not start, and
   `install` refuses, when it is a link, the home folder or a folder above it, another
   dot-folder of the home folder, `~/Library` or a `PATH` folder. They also refuse when it is

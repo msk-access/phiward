@@ -1015,21 +1015,31 @@ def _ci_rx(name: str) -> str:
     return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else _rx(c) for c in name)
 
 
+# `commondir` in a submodule's or worktree's git folder: git drops the newlines and reads `.`. The
+# releases up to 0.2.0b3 read at most 4096 bytes and take a longer file as missing, so they still
+# hide the main `.git` above it (with `.` alone they do not). In a `.git` folder it is `.` alone:
+# their doctor accepts that, and reports the long one
+_OWN_FOLDER = "." + "\n" * 4096
+
+
 def _placeholders(project: str, gits: Sequence[Tuple[str, str]] = ()) -> List[str]:
     """D15: a missing `.mcp.json` is made as a read-only `{}` placeholder, so bubblewrap can
     cover it (the folders of the one list are bound as a whole). In each git folder found at the
-    start (`gits`, from `git_dirs_in`), a missing `commondir` (`.`: git's own folder),
+    start (`gits`, from `git_dirs_in`), a missing `commondir` (`.`: git's own folder; _OWN_FOLDER),
     `config.worktree` (empty) and `hooks` (an empty folder) are made too: git reads them as if
     they were not there, and a session cannot plant them for a `git status` run outside it. Only
-    in a folder git itself would use: a `.git` file can name any folder."""
+    in a folder git itself would use: a `.git` file can name any folder. They stay after the
+    session: removing one on the host drops the read-only mount in every other session, which
+    could then plant it."""
     made = [".mcp.json"] if _make_at(project, ".mcp.json", "{}\n") else []
     for gd, _entry in gits:
         if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd):
             continue
         rel = os.path.relpath(gd, project)
+        main = ".git" not in os.path.dirname(gd).split("/") and os.path.basename(gd) == ".git"
         made += [os.path.join(rel, n) for n, text, whole in (
-                     ("commondir", ".\n", True), ("config.worktree", "", False),
-                     ("hooks", None, False))
+                     ("commondir", ".\n" if main else _OWN_FOLDER, True),
+                     ("config.worktree", "", False), ("hooks", None, False))
                  if _make_at(gd, n, text, whole)]
     return made
 
