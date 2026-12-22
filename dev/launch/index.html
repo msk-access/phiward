@@ -1639,7 +1639,9 @@ team.</p>
   names the cause (inside another sandbox, or a profile that does not compile).</li>
 <li>The hooks <code>launch</code> writes into the session's settings (the fast hook and the prompt check)
   run from a file in phiward's package, <code>&lt;python&gt; -I -S &lt;package&gt;/phiward/entry.py ...</code>, with
-  <code>onFailure: "block"</code>. So <code>launch --tool claude</code> refuses, on macOS and Linux, a Claude Code
+  <code>onFailure: "block"</code>. A third hook runs after a call the kernel refused
+  (<code>PostToolUseFailure</code>): it only adds the step for a file that runs later, so it has no
+  <code>onFailure</code>. So <code>launch --tool claude</code> refuses, on macOS and Linux, a Claude Code
   older than 2.1.295, which would not honour them. It never starts a program inside the
   project or the session's folders to learn the version. It asks the native binary
   <code>TOOL --version</code>, from <code>/</code>. It never starts a script (the npm build): the script's
@@ -1982,7 +1984,11 @@ when in doubt, reinstall: the step names the command for the tool that installed
 <li><strong>Files that other tools run later are read-only.</strong> Skills, agents, commands, hooks and
   settings in the project's <code>.claude</code>, and editor and agent-tool settings (<code>.vscode</code>, <code>.idea</code>,
   <code>.cursor</code>, <code>.gemini</code>, <code>.codex</code>), cannot be written inside <code>launch</code>: edit them in your own
-  terminal, or bring them in with <code>phiward carryover add</code>. Claude Code's <code>--worktree</code> and agent worktrees
+  terminal, or bring them in with <code>phiward carryover add</code>. The write fails with "Operation not
+  permitted" on macOS and "Read-only file system" on Linux. After such a write by a file tool
+  (Write, Edit, MultiEdit, NotebookEdit), phiward's hook adds one line with this step beside the
+  error; a shell command, and a write to the folder a link leads to (<code>shared/skills</code> for
+  <code>.claude/skills -&gt; ../shared/skills</code>), get the error alone (<a href="../refusals/">refusals.md</a>). Claude Code's <code>--worktree</code> and agent worktrees
   (<code>isolation: worktree</code>; both write <code>.claude/worktrees/</code>) and <code>/loop</code> durable tasks (<code>.claude/scheduled_tasks.json</code>) do not work
   inside <code>launch</code>: <code>--worktree</code> stops with an error, and a durable task fails with an error (a
   task for this session only works). A "don't ask again" answer (Claude Code writes it to

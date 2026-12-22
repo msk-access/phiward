@@ -1607,12 +1607,15 @@ the user config (<a href="../configuration/#who-may-set-what">configuration.md</
 <li><strong><code>claude.main</code></strong> writes the reply of the table above.</li>
 </ol>
 <p>Under <code>phiward launch</code> (Mode B) the kernel decides. The hook there is a quick first layer
-(<code>fasthook.py</code>).</p>
+(<code>fasthook.py</code>). A second hook in the same file, <code>hook claude --launched --failed</code>, runs after a
+call the kernel refused (<code>PostToolUseFailure</code>). It refuses nothing: for a write to a file that
+runs later, it adds the step beside the error.</p>
 <p>A prompt goes through another hook, before Claude Code sends it: <code>phiward prompt-scan claude</code>
 (<code>promptscan.py</code>). It builds the sanitizer from the user config's packs and patterns, without
 the detail rules, positions, names and entries (<code>Sanitizer.from_config(identifiers_only=True)</code>),
 and refuses the prompt when the sanitizer would change a line of it, or the absolute form of a
-path-like word in it. <code>hook claude</code> and <code>fasthook</code> refuse any event but <code>PreToolUse</code>.</p>
+path-like word in it. <code>hook claude</code> and the fast hook refuse any event but <code>PreToolUse</code>; the <code>--failed</code> hook answers
+<code>PostToolUseFailure</code> only, and is silent for any other event.</p>
 <h2 id="one-gateway-request">One gateway request<a class="headerlink" href="#one-gateway-request" title="Permanent link">&para;</a></h2>
 <p><code>phiward run -- CMD</code> is a client only. The broker runs the command, outside the agent.</p>
 <pre class="mermaid"><code>flowchart TD
