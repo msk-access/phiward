@@ -1307,8 +1307,10 @@ class Store:
         """The trusted .claude.json, for `add` and `accept` to write keys into. One changed on
         disk is not vouched for: its keys are taken when it can be read."""
         if m["paths"].get(self.spec.json_main) is None:
-            obj = _read_json(os.path.join(self.trusted, self.spec.json_main))
-            return obj if isinstance(obj, dict) else {}
+            try:
+                return _claude_object(os.path.join(self.trusted, self.spec.json_main))
+            except _Unreadable:
+                return {}
         return self._trusted_object(self.spec.json_main, m)
 
     def accept(self, qid: str, only: Sequence[str] = ()) -> List[str]:
@@ -1406,7 +1408,8 @@ class Store:
             data = _claude_object(src)
         except _Unreadable as exc:
             raise CarryoverError(f"{_esc(src)} cannot be used as {self.spec.json_main}: {exc}. "
-                                 "Nothing was changed") from exc
+                                 "Nothing was changed. Correct that file, then run the same "
+                                 "command again") from exc
         with self._locked():
             m, _ = self._record()
             obj = self._merge_base(m)

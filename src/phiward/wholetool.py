@@ -157,10 +157,10 @@ class Adapter:
     extra_env: Dict[str, str] = field(default_factory=dict)
 
     def turn_own_sandbox_off(self, data: Dict[str, Any]) -> None:
-        """The tool's settings (`data`, changed in place) for one session: its sandbox off on macOS (sandboxes do not
-        nest; this profile replaces it), on Linux no retry of a Bash command outside it, the
-        fast hook as a first layer, and the prompt scan (the session can remove it: a stated
-        limit)."""
+        """The tool's settings (`data`, changed in place) for one session: its sandbox off on
+        macOS (sandboxes do not nest; this profile replaces it), on Linux no retry of a Bash
+        command outside it, the fast hook as a first layer, and the prompt scan (the session can
+        remove it: a stated limit)."""
         if self.name != "claude":
             return
         # their shapes were checked (carryover._settings_shape): a wrong one is refused

@@ -440,10 +440,11 @@ def test_accept_never_writes_a_claude_json_that_a_start_refuses(tree):
 
 
 @needs_confine
-def test_a_damaged_claude_json_can_be_added_again(tree):
+@pytest.mark.parametrize("damaged", ["{cut", '{"x": 1e999}', '{"projects": {"/p": {"x": NaN}}}'])
+def test_a_damaged_claude_json_can_be_added_again(tree, damaged):
     mine = put(tree / "pub" / ".claude.json", '{"mcpServers": {"FAKE-srv": {"command": "x"}}}')
     assert add(tree, mine, ".claude.json")[0] == 0
-    (store_dir(tree) / "trusted" / ".claude.json").write_text("{cut")
+    (store_dir(tree) / "trusted" / ".claude.json").write_text(damaged)
     assert "add or accept it again" in launch(tree, "print('RAN')")[2]
     assert add(tree, mine, ".claude.json")[0] == 0
     assert "FAKE-srv" in sees(tree, ".claude.json")
