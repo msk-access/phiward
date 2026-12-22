@@ -53,17 +53,23 @@ in the project is a link; replace it with a real file or folder
 project, a `[launch] write_to` folder, the spool, the macOS per-user temp folder or phiward's tool
 folder holds, or is inside, a script or folder that `[broker] commands` of your user config names
 by path, or a program the gateway would run from such a folder (or a subfolder) or find by its
-name on the broker's `PATH`. Each link on the way counts, also one in the middle of a chain, and
-so does a path not made yet. For a name, so does each `PATH` folder up to the one that holds the
-program: the session could put its own program first. Doctor says the same. The gateway runs those programs on protected data, and a session
+name on the broker's `PATH`. Each link on the way counts, also one in the middle of a chain or
+behind a link to a folder, and so does a path not made yet, for a name each one the broker's
+search reads. Launch judges what the broker finds, on the `PATH` of the broker that will answer:
+the running one's; with none running, the one the login service records, else your shell's. Doctor says the same. The gateway runs those programs on protected data, and a session
 writes those places as a whole, so it could change one and run its own code there. The message
 names the place, then says: holds, or is inside, a program of [broker] commands or a link on its path, which the gateway runs on protected data, and the session writes it; keep your scripts apart from the places a session writes (the project, [launch] write_to, the spool, phiward's tool folder, the macOS per-user temp folder): move them, set their new place in [broker] commands, run `phiward pin` and restart the broker, or start the tool elsewhere
+
+When the session writes a folder of the broker's `PATH`, launch does not start: a listed
+program, or a name a listed script calls, could be found there first. The message names the
+folder and the place, then says: a gateway program, or a name it calls, could be found there first; restart the broker from a shell whose PATH leaves that folder out (deactivate the project's environment, or take it off PATH), or start the tool elsewhere
 
 When phiward cannot look at the way (a folder it cannot read, a link loop), launch does not
 start either. The message names the place, then says: on the way to a program of [broker] commands, so it cannot tell whether the session could change that program; make that way readable to you and free of link loops, or take the entry out of [broker] commands, run `phiward pin` and restart the broker
 
 A path in a project's own `.phiward.toml` list does not count: that list only narrows which
-programs run (with no user list, any program may run anyway).
+programs run (with no user list, any program may run anyway), and `phiward pin` does not approve
+it.
 
 **A `[launch] write_to` folder the session may not write** (a link, a file, a folder above or
 inside a protected path, your home or a dot-folder in it, a `PATH` folder, the spool, a
@@ -300,12 +306,13 @@ them too ([threat-model.md](threat-model.md)).
 ## The gateway: `phiward run` and `phiward copy`
 
 **A program not on the broker's PATH.** The broker keeps the PATH of the terminal that started
-it. Doctor warns about each listed program it does not find there. Start the broker again from a
+it, and finds the listed programs on it once, when it starts. Doctor warns about each listed program it does not find there. Start the broker again from a
 terminal where the program works (after `conda activate`), or list the program by its full path.
 A program you do not use (setup's `@genomics` lists several): remove it from `[broker] commands`.
 
 **The config changed.** The broker refuses requests after any change to the config, the pins or
-the listed programs. Restart the broker. `phiward doctor` warns when the running broker's config
+the listed programs (one changed, or one added to a listed folder or earlier on the broker's
+PATH). Check the change, run `phiward pin`, and restart the broker. `phiward doctor` warns when the running broker's config
 is not the current one, and says when it cannot tell (an older broker).
 
 **A copy out of a root.** A copy may not take protected data out of the protected folders:

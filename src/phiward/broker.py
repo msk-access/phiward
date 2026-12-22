@@ -70,7 +70,7 @@ import stat
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional, Set, TextIO, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, TextIO, Tuple
 
 from phiward import config, decisionlog, safeio
 
@@ -523,44 +523,127 @@ def program_path() -> str:
     return p if isinstance(p, str) and p else command_env().get("PATH", "")
 
 
-def _folder_files(folder: str) -> List[str]:
-    """Every file in a listed folder and its subfolders (a script's helpers live there), or a
-    marker when it holds more than FOLDER_LIMIT, which is never approved."""
-    out: List[str] = []
-    for top, dirs, files in os.walk(folder, followlinks=False):
-        dirs.sort()
-        for n in sorted(files):
-            out.append(os.path.join(top, n))
-            if len(out) > FOLDER_LIMIT:
-                return [f"too-many:{folder}"]
-    return out
+def answering_path() -> str:
+    """The PATH of the broker that will answer a session's requests, as that broker searches
+    it: a running broker's, as it wrote it (not filtered again in this folder); else the one
+    the login service records; else this process's command PATH."""
+    st = read_status()
+    p = st.get("path_written") if isinstance(st, dict) else None
+    if isinstance(p, str) and p:
+        return p
+    from phiward import service
+    p = service.recorded_path()
+    return p if p is not None else command_env().get("PATH", "")
+
+
+class Programs:
+    """What the user's `[broker] commands` lets the gateway run, found once on `path`
+    (`resolve`): `pin` approves `files`, the fingerprint watches them, the broker runs from
+    `found` and `folders`, and launch judges `looked`. One finder, so none of them can drift."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self.found: Dict[str, str] = {}  # a name: the first runnable file of it on `path`, or ""
+        self.files: List[str] = []  # each approved file, by the path it is reached at, or a marker
+        self.looked: List[str] = []  # every path read on the way, misses included
+        self.folders: Dict[str, str] = {}  # a folder entry: the folder it really is
+        self.walked: List[str] = []  # every folder walked, as it really is (links followed)
+
+    def first(self, name: str) -> str:
+        """The first runnable `name` on the PATH, as `shutil.which` finds it."""
+        if name not in self.found:
+            self.found[name] = ""
+            for d in self.path.split(":"):
+                if d.startswith("/"):  # the broker's PATH has no other (service.path_entries)
+                    f = os.path.join(d, name)
+                    self.looked.append(f)
+                    if os.path.isfile(f) and os.access(f, os.X_OK):
+                        self.found[name] = f
+                        break
+        return self.found[name]
+
+
+def _runnable(p: str) -> bool:
+    return os.path.isfile(p) and os.access(p, os.X_OK)
+
+
+def _walk(top: str, t: Programs) -> None:
+    """Every file in the listed folder `top` and below it (a script's helpers live there),
+    links to folders followed once each: up to FOLDER_LIMIT, else one `too-many` marker that
+    names the folder or link the count passed the limit in. A folder that cannot be read is
+    `unreadable`. Its own runnable files are found by name too (`Programs.first`)."""
+    start, count, seen, todo = len(t.files), 0, {top}, [(top, top)]
+    while todo:
+        d, via = todo.pop()
+        try:
+            items = sorted(os.scandir(d), key=lambda x: x.name)
+        except OSError:
+            t.files.append(f"unreadable:{d}")
+            continue
+        for x in items:
+            link = x.is_symlink()
+            if link:
+                t.looked.append(x.path)
+            try:
+                folder = x.is_dir()
+            except OSError:  # a link loop: a file that cannot be read, never approved
+                folder = False
+            if folder:
+                real = os.path.realpath(x.path)
+                if real not in seen:
+                    seen.add(real)
+                    t.walked.append(real)
+                    todo.append((x.path, x.path if link else via))
+                continue
+            count += 1
+            if count > FOLDER_LIMIT:
+                del t.files[start:]
+                t.files.append(f"too-many:{via}")
+                return
+            t.files.append(x.path)
+            if d == top and _runnable(x.path):
+                t.first(x.name)
+
+
+def resolve(entries: Optional[Sequence[str]], path: str) -> Programs:
+    """The programs a list of `[broker] commands` (presets expanded) lets run, found on `path`:
+    a bare name, the first runnable file of it on `path`; a path entry, the path itself when no
+    link is on it (else `linked`: it never runs); a folder entry, every file below it. A missing
+    program is `missing` (only it is refused at run time); one that cannot be looked at (a NUL,
+    a link loop) is `unreadable`."""
+    t = Programs(path)
+    for entry in entries or []:
+        names = config.COMMAND_PRESETS.get(entry[1:], ()) if entry.startswith("@") else (entry,)
+        for e in names:
+            try:
+                if "/" not in e:
+                    found = t.first(e)
+                    t.files.append(os.path.realpath(found) if found else f"missing:{e}")
+                    continue
+                full = os.path.expanduser(e)
+                if not full.startswith("/"):
+                    continue  # names nothing (the config check refuses it)
+                t.looked.append(full)
+                real = os.path.realpath(full)
+                if os.path.isdir(real):
+                    t.folders[e] = real
+                    t.walked.append(real)
+                    _walk(real, t)
+                elif real != os.path.normpath(full):
+                    t.files.append(f"linked:{e}")  # a path entry with a link on it (run.py)
+                else:
+                    t.files.append(real)
+                    if _runnable(real):  # it runs by its name too, where that name finds it
+                        t.first(os.path.basename(real))
+            except (OSError, ValueError):
+                t.files.append(f"unreadable:{e}")
+    return t
 
 
 def listed_programs(cfg: "config.Config", path: str) -> List[str]:
-    """The files `[broker] commands` allows, as the broker would find them now: a bare name on
-    `path`, a path entry itself, every program in a folder entry."""
-    import shutil
-    out: List[str] = []
-    for lst in cfg.command_lists:
-        for entry in lst:
-            if entry.startswith("@"):
-                names = list(config.COMMAND_PRESETS.get(entry[1:], ()))
-            else:
-                names = [entry]
-            for e in names:
-                if "/" in e:
-                    p = os.path.realpath(os.path.expanduser(e))
-                    if os.path.isdir(p):
-                        out += _folder_files(p)
-                    elif p != os.path.normpath(os.path.expanduser(e)):
-                        # a path entry with a link on it lists nothing (run.py): say so
-                        out.append(f"linked:{e}")
-                    else:
-                        out.append(p)
-                else:
-                    found = shutil.which(e, path=path)
-                    out.append(os.path.realpath(found) if found else f"missing:{e}")
-    return out
+    """The files the user's `[broker] commands` allows, as the broker would find them on `path`
+    (`resolve`): what `pin` approves and the fingerprint watches."""
+    return resolve(cfg.user_commands, path).files
 
 
 def config_print(path: Optional[str] = None) -> str:
@@ -639,7 +722,14 @@ GATEWAY_REFUSED = ("refused: the gateway cannot run on this host: %s. Reach this
 class Broker:
     def __init__(self, spool: Spool, log: TextIO, max_jobs: int = 4):
         self.spool, self.log = spool, log
-        self.config_print = config_print()
+        # the PATH it searches, taken once: every command gets it, and the listed programs are
+        # found on it once (`resolve`); a program or folder added later needs a restart
+        self.path = command_env().get("PATH", "")
+        try:
+            self.programs = resolve(config.load("/").user_commands, self.path)
+        except Exception:  # noqa: BLE001 - a config that cannot load refuses every request
+            self.programs = Programs(self.path)
+        self.config_print = config_print(self.path)
         try:  # the account of each ssh alias, as at this start (remote.identity_problem)
             from phiward import remote
             remote.take_identities(config.load("/"))
@@ -650,8 +740,7 @@ class Broker:
         try:
             from phiward import pin
             # on this broker's own PATH (another broker's status file names its own)
-            self.unapproved = pin.unapproved(config.load("/"),
-                                             path=command_env().get("PATH", ""))
+            self.unapproved = pin.unapproved(config.load("/"), path=self.path)
         except Exception:  # noqa: BLE001 - when in doubt, nothing runs
             self.unapproved = ["unreadable"]
         # the user's rules mask their examples, and the roots a made-up path (phicheck): checked
@@ -718,7 +807,7 @@ class Broker:
         # the status of a broker with the same status file name, then remove it at its stop)
         if self.stopping:
             return 0
-        status = write_status(None, self.config_print)
+        status = write_status(None, self.config_print, self.path)
         for _ in range(self.max_jobs):
             threading.Thread(target=self.worker, daemon=True).start()
         self.say(self.ready_line())
@@ -731,7 +820,7 @@ class Broker:
                 self.retry_late()
                 last_beat = time.time()
             if time.time() - last_status >= STATUS_SECONDS:
-                status = write_status(status, self.config_print)
+                status = write_status(status, self.config_print, self.path)
                 last_status = time.time()
             if time.time() - last_gc > 60:
                 self.cleanup()
@@ -1002,20 +1091,25 @@ class Broker:
                       f"and restarts the broker: {restart_hint()}.\n")
             self.note("refuse", "masking_check")
             return 3
-        if config_print() != self.config_print:
+        if config_print(self.path) != self.config_print:
             self.say(f"request {rid[:8]} refused: the config changed since the broker started")
-            out.write("refused: the phiward config changed since the broker started. The "
-                      "operator reads the change and restarts the broker: "
-                      f"{restart_hint()}.\n")
+            out.write("refused: the phiward config, or a program of [broker] commands (one "
+                      "changed, or one added to a listed folder or earlier on the broker's "
+                      "PATH), changed since the broker started. The operator reads the change, "
+                      f"runs `phiward pin` and restarts the broker: {restart_hint()}.\n")
             self.note("refuse", "config_changed")
             return 3
         env = command_env()
+        env.pop("PATH", None)
+        if self.path:  # the PATH it took at its start (a folder made later is never searched)
+            env["PATH"] = self.path
         self.say(f"request {rid[:8]}: {body['cmd']} ({len(body['args'])} words)")
         from phiward import run
         run.log.fn = lambda msg: self.say(f"request {rid[:8]}: {msg}")
         try:
             if body["cmd"] == "run":
-                code = run.execute(body["args"], body["cwd"], env, out, cancelled)
+                code = run.execute(body["args"], body["cwd"], env, out, cancelled,
+                                   programs=self.programs)
             else:
                 from phiward import copying
                 code = copying.execute(body["args"], body["cwd"], env, out, cancelled)
@@ -1061,7 +1155,7 @@ def _rotate_log() -> str:
     return said
 
 
-def _status(fingerprint: Optional[str] = None) -> Dict[str, Any]:
+def _status(fingerprint: Optional[str] = None, path: Optional[str] = None) -> Dict[str, Any]:
     cfg = config.load("/")
     import socket as _socket
     from phiward import procinfo
@@ -1071,7 +1165,7 @@ def _status(fingerprint: Optional[str] = None) -> Dict[str, Any]:
             "host": _socket.gethostname(), "config": config.user_config_path(), "cache": config.cache_dir(),
             "spool": config.spool_dir(),
             "roots": cfg.user_roots, "patterns": cfg.user_patterns,
-            "path": command_env().get("PATH", ""),
+            "path": command_env().get("PATH", "") if path is None else path,
             # the config fingerprint the broker took at start (config_print): a hash only
             "config_print": fingerprint, "owner": _OWNER}
 
@@ -1083,14 +1177,14 @@ _OWNER = secrets.token_hex(16)
 _WROTE = False
 
 
-def write_status(last: Optional[Dict[str, Any]] = None,
-                 fingerprint: Optional[str] = None) -> Dict[str, Any]:
+def write_status(last: Optional[Dict[str, Any]] = None, fingerprint: Optional[str] = None,
+                 path: Optional[str] = None) -> Dict[str, Any]:
     """Write this broker's status file (its spool's and host's: `config.status_path`) when the
     status differs from `last`, or the file is not the one it wrote (another broker of the same
     name wrote or removed it: two containers with one host name and one home folder); return
     what the file holds now (`last` when the write failed, so the next one tries again)."""
     global _WROTE
-    status = _status(fingerprint)
+    status = _status(fingerprint, path)
     path = config.status_path()
     if status == last and _owner_of(path) == _OWNER:
         return status

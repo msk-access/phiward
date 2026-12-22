@@ -17,9 +17,10 @@ operator's own terminal it then loads the service, or restarts it when it runs a
 """
 
 import os
+import re
 import shutil
 import sys
-from typing import List, Mapping, Tuple
+from typing import List, Mapping, Optional, Tuple
 
 from phiward import pathid
 
@@ -154,6 +155,25 @@ def _in_work_tree(folder: str, home: str) -> bool:
             return True
         d = os.path.dirname(d)
     return False
+
+
+def recorded_path(home: str = "") -> Optional[str]:
+    """The PATH the login service's file records (`_env`), or None when there is no service
+    file or it records none."""
+    try:
+        with open(service_file(home), "rb") as fh:
+            data = fh.read(1 << 20)
+        if sys.platform == "darwin":
+            import plistlib
+            p = plistlib.loads(data).get("EnvironmentVariables", {}).get("PATH")
+            return p if isinstance(p, str) else None
+        for line in data.decode("utf-8").splitlines():
+            m = re.fullmatch(r'Environment="PATH=((?:[^"\\]|\\.)*)"', line.strip())
+            if m:
+                return re.sub(r"\\(.)", r"\1", m.group(1)).replace("%%", "%")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return None
 
 
 def _systemd(s: str) -> str:

@@ -425,14 +425,22 @@ The grants. Nothing asks the operator at run time: what is not written here is r
   which does not change with Wi-Fi or a VPN. A node with no such name approves nothing, and
   `phiward pin` there says so. Nodes that share your home folder each write only their own
   file. Run `phiward pin` on each node that runs a broker.
-  Approval covers every file of a listed folder and its subfolders, so keep
-  a script's helpers there; a folder with more than 2000 files is never approved. Files and
+  Approval covers every file of a listed folder and its subfolders, also those behind a link to
+  a folder there, so keep a script's helpers there; a folder with more than 2000 files is never
+  approved (the message names the folder or link where the count passed), nor is one with a
+  subfolder phiward cannot read. The broker finds the listed programs once, when it starts, on
+  the PATH it has then, and gives every command that PATH: a program or folder added later
+  runs only after `phiward pin` and a restart. Only this user config's list is approved; a
+  project's `.phiward.toml` list only narrows what runs. Files and
   folders named by path, and listed programs you own, are protected from agent writes
   (`(cd ~ && phiward install claude --user --write)`; run it again after you change the list).
   `phiward launch` does not start when a place the session writes (the project, a `[launch]
   write_to` folder, the spool, phiward's tool folder, the macOS per-user temp folder) holds or
-  is inside a file or folder named here, a program found in such a folder or by its name, or a
-  link on its path: keep your scripts where no session writes. `pin` and `doctor` find the programs on the running
+  is inside a file or folder named here, a program found in such a folder or by its name, a
+  link on its path, or a folder of the broker's `PATH`: keep your scripts where no session
+  writes. Launch judges the running broker's `PATH`; with none running, the one the login
+  service records, else your shell's. A broker started later with another `PATH` is judged only
+  by the approvals: it refuses every request when a listed program differs from them. `pin` and `doctor` find the programs on the running
   broker's `PATH`, and name any that are new, changed or not installed. **Set it when you work with real patient data**: without it, code
   that the agent writes can run on protected data and print what it reads in a form masking
   does not catch (for example encoded). A program that runs other code it is given (an

@@ -262,11 +262,38 @@ def _stub_broker():
         found = exists  # a lookup that fails is never asked for here
     b = object.__new__(broker.Broker)
     b.spool, b.log = _Spool(), io.StringIO()
-    b.config_print = broker.config_print()
-    b.unapproved = pin.unapproved(config.load("/"))
+    b.path = broker.command_env().get("PATH", "")
+    b.programs = broker.resolve(config.load("/").user_commands, b.path)
+    b.config_print = broker.config_print(b.path)
+    b.unapproved = pin.unapproved(config.load("/"), path=b.path)
     b.masking = phicheck.check(config.load("/"), "/")
     b.notes = queue.Queue()  # the decision log's entries (no thread writes them here)
     return b
+
+
+def test_inv1_the_broker_runs_what_it_found_at_its_start_on_the_path_it_had(tree, monkeypatch):
+    """The broker finds the listed programs once, at its start, and gives every command the
+    PATH it had then: a folder put first on PATH later changes neither what starts nor what the
+    command searches."""
+    from phiward import broker, run
+    d = tree / "opbin"
+    d.mkdir()
+    _script(d / "count", "echo REAL-COUNT")
+    late = tree / "late"
+    late.mkdir()
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": str(d)})
+    _cfg(tree, '["count"]')
+    from phiward import config, pin
+    pin.write_pins(config.load("/"))
+    b = _stub_broker()
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": f"{late}:{d}"})
+    _script(late / "count", "echo LATE")
+    seen = []
+    monkeypatch.setattr(run, "run_confined",
+                        lambda cmd, *a, **k: seen.append((cmd[0], k["env"]["PATH"])) or 0)
+    body = {"cmd": "run", "args": ["--", "count", "x"], "cwd": str(tree / "repo")}
+    assert b.execute("r" * 16, body, io.StringIO()) == 0
+    assert seen == [(str(d / "count"), str(d))], seen
 
 
 def test_inv3_a_changed_program_is_refused(tree, monkeypatch):

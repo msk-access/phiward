@@ -40,7 +40,8 @@ usage: phiward setup [--from TEAM.toml]
 
 ### phiward pin
 
-Approve the programs of `[broker] commands` on this node, and record the derived protected
+Approve the programs of your user config's `[broker] commands` on this node (a project's
+`.phiward.toml` list only narrows what runs, so it is not approved), and record the derived protected
 folders, in this node's own pins file (`pinned/<node>.toml` next to the config). Nodes that
 share your home folder each keep their own ([hpc.md](hpc.md#claude-code-on-the-login-node)).
 A pin holds a lock while it writes, on the node's own disk (`/tmp/phiward-<uid>/`); when it

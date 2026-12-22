@@ -486,12 +486,25 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Security
 
+- The broker finds the programs of `[broker] commands` once, when it starts, on the `PATH` it
+  has then, and gives every command that `PATH`: a folder or program added later (earlier on
+  `PATH`, or in a listed folder) is not searched or run until `phiward pin` and a restart, and
+  requests are refused until then. Approval now also covers the files behind a link to a folder
+  in a listed folder, and never covers a listed folder with a subfolder phiward cannot read. A
+  `[broker] commands` entry with a NUL character makes the config unusable.
+- `phiward pin` approves only your user config's `[broker] commands`. Before, in a project, it
+  also approved the paths of the project's `.phiward.toml` list, though what runs always came
+  from your user list (a project list only narrows it). If you relied on that, put the program
+  in `[broker] commands` of your user config, run `phiward pin` and restart the broker; pin
+  says so when the project has a list.
 - `phiward launch` does not start when a place the session writes (the project, a `[launch]
   write_to` folder, the spool, phiward's tool folder, the macOS per-user temp folder) holds or is
   inside a script or folder that `[broker] commands` of your user config names, a program the
-  gateway would run from such a folder or find by its name, or a broker `PATH` folder before it
+  gateway would run from such a folder or find by its name, or a folder of the broker's `PATH`
   (also one not made yet, or a link anywhere on the way, in a chain too); also when phiward
-  cannot look at that way (a folder it cannot read, a link loop); `doctor` says the same. The session writes
+  cannot look at that way (a folder it cannot read, a link loop). It judges what the broker
+  finds, on the `PATH` of the running broker, else the one the login service records, else your
+  shell's; `doctor` says the same. The session writes
   such a place as a whole, so it could change a program the gateway runs on protected
   data. Keep your scripts apart from them: set their new place in `[broker] commands`, run
   `phiward pin` and restart the broker (docs/refusals.md). A project's own `.phiward.toml` list does not count.

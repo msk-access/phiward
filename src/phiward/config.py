@@ -916,6 +916,8 @@ def _check(data: Dict[str, Any], where: str) -> Tuple[Dict[str, Dict[str, Any]],
 def _check_paths(cfg: Config) -> str:
     for lst in cfg.command_lists:
         for e in lst:
+            if "\0" in e:  # before any path call
+                return f"[broker] commands entry {e!r} holds a NUL character"
             if "/" in e and not e.startswith("@") and not os.path.expanduser(e).startswith("/"):
                 return (f"[broker] commands entry '{e}' must be absolute (or start with ~/): "
                         "a relative one would be read against the broker's own folder")

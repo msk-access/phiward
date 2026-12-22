@@ -346,6 +346,18 @@ def _shadow(made):
     return make
 
 
+def _earlier_link(t, made):
+    """The broker's PATH: `home/bin0` (holds a link into the project, to a file not made yet or
+    not runnable) before `home/bin` (holds the program). The session could make the file
+    runnable, and the broker would find it first."""
+    _script(t / "home" / "bin").chmod(0o755)
+    folder(t, "home/bin0")
+    if made:
+        _script(t / "repo").chmod(0o644)
+    os.symlink(t / "repo" / "count.sh", t / "home" / "bin0" / "count.sh")
+    return "count.sh"
+
+
 def _unreadable(t):
     """A listed folder that can be entered but not read: what it holds cannot be known."""
     _script(t / "opt" / "tools")
@@ -355,6 +367,8 @@ def _unreadable(t):
 
 PROJECT = "this folder (the project)"
 CANNOT = None  # the refusal says phiward cannot look at the way
+ON_PATH = "PATH"  # the refusal names a folder of the broker's PATH in a place the session writes
+UNUSABLE = "the phiward config cannot be used"  # the config check refuses the entry
 # each case: the user list's entry, the project (default: repo), PHIWARD_SPOOL, the place named
 GATEWAY_PLACES = {
     "a listed script": lambda t: (_script(t / "repo" / "bin"), None, None, PROJECT),
@@ -389,9 +403,14 @@ GATEWAY_PLACES = {
         lambda t: (_chain_in_folder(t), None, None, PROJECT),
     "a link in a listed folder to a subfolder in it":
         lambda t: (_subfolder_link(t), None, None, PROJECT),
-    "a PATH folder in it before a bare name": lambda t: (_shadow(True)(t), None, None, PROJECT),
+    "a PATH folder in it before a bare name": lambda t: (_shadow(True)(t), None, None, ON_PATH),
     "a PATH folder in it not made yet before a bare name":
-        lambda t: (_shadow(False)(t), None, None, PROJECT),
+        lambda t: (_shadow(False)(t), None, None, ON_PATH),
+    "a name in an earlier PATH folder that leads into it, not made yet":
+        lambda t: (_earlier_link(t, False), None, None, PROJECT),
+    "a name in an earlier PATH folder that leads into it, not runnable":
+        lambda t: (_earlier_link(t, True), None, None, PROJECT),
+    "a listed name with a NUL": lambda t: ('"/x\\u0000y/"', None, None, UNUSABLE),
     "a listed folder that cannot be read": lambda t: (_unreadable(t), None, None, CANNOT)}
 
 
@@ -409,9 +428,12 @@ def test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start
     path = str(tree / "home" / "bin")
     if "PATH folder" in case:
         path = f"{tree / 'repo' / 'pbin'}:{path}"
+        if "earlier" in case:
+            path = f"{tree / 'home' / 'bin0'}:{tree / 'home' / 'bin'}"
     monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": path})
     entry, cwd, spool, name = GATEWAY_PLACES[case](tree)
-    user(f"[broker]\ncommands = ['{entry}']\n")
+    quoted = entry if str(entry).startswith('"') else f"'{entry}'"  # a basic string: escapes
+    user(f"[broker]\ncommands = [{quoted}]\n")
     project = cwd or tree / "repo"
     env = dict(os.environ, **({"PHIWARD_SPOOL": str(spool)} if spool else {}))
     with pytest.raises(wholetool.LaunchError) as exc:
@@ -420,6 +442,11 @@ def test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start
     if name is CANNOT:
         head, tail = wholetool.COMMAND_LOOK.split("{}")
         assert msg.startswith(head) and msg.endswith(tail), msg
+    elif name is UNUSABLE:
+        assert msg.startswith(UNUSABLE) and "NUL" in config.load(str(project)).problem, msg
+        return
+    elif name is ON_PATH:
+        assert msg.endswith(wholetool.BROKER_PATH_STEP.split("{}")[-1]), msg
     else:
         tail = wholetool.COMMAND_STEP.split("{}")[1]
         assert msg.startswith(name) and msg.endswith(tail), msg
@@ -427,6 +454,60 @@ def test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start
     lines = doctor.launch_report(str(project), str(tree / "home"), config.load(str(project)),
                                  env)
     assert any("launch would refuse" in x and msg in x for x in lines), lines
+
+
+def _service_file(tree, path):
+    """A login service whose recorded PATH is `path`, as `phiward broker --service` writes it."""
+    from phiward import service
+    f = Path(service.service_file(str(tree / "home")))
+    f.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "darwin":
+        import plistlib
+        f.write_bytes(plistlib.dumps({"Label": service.LABEL,
+                                      "EnvironmentVariables": {"PATH": path}}))
+    else:
+        f.write_text(f'[Service]\nEnvironment="PATH={path}"\n')
+
+
+@pytest.mark.parametrize("which", ["the running broker's", "the login service's"])
+def test_launch_judges_the_path_of_the_broker_that_will_answer(tree, monkeypatch, which):
+    """The broker's PATH as it searches it: a running broker's as it wrote it (not filtered
+    again here), else the login service's recorded one, else this shell's."""
+    from phiward import broker
+    _script(tree / "home" / "bin").chmod(0o755)
+    folder(tree, "repo/pbin")
+    path = f"{tree / 'repo' / 'pbin'}:{tree / 'home' / 'bin'}"
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": "/usr/bin:/bin"})
+    if which == "the running broker's":
+        monkeypatch.setattr(broker, "read_status",
+                            lambda spool=None: {"path": "/usr/bin", "path_written": path})
+    else:
+        _service_file(tree, path)
+    user("[broker]\ncommands = ['count.sh']\n")
+    with pytest.raises(wholetool.LaunchError) as exc:
+        build(tree)
+    assert str(exc.value).endswith(wholetool.BROKER_PATH_STEP.split("{}")[-1]), str(exc.value)
+
+
+def test_what_launch_lets_start_the_broker_runs_unchanged(tree, monkeypatch):
+    """A link to a large folder early in a listed folder, then a helper in a subfolder that
+    leads into the project: launch refuses, or the broker approves nothing (one count)."""
+    from phiward import broker, pin
+    monkeypatch.setattr(broker, "FOLDER_LIMIT", 5)
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": "/usr/bin:/bin"})
+    tools = folder(tree, "opt/tools")
+    _script(tools, "run.sh")
+    for i in range(7):
+        _script(tree / "opt" / "big", f"s{i}.sh")
+    folder(tree, "opt/tools/aa")
+    os.symlink(_script(tree / "repo", "h.sh"), tools / "aa" / "h.sh")
+    os.symlink(tree / "opt" / "big", tools / "zz")
+    user(f"[broker]\ncommands = ['{tools}/']\n")
+    try:
+        build(tree)
+    except wholetool.LaunchError:
+        return
+    assert pin.unapproved(config.load(str(tree / "repo")), path="/usr/bin:/bin")
 
 
 def _gpfs(t):

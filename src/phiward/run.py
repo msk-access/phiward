@@ -37,11 +37,15 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import BinaryIO, Callable, Dict, Iterator, List, Optional, Sequence, TextIO, Tuple
+from typing import (TYPE_CHECKING, BinaryIO, Callable, Dict, Iterator, List, Optional, Sequence,
+                    TextIO, Tuple)
 
 from phiward import config, confine, paths, safeio
 from phiward.sanitize import (IDCOL, NO_HEADER_NOTE, WITHHELD, _PLACEHOLDER, Columns,
                               Sanitizer, SanitizerError, fmt_n, placeholder_note)
+
+if TYPE_CHECKING:
+    from phiward import broker
 
 MAX_LINE = 64 * 1024  # bytes; a longer output line is withheld, not held in memory
 USAGE = ("usage: phiward run [--write-to DIR]... [--net] [--names-from FILE]... [--table] "
@@ -877,24 +881,24 @@ NOT_LISTED = ("run refused: this program is not in [broker] commands of the conf
 
 
 def _entry_run_path(entry: str, word: str, program: str, cwd: str,
-                    path_env: str) -> str:
+                    found: "broker.Programs") -> str:
     """The path to run when `entry` (one name of a list, presets expanded) lists the program
-    the request names, or "": a bare name runs what it finds on the broker's PATH, called by
+    the request names, or "": a bare name runs what was found on the broker's PATH, called by
     that name alone; a path entry runs as itself (any other name of its file is that file, and a
     multi-call program acts as the entry's name); a folder entry runs the word's name in that
-    folder, when the word's real folder is that folder."""
+    folder, when the word's real folder is that folder. Names are looked up only in `found`
+    (`broker.resolve`, at the broker's start): never on a PATH again."""
     if "/" not in entry:
         if "/" in word or word != entry:
             return ""
-        found = shutil.which(entry, path=path_env)
-        return os.path.abspath(found) if found else ""
+        hit = found.found.get(entry, "")
+        return os.path.abspath(hit) if hit else ""
     e = os.path.expanduser(entry)
     if not e.startswith("/"):
         return ""  # a relative entry names nothing (the config check refuses it)
-    real = os.path.realpath(e)
-    if entry.endswith("/") or os.path.isdir(real):
-        given = os.path.join(cwd, word) if "/" in word else (shutil.which(word, path=path_env)
-                                                             or "")
+    real = found.folders.get(entry) or os.path.realpath(e)
+    if entry.endswith("/") or entry in found.folders:
+        given = os.path.join(cwd, word) if "/" in word else found.found.get(word, "")
         if not given or os.path.realpath(os.path.dirname(given)) != real:
             return ""
         run = os.path.join(real, os.path.basename(given))
@@ -908,33 +912,38 @@ def _entry_run_path(entry: str, word: str, program: str, cwd: str,
 
 
 def listed_run_path(word: str, program: str, cfg: config.Config, cwd: str,
-                    path_env: str) -> str:
+                    path_env: str, programs: Optional["broker.Programs"] = None) -> str:
     """The path to run under `[broker] commands`, or "" when the program is not listed. With no
     list, the program itself. A program must be in every list that is set (a repo list narrows);
-    the path that runs comes from the user config's list when it sets one, never from a repo's."""
+    the path that runs comes from the user config's list when it sets one, never from a repo's.
+    `programs`: the user list as the broker found it at its start; else found now."""
     if not cfg.command_lists:
         return program
+    from phiward import broker
     chosen = ""
     for lst in cfg.command_lists:
+        mine = lst is cfg.user_commands
+        found = programs if mine and programs is not None else broker.resolve(lst, path_env)
         hit = ""
         for entry in lst:
             names = config.COMMAND_PRESETS.get(entry[1:], ()) if entry.startswith("@") else (entry,)
             for e in names:
-                hit = _entry_run_path(e, word, program, cwd, path_env)
+                hit = _entry_run_path(e, word, program, cwd, found)
                 if hit:
                     break
             if hit:
                 break
         if not hit:
             return ""
-        if lst is cfg.user_commands:
+        if mine:
             chosen = hit
     # with no user list any program may run anyway: the program itself, never a repo list's path
     return chosen or program
 
 
 def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
-            cancelled: Callable[[], bool] = _never) -> int:
+            cancelled: Callable[[], bool] = _never,
+            programs: Optional["broker.Programs"] = None) -> int:
     """Run a request (in the broker). `env` is the command's environment; the config in force
     is the broker's own user config plus the repo config of `cwd` (tighten only)."""
     if list(argv[:1]) in (["-h"], ["--help"]):
@@ -977,7 +986,13 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
                       "\"every setting\", question 3) and restarts the broker.\n")
             return 2
         write_to.append(full)
-    program = resolve_program(a.cmd[0], cwd, env)
+    path_env = env.get("PATH", os.defpath)
+    if cfg.user_commands and programs is None:
+        from phiward import broker
+        programs = broker.resolve(cfg.user_commands, path_env)
+    # a listed name is the file found at the broker's start, never one found on PATH again
+    hit = programs.found.get(a.cmd[0], "") if cfg.user_commands and programs else ""
+    program = os.path.realpath(hit) if hit else resolve_program(a.cmd[0], cwd, env)
     if program is None and cfg.command_lists and "/" in a.cmd[0]:
         # the same answer as for an unlisted program: a path the agent names must not tell
         # whether a file exists there (in a protected folder too)
@@ -992,12 +1007,11 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
                   "the agent's sandbox may write (a temp folder, or one in allowWrite) is never "
                   "searched: the operator installs the program elsewhere.\n")
         return 127
-    path_env = env.get("PATH", os.defpath)
     if cfg.command_lists:
-        # what runs is the listed entry itself (a bare name: what it finds on the broker's
-        # PATH; a path entry: that path; a folder entry: the name in that folder), taken from
-        # the user config's list: never a link of the agent's, never a repo list's path
-        run_as = listed_run_path(a.cmd[0], program, cfg, cwd, path_env)
+        # what runs is the listed entry itself (a bare name: what was found on the broker's
+        # PATH at its start; a path entry: that path; a folder entry: the name in that folder),
+        # taken from the user config's list: never a link of the agent's, never a repo list's
+        run_as = listed_run_path(a.cmd[0], program, cfg, cwd, path_env, programs)
         if not run_as:
             out.write(NOT_LISTED)
             return 2
