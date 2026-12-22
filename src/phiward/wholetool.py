@@ -34,6 +34,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import struct
@@ -1015,10 +1016,10 @@ def _ci_rx(name: str) -> str:
     return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else _rx(c) for c in name)
 
 
-# `commondir` in a git folder that a `.git` file names (a submodule, a worktree): git drops the
+# `commondir` in a git folder that only a `.git` file names (a submodule, a worktree): git drops the
 # newlines and reads `.`. The releases up to 0.2.0b3 read at most 4096 bytes and take a longer file
-# as missing, so they still hide the main `.git` above it (with `.` alone they do not). In any other
-# git folder it is `.` alone: the doctor (from 0.2.0b2) accepts that, and reports the long one
+# as missing, so they still hide the main `.git` above it (with `.` alone they do not). In a `.git`
+# folder it is `.` alone: the doctor (from 0.2.0b2) accepts that, and reports the long one
 _OWN_FOLDER = "." + "\n" * 4096
 
 
@@ -1027,21 +1028,161 @@ def _placeholders(project: str, gits: Sequence[Tuple[str, str]] = ()) -> List[st
     cover it (the folders of the one list are bound as a whole). In each git folder found at the
     start (`gits`, from `git_dirs_in`), a missing `commondir` (`.`: git's own folder; _OWN_FOLDER),
     `config.worktree` (empty) and `hooks` (an empty folder) are made too: a session cannot plant
-    them for a `git status` run outside it. git reads them as if they were not there, except that
-    a `commondir` makes it ignore `core.bare` and `core.worktree`. Only in a folder git itself
-    would use: a `.git` file can name any folder. They stay after the session: removing one on
-    the host drops the read-only mount in every other session, which could then plant it."""
+    them for a `git status` run outside it. Where `commondir` would change what git does, launch
+    has refused to start (commondir_effect). Only in a folder git itself would use: a `.git` file
+    can name any folder. They stay after the session: removing one on the host drops the read-only
+    mount in every other session, which could then plant it."""
     made = [".mcp.json"] if _make_at(project, ".mcp.json", "{}\n") else []
-    named = {gd for gd, entry in gits if gd != entry}  # reached through a `.git` file
+    direct = {gd for gd, entry in gits if gd == entry}  # a `.git` folder, not only a file's gitdir
     for gd, _entry in gits:
         if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd):
             continue
         rel = os.path.relpath(gd, project)
         made += [os.path.join(rel, n) for n, text, whole in (
-                     ("commondir", _OWN_FOLDER if gd in named else ".\n", True),
+                     ("commondir", ".\n" if gd in direct else _OWN_FOLDER, True),
                      ("config.worktree", "", False), ("hooks", None, False))
                  if _make_at(gd, n, text, whole)]
     return made
+
+
+# why launch does not start where its `commondir` would change what git does (commondir_effect):
+# the setting, the git folder and what git would do; then the step
+COMMONDIR_WHY = ("launch keeps a read-only `commondir` in each git folder, and with it git {2} "
+                 "({0} is set in {1}/config)")
+COMMONDIR_IGNORES = "ignores {}, so a commit could record the wrong files"
+COMMONDIR_REFTABLE = "cannot commit to refs in the reftable format"
+COMMONDIR_MOVE = ("To fix it once, run this line in the project folder, with no session running "
+                  "there; it moves the setting to {}, which git reads too:")
+COMMONDIR_AFTER = "After it, a git older than 2.20 refuses to open this repository"
+# why no line is shown: it would harm the repository, or turn on what a session may have left
+COMMONDIR_NO_LINE = "Launch shows no one-line fix here: {}"
+COMMONDIR_OLD_GIT = "it needs git 2.20 or newer, first on PATH"
+COMMONDIR_LOOK = ("{} holds settings that git does not read yet, and the fix would turn them on; "
+                  "check them, remove those you did not set, then start again")
+COMMONDIR_EXTENSION = "git ignores {} in the config today, and would stop on it after the fix"
+COMMONDIR_CONTROL = "the value holds a control character"
+COMMONDIR_MIGRATE = ("To fix it once, run `git refs migrate --ref-format=files` in that repository (git "
+                     "2.48 or newer, no linked worktrees), or start in a clone made with `git clone "
+                     "--ref-format=files`")
+COMMONDIR_UNREAD = ("launch cannot read {}/config with git ({}), so it cannot tell whether its "
+                    "`commondir` would change what git does there; make `git config --file {} --list` "
+                    "work, then start again")
+
+
+def commondir_effect(project: str, gits: Sequence[Tuple[str, str]], env: Dict[str, str]) -> str:
+    """Why launch does not start: in a git folder of the project (`gits`, from `git_dirs_in`) its
+    `commondir` would change what git does, with the step; or "". With `commondir` there, git
+    ignores `core.bare` and `core.worktree` of the folder's `config`, and cannot commit to reftable
+    refs. A `core.worktree` that leads to the folder of the `.git` entry (a submodule) is what git
+    uses anyway. A `commondir` that leads elsewhere (a linked worktree) is not launch's."""
+    for gd, entry in gits:
+        if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd) or \
+                not _commondir_is_own(gd):
+            continue
+        rel = os.path.relpath(gd, project)
+        rel = "./" + rel if rel.startswith("-") else rel
+        conf, moved = os.path.join(rel, "config"), os.path.join(rel, "config.worktree")
+        got, why = _git_settings(os.path.join(gd, "config"), env)
+        if why:
+            return COMMONDIR_UNREAD.format(rel, why, shlex.quote(conf))
+        if got.get("extensions.refstorage", "files").lower() != "files":
+            return (COMMONDIR_WHY.format("extensions.refStorage", rel, COMMONDIR_REFTABLE)
+                    + ". " + COMMONDIR_MIGRATE)
+        tree = got.get("core.worktree")
+        if got.get("core.bare", "false").lower() not in ("false", "no", "off", "0", ""):
+            key, value, other = "core.bare", "true", "one of its worktrees"
+        elif tree is not None and os.path.realpath(os.path.join(gd, tree)) != \
+                os.path.realpath(os.path.dirname(entry)):
+            key, value, other = "core.worktree", tree, "a clone"
+        else:
+            continue
+        text = COMMONDIR_WHY.format(key, rel, COMMONDIR_IGNORES.format(key)) + ". "
+        there, no_line = _commondir_no_line(gd, project, got, value + rel, env)
+        if no_line:
+            return text + COMMONDIR_NO_LINE.format(no_line) + f". Or start in {other}"
+        # format version 1: an older git then stops on the repository, where it would silently
+        # drop the moved setting. `--file`: git looks for no repository. A value already in
+        # config.worktree is the one git uses (the extension is on): it stays
+        steps = [] if key in there else [(moved, key, value)]
+        steps += [(conf, "core.repositoryformatversion", "1"),
+                  (conf, "extensions.worktreeConfig", "true"), (conf, "--unset-all", key)]
+        line = " && ".join(" ".join(["git", "config", "--file"] + [shlex.quote(w) for w in words])
+                           for words in steps)
+        return (text + COMMONDIR_MOVE.format(moved) + f"\n    {line}\n" + COMMONDIR_AFTER
+                + f". Or start in {other}")
+    return ""
+
+
+def _commondir_no_line(gd: str, project: str, got: Dict[str, str], shown: str,
+                       env: Dict[str, str]) -> Tuple[Dict[str, str], str]:
+    """The settings in `config.worktree` of the git folder `gd`, whose `config` holds `got`, and
+    why commondir_effect shows no line there, or ""."""
+    there, why = _git_settings(os.path.join(gd, "config.worktree"), env)
+    if got.get("extensions.worktreeconfig", "false").lower() in ("false", "no", "off", "0", ""):
+        # the line turns the extension on: git then reads each of these files
+        linked = os.path.join(gd, "worktrees")
+        for d in [gd] + sorted(os.path.join(linked, n) for n in _names_in(linked)):
+            path = os.path.join(d, "config.worktree")
+            if any(_git_settings(path, env)):
+                return there, COMMONDIR_LOOK.format(os.path.relpath(path, project))
+    elif why:
+        return there, why
+    others = [k for k in got if k.startswith("extensions.") and k != "extensions.worktreeconfig"]
+    if others and got.get("core.repositoryformatversion", "0") == "0":
+        return there, COMMONDIR_EXTENSION.format(", ".join(others))
+    if not shown.isprintable():
+        return there, COMMONDIR_CONTROL
+    return there, COMMONDIR_OLD_GIT if _git_version(env) < (2, 20) else ""
+
+
+def _names_in(folder: str) -> List[str]:
+    try:
+        return os.listdir(folder)
+    except FileNotFoundError:
+        return []
+
+
+def _commondir_is_own(gd: str) -> bool:
+    """Whether `commondir` in the git folder `gd` is missing (launch makes it) or leads to `gd`
+    itself; also when it cannot be read."""
+    try:
+        with open(os.path.join(gd, "commondir"), "rb", opener=lambda p, f: os.open(
+                p, f | os.O_NONBLOCK)) as fh:
+            text = os.fsdecode(fh.read(8192)).rstrip("\r\n")
+    except OSError:
+        return True
+    return "\0" in text or os.path.realpath(os.path.join(gd, text)) == os.path.realpath(gd)
+
+
+def _run_git(args: Sequence[str], env: Dict[str, str]) -> Tuple[bytes, str]:
+    """git's output, or why there is none. It runs from `/`, without the `GIT_*` variables, so it
+    reads no repository; no PATH entry is in the project (launch has checked)."""
+    try:
+        r = subprocess.run(["git"] + list(args), stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=20, cwd="/",
+                           env={k: v for k, v in env.items() if not k.startswith("GIT_")})
+    except FileNotFoundError:
+        return b"", "git is not on PATH"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return b"", type(exc).__name__
+    return r.stdout, "" if r.returncode == 0 else f"git config: exit {r.returncode}"
+
+
+def _git_settings(path: str, env: Dict[str, str]) -> Tuple[Dict[str, str], str]:
+    """The settings of one git config file as git reads them to open a repository: the last value
+    wins, no include is followed, a key without a value is "true"; or why they cannot be read."""
+    if not os.path.lexists(path):
+        return {}, ""
+    out, why = _run_git(["config", "--file", path, "--no-includes", "--null", "--list"], env)
+    if why:
+        return {}, why
+    pairs = [x.partition("\n") for x in os.fsdecode(out).split("\0") if x]
+    return {k: v if sep else "true" for k, sep, v in pairs}, ""
+
+
+def _git_version(env: Dict[str, str]) -> Tuple[int, int]:
+    m = re.match(rb"git version (\d+)\.(\d+)", _run_git(["--version"], env)[0])
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
 
 def _make_at(folder: str, name: str, text: Optional[str], whole: bool = False) -> bool:
@@ -2628,12 +2769,16 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         for k in ("TMPDIR", "TMUX_TMPDIR", "CLAUDE_CODE_TMPDIR"):
             if k in child_env:
                 child_env[k] = "/tmp"
+        # a wrapped MCP server's git folders are bound read-only as a whole: nothing to make there
+        gits = [] if server else git_dirs_in(project)
+        why = commondir_effect(project, gits, env)
+        if why:
+            raise LaunchError(why)
         made = _make_folders(project, MADE_ON_LINUX)
         if made:
             sys.stderr.write("phiward launch: made empty, read-only folders in the project: "
                              f"{', '.join(made)}\n")
-        # a wrapped MCP server's git folders are bound read-only as a whole: nothing to make
-        made = _placeholders(project, [] if server else git_dirs_in(project))
+        made = _placeholders(project, gits)
         if made:
             sys.stderr.write("phiward launch: made read-only placeholders in the project: "
                              f"{', '.join(made)}\n")

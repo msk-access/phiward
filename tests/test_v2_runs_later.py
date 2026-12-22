@@ -550,9 +550,9 @@ def _git_folder(d):
 
 
 @pytest.mark.parametrize("case", ["missing", "below-a-.git-folder", "submodule", "submodule-named-.git",
-                                  "separate-git-dir", "there", "not-a-git-folder", "link-on-path",
-                                  "link-after-check", "write-fails", "no-hard-links",
-                                  "pass-through-parent"])
+                                  "separate-git-dir", "named-by-a-.git-file-too", "there",
+                                  "not-a-git-folder", "link-on-path", "link-after-check",
+                                  "write-fails", "no-hard-links", "pass-through-parent"])
 def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree, monkeypatch,
                                                                              case):
     """Each branch of making them: missing ones are made; one that is there (Claude Code's own
@@ -561,7 +561,8 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
     write that fails leaves no file with content missing (git never meets an empty `commondir`
     or `.mcp.json`) and no second name. `commondir` is made only where the file system takes
     an unnamed file (O_TMPFILE: Linux, the one platform that calls this). In a submodule's git
-    folder it is past the 4096 bytes a released phiward reads, which then takes it as missing."""
+    folder it is past the 4096 bytes a released phiward reads, which then takes it as missing;
+    in a `.git` folder it is short, also when a `.git` file names that folder too."""
     from phiward import config, wholetool
     repo = tree / "repo"
     gd = repo / ".git"
@@ -601,14 +602,17 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
             raise OSError(1, "Operation not permitted")
         monkeypatch.setattr(wholetool.os, "link", no_link)
     try:
-        made = wholetool._placeholders(str(repo), [(str(gd), str(entry))])
+        gits = [(str(gd), str(entry))]
+        if case == "named-by-a-.git-file-too":
+            gits.insert(0, (str(gd), str(repo / "sub" / ".git")))
+        made = wholetool._placeholders(str(repo), gits)
     finally:
         os.chmod(tree, 0o755)
     names = sorted(os.listdir(gd))
     if case == "pass-through-parent":  # O_PATH needs only search permission (Linux, as launch)
         made_here = hasattr(os, "O_PATH") or os.geteuid() == 0  # root passes 0311 either way
         assert ("config.worktree" in names) == made_here and (".git/hooks" in made) == made_here, made
-    elif case in ("missing", "below-a-.git-folder"):
+    elif case in ("missing", "below-a-.git-folder", "named-by-a-.git-file-too"):
         assert (gd / "config.worktree").read_text() == "" and list((gd / "hooks").iterdir()) == []
         if _unnamed_files_work(gd):  # one name only: nothing left to write it through
             assert (gd / "commondir").read_text() == ".\n", made
@@ -632,3 +636,178 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
         assert "commondir" not in names and len(names) == len(before) + 2, names
     else:
         assert names == before, names
+
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="no git here")
+_BARE = ("git init -q up && git -C up commit -q --allow-empty -m u && git clone -q --bare up {0} && "
+         "git --git-dir={0} worktree add -q wt")
+# repositories, made in the project: (the commands, the folder launch starts in, what the refusal
+# names or "" for a start)
+REPOS = {
+    "ordinary": ("git init -q .", ".", ""),
+    "submodule": ("git init -q . && git init -q up && git -C up commit -q --allow-empty -m u && "
+                  "git submodule --quiet add \"$PWD/up\" sub", ".", ""),
+    "work-tree-is-its-own": ("git init -q . && git config core.worktree ..", ".", ""),
+    "linked-worktree": ("git init -q . && git commit -q --allow-empty -m a && "
+                        "git worktree add -q wt", ".", ""),
+    "one-worktree-of-.bare": (_BARE.format(".bare") + " && echo 'gitdir: ./.bare' > .git", "wt", ""),
+    "last-one-wins-false": ("git init -q . && printf '[core]\\nbare\\n[CORE] Bare = No\\n' "
+                            "> .git/config", ".", ""),
+    "include-is-not-followed": ("git init -q . && printf '[core]\\nbare = true\\n' > .git/more && "
+                                "git config include.path more", ".", ""),
+    "work-tree-elsewhere": ("mkdir ct && echo x > ct/f && git init -q . && "
+                            "git config core.worktree ../ct && git add -A && git commit -q -m a",
+                            ".", "core.worktree"),
+    ".bare": (_BARE.format(".bare") + " && echo 'gitdir: ./.bare' > .git", ".", "core.bare"),
+    "bare-.git": (_BARE.format(".git"), ".", "core.bare"),
+    "last-one-wins-true": ("git init -q . && printf '[core]\\nbare = false\\n[CORE] Bare\\n' "
+                           "> .git/config", ".", "core.bare"),
+    "reftable": ("git init -q . && printf '[extensions]\\nrefStorage = reftable\\n' "
+                 ">> .git/config", ".", "reftable"),
+    "commondir-is-there": ("git init -q . && git config core.worktree /nowhere && "
+                           "printf . > .git/commondir", ".", "core.worktree"),
+    "config-git-cannot-read": ("git init -q . && printf '[core' > .git/config", ".",
+                               "cannot read"),
+}
+
+
+def _sh(cwd, line):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="file")
+    for who in ("AUTHOR", "COMMITTER"):
+        env.update({f"GIT_{who}_NAME": "x", f"GIT_{who}_EMAIL": "x@example.invalid"})
+    return subprocess.run(["sh", "-c", line], cwd=str(cwd), env=env, capture_output=True, text=True)
+
+
+def _repo(tree, case):
+    line, start, names = REPOS[case]
+    r = _sh(tree / "repo", line)
+    assert r.returncode == 0, r.stderr
+    return (tree / "repo" / start).resolve(), names
+
+
+def _effect(project, **env):
+    from phiward import wholetool
+    return wholetool.commondir_effect(str(project), wholetool.git_dirs_in(str(project)),
+                                      dict(os.environ, **env))
+
+
+def _answers(repo):
+    out = [_sh(d, c).stdout for d in (repo, repo / "wt") if d.is_dir()
+           for c in ("git status --porcelain", "git rev-parse --is-bare-repository",
+                     "git rev-parse --show-toplevel")]
+    return out
+
+
+@needs_git
+@pytest.mark.parametrize("case", REPOS)
+def test_launch_refuses_where_its_commondir_changes_what_git_does(tree, case):
+    """git ignores `core.bare` and `core.worktree` where `commondir` is, and cannot commit to
+    reftable refs there: launch refuses, also when `commondir` is there already. It reads the
+    settings as git does. A submodule's `core.worktree` leads to the submodule itself, and a git
+    folder outside the project gets no `commondir`: these start."""
+    project, names = _repo(tree, case)
+    why = _effect(project)
+    assert (names in why) if names else why == "", why
+
+
+@needs_git
+@pytest.mark.parametrize("case", ["work-tree-elsewhere", ".bare", "bare-.git"])
+def test_the_shown_fix_keeps_git_as_it_was_and_lets_launch_start(tree, case):
+    """The one line the refusal shows, run in the project: git gives the same answers after it,
+    also with `commondir` there, in the project and in a linked worktree; launch starts."""
+    repo, _names = _repo(tree, case)
+    before = _answers(repo)
+    line = [ln.strip() for ln in _effect(repo).splitlines() if ln.strip().startswith("git config")]
+    assert len(line) == 1, line
+    r = _sh(repo, line[0])
+    assert r.returncode == 0, r.stderr
+    assert _answers(repo) == before
+    gd = repo / (".bare" if case == ".bare" else ".git")
+    (gd / "commondir").write_text(".\n")
+    assert _answers(repo) == before
+    assert _effect(repo) == ""
+
+
+@needs_git
+@pytest.mark.parametrize("case, reason", [
+    ("old-git", "2.20"), ("config.worktree", ".git/config.worktree"),
+    ("a-worktree's", ".git/worktrees/wt/config.worktree"), ("other-extension", "extensions.foo"),
+    ("control-character", "control character")])
+def test_the_fix_is_not_shown_where_it_would_do_harm(tree, case, reason):
+    """A git before 2.20 would stop on the repository. The line would turn on what a
+    `config.worktree` holds, also a linked worktree's, which a session may have put there. Format
+    version 1 would make git stop on an extension it ignores today. A control character in the
+    value could show another line than the one that runs."""
+    repo, _names = _repo(tree, "bare-.git")
+    gd, env = repo / ".git", {}
+    if case == "old-git":
+        (tree / "old").mkdir()
+        git = tree / "old" / "git"
+        git.write_text("#!/bin/sh\n[ \"$1\" = --version ] && echo git version 2.18.4 && exit\n"
+                       f"exec {shutil.which('git')} \"$@\"\n")
+        git.chmod(0o755)
+        env["PATH"] = f"{tree / 'old'}{os.pathsep}{os.environ['PATH']}"
+    elif case == "other-extension":
+        _sh(repo, "git config --file .git/config extensions.foo 1")
+    elif case == "control-character":
+        (gd / "config").write_text('[core]\nworktree = "a\\nb"\n')
+    else:
+        (gd / ("worktrees/wt" if case == "a-worktree's" else "") / "config.worktree").write_text(
+            "[core]\n\tpager = x\n")
+    why = _effect(repo, **env)
+    assert reason in why and "git config --file" not in why, why
+
+
+@needs_git
+def test_the_fix_keeps_the_value_git_uses_where_the_extension_is_on(tree):
+    """With the extension on, `config.worktree` wins over `config`: the line leaves it as it is."""
+    repo, _names = _repo(tree, "ordinary")
+    _sh(repo, "git config core.bare true && git config extensions.worktreeConfig true && "
+              "git config --file .git/config.worktree core.bare false")
+    before = _answers(repo)
+    assert before[1] == "false\n"
+    line = [ln for ln in _effect(repo).splitlines() if ln.strip().startswith("git config")]
+    assert _sh(repo, line[0]).returncode == 0
+    assert _answers(repo) == before and _effect(repo) == ""
+
+
+@needs_git
+def test_without_git_on_path_launch_cannot_decide(tree):
+    repo, _names = _repo(tree, "ordinary")
+    assert "git" in _effect(repo, PATH=str(tree / "nothing"))
+
+
+@needs_git
+@linux
+@needs_confine
+def test_launch_makes_nothing_before_it_refuses_and_starts_after_the_fix(tree):
+    repo, _names = _repo(tree, "work-tree-elsewhere")
+    before = sorted(os.listdir(repo)), sorted(os.listdir(repo / ".git"))
+    rc, out = _launch(tree, "print('STARTED')")
+    assert rc != 0 and "STARTED" not in out and "core.worktree" in out, out
+    assert (sorted(os.listdir(repo)), sorted(os.listdir(repo / ".git"))) == before, out
+    line = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("git config")]
+    assert _sh(repo, line[0]).returncode == 0
+    rc, out = _launch(tree, "print('STARTED')")
+    assert rc == 0 and "STARTED" in out, out
+    assert _sh(repo, "git status --porcelain").stdout == ""
+
+
+@needs_git
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_doctor_says_it_before_a_launch(tree, monkeypatch, platform):
+    """Not with a PATH folder in the project (launch refuses that first): doctor would run the
+    `git` a session put there."""
+    from phiward import config, doctor
+    repo, _names = _repo(tree, "work-tree-elsewhere")
+    out = "\n".join(doctor.launch_report(str(repo), str(tree / "home"), config.load(str(repo)),
+                                         platform=platform, version=(2, 1, 300), installed=True))
+    assert ("core.worktree" in out) == (platform == "linux"), out
+    (repo / "bin").mkdir()
+    (repo / "bin" / "git").write_text(f"#!/bin/sh\ntouch {tree}/ran\n")
+    (repo / "bin" / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{repo / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    doctor.launch_report(str(repo), str(tree / "home"), config.load(str(repo)),
+                         platform=platform, version=(2, 1, 300), installed=True)
+    assert not (tree / "ran").exists()

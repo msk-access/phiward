@@ -490,9 +490,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `hooks` (an empty folder) in each git folder it finds at the start, and binds them read-only.
   Before, a session could plant them, and a `git status` you ran in another terminal during the
   session ran what they named; the report at the end of the session named them only afterwards.
-  They stay in `.git` and change nothing for git, except that `git rev-parse --git-common-dir`
-  and `--git-path` print absolute paths, and that git ignores `core.bare` and `core.worktree`
-  while `commondir` is there (docs/launch.md says what to do in such a repository). Not
+  They stay in `.git`. With `commondir` there, git ignores `core.bare` and `core.worktree`, and
+  cannot commit to refs in the reftable format. So `launch` does not start in a repository that
+  sets `core.bare = true`, a `core.worktree` that names another folder, or reftable refs, and
+  shows a fix you run once; `doctor` says so too (docs/refusals.md). A submodule and a linked
+  worktree start as before. `launch` now runs `git config` on the config of each git folder in the
+  project, so it needs git on PATH there. docs/launch.md lists the small changes that stay. Not
   covered: a nested repository the session makes and stages into the index (docs/launch.md). Do
   not remove them while a session runs. Going back to an older phiward needs no step for them:
   in a submodule's git folder, `commondir` is padded with newlines, so an older phiward takes it

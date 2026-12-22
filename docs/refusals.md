@@ -49,6 +49,30 @@ when that is outside the project), then start again.
 repository). A session's writes would reach a file a later plain run reads. The message ends:
 in the project is a link; replace it with a real file or folder
 
+**A repository where launch's `commondir` would change what git does** (Linux). Launch keeps a
+read-only `commondir` in each git folder of the project, so a session cannot plant one that your own
+git would follow ([launch.md](launch.md)). With it, git ignores `core.bare` and `core.worktree`, and
+cannot commit to refs in the reftable format. The message says: launch keeps a read-only
+`commondir` in each git folder, and with it git
+
+- `core.bare = true` (a `.bare` folder behind a `.git` file, or a bare `.git`, with worktrees), or a
+  `core.worktree` that names another folder. The message shows one line to run once in the project
+  folder, with no session running there. It moves the setting to `config.worktree` in the same git folder, which git reads too.
+  After it, a git older than 2.20 refuses to open this repository: do not run it when such a git also
+  uses the repository. Without the line: start launch in one of the worktrees (`core.bare`), or in a
+  clone (`core.worktree`).
+- "Launch shows no one-line fix here", and why:
+  - it needs git 2.20 or newer, first on PATH;
+  - a `config.worktree` (the git folder's, or a linked worktree's) holds settings that git does not
+    read yet, and the fix would turn them on; check them, remove those you did not set, then start
+    again;
+  - git ignores another extension in the config today, and would stop on it after the fix;
+  - the value holds a control character.
+- Reftable refs. To fix it once, run `git refs migrate --ref-format=files` in that repository (git
+  2.48 or newer, no linked worktrees), or start in a clone made with `git clone --ref-format=files`.
+- Launch cannot read the config with git (git is not on PATH, or the file has an error). Make `git
+  config --file .git/config --list` work, then start again.
+
 **A `[launch] write_to` folder the session may not write** (a link, a file, a folder above or
 inside a protected path, your home or a dot-folder in it, a `PATH` folder, the spool, a
 `[broker] write_to` folder). The message names the entry and why, and ends:
