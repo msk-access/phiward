@@ -69,8 +69,8 @@ Launch reads these settings with git, outside the sandbox. So it also refuses, w
   spool, a `[launch] write_to` folder, a temp folder, or a folder Claude Code's own settings let the
   agent write. The step: put a git that no session can write first on PATH, then start again.
 - when the settings of Claude Code cannot tell which folders an agent may write: an entry that is
-  no path (it holds a NUL or half a character), or a file that nests too deep or is larger than
-  64 MiB. The step: repair the settings of Claude Code, then start again. A file that is not valid
+  no path (it holds a NUL or half a character), or a file that nests more than 100 levels deep or
+  is larger than 64 MiB. The step: repair the settings of Claude Code, then start again. A file that is not valid
   JSON does not stop launch here: Claude Code skips it, so it lets the agent write nowhere.
 - when git fails there, or gives no answer in 20 seconds; the message has git's own words. The step: repair what it names, or put
   another git first on PATH, then start again.

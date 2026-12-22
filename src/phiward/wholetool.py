@@ -1258,8 +1258,8 @@ def _git_program(project: str, listed: Sequence[str], env: Dict[str, str]) -> Tu
     writes = [os.path.realpath(p) for p in [config.spool_dir(env)] + list(listed)]
     try:
         # agent_writable passes over a file that phiward cannot read
-        for _level, path, data in claude_settings.levels(project, _real_home(env)):
-            why = _past_our_limits(path) if data is None else ""
+        for _level, path, _data in claude_settings.levels(project, _real_home(env)):
+            why = _past_our_limits(path)
             if why:
                 return "", COMMONDIR_SETTINGS.format(f"cannot be read ({carryover._esc(path)} {why})")
         writes += claude_settings.agent_writable(project, _real_home(env))
@@ -1275,17 +1275,17 @@ def _git_program(project: str, listed: Sequence[str], env: Dict[str, str]) -> Tu
 
 
 def _past_our_limits(path: str) -> str:
-    """Why phiward cannot read a settings file that Claude Code may read; or "", also for a file
-    that Claude Code skips too (no valid JSON): that one lets the agent write nowhere."""
+    """Why phiward does not judge a settings file that Claude Code may read; or "", also for a
+    file that Claude Code skips too (no valid JSON): that one lets the agent write nowhere. The
+    nesting is counted in the text: Python's own limit differs from one reader to the next."""
     try:
         if os.stat(path).st_size > claude_settings.JSON_LIMIT:
             return "is too large"
-        json.loads(safeio.read_text(path, claude_settings.JSON_LIMIT, follow=True))
-    except RecursionError:
-        return "nests too deep"
+        text = safeio.read_text(path, claude_settings.JSON_LIMIT, follow=True)
     except (OSError, ValueError):
-        pass
-    return ""
+        return ""
+    return (f"nests more than {carryover.MAX_NESTING} levels deep"
+            if carryover._too_deep(text.encode()) else "")
 
 
 def _run_git(git: str, args: Sequence[str], env: Dict[str, str]) -> Tuple[bytes, str]:

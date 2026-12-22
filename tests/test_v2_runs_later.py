@@ -817,6 +817,37 @@ def test_claude_settings_that_cannot_be_judged_refuse_with_the_cause(tree, text)
 
 
 @needs_git
+def test_no_depth_of_a_settings_file_lets_a_git_it_opens_to_the_agent_run(tree, monkeypatch):
+    """The file lets the agent write the folder of the git on PATH. Launch reads the file more
+    than once, each time with another stack, and Python's limit on nesting counts the stack: at
+    every depth near it the file is judged or refused, never passed over."""
+    from phiward import claude_settings
+    monkeypatch.setattr("phiward.claude_settings._temp_roots", list)
+    repo, _names = _repo(tree, "ordinary")
+    path = _git_stub(tree / "x", "exit 0")
+    (tree / "home" / ".claude").mkdir(exist_ok=True)
+    file = tree / "home" / ".claude" / "settings.json"
+
+    def write(depth):
+        file.write_text('{"permissions": {"additionalDirectories": [%s]}, "a": %s1%s}' % (
+            json.dumps(str(tree / "x")), '{"b":' * depth, "}" * depth))
+    low, high = 1, 200000  # the depth where the reader stops here
+    while high - low > 1:
+        mid = (low + high) // 2
+        write(mid)
+        if claude_settings.read_settings(str(file))[0] is None:
+            high = mid
+        else:
+            low = mid
+    passed = []
+    for depth in [1] + list(range(high - 40, high + 10)):
+        write(depth)
+        if "can change" not in _effect(repo, PATH=path):
+            passed.append(depth)
+    assert passed == []
+
+
+@needs_git
 @pytest.mark.parametrize("where", ["user", "project"])
 @pytest.mark.parametrize("text", ['{"sandbox":', "[]", "{} // mine", "\ufeff{}"],
                          ids=["cut-short", "not-an-object", "comment", "byte-order-mark"])
