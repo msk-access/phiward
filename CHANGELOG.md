@@ -36,6 +36,14 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Changed
 
+- `launch`: a write to a file that runs later (`.claude`, `.vscode`, `.Rprofile`, `.mcp.json`
+  and the like) or to a git control file (`.git/hooks`, `.git/config`) still fails, as before,
+  but the agent now gets one line with the next step beside the kernel's error: change it in
+  your own terminal, or use `phiward carryover add`. A new hook in the session's settings,
+  on Claude Code's `PostToolUseFailure` event, adds it; it never refuses anything. It covers
+  the file tools; a shell command gets the error alone. `doctor` and docs/refusals.md now
+  name the Linux error too ("Read-only file system"; macOS: "Operation not permitted").
+
 - Scratch folders at the top of `~/.cache/phiward` (`run-*` and `pull-*`, left by a broker before
   this release that was killed) are no longer removed when a broker starts: no running broker
   can tell whether they are in use. `doctor` counts them, with the folders of brokers on other
@@ -183,6 +191,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- The project scan (the session note, `doctor`, `doctor --headless`) runs while an activated
+  `.venv`, or another folder of the project, is on `PATH`, while `PATH` holds an empty,
+  relative or `..` entry, and while the project holds a phiward file or folder (such as
+  phiward's launcher, installed in the project's `.venv`). Before, it skipped such a project,
+  and doctor said `project scan: skipped (not a project folder)`: in a typical Python project
+  in Mode A, nothing warned of subject IDs outside the protected roots. `phiward launch` still
+  refuses to start there.
 - When a job's own `HOME` cannot add its folder to the record in your account's home folder,
   `install` no longer gives the step meant for a Claude Code session (set `HOME` to your
   account's home folder, or use `phiward launch`); the hook still gives it.
@@ -192,9 +207,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `PATH` (or write it as the folder it leads to, when that is outside the project), then start
   again. An activated `.venv` written with `..` still gets the `deactivate` step. Without
   `--show-paths`, doctor names an absolute `..` entry that leads out of the project as "an
-  entry" (a relative entry is named as written, as before). The project scan still runs while
-  such an entry is on `PATH`. For a `[launch] write_to` folder, launch
-  and the write-place check now give the same reason.
+  entry" (a relative entry is named as written, as before). For a `[launch] write_to` folder,
+  launch and the write-place check now give the same reason.
 - A `[broker] write_to` folder, a `[launch] write_to` folder and a copy's destination are
   refused while `PATH` holds an empty, relative or `..` entry. Such an entry names a folder by
   where your shell stands (it may stand in a results folder later) or by a link on the way, so
@@ -480,6 +494,16 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   such a place as a whole, so it could change a program the gateway runs on protected
   data. Keep your scripts apart from them: set their new place in `[broker] commands`, run
   `phiward pin` and restart the broker (docs/refusals.md). A project's own `.phiward.toml` list does not count.
+- On Linux, `launch` makes a missing `commondir` (holding `.`), `config.worktree` (empty) and
+  `hooks` (an empty folder) in each git folder it finds at the start, and binds them read-only.
+  Before, a session could plant them, and a `git status` you ran in another terminal during the
+  session ran what they named; the report at the end of the session named them only afterwards.
+  They stay in `.git` and change nothing for git, except that `git rev-parse --git-common-dir`
+  and `--git-path` print absolute paths. Not covered: a nested repository the session makes and
+  stages into the index (docs/launch.md). Before going back to an older phiward, remove each
+  `commondir` that holds only `.` (launch's, or Claude Code's env scrub's). While one is there,
+  an older phiward does not hide the main `.git` of a protected submodule or old worktree.
+  Removing it changes nothing for git.
 - `PHIWARD_SPOOL` is checked as a place the session writes. `launch` does not start, and
   `install` refuses, when it is a link, the home folder or a folder above it, another
   dot-folder of the home folder, `~/Library` or a `PATH` folder. They also refuse when it is

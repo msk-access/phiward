@@ -67,17 +67,16 @@ def test_a_write_to_folder_refuses_an_empty_entry_and_names_it(tree):
     assert why == wholetool.PATH_RELATIVE and "empty or relative" in why, why
 
 
-# the scan skips a project an entry may lead into; a `..` entry that leads out of it is launch's
-# concern only, and must not turn the scan off
-@pytest.mark.parametrize("path, skipped", [
-    ("/usr/bin::/bin", True), ("{p}/src/../bin:/usr/bin", True), ("/usr/bin/../bin:/bin", False)])
-def test_the_project_scan_names_an_empty_entry(tree, monkeypatch, path, skipped):
+# launch refuses these entries; the project scan still runs (where a session may write is
+# launch's question, not the scan's)
+@pytest.mark.parametrize("path", ["/usr/bin::/bin", "{p}/src/../bin:/usr/bin",
+                                  "/usr/bin/../bin:/bin", "{p}/bin:/usr/bin"])
+def test_no_path_entry_turns_the_project_scan_off(tree, monkeypatch, path):
     (tree / "repo" / "src").mkdir(parents=True, exist_ok=True)
     (tree / "repo" / "bin").mkdir(exist_ok=True)
     monkeypatch.setenv("PATH", path.format(p=tree / "repo"))
     cfg = config.load(str(tree / "repo"))
-    why = projectscan.place_problem(cfg, str(tree / "repo"))
-    assert bool(why) is skipped, why
+    assert projectscan.place_problem(cfg, str(tree / "repo")) == ""
 
 
 def test_the_step_names_the_entry_once():

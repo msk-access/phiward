@@ -1420,8 +1420,9 @@ def package_cache_lines() -> List[str]:
 RUNS_LATER_NOTE = (
     "NOTE: in a launch session the files other tools run later are read-only, at any depth: "
     ".claude, .vscode, .idea, .Rprofile, .Renviron, .mcp.json and the like (a write gets "
-    "'Operation not permitted'). Edit them in a plain terminal, or `phiward carryover add` for "
-    "Claude Code's own files; run renv::init() once outside launch.")
+    "'Operation not permitted' on macOS, 'Read-only file system' on Linux; after a file "
+    "tool's write the agent is told the step). Edit them in a plain terminal, or `phiward "
+    "carryover add` for Claude Code's own files; run renv::init() once outside launch.")
 
 
 def launch_report(project: str, home: str, cfg: config.Config,

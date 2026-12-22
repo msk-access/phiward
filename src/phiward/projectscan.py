@@ -28,7 +28,7 @@ import collections
 from collections import Counter
 from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
-from phiward import config, pathid, sanitize
+from phiward import config, sanitize
 
 BUDGET = 2.0  # seconds: launch, `doctor --headless` and the SessionStart note
 HEAD = 1 << 20  # bytes of a file's content read (after gzip), by doctor
@@ -336,7 +336,10 @@ PARTIAL = (HEAD_ONLY, CAPPED, LONG, UNREADABLE)
 
 def place_problem(cfg: config.Config, project: str) -> str:
     """Why `project` is not a folder to scan (doctor, the note): `/`, the home folder or above
-    it, and the rest of launch's rules, or inside or above a protected path; "" when it is."""
+    it, and the rest of launch's rules for the folder itself, or inside or above a protected
+    path; "" when it is. Not launch's rules about what a session may change (a PATH entry, a
+    phiward file or folder inside): a scan only reads, and an activated `.venv` must
+    not turn it off."""
     from phiward import paths, wholetool
     real = os.path.realpath(project)
     if paths.ProtectedSet(cfg.all_roots, cfg.patterns).relation(real):
@@ -344,14 +347,4 @@ def place_problem(cfg: config.Config, project: str) -> str:
     env = dict(os.environ)
     from phiward import hidden
     hidden.recorded(env)  # one that cannot be read raises RecordError: the scan fails, not skipped
-    # a `..` entry that leads out of the project now: launch refuses it (a link may lead in
-    # later), but the scan is not skipped for it
-    path = env.pop("PATH", None)
-    kept = [] if path is None else [
-        e for e in path.split(":") if not e.startswith("/") or not config.path_entry_unknown(e)
-        or pathid.inside(os.path.realpath(e), real)]
-    if kept:  # none kept: no entry can lead into the project
-        env["PATH"] = ":".join(kept)
-    entry = wholetool._path_entry_inside(real, env)
-    return wholetool._project_problem(real, env) or (
-        wholetool._path_reason(entry) if entry else "")
+    return wholetool._place_problem(real, env)

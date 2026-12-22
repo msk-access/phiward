@@ -787,11 +787,14 @@ def git_dirs(dot_git: str) -> List[str]:
     out.append(target)
     common = os.path.join(target, "commondir")
     try:
-        c = safeio.read_text(common, limit=4096).strip()
-        out.append(os.path.normpath(os.path.join(target, c)))
+        c = os.path.normpath(os.path.join(target, safeio.read_text(common, limit=4096).strip()))
     except (OSError, UnicodeDecodeError, ValueError):
-        # a submodule (.git/modules/X) or an old worktree: the main .git is above "modules"
-        # or "worktrees"
+        c = target
+    if c != target:
+        out.append(c)
+    else:
+        # no commondir, or `.` (launch's placeholder, Claude Code's env scrub): a submodule
+        # (.git/modules/X) or an old worktree: the main .git is above "modules" or "worktrees"
         parts = target.split("/")
         for marker in ("modules", "worktrees"):
             if marker in parts:

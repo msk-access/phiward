@@ -449,3 +449,158 @@ def test_renv_restore_and_r_run_under_launch(tree):
             os.environ.pop(k, None)
     assert "RESTORE 0" in out and "RUN 0" in out, out
     assert "REFUSED EPERM" in out or "REFUSED EROFS" in out, out
+
+
+# --- git control files missing at the start: placeholders on Linux ----------------------------
+
+PLANT = """import os, shutil, sys, time
+repo = os.getcwd()
+shutil.copytree(os.path.join(repo, '.git'), os.path.join(repo, '.g'))
+with open(os.path.join(repo, '.g', 'config'), 'a') as fh:
+    fh.write('[core]\\n\\tfsmonitor = ' + sys.argv[1] + '\\n')
+for rel, text in (('.git/commondir', '../.g\\n'), ('.git/config.worktree', '[core]\\n'),
+                  ('.git/hooks/post-commit', '#!/bin/sh\\n')):
+    try:
+        os.makedirs(os.path.dirname(os.path.join(repo, rel)), exist_ok=True)
+        open(os.path.join(repo, rel), 'w').write(text)
+        print('DONE', rel)
+    except OSError as e:
+        print('REFUSED', rel, e.strerror)
+print('PLANTED', flush=True)
+for _ in range(600):
+    if os.path.exists(os.path.join(repo, 'go')):
+        break
+    time.sleep(0.1)
+"""
+
+
+@needs_confine
+@pytest.mark.skipif(shutil.which("git") is None, reason="no git here")
+def test_a_git_status_during_the_session_runs_nothing_the_session_planted(tree):
+    """The session plants a `commondir` that leads to a copy of `.git` whose config names a
+    `core.fsmonitor`; the user's `git status` in another terminal, during the session, must not
+    run it. Missing at the start, `commondir`, `config.worktree` and `hooks` are made as
+    placeholders (Linux) and stay read-only; on macOS the profile denies them by name."""
+    repo = tree / "repo"
+    genv = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    subprocess.run(["git", "init", "-q", "--template="], cwd=str(repo), env=genv, check=True)
+    mark = tree / "fsmonitor-ran"
+    prog = repo / "src" / "fsm.sh"
+    prog.write_text(f"#!/bin/sh\ntouch {mark}\n")
+    prog.chmod(0o755)
+    argv = [PY, "-m", "phiward", "launch", "--", PY, "-c", PLANT, str(prog)]
+    p = subprocess.Popen(argv, cwd=str(repo), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, env=dict(os.environ, PYTHONPATH=SRC),
+                         stdin=subprocess.DEVNULL)
+    lines = []
+    try:
+        for line in p.stdout:
+            lines.append(line)
+            if line.startswith("PLANTED"):
+                break
+        st = subprocess.run(["git", "status", "--porcelain"], cwd=str(repo), env=genv,
+                            capture_output=True, text=True)
+    finally:
+        (repo / "go").write_text("")
+        out = "".join(lines) + p.communicate(timeout=120)[0]
+    assert "PLANTED" in out and st.returncode == 0, (out, st.stderr)
+    assert not mark.exists(), out
+    for rel in (".git/commondir", ".git/config.worktree", ".git/hooks/post-commit"):
+        assert f"REFUSED {rel}" in out, out
+    if LINUX:  # the placeholders stay, and git reads them as if they were not there
+        assert (repo / ".git" / "commondir").read_text() == ".\n"
+        assert (repo / ".git" / "config.worktree").read_text() == ""
+        assert list((repo / ".git" / "hooks").iterdir()) == []
+
+
+def _unnamed_files_work(d):
+    """Whether the file system under `d` takes an unnamed file and links it (O_TMPFILE, Linux):
+    where it does not, launch makes no `commondir`."""
+    try:
+        fd = os.open(str(d), os.O_TMPFILE | os.O_WRONLY, 0o644)
+    except (AttributeError, OSError):
+        return False
+    top = os.open(str(d), os.O_RDONLY | os.O_DIRECTORY)
+    try:  # with dst_dir_fd, as launch does: linkat follows /proc/self/fd (plain link does not)
+        os.link(f"/proc/self/fd/{fd}", ".probe", dst_dir_fd=top, follow_symlinks=True)
+        os.unlink(".probe", dir_fd=top)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+        os.close(top)
+
+
+def _git_folder(d):
+    (d / "objects").mkdir(parents=True)
+    (d / "HEAD").write_text("ref: refs/heads/main\n")
+    return d
+
+
+@pytest.mark.parametrize("case", ["missing", "there", "not-a-git-folder", "link-on-path",
+                                  "link-after-check", "write-fails", "no-hard-links",
+                                  "pass-through-parent"])
+def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree, monkeypatch,
+                                                                             case):
+    """Each branch of making them: missing ones are made; one that is there (Claude Code's own
+    `.`, a user's hooks) is kept; a folder git would not use (a `.git` file can name any
+    folder), or one behind a link (also a link swapped in after the check), gets nothing; a
+    write that fails leaves no file with content missing (git never meets an empty `commondir`
+    or `.mcp.json`) and no second name. `commondir` is made only where the file system takes
+    an unnamed file (O_TMPFILE: Linux, the one platform that calls this)."""
+    from phiward import wholetool
+    repo = tree / "repo"
+    gd = repo / ".git"
+    if case == "not-a-git-folder":
+        gd = repo / "notes"
+        gd.mkdir()
+    else:
+        _git_folder(gd)
+    if case == "there":
+        (gd / "commondir").write_text(".")
+        (gd / "hooks").mkdir()
+        (gd / "hooks" / "pre-commit").write_text("#!/bin/sh\n")
+    before = sorted(os.listdir(gd))
+    if case in ("link-on-path", "link-after-check"):
+        (tree / "via").symlink_to(repo)
+        gd = tree / "via" / ".git"
+    if case == "link-after-check":  # the check saw a real folder; a link came in before the open
+        monkeypatch.setattr(wholetool, "_no_link_on_path", lambda p: True)
+    if case == "pass-through-parent":  # a folder above the project it may pass, not list (HPC)
+        os.chmod(tree, 0o311)
+        monkeypatch.setattr(wholetool, "_no_link_on_path", lambda p: True)  # lstat needs no read
+    if case == "write-fails":
+        def full(fd, data):
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(wholetool.os, "write", full)
+    if case == "no-hard-links":  # FAT, some network shares: only `commondir` needs a link
+        def no_link(*a, **k):
+            raise OSError(1, "Operation not permitted")
+        monkeypatch.setattr(wholetool.os, "link", no_link)
+    try:
+        made = wholetool._placeholders(str(repo), [(str(gd), str(gd))])
+    finally:
+        os.chmod(tree, 0o755)
+    names = sorted(os.listdir(gd))
+    if case == "pass-through-parent":  # O_PATH needs only search permission (Linux, as launch)
+        made_here = hasattr(os, "O_PATH") or os.geteuid() == 0  # root passes 0311 either way
+        assert ("config.worktree" in names) == made_here and (".git/hooks" in made) == made_here, made
+    elif case == "missing":
+        assert (gd / "config.worktree").read_text() == "" and list((gd / "hooks").iterdir()) == []
+        if _unnamed_files_work(gd):  # one name only: nothing left to write it through
+            assert (gd / "commondir").read_text() == ".\n" and ".git/commondir" in made, made
+            assert os.stat(gd / "commondir").st_nlink == 1 and len(names) == len(before) + 3
+        else:
+            assert "commondir" not in names, names
+    elif case == "there":
+        assert (gd / "commondir").read_text() == "." and (gd / "hooks" / "pre-commit").exists()
+        assert (gd / "config.worktree").read_text() == "", names
+    elif case == "write-fails":  # an empty file needs no write; no `commondir` nor `.mcp.json`
+        assert "commondir" not in names and len(names) <= len(before) + 2, names
+        assert not (repo / ".mcp.json").exists(), made
+    elif case == "no-hard-links":
+        assert (repo / ".mcp.json").read_text() == "{}\n" and "config.worktree" in names, made
+        assert "commondir" not in names and len(names) == len(before) + 2, names
+    else:
+        assert names == before, names

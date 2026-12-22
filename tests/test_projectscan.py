@@ -410,8 +410,28 @@ def test_a_wrapped_server_is_not_scanned(tree):
 
 # --- 6. doctor and the session note -------------------------------------------------------------
 
-def test_doctor_warns_with_counts_and_kinds_and_keeps_its_exit_status(tree):
+# an activated `.venv` puts a folder of the project on PATH, and one that phiward is installed
+# in holds its launcher (which the test finds on PATH): launch refuses to start there, but the
+# scan still runs (where a session may write is launch's question; a scan only reads)
+VENV = pytest.mark.parametrize("venv", ["", "venv", "phiward"],
+                               ids=["plain", "activated-venv", "venv-with-phiward"])
+
+
+def _activate(tree, monkeypatch, venv):
+    if venv:
+        bin_ = tree / "repo" / ".venv" / "bin"
+        bin_.mkdir(parents=True)
+        monkeypatch.setenv("VIRTUAL_ENV", str(tree / "repo" / ".venv"))
+        monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    if venv == "phiward":
+        (bin_ / "phiward").write_text("#!/bin/sh\n")
+        (bin_ / "phiward").chmod(0o755)
+
+
+@VENV
+def test_doctor_warns_with_counts_and_kinds_and_keeps_its_exit_status(tree, monkeypatch, venv):
     scan_cfg()
+    _activate(tree, monkeypatch, venv)
     code0, out0 = ag(["doctor"], tree / "repo")
     assert "project scan: ok (" in out0, out0
     _plant(tree)
@@ -450,8 +470,10 @@ def test_doctor_show_paths_lists_masked_paths_and_line_numbers(tree, capsys, mon
     never_shown("\n".join(listed), IDS)
 
 
-def test_headless_lists_the_finding(tree):
+@VENV
+def test_headless_lists_the_finding(tree, monkeypatch, venv):
     scan_cfg()
+    _activate(tree, monkeypatch, venv)
     _plant(tree)
     code, out = ag(["doctor", "--headless"], tree / "repo")
     assert code == 1, out
@@ -473,8 +495,10 @@ def _note(tree, capsys, monkeypatch):
     return json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
 
 
-def test_the_session_note_warns_with_counts_only(tree, capsys, monkeypatch):
+@VENV
+def test_the_session_note_warns_with_counts_only(tree, capsys, monkeypatch, venv):
     scan_cfg()
+    _activate(tree, monkeypatch, venv)
     _plant(tree)
     ctx = _note(tree, capsys, monkeypatch)
     assert "phiward's project scan found <SUBJECT> in 1 file, <SUBJECT> in 1 file name" in ctx

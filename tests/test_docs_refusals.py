@@ -4,7 +4,7 @@ the docs and the messages stay in step. Backticks and line breaks are not compar
 import re
 from pathlib import Path
 
-from phiward import config, copying, doctor, netproxy, session_note, wholetool
+from phiward import config, copying, doctor, fasthook, netproxy, session_note, wholetool
 
 PAGE = Path(__file__).resolve().parents[1] / "docs" / "refusals.md"
 
@@ -28,6 +28,7 @@ MESSAGES = {
     "a write place, HOME on PATH": config.PATH_HOME.split("; ")[1],
     "a write place, an unknown PATH entry": config.PATH_UNKNOWN.split(", so ")[1],
     "doctor, read-only files under launch": doctor.RUNS_LATER_NOTE,
+    "launch, a refused write to a file that runs later": fasthook.LATER_STEP.split("{}")[1],
     "doctor, package caches": doctor.CACHE_NOTE,
     "session note, limits": session_note.LIMITS_GIT,
 }

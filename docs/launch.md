@@ -94,7 +94,9 @@ phiward launch --tool claude
   names the cause (inside another sandbox, or a profile that does not compile).
 - The hooks `launch` writes into the session's settings (the fast hook and the prompt check)
   run from a file in phiward's package, `<python> -I -S <package>/phiward/entry.py ...`, with
-  `onFailure: "block"`. So `launch --tool claude` refuses, on macOS and Linux, a Claude Code
+  `onFailure: "block"`. A third hook runs after a call the kernel refused
+  (`PostToolUseFailure`): it only adds the step for a file that runs later, so it has no
+  `onFailure`. So `launch --tool claude` refuses, on macOS and Linux, a Claude Code
   older than 2.1.295, which would not honour them. It never starts a program inside the
   project or the session's folders to learn the version. It asks the native binary
   `TOOL --version`, from `/`. It never starts a script (the npm build): the script's
@@ -159,7 +161,7 @@ So, before the tool starts, `launch` reads the project for subject and sample ID
 | | Can | Cannot |
 |---|---|---|
 | Files | read and write the project and the [`[launch] write_to`](#more-folders-to-write) folders (user config); write its own session folder and the spool | read protected roots, patterns or derived folders (`.git`, snapshots, and on Linux other mounts of the same data); read credentials (`~/.ssh`, `~/.aws`, `~/.claude` or `$CLAUDE_CONFIG_DIR`, other agent tools' logins, browser profiles, Kerberos tickets and keytabs, SSH keys your SSH config names, research-data and registry logins), shell histories, the Trash, or the gateway's `write_to` folders; write anywhere else |
-| Files that run later | | write, at any depth in the project and in each `[launch] write_to` folder, the `.claude`, `.vscode`, `.idea`, `.cursor`, `.gemini` and `.codex` folders (each as a whole), `.mcp.json`, `.gitmodules`, `.ripgreprc`, `.Rprofile` or `.Renviron`, or what a link inside them leads to; or git control files (hooks, config). On Linux `launch` makes `.claude`, `.vscode` and `.idea` in the project if there are none and `.mcp.json` as a `{}` placeholder; the others, a git control file missing at the start (`commondir`), and one of these made in a subfolder during the session can be made there, and the report at the end names them. In a `[launch] write_to` folder launch makes nothing; one missing at the start can be made there, and the report at the end names it. A wrapped MCP server (`--entry`) has the same profile, and cannot write the project's `.git` folders at all (on macOS also a new `.git`) |
+| Files that run later | | write, at any depth in the project and in each `[launch] write_to` folder, the `.claude`, `.vscode`, `.idea`, `.cursor`, `.gemini` and `.codex` folders (each as a whole), `.mcp.json`, `.gitmodules`, `.ripgreprc`, `.Rprofile` or `.Renviron`, or what a link inside them leads to; or git control files (hooks, config). On Linux `launch` makes `.claude`, `.vscode` and `.idea` in the project if there are none and `.mcp.json` as a `{}` placeholder. In each git folder it finds at the start it also makes a missing `commondir` (holding `.`, git's own folder), `config.worktree` (empty) and `hooks` (an empty folder), so a session cannot plant them for a `git status` you run during the session (on a file system that refuses an unnamed file or a hard link, `commondir` is not made). They stay in `.git` after the session and change nothing for git, except that `git rev-parse --git-common-dir` and `--git-path` print absolute paths. Before going back to an older phiward, remove each `commondir` that holds only `.` (launch's, or Claude Code's env scrub's). While one is there, an older phiward does not hide the main `.git` of a protected submodule or old worktree. Removing it changes nothing for git. Not covered: a nested repository the session makes and stages into the index; git can still run what its config names. The others, and one of these made in a subfolder during the session, can be made there, and the report at the end names them. So can an entry under `.git/worktrees` when that folder is missing at the start; your own git in the project runs nothing from it, only git run in that worktree's folder does. In a `[launch] write_to` folder launch makes nothing; one missing at the start can be made there, and the report at the end names it. A wrapped MCP server (`--entry`) has the same profile, and cannot write the project's `.git` folders at all (on macOS also a new `.git`) |
 | Processes | run any program in the profile | read other terminals, signal processes outside, inject keystrokes, open or script other apps; on macOS also mount file systems or create launchd jobs |
 | Network | tunnels (CONNECT) to public addresses, through phiward's proxy; with `[network] limit`, only to the listed hosts ([below](#the-network)) | reach this machine's own services, its link or private ranges; use plain HTTP, UDP, or tools that ignore the proxy variables; reach outside unix sockets (the SSH agent, your shared SSH connection, docker); on Linux before 7.1, see Limits for what stays outside Claude Code's sandbox |
 | Protected data | `phiward run -- CMD` (masked output), `phiward copy` (no names printed) | anything else |
@@ -433,7 +435,11 @@ when in doubt, reinstall: the step names the command for the tool that installed
 - **Files that other tools run later are read-only.** Skills, agents, commands, hooks and
   settings in the project's `.claude`, and editor and agent-tool settings (`.vscode`, `.idea`,
   `.cursor`, `.gemini`, `.codex`), cannot be written inside `launch`: edit them in your own
-  terminal, or bring them in with `phiward carryover add`. Claude Code's `--worktree` and agent worktrees
+  terminal, or bring them in with `phiward carryover add`. The write fails with "Operation not
+  permitted" on macOS and "Read-only file system" on Linux. After such a write by a file tool
+  (Write, Edit, MultiEdit, NotebookEdit), phiward's hook adds one line with this step beside the
+  error; a shell command, and a write to the folder a link leads to (`shared/skills` for
+  `.claude/skills -> ../shared/skills`), get the error alone ([refusals.md](refusals.md)). Claude Code's `--worktree` and agent worktrees
   (`isolation: worktree`; both write `.claude/worktrees/`) and `/loop` durable tasks (`.claude/scheduled_tasks.json`) do not work
   inside `launch`: `--worktree` stops with an error, and a durable task fails with an error (a
   task for this session only works). A "don't ask again" answer (Claude Code writes it to
