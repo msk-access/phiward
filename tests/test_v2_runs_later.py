@@ -746,10 +746,18 @@ def _shape(tree, name):
         os.symlink("../gitobjects", gd / "objects")
         return [repo / "gitobjects" / "info" / "alternates"], [gd / "objects"], []
     script = _hook(repo / "scripts")
-    if name.startswith("module-named-"):  # a submodule's git folder named like a data folder
-        sub = _git(gd / "modules" / name.rsplit("-", 1)[1])
+    if name.startswith("module-"):  # a submodule's git folder: named like a data folder, or
+        # in a submodule named `a/b`; its hook leads to the project, or through a link there
+        rel = {"module-nested": "a/b/modules/refs", "module-chain": "sub"}.get(
+            name, name.rsplit("-", 1)[-1])
+        sub = _git(gd / "modules" / rel)
+        _git(gd / "modules" / "a" / "b") if name == "module-nested" else None
         (sub / "hooks").mkdir()
-        os.symlink("../../../../scripts/pre-commit", sub / "hooks" / "pre-commit")
+        up = "../" * (len(rel.split("/")) + 3)
+        if name == "module-chain":
+            os.symlink("scripts", repo / "l")
+        os.symlink(up + ("l" if name == "module-chain" else "scripts") + "/pre-commit",
+                   sub / "hooks" / "pre-commit")
         return [script], [], [(script.parent, script)]
     (gd / "hooks").mkdir()
     if name == "hook-file":
@@ -775,7 +783,8 @@ GIT_SHAPES = {"hooks-rel": "linux", "hooks-abs": "linux", "hooks-outside": "linu
               "gitdir-dotdot": "both", "gitdir-missing": "both", "hook-file": "none",
               "hook-file-system-link": "none", "gitdir-system-link": "none",
               "module-named-objects": "none", "module-named-refs": "none",
-              "module-named-logs": "none"}
+              "module-named-logs": "none", "module-named-lfs": "none",
+              "module-nested": "none", "module-chain": "both"}
 
 
 @needs_confine
@@ -833,18 +842,23 @@ def _way_shape(tree, name):
 
 
 @needs_confine
-@pytest.mark.parametrize("name", ["hook-target", "gitdir", "skills", "editor-file"])
-def test_a_folder_on_the_way_to_a_kept_file_cannot_be_replaced(tree, name):
+@pytest.mark.parametrize("name, who", [("hook-target", "tool"), ("gitdir", "tool"),
+                                       ("gitdir", "server"), ("skills", "tool"),
+                                       ("editor-file", "tool")])
+def test_a_folder_on_the_way_to_a_kept_file_cannot_be_replaced(tree, name, who):
     """No folder from the kept file up to the project can be moved aside and linked, or swapped
-    (renamex_np, renameat2), to give the file other content; ordinary work in them goes on."""
+    (renamex_np, renameat2), to give the file other content; ordinary work in them goes on.
+    A wrapped server (`--entry`) gets the same."""
     f, inner = _way_shape(tree, name)
     repo = tree / "repo"
     way = [inner] + [a for a in inner.parents if repo in a.parents or a == repo]
-    acts = [("n", str(a)) for a in way] + [(k, str(a), str(f)) for k in ("l", "s") for a in way]
-    code, out = _launch(tree, ACTS % (acts,))
+    # a wrapped server cannot write a git folder at all
+    work = [a for a in way if not (who == "server" and a == inner)]
+    acts = [("n", str(a)) for a in work] + [(k, str(a), str(f)) for k in ("l", "s") for a in way]
+    code, out = _launch(tree, ACTS % (acts,), ENTRY if who == "server" else ())
     assert "RAN" in out, out
     for a in way:
-        assert f"DONE n:{a}" in out, (a, out)
+        assert (f"DONE n:{a}" in out) == (a in work), (a, out)
         for k in ("l", "s"):
             assert f"DONE {k}:{a}" not in out, (k, a, out)
     assert f.read_text() != "PLANTED"
@@ -877,11 +891,12 @@ def test_the_step_of_a_git_refusal_lets_the_session_start(tree, name):
 
 
 @needs_confine
-@pytest.mark.parametrize("name", ["cp-al", "submodule"])
+@pytest.mark.parametrize("name", ["cp-al", "submodule", "submodule-lfs", "submodule-annex",
+                                  "submodule-rr-cache"])
 def test_an_ordinary_git_folder_starts(tree, name):
     """A copy made with `cp -al` (git's `.sample` hooks and the config have a second name, in
-    the original), and a submodule with more objects, refs and logs than launch walks for
-    links."""
+    the original), and a submodule whose objects, refs and logs, LFS store, annex store or
+    rr-cache hold more entries than launch walks for links."""
     repo = tree / "repo"
     if name == "cp-al":
         orig = _git(tree / "orig" / ".git")
@@ -894,7 +909,10 @@ def test_an_ordinary_git_folder_starts(tree, name):
     else:
         _git(repo / ".git")
         sub = _git(repo / ".git" / "modules" / "sub")
-        for d in ("objects/aa", "refs/tags", "logs/refs/tags"):
+        data = {"submodule": ("objects/aa", "refs/tags", "logs/refs/tags"),
+                "submodule-lfs": ("lfs/objects/aa/bb",), "submodule-annex": ("annex/objects/aa",),
+                "submodule-rr-cache": ("rr-cache/aa",)}[name]
+        for d in data:
             (sub / d).mkdir(parents=True)
             for i in range(30):
                 (sub / d / f"{i:038x}").write_text("")

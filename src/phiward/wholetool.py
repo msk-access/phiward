@@ -696,7 +696,7 @@ def seatbelt_tool_profile(cfg: config.Config, places: Sequence[str], project: st
     # the folders on the way to them, and the project and write_to folders themselves: not moved
     # aside, removed or swapped for others (what is inside them is written as before)
     ro += [f"(literal {s(a)})" for a in confine._spellings(
-        tops + pinned_folders(linked, gits, places, server))]
+        tops + pinned_folders(linked, gits, places))]
     if server:
         # a wrapped MCP server (`--entry`) runs inside a Mode A session that is not confined:
         # every git folder of the project is read-only as a whole too, made before the server
@@ -1015,14 +1015,46 @@ def git_folders(tops: Sequence[str], places: Sequence[str], home: str, whole: bo
     why = git_link_problem(gits, links, places, whole, platform)
     if why:
         raise LaunchError(why)
-    return gits, runs_later_links(git_entries(gits), places, home, GIT_DATA, True)
+    return gits, runs_later_links(git_entries(gits), places, home, True)
 
 
 def git_entries(gits: Sequence[Tuple[str, str]]) -> List[str]:
-    """The GIT_CONTROL entries of each git folder that exist: where their links lead is made
-    read-only too (runs_later_links, without walking `objects`)."""
-    return [q for gd, _entry in gits for q in (os.path.join(gd, c) for c in GIT_CONTROL)
-            if os.path.isdir(gd) and os.path.lexists(q)]
+    """The GIT_CONTROL entries that exist of each git folder, and of each git folder below its
+    `modules` (a submodule's, also `a/b` and one in a submodule) and `worktrees`: where their
+    links lead is made read-only too (runs_later_links). `modules` and `worktrees` are not
+    walked whole: below `modules`, only folders that are not git folders are looked through
+    (a submodule's object, LFS or annex store is never entered)."""
+    out: List[str] = []
+    todo = [gd for gd, _entry in gits if os.path.isdir(gd)]
+    done: Set[str] = set()
+    while todo:
+        gd = todo.pop(0)
+        if gd in done:
+            continue
+        done.add(gd)
+        for c in GIT_CONTROL:
+            q = os.path.join(gd, c)
+            if os.path.lexists(q) and (c not in ("modules", "worktrees") or os.path.islink(q)):
+                out.append(q)
+        for c in ("modules", "worktrees"):
+            look = [os.path.join(gd, c)]
+            while look:
+                here = look.pop(0)
+                try:
+                    found = [] if os.path.islink(here) else sorted(os.scandir(here),
+                                                                    key=lambda e: e.name)
+                except OSError:  # none, or one git cannot read either
+                    found = []
+                for e in found:
+                    if e.is_symlink():
+                        out.append(e.path)  # followed as an entry
+                    elif not e.is_dir():
+                        continue
+                    elif c == "worktrees" or config._looks_like_git_dir(e.path):
+                        todo.append(e.path)
+                    else:
+                        look.append(e.path)
+    return out
 
 
 def _gitdir_of(dot_git: str) -> str:
@@ -1049,9 +1081,6 @@ def _gitdir_of(dot_git: str) -> str:
 SKIP_TREES = ("node_modules", ".venv", "venv", "site-packages", "renv/library", ".tox", "target",
               ".git", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache",
               ".claude/worktrees")
-# the git entries' link walk does not enter a git folder's own data (a submodule's object store,
-# refs and logs can hold many entries; git runs nothing from them)
-GIT_DATA = ("objects", "refs", "logs")
 RUNS_LATER_WALK = 50000  # entries runs_later_in looks at, past SKIP_TREES
 # where runs_later_in stopped at its bound, said at the start and again in the exit report
 WALK_NOTES: List[str] = []
@@ -1094,13 +1123,12 @@ def runs_later_in(project: str, limit: Optional[int] = None) -> List[str]:
 
 
 def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str,
-                     data: Sequence[str] = (), chains: bool = False) -> List[str]:
+                     chains: bool = False) -> List[str]:
     """Where the links among and inside `entries` (runs_later_in) really lead, for those that
     lead into a place the session writes: each is made read-only too, so a write through
     `.claude/skills -> ../shared/skills` or to `shared/skills` itself fails. A target outside
     every write place is read-only already. The walk is claude_settings' link walk (each linked
-    tree in turn, bounded by TREE_WALK and LINK_WALK; SKIP_TREES, and `data` in a git folder,
-    not walked).
+    tree in turn, bounded by TREE_WALK and LINK_WALK; SKIP_TREES not walked).
     Raises LaunchError where it cannot decide: a walk past its bound, a target too wide to be
     code (`/`, the home folder), or one that holds a write place (the project itself).
     `chains` (the git entries): also where a link is named through another link that lies in a
@@ -1127,7 +1155,7 @@ def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str,
         elif os.path.isdir(e):
             starts.append((os.path.realpath(e), None, ""))
     roots, notes = claude_settings._code_walk(starts, home, SKIP_TREES,
-                                              links=met if chains else None, data=data)
+                                              links=met if chains else None)
     for why, real, via in notes:
         what = {"wide": "leads to a folder too wide to make read-only"}.get(
             why, f"has more entries than launch walks for links ({claude_settings.TREE_WALK} "
@@ -1165,13 +1193,13 @@ def _way(t: str, places: Sequence[str]) -> List[str]:
 
 
 def pinned_folders(linked: Sequence[str], gits: Sequence[Tuple[str, str]],
-                   places: Sequence[str], server: bool = False) -> List[str]:
+                   places: Sequence[str]) -> List[str]:
     """The folders a session must not move aside, remove or swap for others, outer first: those
     between a write place and where a link that runs later leads (`linked`), and each git folder
     a `.git` file names (git_folders) with the folders on its way. Linux binds each over itself;
     macOS denies writes to the folder itself (and to the project and `[launch] write_to`
-    folders, which Linux binds as places)."""
-    named = [gd for gd, entry in gits if gd != entry and not server]
+    folders, which Linux binds as places). A wrapped server's are the same."""
+    named = [gd for gd, entry in gits if gd != entry]
     out: List[str] = []
     for t in list(linked) + named:
         out += [a for a in _way(t, places) if a not in out]
@@ -1655,7 +1683,7 @@ def bwrap_tool_args(cfg: config.Config, places: Sequence[str], project: str,
     # guard files
     # a folder on the way from a write place to where a git control link leads, and a git folder
     # a `.git` file names, with the folders on its way: bound over themselves (below)
-    pinned = pinned_folders(linked, gits, places, server)
+    pinned = pinned_folders(linked, gits, places)
     _raise_fd_limit(len(places) + 3 + len(gits) * (len(GIT_CONTROL) + 1) + len(pinned) +
                     len(later) + len(linked) + len(guards) + 64)
 

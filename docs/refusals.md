@@ -65,7 +65,8 @@ Doctor says the same before the start.
   message ends:
   which is not a git folder, in a place the session writes; remove the .git file, or make it
   name the git folder
-- A folder above a control entry that is a link (a linked `.git/objects`), and on Linux a
+- A folder above a control entry that is a link (a linked `.git/objects`: git reads
+  `objects/info/alternates` in it, a list of other object stores), and on Linux a
   control entry that is itself a link (`.git/hooks -> ../githooks`, shared lab hooks). The
   message ends:
   is a link, which a session could replace; replace it with a copy of what it leads to
@@ -82,6 +83,13 @@ Doctor says the same before the start.
   make it a file of its own
 
   git's `.sample` hooks do not count: git never runs them.
+
+Launch follows the links in each git folder's control files, its submodules' included (those
+in `.git/modules`, also `a/b` and a submodule in a submodule). It walks `hooks`, `info` and the
+others as a whole, up to 50,000 entries in one tree and 200,000 in all. Past that, the message
+ends "has more entries than launch walks for links"; a hooks folder that large is a link to the
+wrong folder, or files that belong elsewhere. A submodule's object, LFS or annex store is never
+walked.
 
 A hook that is a plain link into the project (`.git/hooks/pre-commit ->
 ../../scripts/pre-commit`) is not refused: where it leads is read-only in the session. The
