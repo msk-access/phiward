@@ -590,6 +590,27 @@ def _listed_loop(t):
     return []
 
 
+def _dark_to_tools(t):
+    """A link through a folder that can be entered but not listed, on to phiward's tool folder,
+    not made yet: once launch makes it, the session writes where the link leads."""
+    dark = folder(t, "home/dark")
+    os.symlink(t / "home" / ".phiward" / "tools" / "x", dark / "l")
+    dark.chmod(0o311)
+    return _tool_link(t, dark / "l")
+
+
+def _dotdot_closed(t):
+    """A PATH entry through phiward's closed tool folder, then `..` out of it, to nothing."""
+    _shut(t, "home/.phiward/tools")
+    return [t / "home" / ".phiward" / "tools" / "sub" / ".." / ".." / ".." / "nobin"]
+
+
+def _listed_shut(t):
+    """A listed folder only root can enter, outside the places: the broker finds nothing."""
+    user(f"[broker]\ncommands = ['{_shut(t, 'opt/shut')}/']\n")
+    return []
+
+
 def _file_entry(t):
     (t / "home" / "afile").write_text("")
     return [t / "home" / "afile"]
@@ -614,6 +635,10 @@ UNFOLLOWED = {
     "a PATH entry that is a file": (_file_entry, True),
     "a listed name whose first hit cannot be followed": (_dead_first, True),
     "a listed folder through a link loop": (_listed_loop, True),
+    "a listed folder the user cannot enter": (_listed_shut, True),
+    "a link through a folder that can be entered but not listed into a place not made yet":
+        (_dark_to_tools, False),
+    "a PATH entry with `..` after phiward's closed tool folder": (_dotdot_closed, False),
     "a PATH folder that gives another error (EIO)": (lambda t: [_shut(t, "home/shut")], False)}
 
 
@@ -647,7 +672,12 @@ def test_a_path_entry_the_broker_cannot_follow(tree, monkeypatch, case):
             build(tree)
         msg = str(exc.value)
         link = str(tree / "home" / "bin0" / "tool")
-        if "tool folder" in case:
+        if "not made yet" in case:  # where phiward follows it (Linux) it names the place
+            heads = (wholetool.PATH_LINK, wholetool.PATH_LINK_LOOK)
+            assert any(msg.startswith(h.split("{}")[0] + link) for h in heads), msg
+        elif "`..`" in case:
+            assert msg.startswith(str(first[0])) and "phiward's tool folder" in msg, msg
+        elif "tool folder" in case:
             assert msg.startswith(wholetool.PATH_LINK.split("{}")[0] + link), msg
             assert "phiward's tool folder" in msg, msg
         elif "PATH folder" in case:  # the message names that folder and a step for a PATH folder
@@ -656,7 +686,7 @@ def test_a_path_entry_the_broker_cannot_follow(tree, monkeypatch, case):
         else:
             assert msg.startswith(wholetool.PATH_LINK_LOOK.split("{}")[0] + link), msg
     finally:
-        for d in ("home/shut", "home/.phiward/tools", "home/dark"):
+        for d in ("home/shut", "home/.phiward/tools", "home/dark", "opt/shut"):
             if (tree / d).exists():
                 (tree / d).chmod(0o755)
 

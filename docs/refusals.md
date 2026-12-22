@@ -77,10 +77,12 @@ program and each folder on its way) by one rule:
 - it leads into, or its way stops at, a place the session writes (one closed to you, which the
   session could open): launch refuses as above;
 - else you cannot follow it either (a folder only root can enter, a link loop, a link to
-  nothing): the broker, which runs as you, finds nothing there, and launch starts;
+  nothing; a listed folder too): the broker, which runs as you, finds nothing there, and launch starts;
+- a way phiward cannot follow to its end that leads to nothing refuses all the same: it may
+  lead into a place not made yet;
 - else, when phiward cannot tell (another error, such as one of an NFS home; a folder you can
   enter but not list, whose links launch cannot see), launch does not start. For a folder, the
-  message names it, then says: so it cannot tell whether the session writes it; make that folder readable to you and free of link loops, or take it off that PATH: and the step above. For a link, it names the link, then
+  message names it, then says: so it cannot tell whether the session writes it; make that folder readable to you, or take it off that PATH: and the step above. For a link, it names the link, then
   says: though you can, so it cannot tell whether it leads into a place the session writes; make the folders on its way readable to you, or remove that link
 
 Launch judges this with your groups. A broker started from a shell with another group (`newgrp`,
@@ -94,8 +96,8 @@ When the broker that answers runs on another host (login nodes that share your h
 the spool), launch cannot see its `PATH`: it judges the programs listed by path, not the folders
 of that `PATH`, and starts with a NOTE: the broker that answers runs on another host, so launch cannot check its PATH, nor the programs of [broker] commands it finds there by name; run `phiward doctor` on that host, or start the broker here
 
-When phiward cannot look at the way (a folder it cannot read, a link loop), launch does not
-start either. The message names the place, then says: on the way to a program of [broker] commands, so it cannot tell whether the session could change that program; make that way readable to you and free of link loops, or take the entry out of [broker] commands, run `phiward pin` and restart the broker
+When phiward cannot look at the way (a folder you can enter but not list, an error other than
+the ones above), launch does not start either. The message names the place, then says: on the way to a program of [broker] commands, so it cannot tell whether the session could change that program; make that way readable to you, or take the entry out of [broker] commands, run `phiward pin` and restart the broker
 
 A path in a project's own `.phiward.toml` list does not count: that list only narrows which
 programs run (with no user list, any program may run anyway), and `phiward pin` does not approve

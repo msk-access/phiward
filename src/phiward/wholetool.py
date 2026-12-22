@@ -323,10 +323,8 @@ BROKER_PATH_STEP = ("{} is on the PATH of {}, and the session writes it ({}): a 
                     "or a name it calls, could be found there first; {}, or start the tool "
                     "elsewhere")
 PATH_LOOK = ("phiward cannot look at {}, a folder on the PATH of {}, so it cannot tell whether "
-             "the session writes it; make that folder readable to you and free of link loops, "
-             "or take it off that PATH: {}")
-# the errors that say you cannot follow a path either (launch's rule 2): the broker finds nothing
-UNFOLLOWED = (errno.EACCES, errno.ELOOP, errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG)
+             "the session writes it; make that folder readable to you, or take "
+             "it off that PATH: {}")
 PATH_LINK_LOOK = ("phiward cannot follow {}, a link in a folder on the PATH of {}, though you can, "
                   "so it cannot tell whether it leads into a place the session writes; make the "
                   "folders on its way readable to you, or remove that link: {}")
@@ -339,7 +337,7 @@ OTHER_HOST_NOTE = ("the broker that answers runs on another host, so launch cann
                    "`phiward doctor` on that host, or start the broker here")
 COMMAND_LOOK = ("phiward cannot look at {}, on the way to a program of [broker] commands, so "
                 "it cannot tell whether the session could change that program; make that way "
-                "readable to you and free of link loops, or take the entry out of [broker] "
+                "readable to you, or take the entry out of [broker] "
                 "commands, run `phiward pin` and restart the broker")
 COMMAND_STEP = ("{} holds, or is inside, a program of [broker] commands or a link on its path, "
                 "which the gateway runs on protected data, and the session writes it; keep your "
@@ -548,22 +546,14 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
             mine = config._folded(w.canon)
             hit = next((n for ys, n in folded if any(config.inside(x, y) for x in mine
                                                      for y in ys)), "")
-        cur = "/"
-        for part in ([] if hit or w.complete else os.path.realpath(p).split("/")[1:]):
-            cur = os.path.join(cur, part)  # where the walk stopped: a place, closed to you?
-            try:
-                st = os.stat(cur)
-            except OSError:
-                break
-            hit = ids.get((st.st_dev, st.st_ino), "")
-            if hit:
-                break
+        hit = hit or (ids.get(w.stopped, "") if w.stopped else "")  # a place closed to you?
         if hit:
             return hit
         try:
             os.stat(os.path.join(p, ".") if folder else p)
         except OSError as e:
-            if e.errno in UNFOLLOWED:
+            # ENOENT past where the walk stopped: it may lead to a place not made yet
+            if e.errno in pathid.UNFOLLOWED and (w.complete or e.errno != errno.ENOENT):
                 return None
             raise
         if not w.complete:

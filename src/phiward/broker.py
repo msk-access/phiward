@@ -72,7 +72,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Sequence, Set, TextIO, Tuple
 
-from phiward import config, decisionlog, safeio
+from phiward import config, decisionlog, pathid, safeio
 
 USAGE = ("usage: phiward broker [--max-jobs N]\n"
          "       phiward broker --service [--write]\n")
@@ -580,6 +580,16 @@ def _runnable(p: str) -> bool:
     return os.path.isfile(p) and os.access(p, os.X_OK)
 
 
+def _cannot_enter(d: str) -> bool:
+    """Whether you cannot enter the folder `d` either (pathid.UNFOLLOWED): the broker, as you,
+    finds nothing in it."""
+    try:
+        os.stat(os.path.join(d, "."))
+    except OSError as e:
+        return e.errno in pathid.UNFOLLOWED
+    return False
+
+
 def _walk(top: str, t: Programs) -> None:
     """Every file in the listed folder `top` and below it (a script's helpers live there),
     links to folders followed once each: up to FOLDER_LIMIT, else one `too-many` marker that
@@ -591,7 +601,8 @@ def _walk(top: str, t: Programs) -> None:
         try:
             items = sorted(os.scandir(d), key=lambda x: x.name)
         except OSError:
-            t.files.append(f"unreadable:{d}")
+            if not _cannot_enter(d):  # one you can enter but not list: what it holds is unknown
+                t.files.append(f"unreadable:{d}")
             continue
         for x in items:
             link = x.is_symlink()

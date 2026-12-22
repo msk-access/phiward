@@ -502,7 +502,7 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   inside a script or folder that `[broker] commands` of your user config names, a program the
   gateway would run from such a folder or find by its name, or a folder of the broker's `PATH`
   (also one not made yet, or a link anywhere on the way, in a chain too); also when phiward
-  cannot look at that way (a folder it cannot read, a link loop). It judges what the broker
+  cannot look at that way (a folder you can enter but not list). It judges what the broker
   finds, on the `PATH` of the broker that will answer: the one running here, else the one the
   login service records, else your shell's; the step for a `PATH` folder fits where it comes
   from, and a service file it cannot read refuses too; so does a link in a `PATH` folder that
