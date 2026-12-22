@@ -163,9 +163,11 @@ def recorded_path(home: str = "") -> Optional[str]:
     parsed or records no PATH (what the service will search is then unknown)."""
     try:
         with open(service_file(home), "rb") as fh:
-            data = fh.read(1 << 20)
+            data = fh.read((1 << 20) + 1)
     except FileNotFoundError:
         return None
+    if len(data) > 1 << 20:  # what lies past the part read is unknown
+        raise ValueError(f"{service_file(home)} is too large to be read as a service file")
     p = None
     try:
         if sys.platform == "darwin":

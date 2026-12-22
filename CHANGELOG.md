@@ -490,7 +490,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   has then, and gives every command that `PATH`: a folder or program added later (earlier on
   `PATH`, or in a listed folder) is not searched or run until `phiward pin` and a restart, and
   requests are refused until then. Approval now also covers the files behind a link to a folder
-  in a listed folder, and never covers a listed folder with a subfolder phiward cannot read. A
+  in a listed folder, and never covers a listed folder with a subfolder you can enter but phiward
+  cannot list (a subfolder you cannot enter is skipped: the broker finds nothing there). A
   `[broker] commands` entry with a NUL character makes the config unusable.
 - `phiward pin` approves only your user config's `[broker] commands`. Before, in a project, it
   also approved the paths of the project's `.phiward.toml` list, though what runs always came
