@@ -593,6 +593,27 @@ def test_nesting_is_counted_before_the_file_is_parsed(tree):
     store.check_start()
 
 
+@pytest.mark.parametrize("over_the_edge, refused", [
+    ('"' + "[{" * 200 + '"', False),
+    ('"FAKE\\\\\\\\", "' + "[{" * 200 + '"', False),
+    ('"FAKE\\\\\\"' + "[{" * 200 + '"', False),
+    ("[" * 100 + "]" * 100, True)], ids=["brackets in a text", "backslashes, then a quote",
+                                     "a quote in a text", "too deep"])
+def test_nesting_is_counted_right_where_two_blocks_of_the_text_meet(tree, over_the_edge, refused):
+    """The text is counted 1 MiB at a time: the edge falls on each of the first characters."""
+    store = carryover.Store("claude", str(tree / "home"))
+    for before in range(12):
+        head = '{"b": "'
+        text = head + "x" * ((1 << 20) - len(head) - len('", "a": [') - before) + '", "a": [' + over_the_edge + "]}"
+        json.loads(text)
+        mine = put(tree / "pub" / "settings.json", text)
+        if refused:
+            with pytest.raises(carryover.CarryoverError, match="nested more than 100 levels deep"):
+                store.add(str(mine))
+        else:
+            store.add(str(mine))
+
+
 @pytest.mark.parametrize("record", ["missing", "old"])
 def test_a_refused_add_does_not_make_the_record_again(tree, record):
     """The record says what is trusted: a command that says "Nothing was changed" saves none."""
