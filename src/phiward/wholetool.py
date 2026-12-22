@@ -1120,11 +1120,11 @@ def _git_program(project: str, listed: Sequence[str], env: Dict[str, str]) -> Tu
         return "", f"git is not on PATH; {COMMONDIR_GIT_STEP}"
     writes = [os.path.realpath(p) for p in [config.spool_dir(env)] + list(listed)]
     try:
-        # agent_writable passes over a file it cannot read: what that one allows is not known
+        # agent_writable passes over a file that phiward cannot read
         for _level, path, data in claude_settings.levels(project, _real_home(env)):
-            why = claude_settings.read_settings(path)[1] if data is None else ""
+            why = _past_our_limits(path) if data is None else ""
             if why:
-                return "", COMMONDIR_SETTINGS.format(f"cannot be read ({carryover._esc(path)}: {why})")
+                return "", COMMONDIR_SETTINGS.format(f"cannot be read ({carryover._esc(path)} {why})")
         writes += claude_settings.agent_writable(project, _real_home(env))
         if b"\0" in b"".join(os.fsencode(w) for w in writes):  # Python 3.9 takes one silently
             raise ValueError("a NUL")
@@ -1135,6 +1135,20 @@ def _git_program(project: str, listed: Sequence[str], env: Dict[str, str]) -> Tu
         return "", ("a session can change the one first on PATH (`command -v git` names it); "
                     + COMMONDIR_GIT_STEP)
     return found, ""
+
+
+def _past_our_limits(path: str) -> str:
+    """Why phiward cannot read a settings file that Claude Code may read; or "", also for a file
+    that Claude Code skips too (no valid JSON): that one lets the agent write nowhere."""
+    try:
+        if os.stat(path).st_size > claude_settings.JSON_LIMIT:
+            return "is too large"
+        json.loads(safeio.read_text(path, claude_settings.JSON_LIMIT, follow=True))
+    except RecursionError:
+        return "nests too deep"
+    except (OSError, ValueError):
+        pass
+    return ""
 
 
 def _run_git(git: str, args: Sequence[str], env: Dict[str, str]) -> Tuple[bytes, str]:

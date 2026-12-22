@@ -803,14 +803,30 @@ def test_a_git_that_fails_is_the_cause_the_refusal_names(tree, monkeypatch, text
 @needs_git
 @pytest.mark.parametrize("text", [
     '{"sandbox": {"filesystem": {"allowWrite": ["/x\\u0000y"]}}}',
-    '{"permissions": {"additionalDirectories": ["/x\\ud800y"]}}', "[" * 200000, '{"sandbox":', "[]"],
-    ids=["no-path", "not-utf-8", "too-deep", "cut-short", "not-an-object"])
+    '{"permissions": {"additionalDirectories": ["/x\\ud800y"]}}', "[" * 200000, None],
+    ids=["no-path", "not-utf-8", "too-deep", "too-large"])
 def test_claude_settings_that_cannot_be_judged_refuse_with_the_cause(tree, text):
     """What an agent may write is not known then, so neither is whether the git is safe to run."""
     repo, _names = _repo(tree, "ordinary")
     (tree / "home" / ".claude").mkdir(exist_ok=True)
-    (tree / "home" / ".claude" / "settings.json").write_text(text)
+    with open(tree / "home" / ".claude" / "settings.json", "w") as fh:
+        fh.write(text or "{}")
+        if text is None:  # over the limit of phiward's reader, which Claude Code does not have
+            fh.truncate((64 << 20) + 1)
     assert "settings of Claude Code" in _effect(repo)
+
+
+@needs_git
+@pytest.mark.parametrize("where", ["user", "project"])
+@pytest.mark.parametrize("text", ['{"sandbox":', "[]", "{} // mine", "\ufeff{}"],
+                         ids=["cut-short", "not-an-object", "comment", "byte-order-mark"])
+def test_a_settings_file_claude_code_skips_does_not_stop_launch(tree, where, text):
+    """Claude Code skips it too, so it lets the agent write nowhere."""
+    repo, _names = _repo(tree, "ordinary")
+    folder = (tree / "home" if where == "user" else repo) / ".claude"
+    folder.mkdir(exist_ok=True)
+    (folder / "settings.json").write_text(text, encoding="utf-8")
+    assert _effect(repo) == ""
 
 
 @needs_git
