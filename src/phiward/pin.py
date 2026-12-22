@@ -10,8 +10,9 @@ pinned by every node and the folders it finds, so a planted file can add protect
 remove a pinned folder. `doctor` warns when the two differ.
 
 It also approves the programs of the user config's `[broker] commands` (a project's list only
-narrows what runs, so it is not approved), as the broker finds them (`broker.resolve`): it lists each one with its path and a mark
-(new, changed, not installed, a link that never runs, cannot be read), and after a yes records
+narrows what runs, so it is not approved), as the broker finds them (`broker.resolve`): it
+lists each one with its path and a mark (new, changed, not installed, a link that never runs,
+cannot be read), and after a yes records
 the content of each. The broker runs only programs whose content is approved, and refuses every
 request while one differs. Approval is per node (`node_name`: on macOS the computer's local
 host name, elsewhere the host name): each node writes only its own file, so login nodes that
@@ -249,11 +250,11 @@ def read_pins(env: Optional[dict] = None) -> List[str]:
 def program_record(cfg: config.Config, path: Optional[str] = None) -> List[str]:
     """The programs `[broker] commands` allows, as the broker finds them now, each as
     "sha256  path" (content, not just the name): what the operator approves with `pin`. `path`:
-    the PATH to find bare names on (the broker passes its own); else the running broker's."""
+    the PATH to find bare names on (the broker passes its own); else `broker.broker_path`."""
     import hashlib
     from phiward import broker
     out: List[str] = []
-    for prog in broker.listed_programs(cfg, broker.program_path() if path is None else path):
+    for prog in broker.listed_programs(cfg, broker.broker_path()[0] if path is None else path):
         if prog.startswith(("too-many:", "missing:", "linked:", "unreadable:")):
             out.append(f"{prog.split(':', 1)[0]}  {prog.split(':', 1)[1]}")
             continue

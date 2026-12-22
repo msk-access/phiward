@@ -619,7 +619,7 @@ def listed_in_home(cfg: "Config") -> List[str]:
         return []
     from phiward import broker
     out = []
-    for p in broker.listed_programs(cfg, broker.program_path()):
+    for p in broker.listed_programs(cfg, broker.broker_path()[0]):
         try:
             if os.stat(p).st_uid == os.getuid():
                 out.append(p)

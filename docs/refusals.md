@@ -62,11 +62,21 @@ names the place, then says: holds, or is inside, a program of [broker] commands 
 
 When the session writes a folder of the broker's `PATH`, launch does not start: a listed
 program, or a name a listed script calls, could be found there first. The message names the
-folder and the place, then says: a gateway program, or a name it calls, could be found there first; restart the broker from a shell whose PATH leaves that folder out (deactivate the project's environment, or take it off PATH), or start the tool elsewhere
+folder, whose `PATH` it is and the place, then says: a gateway program, or a name it calls, could be found there first; then the step for where that `PATH` comes from:
+- the broker running here: restart the broker from a shell whose PATH leaves that folder out (deactivate the project's environment, or take it off PATH)
+- the broker's login service (no broker runs): in your own terminal, from a shell whose PATH leaves that folder out (deactivate the project's environment), write the service again: `(cd ~ && phiward broker --service --write)`
+- this shell (no broker runs, no login service): start the broker and the tool from a shell whose PATH leaves that folder out (deactivate the project's environment, or take it off PATH)
+
+When launch cannot look at a folder of that `PATH` (a link loop, a folder above it that it
+cannot read), it does not start either. The message names the folder, then says: so it cannot tell whether the session writes it; make that folder readable to you and free of link loops, or take it off that PATH: and the step above.
 
 When no broker runs and the login service's file is there but cannot be read (or records no
 PATH), launch does not start: what that broker would search is unknown. The message names the
-file, then says: write the file again (`phiward broker --service --write`), or start the broker yourself
+file, then says: write the file again in your own terminal (`(cd ~ && phiward broker --service --write)`), or start the broker yourself
+
+When the broker that answers runs on another host (login nodes that share your home folder and
+the spool), launch cannot see its `PATH`: it judges the programs listed by path, not the folders
+of that `PATH`, and starts with a NOTE: the broker that answers runs on another host, so launch cannot check its PATH, nor the programs of [broker] commands it finds there by name; run `phiward doctor` on that host, or start the broker here
 
 When phiward cannot look at the way (a folder it cannot read, a link loop), launch does not
 start either. The message names the place, then says: on the way to a program of [broker] commands, so it cannot tell whether the session could change that program; make that way readable to you and free of link loops, or take the entry out of [broker] commands, run `phiward pin` and restart the broker

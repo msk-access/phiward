@@ -1890,15 +1890,14 @@ def test_a_folder_link_that_passes_the_limit_is_named(tree, monkeypatch):
 
 def test_pin_uses_the_running_brokers_path(tree, monkeypatch):
     from phiward import broker
-    monkeypatch.setattr(broker, "read_status", lambda spool=None: {"path": "/broker/bin:/usr/bin"})
-    assert broker.program_path() == "/broker/bin:/usr/bin"
+    from phiward import pin
     # the PATH as the broker wrote it, not filtered again where pin runs: pin approves what
     # the broker searches
-    monkeypatch.setattr(broker, "read_status", lambda spool=None: {
-        "path": "/usr/bin", "path_written": "/opt/tools:/usr/bin"})
-    assert broker.program_path() == "/opt/tools:/usr/bin"
-    monkeypatch.setattr(broker, "read_status", lambda spool=None: {})
-    assert broker.program_path() == broker.command_env().get("PATH", "")
+    monkeypatch.setattr(broker, "_serving", lambda spool: ("here", {"path_written": "/opt/x"}))
+    seen = []
+    monkeypatch.setattr(broker, "listed_programs", lambda cfg, path: seen.append(path) or [])
+    pin.program_record(config.load("/"))
+    assert seen == ["/opt/x"]
 
 
 @pytest.mark.parametrize("body,why", [

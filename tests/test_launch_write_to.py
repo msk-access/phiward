@@ -453,7 +453,7 @@ def test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start
         assert msg.startswith(UNUSABLE) and "NUL" in config.load(str(project)).problem, msg
         return
     elif name is ON_PATH:
-        assert msg.endswith(wholetool.BROKER_PATH_STEP.split("{}")[-1]), msg
+        assert " is on the PATH of " in msg and wholetool.PATH_STEPS["shell"][1] in msg, msg
     else:
         tail = wholetool.COMMAND_STEP.split("{}")[1]
         assert msg.startswith(name) and msg.endswith(tail), msg
@@ -476,24 +476,29 @@ def _service_file(tree, path):
         f.write_text(f'[Service]\nEnvironment="PATH={path}"\n')
 
 
-@pytest.mark.parametrize("which", ["the running broker's", "the login service's",
-                                   "an unreadable login service file",
-                                   "a garbled login service file"])
+BROKER_PATHS = {  # where the PATH of the broker that will answer comes from: its source word
+    "a broker here": "here", "the login service": "service", "this shell": "shell",
+    "an unreadable login service file": None, "a garbled login service file": None}
+
+
+@pytest.mark.parametrize("which", sorted(BROKER_PATHS))
 def test_launch_judges_the_path_of_the_broker_that_will_answer(tree, monkeypatch, which):
-    """The broker's PATH as it searches it: a running broker's as it wrote it (not filtered
-    again here), else the login service's recorded one, else this shell's. A service file that
-    is there but cannot be read refuses: what that broker would search is unknown."""
+    """The broker's PATH as it searches it: a broker here's as it wrote it (not filtered again
+    in this folder), else the login service's recorded one, else this shell's; the step fits
+    where it comes from. A service file that is there but cannot be read refuses: what that
+    broker would search is unknown."""
     if "unreadable" in which and os.geteuid() == 0:
         pytest.skip("root reads every file")
     from phiward import broker
     _script(tree / "home" / "bin").chmod(0o755)
     folder(tree, "repo/pbin")
     path = f"{tree / 'repo' / 'pbin'}:{tree / 'home' / 'bin'}"
-    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": "/usr/bin:/bin"})
-    if which == "the running broker's":
-        monkeypatch.setattr(broker, "read_status",
-                            lambda spool=None: {"path": "/usr/bin", "path_written": path})
-    else:
+    shell = path if which == "this shell" else "/usr/bin:/bin"
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": shell})
+    if which == "a broker here":
+        monkeypatch.setattr(broker, "_serving", lambda spool: (
+            "here", {"path": "/usr/bin", "path_written": path}))
+    elif "service" in which:
         _service_file(tree, path)
     f = Path(service.service_file(str(tree / "home")))
     if "unreadable" in which:
@@ -504,8 +509,66 @@ def test_launch_judges_the_path_of_the_broker_that_will_answer(tree, monkeypatch
     user("[broker]\ncommands = ['count.sh']\n")
     with pytest.raises(wholetool.LaunchError) as exc:
         build(tree)
-    step = wholetool.SERVICE_UNREAD if "service file" in which else wholetool.BROKER_PATH_STEP
-    assert str(exc.value).endswith(step.split("{}")[-1]), str(exc.value)
+    msg, source = str(exc.value), BROKER_PATHS[which]
+    if source is None:
+        assert msg.endswith(wholetool.SERVICE_UNREAD.split("{}")[-1]), msg
+    else:
+        who, step = wholetool.PATH_STEPS[source]
+        assert msg.startswith(str(tree / "repo" / "pbin")) and who in msg and step in msg, msg
+    want = path if source in ("here", "service") else shell
+    assert broker.broker_path() == (want, source or "service unreadable")
+
+
+def test_a_broker_on_another_host_gets_a_note(tree, monkeypatch, capsys):
+    """A broker on another host (a spool shared by login nodes) answers: launch cannot see its
+    PATH, so it judges no PATH folder and says so with a step; it still refuses a listed path
+    the session writes, whichever host runs it."""
+    from phiward import broker
+    folder(tree, "repo/pbin")
+    monkeypatch.setattr(broker, "command_env",
+                        lambda env=None: {"PATH": f"{tree / 'repo' / 'pbin'}:/usr/bin:/bin"})
+    monkeypatch.setattr(broker, "_serving", lambda spool: ("on another host", {}))
+    user("[broker]\ncommands = ['count.sh']\n")
+    close(build(tree))
+    assert f"NOTE: {wholetool.OTHER_HOST_NOTE}" in capsys.readouterr().err
+    lines = doctor.launch_report(str(tree / "repo"), str(tree / "home"),
+                                 config.load(str(tree / "repo")), dict(os.environ))
+    assert any(wholetool.OTHER_HOST_NOTE in x for x in lines), lines
+    cfg = Path(os.environ["PHIWARD_CONFIG"])
+    cfg.write_text(cfg.read_text().replace("'count.sh'", f"'{_script(tree / 'repo' / 'bin')}'"))
+    with pytest.raises(wholetool.LaunchError) as exc:
+        build(tree)
+    assert str(exc.value).startswith(PROJECT), str(exc.value)
+
+
+def test_a_path_folder_launch_cannot_look_at_names_its_step(tree, monkeypatch):
+    """A folder of the broker's PATH whose way cannot be followed (here a link loop): the
+    message names that folder and a step for a PATH folder, not one for an entry."""
+    from phiward import broker
+    os.symlink("loop", tree / "home" / "loop")
+    monkeypatch.setattr(broker, "command_env",
+                        lambda env=None: {"PATH": f"{tree / 'home' / 'loop'}:/usr/bin:/bin"})
+    user("[broker]\ncommands = ['count.sh']\n")
+    with pytest.raises(wholetool.LaunchError) as exc:
+        build(tree)
+    head = wholetool.PATH_LOOK.split("{}")[0]
+    msg = str(exc.value)
+    assert msg.startswith(head + str(tree / "home" / "loop")), msg
+    assert wholetool.PATH_STEPS["shell"][1] in msg, msg
+
+
+def test_writing_the_service_again_records_this_shells_path(tree, monkeypatch):
+    """The step for a folder of the login service's PATH: `phiward broker --service --write`
+    from a shell without that folder. What it writes records this shell's PATH, as the service
+    file is read back."""
+    a, b = folder(tree, "home/a"), folder(tree, "home/b")
+    f = Path(service.service_file())
+    f.parent.mkdir(parents=True, exist_ok=True)
+    for p in (f"{a}:/usr/bin", f"{b}:/usr/bin"):
+        monkeypatch.setenv("PATH", p)
+        f.write_text(service.render("/opt/phiward/bin/phiward"))
+        assert service.recorded_path() == ":".join(service._safe_path_entries(p))
+    assert service.recorded_path().startswith(str(b))
 
 
 def test_what_launch_lets_start_the_broker_runs_unchanged(tree, monkeypatch):

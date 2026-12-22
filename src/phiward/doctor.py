@@ -1064,7 +1064,7 @@ def main(argv: List[str]) -> int:
     state = broker.config_state(st, where) if where else ""
     if state in broker.CONFIG_PROBLEM:
         print(("WARNING: " if state == "changed" else "NOTE: ") + broker.CONFIG_PROBLEM[state])
-    for line in broker_path_lines(cfg, st) + scratch_lines(cfg, show) + decisionlog.doctor_lines():
+    for line in broker_path_lines(cfg) + scratch_lines(cfg, show) + decisionlog.doctor_lines():
         print(line)
     from phiward import fsinfo, pin
     if cfg.has_protected_paths:
@@ -1385,13 +1385,15 @@ def scratch_lines(cfg: config.Config, show: bool = False) -> List[str]:
     return out + [f"  {n}: {why}" for why, n in whys.items()]
 
 
-def broker_path_lines(cfg: config.Config, status: Dict[str, Any]) -> List[str]:
-    """A WARNING for the bare names of `[broker] commands` that the running broker's PATH (its
-    status file) does not find: `phiward run` refuses them as "not on the broker's PATH"."""
-    if not status or not cfg.command_lists or not isinstance(status.get("path"), str):
-        return []
+def broker_path_lines(cfg: config.Config) -> List[str]:
+    """A WARNING for the bare names of `[broker] commands` that the PATH of the broker running
+    here (`broker.broker_path`) does not find: `phiward run` refuses them as "not on the
+    broker's PATH"."""
     from phiward import broker
-    missing = sorted({p[len("missing:"):] for p in broker.listed_programs(cfg, status["path"])
+    path, source = broker.broker_path() if cfg.command_lists else ("", "")
+    if source != "here":
+        return []
+    missing = sorted({p[len("missing:"):] for p in broker.listed_programs(cfg, path)
                       if p.startswith("missing:")})
     if not missing:
         return []
@@ -1461,6 +1463,8 @@ def launch_report(project: str, home: str, cfg: config.Config,
     why = wt.gateway_program_place(real, listed, env, cfg)
     if why:
         refused(why)
+    elif wt.gateway_note(cfg):
+        out.append(f"  NOTE: {wt.gateway_note(cfg)}")
     for m in missing:
         out.append(f"  NOTE: {wt.WRITE_TO_MISSING.format(m)}.")
     if cfg.launch_write_to:

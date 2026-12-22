@@ -514,30 +514,27 @@ def command_env(env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
 FOLDER_LIMIT = 2000
 
 
-def program_path() -> str:
-    """The PATH on which listed programs are found: the running broker's own (from its status
-    file), so `pin` and `doctor` in the operator's terminal see what the broker sees; else this
-    process's command PATH."""
-    st = read_status()
-    for key in ("path_written", "path"):  # as the broker searches it: one PATH for all
-        p = st.get(key) if isinstance(st, dict) else None
-        if isinstance(p, str) and p:
-            return p
-    return command_env().get("PATH", "")
-
-
-def answering_path() -> str:
-    """The PATH of the broker that will answer a session's requests, as that broker searches
-    it: a running broker's, as it wrote it (not filtered again in this folder); else the one
-    the login service records; else this process's command PATH. OSError or ValueError when
-    the login service's file cannot be read (`service.recorded_path`)."""
-    st = read_status()
-    p = st.get("path_written") if isinstance(st, dict) else None
-    if isinstance(p, str) and p:
-        return p
+def broker_path() -> Tuple[str, str]:
+    """The PATH of the broker that will answer requests, as it searches it, and where it comes
+    from: "here" (a broker of this host runs: the PATH it wrote, never filtered again in this
+    folder), "service" (none runs: the one the login service records), "shell" (neither: this
+    process's command PATH), "other host" (a broker on another host answers: by design nothing
+    of that host's status is used, so this process's) or "service unreadable" (the service
+    file is there but cannot be read: this process's). `pin`, `doctor`, setup and launch all
+    take it here, so they find the programs the broker finds."""
+    shell = command_env().get("PATH", "")
+    where, st = _serving(config.spool_dir())
+    if where == "here":
+        p = st.get("path_written")
+        return (p if isinstance(p, str) and p else shell), "here"
+    if where:
+        return shell, "other host"
     from phiward import service
-    p = service.recorded_path()
-    return p if p is not None else command_env().get("PATH", "")
+    try:
+        p = service.recorded_path()
+    except (OSError, ValueError):
+        return shell, "service unreadable"
+    return (shell, "shell") if p is None else (p, "service")
 
 
 class Programs:
@@ -1393,12 +1390,9 @@ def _read_status_file(path: str) -> Dict[str, Any]:
         if isinstance(data.get(key), str) and os.path.isabs(data[key]):
             out[key] = data[key]
     if isinstance(data.get("path"), str) and private:
-        # where the broker finds programs (program_path): only folders no one else can write,
-        # and only from the broker's own private file
-        from phiward import service
-        out["path"] = ":".join(service._safe_path_entries(data["path"]))
-        # the PATH as the broker wrote it, only to compute its config fingerprint again
-        # (config_state): the filter above depends on the folder doctor runs in
+        # the PATH the broker searches (broker_path), only from the broker's own private file;
+        # the broker filtered it at its own start (command_env), so it is never filtered again
+        # in the reader's folder: pin, doctor and launch find what the broker finds
         out["path_written"] = data["path"]
     for key in ("roots", "patterns"):
         v = data.get(key)

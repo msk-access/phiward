@@ -86,10 +86,9 @@ read protected data. It works with protected data only through the gateway (`phi
 
 Start it from the project folder, in your own terminal. It refuses to start in /, in your
 home or a folder above it, in a dot folder of your home, in a folder that holds a phiward
-folder, when a place it writes holds or is inside a program the gateway runs for [broker] commands
-or a folder of the broker's PATH, or in a
-folder inside or above protected data. It also refuses when the config has a
-problem or when no protected paths are configured. An activated .venv puts a project folder on
+folder, when a place it writes holds or is inside a program the gateway runs for [broker]
+commands or a folder of the broker's PATH, or in a folder inside or above protected data. It
+also refuses when the config has a problem or when no protected paths are configured. An activated .venv puts a project folder on
 PATH, which launch refuses: run `deactivate` first, and in the session use .venv/bin/python or
 uv run.
 
@@ -303,12 +302,30 @@ LINK_STEP = "{} in the project is a link; replace it with a real file or folder"
 # on protected data, so a session that changed it would run its own code there
 SERVICE_UNREAD = ("phiward cannot read the PATH in the broker's login service file {}, so it "
                   "cannot tell which programs of [broker] commands that broker would run; write "
-                  "the file again (`phiward broker --service --write`), or start the broker "
-                  "yourself")
-BROKER_PATH_STEP = ("{} is on the PATH of the broker, and the session writes it ({}): a gateway "
-                    "program, or a name it calls, could be found there first; restart the broker "
-                    "from a shell whose PATH leaves that folder out (deactivate the project's "
-                    "environment, or take it off PATH), or start the tool elsewhere")
+                  "the file again in your own terminal (`(cd ~ && phiward broker --service "
+                  "--write)`), or start the broker yourself")
+# a folder of the broker's PATH, by where that PATH comes from (broker.broker_path): whose PATH
+# it is, and the step that takes the folder off it
+PATH_STEPS = {
+    "here": ("the broker running here",
+             "restart the broker from a shell whose PATH leaves that folder out (deactivate the "
+             "project's environment, or take it off PATH)"),
+    "service": ("the broker's login service",
+                "in your own terminal, from a shell whose PATH leaves that folder out "
+                "(deactivate the project's environment), write the service again: "
+                "`(cd ~ && phiward broker --service --write)`"),
+    "shell": ("this shell (no broker runs, and none is set up as a login service)",
+              "start the broker and the tool from a shell whose PATH leaves that folder out "
+              "(deactivate the project's environment, or take it off PATH)")}
+BROKER_PATH_STEP = ("{} is on the PATH of {}, and the session writes it ({}): a gateway program, "
+                    "or a name it calls, could be found there first; {}, or start the tool "
+                    "elsewhere")
+PATH_LOOK = ("phiward cannot look at {}, a folder on the PATH of {}, so it cannot tell whether "
+             "the session writes it; make that folder readable to you and free of link loops, "
+             "or take it off that PATH: {}")
+OTHER_HOST_NOTE = ("the broker that answers runs on another host, so launch cannot check its "
+                   "PATH, nor the programs of [broker] commands it finds there by name; run "
+                   "`phiward doctor` on that host, or start the broker here")
 COMMAND_LOOK = ("phiward cannot look at {}, on the way to a program of [broker] commands, so "
                 "it cannot tell whether the session could change that program; make that way "
                 "readable to you and free of link loops, or take the entry out of [broker] "
@@ -479,8 +496,9 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
     ~/.phiward/tools) holds a folder of the broker's PATH, a program of the user's `[broker]
     commands`, or a place on its way (a link too, or a name not made yet), or is inside a
     listed folder; else "". What is judged is what the broker found (`broker.resolve`) on the
-    PATH of the broker that will answer (`broker.answering_path`). Launch and doctor both say
-    it."""
+    PATH of the broker that will answer (`broker.broker_path`); a broker on another host has
+    a PATH launch cannot see (`gateway_note`), so no PATH is judged then. Launch and doctor
+    both say it."""
     from phiward import broker, pathid
     if not cfg.user_commands:
         return ""
@@ -511,16 +529,21 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
         if not hit and not w.complete:  # a place met before the walk stopped still names it
             raise OSError(errno.EACCES, "the way cannot be followed", p)
         return hit
-    try:
-        path = broker.answering_path()
-    except (OSError, ValueError):
+    path, source = broker.broker_path()
+    if source == "service unreadable":
         from phiward import service
         return SERVICE_UNREAD.format(service.service_file(""))
-    try:
-        for d in path.split(":"):  # a listed script may call any name on it
+    if source == "other host":
+        path = ""  # its PATH is not known here: what is named by path is judged all the same
+    whose, step = PATH_STEPS.get(source, ("", ""))
+    for d in path.split(":"):  # a listed script may call any name on it
+        try:
             w = way(d) if d.startswith("/") else ""
-            if w:
-                return BROKER_PATH_STEP.format(d, w)
+        except (OSError, ValueError):
+            return PATH_LOOK.format(d, whose, step)
+        if w:
+            return BROKER_PATH_STEP.format(d, whose, w, step)
+    try:
         found = broker.resolve(cfg.user_commands, path)
         bad = next((f for f in found.files if f.startswith("unreadable:")), "")
         if bad:
@@ -539,6 +562,14 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
         if any(config._deny_inside(os.path.realpath(p), f) for f in found.walked):
             return COMMAND_STEP.format(name)
     return ""
+
+
+def gateway_note(cfg: config.Config) -> str:
+    """OTHER_HOST_NOTE when a broker on another host answers and `[broker] commands` is set:
+    launch could not judge its PATH. A NOTE, not a refusal: a broker shared by the login nodes
+    of a cluster is a normal setup. Else ""."""
+    from phiward import broker
+    return OTHER_HOST_NOTE if cfg.user_commands and broker.running() == "on another host" else ""
 
 
 def _folder_checks(full: str, cfg: config.Config, env: Dict[str, str]) -> Tuple[str, str]:
@@ -2571,6 +2602,9 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
     why = gateway_program_place(project, listed, env, cfg)
     if why:
         raise LaunchError(why)
+    note = gateway_note(cfg)
+    if note:
+        sys.stderr.write(f"phiward launch: NOTE: {note}\n")
     if project in cfg.no_phi_folders:  # Mode A's opt-out; launch stays all or nothing
         sys.stderr.write("phiward launch: NOTE: the operator lists this folder in [no_phi] "
                          "folders; launch confines it all the same (plain claude here is "
