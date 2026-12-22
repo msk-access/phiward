@@ -183,6 +183,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- The project scan (the session note, `doctor`, `doctor --headless`) runs while an activated
+  `.venv`, or another folder of the project, is on `PATH`, while `PATH` holds an empty,
+  relative or `..` entry, and while the project holds a phiward file or folder (such as
+  phiward's launcher, installed in the project's `.venv`). Before, it skipped such a project,
+  and doctor said `project scan: skipped (not a project folder)`: in a typical Python project
+  in Mode A, nothing warned of subject IDs outside the protected roots. `phiward launch` still
+  refuses to start there.
 - When a job's own `HOME` cannot add its folder to the record in your account's home folder,
   `install` no longer gives the step meant for a Claude Code session (set `HOME` to your
   account's home folder, or use `phiward launch`); the hook still gives it.
@@ -192,9 +199,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `PATH` (or write it as the folder it leads to, when that is outside the project), then start
   again. An activated `.venv` written with `..` still gets the `deactivate` step. Without
   `--show-paths`, doctor names an absolute `..` entry that leads out of the project as "an
-  entry" (a relative entry is named as written, as before). The project scan still runs while
-  such an entry is on `PATH`. For a `[launch] write_to` folder, launch
-  and the write-place check now give the same reason.
+  entry" (a relative entry is named as written, as before). For a `[launch] write_to` folder,
+  launch and the write-place check now give the same reason.
 - A `[broker] write_to` folder, a `[launch] write_to` folder and a copy's destination are
   refused while `PATH` holds an empty, relative or `..` entry. Such an entry names a folder by
   where your shell stands (it may stand in a results folder later) or by a link on the way, so
