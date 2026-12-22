@@ -91,13 +91,16 @@ ends "has more entries than launch walks for links"; a hooks folder that large i
 wrong folder, or files that belong elsewhere. A submodule's object, LFS or annex store is never
 walked. To find the submodules' git folders, launch looks through the folders in `.git/modules`
 that are not git folders, up to 50,000 entries. A folder there without a `HEAD` (a damaged
-submodule's git folder) is looked through too; past the limit the message names the folder,
-the highest one that holds no healthy submodule, and says:
-  move it out of the git folder, next to the folder that holds its work tree
+submodule's git folder) is looked through too, and the git folders found there count. Past
+the limit the message names the folder, the highest one that holds no healthy submodule found,
+and says:
+  move it out of the git folder and out of the work tree
 
-  The command moves it there, out of git's way and out of the work tree. If every such folder
-  also holds a healthy submodule, the message asks you to move the files that do not belong
-  there yourself.
+  The command moves it next to the work tree that holds the git folder (the project folder,
+  for the project's own). If every such folder also holds a healthy
+  submodule (or `.git/modules` holds that many submodules itself), the message asks you to move
+  the files that do not belong there yourself. A folder there that launch cannot read is
+  skipped: git cannot read it either.
 
 A hook that is a plain link into the project (`.git/hooks/pre-commit ->
 ../../scripts/pre-commit`) is not refused: where it leads is read-only in the session. The

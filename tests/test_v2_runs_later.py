@@ -934,24 +934,40 @@ def test_an_ordinary_git_folder_starts(tree, name):
 
 
 @needs_confine
-@pytest.mark.parametrize("where", ["broken", "libs/broken"])
+@pytest.mark.parametrize("where", ["broken", "libs/broken", "s0/modules/broken",
+                                   "many-healthy"])
 def test_a_folder_without_head_in_modules_past_the_limit_refuses_with_a_step(tree, where):
     """A submodule's git folder with no HEAD (damaged) is looked through like any folder that is
     not a git folder; past the limit launch refuses, names it (not a folder that also holds
-    healthy submodules: libs/s1..s30), and its step lets it start and moves no submodule."""
+    healthy submodules: libs/s1..s5), and its step lets it start, moves no submodule and puts
+    nothing in the work tree (also from a checked-out submodule's own git folder, s0). Git
+    folders found count too: past the limit of them, the step is to move files by hand."""
     repo = tree / "repo"
     _git(repo / ".git")
-    broken = repo / ".git" / "modules" / where
+    mods = repo / ".git" / "modules"
+    if where == "many-healthy":
+        for i in range(30):
+            _git(mods / f"s{i}")
+        code, out = _launch(tree, "print('RAN')",
+                            pre="from phiward import claude_settings\n"
+                            "claude_settings.TREE_WALK = 20")
+        assert "RAN" not in out and code != 0 and f"{mods} holds more" in out, out
+        assert "move the files that do not belong there" in out, out
+        return
+    broken = mods / where
     (broken / "lfs" / "objects").mkdir(parents=True)
     for i in range(30):
         (broken / "lfs" / "objects" / f"{i:062x}").write_text("")
-    healthy = [_git(repo / ".git" / "modules" / "libs" / f"s{i}") for i in range(30)] \
-        if "/" in where else []
+    healthy = [_git(mods / "libs" / f"s{i}") for i in range(5)] if "libs" in where else []
+    if where.startswith("s0/"):
+        _git(mods / "s0")
+        (repo / "s0").mkdir()
+        (repo / "s0" / ".git").write_text(f"gitdir: {mods / 's0'}\n")
     pre = "from phiward import claude_settings\nclaude_settings.TREE_WALK = 20"
     code, out = _launch(tree, "print('RAN')", pre=pre)
     assert "RAN" not in out and code != 0 and f"{broken} holds more" in out, out
     subprocess.run(_step(out), shell=True, check=True, cwd=str(repo))
     assert not broken.exists() and all(h.is_dir() for h in healthy), out
-    assert not list(repo.glob("*.from-git-modules")), out  # not into the work tree
+    assert not list(repo.rglob("*.from-git-modules")), out  # not into the work tree
     code, out = _launch(tree, "print('RAN')", pre=pre)
     assert "RAN" in out, out

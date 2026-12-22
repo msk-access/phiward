@@ -317,7 +317,7 @@ GIT_MODULES_WIDE = ("{} holds more than {} entries that are not git folders (one
 GIT_REPORT_WIDE = ("phiward launch: WARNING: the report did not look at all of the git control "
                    "files of {} (more than {} entries); check them before you run git outside "
                    "launch")
-GIT_MODULES_MOVE = "move it out of the git folder, next to the folder that holds its work tree: {}"
+GIT_MODULES_MOVE = "move it out of the git folder and out of the work tree: {}"
 GIT_HOOK_NAMES = ("{} has a second name (a hard link), and a change made through that name "
                   "would change the hook; make it a file of its own: {}")
 DASH_DASH = ("launch passes --add-dir (for [launch] write_to) or --settings to Claude Code as the "
@@ -1087,23 +1087,22 @@ def git_walk(gits: Sequence[Tuple[str, str]]) -> Iterator[Tuple[str, str, str]]:
                                                                     key=lambda e: e.name)
                 except OSError:  # none, or one git cannot read either
                     found = []
-                rest = []
-                for e in found:
-                    if not e.is_symlink() and e.is_dir() and (
-                            c == "worktrees" or config._looks_like_git_dir(e.path)):
-                        todo.append((e.path, entry))
-                        a = here
-                        while a != base and a not in holds_git:
-                            holds_git.add(a)
-                            a = os.path.dirname(a)
-                    else:
-                        rest.append(e)
-                for e in rest:
-                    seen += 1
+                gitty = [e for e in found if not e.is_symlink() and e.is_dir() and (
+                    c == "worktrees" or config._looks_like_git_dir(e.path))]
+                if gitty:  # marked before the count, so the name in a refusal holds none
+                    a = here
+                    while a != base and a not in holds_git:
+                        holds_git.add(a)
+                        a = os.path.dirname(a)
+                for e in gitty + [e for e in found if e not in gitty]:
+                    seen += 1  # git folders count too: what launch walks stays bounded
                     if seen > claude_settings.TREE_WALK:
-                        yield "wide", gd, _modules_wide(base, here, holds_git, entry)
+                        yield "wide", gd, _modules_wide(base, here, holds_git, entry, gits)
                         look = []
                         break
+                    if e in gitty:
+                        todo.append((e.path, entry))
+                        continue
                     if e.is_symlink():
                         yield "link", gd, e.path
                         continue
@@ -1112,10 +1111,11 @@ def git_walk(gits: Sequence[Tuple[str, str]]) -> Iterator[Tuple[str, str, str]]:
                         look.append(e.path)
 
 
-def _modules_wide(base: str, here: str, holds_git: Set[str], entry: str) -> str:
+def _modules_wide(base: str, here: str, holds_git: Set[str], entry: str,
+                  gits: Sequence[Tuple[str, str]]) -> str:
     """GIT_MODULES_WIDE for the folder below `base` that holds `here`, the highest one that
     holds no git folder found (so its step moves no submodule), with a step that moves it next
-    to the folder that holds the git folder's `.git`, out of its work tree; where every such
+    to the outermost work tree of `gits` that holds `entry`'s, out of it; where every such
     folder holds one (or `here` is `base`), the step is to move the files out by hand."""
     name = ""
     a = here
@@ -1124,9 +1124,10 @@ def _modules_wide(base: str, here: str, holds_git: Set[str], entry: str) -> str:
     if not name:
         return GIT_MODULES_WIDE.format(here, claude_settings.TREE_WALK,
                                        "move the files that do not belong there out of it")
-    # `entry` is the `.git` of the work tree: next to that work tree, out of it
-    away = os.path.join(os.path.dirname(os.path.dirname(entry)),
-                        os.path.basename(name) + ".from-git-modules")
+    trees = sorted((os.path.dirname(e) for _gd, e in gits
+                    if _inside(os.path.dirname(entry), os.path.dirname(e))),
+                   key=len) or [os.path.dirname(entry)]
+    away = os.path.join(os.path.dirname(trees[0]), os.path.basename(name) + ".from-git-modules")
     return GIT_MODULES_WIDE.format(name, claude_settings.TREE_WALK, GIT_MODULES_MOVE.format(
         f"`mv {_q(name)} {_q(away)}`"))
 
