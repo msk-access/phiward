@@ -62,7 +62,8 @@ phiward launch --tool claude
   folder, `~/Library` (macOS), a folder on your `PATH`, or a phiward folder. It also refuses to
   start when a place the session writes (the project, a `[launch] write_to` folder, the spool,
   phiward's tool folder, the macOS per-user temp folder) holds or is inside a program the
-  gateway runs for `[broker] commands`, or a link on its path (docs/refusals.md). On Linux it also
+  gateway runs for `[broker] commands`, a link on its path, or a broker `PATH` folder before a
+  program it finds by name (docs/refusals.md). On Linux it also
   refuses `/tmp` itself (as the project or the spool): the session's own `/tmp` would be the shared
   one. A folder below `/tmp` works.
 - **Python environments:** an activated `.venv` puts a folder of the project on your `PATH`, so

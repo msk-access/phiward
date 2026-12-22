@@ -489,8 +489,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - `phiward launch` does not start when a place the session writes (the project, a `[launch]
   write_to` folder, the spool, phiward's tool folder, the macOS per-user temp folder) holds or is
   inside a script or folder that `[broker] commands` of your user config names, a program the
-  gateway would run from such a folder or find by its name (also one not made yet, or one
-  reached through a link or a link loop there); `doctor` says the same. The session writes
+  gateway would run from such a folder or find by its name, or a broker `PATH` folder before it
+  (also one not made yet, or a link anywhere on the way, in a chain too); also when phiward
+  cannot look at that way (a folder it cannot read, a link loop); `doctor` says the same. The session writes
   such a place as a whole, so it could change a program the gateway runs on protected
   data. Keep your scripts apart from them: set their new place in `[broker] commands`, run
   `phiward pin` and restart the broker (docs/refusals.md). A project's own `.phiward.toml` list does not count.

@@ -300,6 +300,10 @@ PROTECTED_STEP = ("this folder is inside or above a protected path; start the to
 LINK_STEP = "{} in the project is a link; replace it with a real file or folder"
 # a program of the user's `[broker] commands` in a place the session writes: the gateway runs it
 # on protected data, so a session that changed it would run its own code there
+COMMAND_LOOK = ("phiward cannot look at {}, on the way to a program of [broker] commands, so "
+                "it cannot tell whether the session could change that program; make that way "
+                "readable to you and free of link loops, or take the entry out of [broker] "
+                "commands, run `phiward pin` and restart the broker")
 COMMAND_STEP = ("{} holds, or is inside, a program of [broker] commands or a link on its path, "
                 "which the gateway runs on protected data, and the session writes it; keep your "
                 "scripts apart from the places a session writes (the project, [launch] write_to, "
@@ -459,60 +463,87 @@ def _path_step(entry: str, env: Dict[str, str], shown: str = "") -> str:
     return why + f"Take {name} off PATH (direnv: `direnv deny`), then start again"
 
 
-def _way(path: str) -> Optional[List[str]]:
-    """Each place the kernel passes to reach the absolute `path`, in its order: each name
-    where it lies (a link there could be changed) and the folder or file it leads to, a `..`
-    taken after the link before it. None when a link loop stops the walk: where it leads is
-    unknown."""
-    here, out = "/", []
-    for part in path.split("/"):
-        if part in ("", "."):
+def _bare_way(name: str, path: str, roots: List[str]) -> str:
+    """The first place in `roots` the session could change on the way to the program `name`
+    as the broker finds it on `path`, or "": each PATH folder up to and including the one
+    that holds it (also one not made yet: the session could make it, and put its own program
+    there first), then the program. OSError when one cannot be looked at."""
+    from phiward.claude_settings import _agent_can_change
+    for d in path.split(":"):
+        if not d.startswith("/"):
+            raise OSError(0, "relative", f"the PATH entry {d!r} of the broker")
+        w = _agent_can_change(d, roots)
+        if w:
+            return w
+        try:
+            os.stat(d)
+        except (FileNotFoundError, NotADirectoryError):
             continue
-        at = os.path.normpath(os.path.join(here, part))
-        here = os.path.realpath(at)
-        if os.path.islink(here):  # realpath stops at a loop
-            return None
-        out += [at, here]
-    return out
+        f = os.path.join(d, name)
+        if os.path.isfile(f) and os.access(f, os.X_OK):
+            return _agent_can_change(f, roots)
+    return ""
 
 
-def _gateway_places(cfg: config.Config) -> Tuple[Optional[List[str]], List[str]]:
-    """What the gateway may run for the user's `[broker] commands` (a repo list only narrows,
-    run.listed_run_path): every place on the way to each path entry, and to each file of a
-    listed folder and each bare name as the broker finds them (`broker._folder_files`, its
-    PATH); and the listed folders themselves (both spellings). By path, so an entry not made
-    yet counts. (None, []) when a link loop stops a walk."""
+def _folder_way(top: str, roots: List[str], folders: List[str]) -> str:
+    """The first place in `roots` the session could change on the way to a program in the
+    listed folder `top` (its real path, judged already) or in a folder below it, or "". Each
+    link there is judged (`claude_settings._agent_can_change`), and a folder it leads to is
+    walked and added to `folders`. Once a folder at a time, not once per file. A folder that
+    cannot be read raises OSError: what it holds cannot be known."""
     from phiward import broker
-    places: List[str] = []
+    from phiward.claude_settings import _agent_can_change
+    seen, todo, n = {top}, [top], 0
+    while todo:
+        with os.scandir(todo.pop()) as it:
+            for x in it:
+                n += 1
+                if n > broker.FOLDER_LIMIT:
+                    return ""  # the broker approves nothing of a folder that large
+                if x.is_symlink():
+                    w = _agent_can_change(x.path, roots)
+                    if w:
+                        return w
+                    real = os.path.realpath(x.path)
+                    if os.path.isdir(real) and real not in seen:
+                        seen.add(real)
+                        folders.append(real)
+                        todo.append(real)
+                elif x.is_dir(follow_symlinks=False):
+                    todo.append(x.path)
+    return ""
+
+
+def _gateway_way(cfg: config.Config, roots: List[str]) -> Tuple[str, List[str]]:
+    """(the first place in `roots` the session could change on the way to a program the gateway
+    may run for the user's `[broker] commands` (a repo list only narrows,
+    run.listed_run_path), or ""; the listed folders as they really lead). Each way is judged
+    link by link as the kernel follows it (`claude_settings._agent_can_change`), by its text
+    where it is not made yet. OSError when a way cannot be looked at (a link loop too)."""
+    from phiward import broker
+    from phiward.claude_settings import _agent_can_change
     folders: List[str] = []
     path = None
     for entry in cfg.user_commands or []:
         names = config.COMMAND_PRESETS.get(entry[1:], ()) if entry.startswith("@") else (entry,)
         for e in names:
-            if "/" in e:
+            if "/" not in e:
+                if path is None:
+                    path = broker.program_path()
+                w = _bare_way(e, path, roots)
+            else:
                 full = os.path.expanduser(e)
                 if not full.startswith("/"):
                     continue  # names nothing (the config check refuses it)
-                way = _way(full)
-                if way is None:
-                    return None, []
-                if way and (e.endswith("/") or os.path.isdir(way[-1])):
-                    folders += way[-2:]
-                    files = [f for f in broker._folder_files(way[-1]) if f.startswith("/")]
-                else:
-                    files = []
-            else:
-                if path is None:
-                    path = broker.program_path()
-                found = shutil.which(e, path=path)
-                way, files = [], [found] if found else []
-            places += way
-            for f in files:
-                w = _way(os.path.abspath(f))
-                if w is None:
-                    return None, []
-                places += w
-    return places, folders
+                w = _agent_can_change(full, roots)
+                real = os.path.realpath(full)
+                if not w and (e.endswith("/") or os.path.isdir(real)):
+                    folders.append(real)
+                    if os.path.isdir(real):
+                        w = _folder_way(real, roots, folders)
+            if w:
+                return w, folders
+    return "", folders
 
 
 def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, str],
@@ -528,13 +559,18 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
     tmp = _darwin_user_dir("DARWIN_USER_TEMP_DIR") if sys.platform == "darwin" else ""
     places += [("the per-user temp folder", tmp)] if tmp else []
     places.append(("phiward's tool folder", os.path.join(_real_home(env), ".phiward", "tools")))
-    way, folders = _gateway_places(cfg)
+    roots: Dict[str, str] = {}
     for name, p in places:
-        for x in dict.fromkeys([os.path.normpath(p), os.path.realpath(p)]):
-            if way is None or any(config._deny_inside(g, x) for g in way) or any(
-                    config._deny_inside(x, f) for f in folders):
-                return COMMAND_STEP.format(name)
-    return ""
+        roots.setdefault(os.path.realpath(p), name)
+    try:
+        w, folders = _gateway_way(cfg, list(roots))
+    except OSError as e:
+        return COMMAND_LOOK.format(e.filename or "a place")
+    for r, name in roots.items():
+        if (w and config._deny_inside(os.path.realpath(w), r)) or any(
+                config._deny_inside(r, f) for f in folders):
+            return COMMAND_STEP.format(name)
+    return COMMAND_STEP.format(places[0][0]) if w else ""
 
 
 def _folder_checks(full: str, cfg: config.Config, env: Dict[str, str]) -> Tuple[str, str]:

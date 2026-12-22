@@ -52,21 +52,26 @@ in the project is a link; replace it with a real file or folder
 **A place the session writes that holds a gateway program.** Launch refuses to start when the
 project, a `[launch] write_to` folder, the spool, the macOS per-user temp folder or phiward's tool
 folder holds, or is inside, a script or folder that `[broker] commands` of your user config names
-by path, or a program the gateway would run from such a folder or find by its name on the
-broker's `PATH`. A path not made yet counts, and so does a link on the path in such a place (or
-a link loop). Doctor says the same. The gateway runs those programs on protected data, and a session
+by path, or a program the gateway would run from such a folder (or a subfolder) or find by its
+name on the broker's `PATH`. Each link on the way counts, also one in the middle of a chain, and
+so does a path not made yet. For a name, so does each `PATH` folder up to the one that holds the
+program: the session could put its own program first. Doctor says the same. The gateway runs those programs on protected data, and a session
 writes those places as a whole, so it could change one and run its own code there. The message
 names the place, then says: holds, or is inside, a program of [broker] commands or a link on its path, which the gateway runs on protected data, and the session writes it; keep your scripts apart from the places a session writes (the project, [launch] write_to, the spool, phiward's tool folder, the macOS per-user temp folder): move them, set their new place in [broker] commands, run `phiward pin` and restart the broker, or start the tool elsewhere
+
+When phiward cannot look at the way (a folder it cannot read, a link loop), launch does not
+start either. The message names the place, then says: on the way to a program of [broker] commands, so it cannot tell whether the session could change that program; make that way readable to you and free of link loops, or take the entry out of [broker] commands, run `phiward pin` and restart the broker
 
 A path in a project's own `.phiward.toml` list does not count: that list only narrows which
 programs run (with no user list, any program may run anyway).
 
 **A `[launch] write_to` folder the session may not write** (a link, a file, a folder above or
 inside a protected path, your home or a dot-folder in it, a `PATH` folder, the spool, a
-`[broker] write_to` folder, a folder that holds or is inside a `[broker] commands` program). The message names the entry and why, and ends:
+`[broker] write_to` folder). The message names the entry and why, and ends:
 ; fix or remove it in [launch] write_to of the user config
 
-An entry that does not exist is skipped with a NOTE. With a listed folder, `--tool claude` gets
+One that holds or is inside a `[broker] commands` program gets the message of the gateway program
+above. An entry that does not exist is skipped with a NOTE. With a listed folder, `--tool claude` gets
 `--add-dir` after your arguments, so a `--` among them is refused with the message below, on
 every platform. Details: [launch.md](launch.md#more-folders-to-write).
 
