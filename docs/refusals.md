@@ -99,7 +99,9 @@ and says:
   The command moves it next to the work tree that holds the git folder (the project folder,
   for the project's own). If every such folder also holds a healthy
   submodule (or `.git/modules` holds that many submodules itself), the message asks you to move
-  the files that do not belong there yourself. A folder there that launch cannot read is
+  the files that do not belong there yourself. Launch stops looking where the limit is
+  reached, so a healthy submodule deeper in that folder may not have been found yet: look
+  inside the folder before you run the command. A folder there that launch cannot read is
   skipped: git cannot read it either.
 
 A hook that is a plain link into the project (`.git/hooks/pre-commit ->

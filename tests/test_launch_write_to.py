@@ -465,7 +465,10 @@ def test_a_git_folder_in_a_listed_folder_named_by_a_git_file_in_the_project_is_k
     missing control file: on macOS it cannot be made; on Linux launch makes nothing in a
     listed folder, so it can be, and the report at the end names it. big-submodule: the git
     folder holds a submodule whose LFS store is past the walk limit; the report never enters
-    it, and where it stops at its limit (many files made in `info`) it says so."""
+    it, and where it stops at its limit (many files made in `info`) it says so. A `.git` file
+    made in the project is named too (Linux, where the report is): its gitdir outside the listed
+    folders, missing, not a gitdir line, or a second name of the git folder; and a new worktree
+    entry in the git folder names its `gitdir` file, not the project's `.git`."""
     s = folder(tree)
     store = s / "store.git"
     (store / "objects").mkdir(parents=True)
@@ -493,7 +496,19 @@ def test_a_git_folder_in_a_listed_folder_named_by_a_git_file_in_the_project_is_k
             "    print('MOVED')\nexcept OSError:\n    pass\n")
     made = [store / "commondir", store / "config.worktree", store / "shallow",
             store / "info" / "exclude", store / "objects" / "info" / "alternates"]
-    _code, out = _launch(tree, move + many + _tries([str(s / "ok.txt")] + [
+    other = tree / "other.git"
+    (other / "objects").mkdir(parents=True)
+    (other / "HEAD").write_text("ref: refs/heads/main\n")
+    repo = tree / "repo"
+    dotgits = {repo / "a" / ".git": f"gitdir: {other}\n", repo / "b" / ".git":
+               f"gitdir: {tree / 'none.git'}\n", repo / "c" / ".git": "no gitdir here\n",
+               repo / "d" / ".git": f"gitdir: {store}\n"}
+    write = ("import os\nfor p, t in %r:\n    try:\n        os.makedirs(os.path.dirname(p), "
+             "exist_ok=True)\n        open(p, 'w').write(t)\n        print('DONE', p)\n"
+             "    except OSError:\n        print('REFUSED', p)\n"
+             % ([(str(k), v) for k, v in dotgits.items()],))
+    made.append(store / "worktrees" / "w" / "gitdir")
+    _code, out = _launch(tree, move + many + write + _tries([str(s / "ok.txt")] + [
         str(t) for t in targets + made]), pre=pre)
     assert f"DONE {s / 'ok.txt'}" in out, out
     for t in targets:
@@ -504,6 +519,9 @@ def test_a_git_folder_in_a_listed_folder_named_by_a_git_file_in_the_project_is_k
         assert (f"DONE {m}" in out and f"  {m}\n" in report) if LINUX else _refused(out, m), \
             (m, out)
     assert "lfs" not in report, out
+    for d in dotgits if LINUX else []:  # macOS keeps git control files by name, anywhere
+        assert f"  {d}\n" in report, (d, out)
+    assert f"  {repo / '.git'}\n" not in report, out
     assert (f"did not look at all of the git control files of {store}" in out) == \
         (LINUX and shape == "big-submodule"), out
 

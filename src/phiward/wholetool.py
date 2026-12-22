@@ -2269,6 +2269,11 @@ def _git_snapshot(project: str, within: Sequence[str],
         out[q] = value
         return True
 
+    # each `.git` file or link, also one whose gitdir is outside `within`, missing or not a
+    # gitdir line, and a second name of a git folder (git_walk takes each git folder once)
+    for gd, entry in gits:
+        if os.path.islink(entry) or not os.path.isdir(entry):
+            put(gd, entry, _digest(entry))
     folders: List[Tuple[str, str]] = []
     for kind, gd, q in git_walk(gits):
         if kind == "wide":
@@ -2276,8 +2281,7 @@ def _git_snapshot(project: str, within: Sequence[str],
             if note not in notes:
                 notes.append(note)
         elif kind == "git":
-            if q != gd and os.path.lexists(q):  # the `.git` file or link of the work tree
-                put(gd, q, _digest(q))
+            continue
         elif not _no_link_on_path(os.path.dirname(q)):
             put(gd, q, "link on the path")
         elif kind != "entry" or os.path.islink(q) or not os.path.isdir(q):
@@ -2287,9 +2291,9 @@ def _git_snapshot(project: str, within: Sequence[str],
     for gd, q in folders:  # after every single entry, so a full folder cannot hide one
         if put(gd, q, "dir"):
             for dirpath, dirs, files in os.walk(q, followlinks=False):
-                    if not all(put(gd, os.path.join(dirpath, n),
-                                   _digest(os.path.join(dirpath, n))) for n in dirs + files):
-                        break
+                if not all(put(gd, os.path.join(dirpath, n),
+                               _digest(os.path.join(dirpath, n))) for n in dirs + files):
+                    break
     return out
 
 
