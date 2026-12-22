@@ -435,7 +435,7 @@ def test_accept_never_writes_a_claude_json_that_a_start_refuses(tree):
     launch(tree, code)
     qid = ag(tree, "carryover", "show", "--tool", "claude")[1].split()[0]
     code, out, err = ag(tree, "carryover", "accept", qid, "--tool", "claude")
-    assert code == 1 and "a number is out of range" in err, out + err
+    assert code == 1 and "Infinity is not JSON" in err, out + err
     assert launch(tree, "print('RAN')")[1].strip() == "RAN"
 
 
@@ -448,3 +448,73 @@ def test_a_damaged_claude_json_can_be_added_again(tree, damaged):
     assert "add or accept it again" in launch(tree, "print('RAN')")[2]
     assert add(tree, mine, ".claude.json")[0] == 0
     assert "FAKE-srv" in sees(tree, ".claude.json")
+
+
+def every_file(top):
+    return {str(p.relative_to(top)): p.read_bytes() for p in Path(top).rglob("*") if p.is_file()}
+
+
+def test_a_claude_json_too_large_once_written_is_refused_and_the_step_works(tree, monkeypatch):
+    """`add` merges the keys and writes them longer than the source has them."""
+    monkeypatch.setattr(carryover, "MAX_FILE", 4000)
+    store = carryover.Store("claude", str(tree / "home"))
+
+    def mine(srv, pad):
+        return str(put(tree / "pub" / ".claude.json",
+                       '{"mcpServers":{"%s":{"command":"x","args":["%s"]}}}' % (srv, pad)))
+
+    store.add(mine("FAKE-one", "x" * 2500))
+    before = every_file(store.dir)
+    for src in (mine("FAKE-two", "x" * 2500), mine("FAKE-two", "\u00e9" * 1500)):  # two adds; escapes
+        with pytest.raises(carryover.CarryoverError) as why:
+            store.add(src)
+        assert src in str(why.value) and "larger than" in str(why.value) and ".phiward-" not in str(why.value)
+        assert every_file(store.dir) == before  # the record too, and nothing staged is left
+        store.check_start()
+    # the step, each way: keys taken out of the source; the trusted file moved away first
+    store.add(mine("FAKE-two", "x" * 100))
+    os.rename(os.path.join(store.trusted, ".claude.json"), tree / "pub" / "moved.json")
+    store.add(mine("FAKE-three", "x" * 2500))
+    store.check_start()
+    assert "FAKE-three" in (Path(store.trusted) / ".claude.json").read_text()
+
+
+def test_an_accept_that_fails_in_one_item_changes_nothing(tree, monkeypatch):
+    store = carryover.Store("claude", str(tree / "home"))
+    mine = {"projects": {"/FAKE-p": {"allowedTools": ["x" * 3500]}}}
+    store.add(str(put(tree / "pub" / ".claude.json", json.dumps(mine))))
+    store.add(str(put(tree / "pub" / "CLAUDE.md", "mine")))
+    base(tree).mkdir(parents=True)
+    run = str(base(tree) / "runs" / "FAKE-run")
+    store.start(str(base(tree)), run, edit=lambda data: None)
+    cfg = Path(run) / "config"
+    (cfg / "CLAUDE.md").write_text("theirs")
+    data = json.loads((cfg / ".claude.json").read_text())
+    data["mcpServers"] = {"FAKE-two": {"args": ["x" * 800]}}
+    (cfg / ".claude.json").write_text(json.dumps(data))
+    store.end(str(base(tree)))
+    (qid, entry), = store.entries()
+    before = every_file(store.dir)
+    monkeypatch.setattr(carryover, "MAX_FILE", 4000)
+    with pytest.raises(carryover.CarryoverError, match="larger than .*by name"):
+        store.accept(qid)
+    assert every_file(store.dir) == before
+    store.accept(qid, ["CLAUDE.md"])  # the step
+    assert (Path(store.trusted) / "CLAUDE.md").read_text() == "theirs"
+    store.check_start()
+
+
+def test_settings_just_under_the_limit_start_every_time(tree, monkeypatch):
+    """What launch adds makes the session's file larger than the limit; the trusted one stays."""
+    monkeypatch.setattr(carryover, "MAX_FILE", 4000)
+    store = carryover.Store("claude", str(tree / "home"))
+    mine = put(tree / "pub" / "settings.json", RULE + ', "pad": "' + "x" * 3900 + '"}')
+    store.add(str(mine))
+    base(tree).mkdir(parents=True)
+    for n in range(3):
+        run = base(tree) / "runs" / f"FAKE-{n}"
+        store.start(str(base(tree)), str(run), edit=lambda data: data.update(added="y" * 500))
+        text = (run / "config" / "settings.json").read_text()
+        assert len(text) > 4000 and "FAKE-rule" in text and "yyy" in text
+        assert store.end(str(base(tree))) == []  # nothing changed: nothing is reported
+        assert (Path(store.trusted) / "settings.json").read_bytes() == mine.read_bytes()

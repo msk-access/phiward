@@ -32,7 +32,7 @@ import stat
 import sys
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple, Union
 
 from phiward import claude_settings, safeio
 
@@ -754,9 +754,10 @@ def _settings_shape(data: dict) -> str:
     return ""
 
 
-def _claude_settings_object(path: str) -> dict:
+def _claude_file(name: str, path: str) -> dict:
+    """The settings.json or .claude.json at `path` as a start reads it (`name` says which)."""
     data = _claude_object(path)
-    why = _settings_shape(data)
+    why = _settings_shape(data) if name == SETTINGS else ""
     if why:
         raise _Unreadable(why)
     return data
@@ -882,7 +883,7 @@ class Store:
             return {}
         path = os.path.join(self.trusted, name)
         try:
-            return (_claude_settings_object if name == SETTINGS else _claude_object)(path)
+            return _claude_file(name, path)
         except _Unreadable as exc:
             step = SETTINGS_STEP if name == SETTINGS else MAIN_STEP
             raise CarryoverError(f"{_esc(path)} cannot be used: {exc}. "
@@ -1253,9 +1254,13 @@ class Store:
                 out.append((q, c))
         return out
 
-    def _put_trusted(self, items: List[Tuple[str, str]], m: dict) -> None:
+    def _put_trusted(self, items: List[Tuple[str, Union[str, dict]]], m: dict,
+                     main_refused: str = "") -> None:
         """Copy each (name, source) into the trusted copy, all or nothing; links and hard links
-        are never trusted. A source of "" removes the name."""
+        are never trusted. A source of "" removes the name; a dict is written as JSON. The
+        staged settings.json and .claude.json are read here as a start reads them, so nothing is
+        let in that a start refuses. `main_refused`: the message for .claude.json, with the
+        step (`{why}` in it)."""
         for name, _src in items:
             if name not in self.spec.trusted_names():
                 raise CarryoverError(f"{_esc(name)} is not an instruction or settings name of "
@@ -1265,17 +1270,22 @@ class Store:
         try:
             for name, src in items:
                 tmp = ""
-                if src:
+                if src != "":
                     tmp = os.path.join(self.trusted, f".phiward-{secrets.token_hex(6)}")
                     staged.append((name, tmp))
-                    _copy(src, tmp)  # by descriptor; refuses hard links, special files, huge trees
-                    if name == SETTINGS:
-                        try:
-                            _claude_settings_object(tmp)
-                        except _Unreadable as exc:
-                            raise CarryoverError(
-                                f"{_esc(src)} cannot be used as {name}: {exc}. Nothing was changed. "
-                                "Correct that file, then run the same command again") from exc
+                    if not isinstance(src, dict):
+                        _copy(src, tmp)  # by descriptor; refuses hard links, special files, huge trees
+                    try:
+                        if isinstance(src, dict):
+                            _write_json(tmp, src)
+                        if name in (SETTINGS, self.spec.json_main):
+                            _claude_file(name, tmp)
+                    except (_Unreadable, RecursionError) as exc:
+                        why = str(exc) if isinstance(exc, _Unreadable) else claude_settings.json_reason(exc)
+                        raise CarryoverError(
+                            main_refused.replace("{why}", why) if isinstance(src, dict) else
+                            f"{_esc(src)} cannot be used as {name}: {why}. Nothing was changed. "
+                            "Correct that file, then run the same command again") from exc
                     sig = signature(tmp)
                     if _has_link(sig) or (sig and TOO_LARGE in sig):
                         raise CarryoverError(f"{_esc(name)} is or holds a link, or is too large; it "
@@ -1332,7 +1342,7 @@ class Store:
             rels = [r for r in c.get("paths", []) if isinstance(r, str) and r in self.spec.instructions
                     and (not only or r in only)]
             copied = set(c.get("copied", []))
-            items = []
+            items: List[Tuple[str, Union[str, dict]]] = []
             for r in rels:
                 f = os.path.join(qdir, "files", r)
                 if r in copied and os.path.lexists(f):
@@ -1354,19 +1364,11 @@ class Store:
                 obj = self._merge_base(m)
                 for ch in changes:
                     _set(obj, ch["key"], ch.get("value"))
-                why = _unwritable(obj)
-                if why:
-                    raise CarryoverError(f"the {self.spec.json_main} keys of this entry cannot be "
-                                         f"kept: {why}. Nothing was changed. Accept the other items "
-                                         "by name")
-                tmpj = os.path.join(self.dir, f".phiward-{secrets.token_hex(6)}.json")
-                _write_json(tmpj, obj)
-                items.append((self.spec.json_main, tmpj))
-            try:
-                self._put_trusted(items, m)
-            finally:
-                if changes and os.path.lexists(tmpj):
-                    os.unlink(tmpj)
+                items.append((self.spec.json_main, obj))
+            self._put_trusted(items, m, f"the {self.spec.json_main} keys of this entry cannot be "
+                              "kept: with them, the trusted file cannot be used ({why}). Nothing was "
+                              "changed. Accept the items you need by name, without the key that "
+                              "causes it")
             self._save(m)
         if only:  # what was not named stays in quarantine
             rest_paths = [r for r in c.get("paths", []) if r not in only]
@@ -1422,13 +1424,14 @@ class Store:
                     if v is not None:
                         _set(obj, list(p), v)
                         taken.append(".".join(p))
-            tmpj = os.path.join(self.dir, f".phiward-{secrets.token_hex(6)}.json")
-            _write_json(tmpj, obj)
-            try:
-                self._put_trusted([(self.spec.json_main, tmpj)], m)
-            finally:
-                if os.path.lexists(tmpj):
-                    os.unlink(tmpj)
+            main = self.spec.json_main
+            self._put_trusted([(main, obj)], m,
+                              f"{_esc(src)} cannot be added to {main}: with its keys, the trusted "
+                              "file cannot be used ({why}). Nothing was changed. Take keys you do "
+                              "not need out of your file, or first move "
+                              f"{_esc(os.path.join(self.trusted, main))} to a folder outside "
+                              "~/.phiward (its keys are then no longer used); then run the same "
+                              "command again")
             self._save(m)
         return ", ".join(taken) or "nothing"
 
