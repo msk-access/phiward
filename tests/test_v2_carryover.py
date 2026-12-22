@@ -518,3 +518,24 @@ def test_settings_just_under_the_limit_start_every_time(tree, monkeypatch):
         assert len(text) > 4000 and "FAKE-rule" in text and "yyy" in text
         assert store.end(str(base(tree))) == []  # nothing changed: nothing is reported
         assert (Path(store.trusted) / "settings.json").read_bytes() == mine.read_bytes()
+
+
+@needs_confine
+@pytest.mark.parametrize("how", ["deleted", "changed"])
+@pytest.mark.parametrize("command", ["add", "accept"])
+def test_add_and_accept_say_which_other_trusted_file_is_gone(tree, command, how):
+    """They save the record, so the next start does not say it."""
+    mine = put(tree / "pub" / "settings.json", RULE + "}")
+    assert add(tree, mine)[0] == 0
+    launch(tree, writes("CLAUDE.md", "theirs"))
+    qid = ag(tree, "carryover", "show", "--tool", "claude")[1].split()[0]
+    trusted = store_dir(tree) / "trusted" / "settings.json"
+    trusted.unlink() if how == "deleted" else trusted.write_text("{}")
+    if command == "add":
+        code, out, err = add(tree, put(tree / "pub" / "CLAUDE.md", "mine"), "CLAUDE.md")
+    else:
+        code, out, err = ag(tree, "carryover", "accept", qid, "--tool", "claude")
+    assert code == 0 and "the trusted copy of settings.json is missing or damaged" in err, out + err
+    code, out, err = add(tree, mine)  # the step: that file itself is not named again
+    assert code == 0 and "missing or damaged" not in err, out + err
+    assert "FAKE-rule" in sees(tree, "settings.json")

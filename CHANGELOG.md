@@ -45,6 +45,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `~/.phiward/carryover/claude/trusted/settings.json`: when your rules are not in it, add your
   file again. An older phiward on the same home folder still writes that copy, so upgrade it
   on each machine.
+- `phiward carryover add` and `accept` say when another trusted file is missing or was changed on
+  disk. Before, they dropped it from the record and no later start named it.
 - `doctor`, `install` and `mcp` name the line and column of a Claude Code JSON file they cannot
   read.
 

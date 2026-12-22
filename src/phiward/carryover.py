@@ -771,6 +771,11 @@ def _esc(s: str) -> str:
     return s.encode("unicode_escape").decode("ascii")
 
 
+def _lost_note(names: Sequence[str]) -> str:
+    return (f"the trusted copy of {', '.join(_esc(n) for n in names)} is missing or damaged; it is "
+            "not used (add or accept it again)")
+
+
 # -- the trusted state ------------------------------------------------------------------------------
 
 # what to do about a trusted settings.json, and a trusted .claude.json, that cannot be used (`add`
@@ -803,6 +808,7 @@ class Store:
         self.manifest_path = os.path.join(self.dir, "manifest.json")
         self._run_fd: Optional[int] = None
         self.run = ""
+        self.lost: List[str] = []  # trusted items the last command found missing or changed
 
     # the record: {"version": 5, "paths": {name: sig|None}}; a session's record, in sessions/<id>:
     # {"config": path, "built": {name: sig}, "json_built": object}
@@ -869,9 +875,9 @@ class Store:
             elif sig is not None and signature(os.path.join(self.trusted, rel)) != sig:
                 m["paths"][rel] = None
                 bad.append(rel)
+        self.lost = bad
         if bad:
-            msgs.append(f"phiward launch: the trusted copy of {', '.join(_esc(b) for b in bad)} "
-                        "is missing or damaged; it is not used (add or accept it again)")
+            msgs.append(f"phiward launch: {_lost_note(bad)}")
         return m, msgs
 
     # -- start ----------------------------------------------------------------------------------------
@@ -1312,6 +1318,8 @@ class Store:
             if tmp:
                 os.rename(tmp, dst)
             m["paths"][name] = signature(dst) if tmp else None
+        put = {name for name, _ in items}
+        self.lost = [n for n in self.lost if n not in put]
 
     def _merge_base(self, m: dict) -> dict:
         """The trusted .claude.json, for `add` and `accept` to write keys into. One changed on
@@ -1995,6 +2003,12 @@ an agent tool.
 """
 
 
+def _say_lost(store: Store) -> None:
+    """`add` and `accept` save the record without these items, so no later start names them."""
+    if store.lost:
+        sys.stderr.write(f"phiward carryover: {_lost_note(store.lost)}\n")
+
+
 def main(argv: List[str]) -> int:
     from phiward import wholetool
     args = list(argv)
@@ -2036,6 +2050,7 @@ def main(argv: List[str]) -> int:
     try:
         if args[:1] == ["accept"] and len(args) >= 2:
             done = store.accept(args[1], args[2:])
+            _say_lost(store)
             sys.stdout.write(f"accepted {len(done)} item(s); they are now the trusted state\n")
             return 0
         if args[:1] == ["add"] and len(args) in (2, 4) and (len(args) == 2 or args[2] == "--as"):
@@ -2052,6 +2067,7 @@ def main(argv: List[str]) -> int:
             # copied from the resolved path that was checked
             as_name = args[3] if len(args) == 4 else os.path.basename(src)
             name = store.add(os.path.realpath(src), as_name)
+            _say_lost(store)
             if store.spec.json_main and as_name == store.spec.json_main:
                 sys.stdout.write(f"added these keys of {as_name} to the trusted copy: {name}. "
                                  "Every later session starts with them; the `env` and header "
