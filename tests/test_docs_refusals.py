@@ -20,6 +20,7 @@ MESSAGES = {
     "launch, a project folder": wholetool.PROJECT_STEP.split("{}")[1],
     "launch, a protected path": wholetool.PROTECTED_STEP,
     "launch, a link": wholetool.LINK_STEP.split("{}")[1],
+    "launch, a gateway program": wholetool.COMMAND_STEP.split("{} ")[1],
     "launch, a [launch] write_to folder": wholetool.WRITE_TO_STEP.split("{}")[2],
     "launch, PHIWARD_SPOOL": wholetool.SPOOL_STEP.split("{}")[2],
     "proxy, plain HTTP": netproxy.ONLY_CONNECT,

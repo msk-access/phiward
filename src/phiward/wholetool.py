@@ -84,7 +84,8 @@ read protected data. It works with protected data only through the gateway (`phi
 
 Start it from the project folder, in your own terminal. It refuses to start in /, in your
 home or a folder above it, in a dot folder of your home, in a folder that holds a phiward
-folder, or in a folder inside or above protected data. It also refuses when the config has a
+folder, when a place it writes holds or is inside a program the gateway runs for [broker] commands, or in a
+folder inside or above protected data. It also refuses when the config has a
 problem or when no protected paths are configured. An activated .venv puts a project folder on
 PATH, which launch refuses: run `deactivate` first, and in the session use .venv/bin/python or
 uv run.
@@ -288,6 +289,14 @@ PROJECT_STEP = "this folder cannot be the project ({}); start the tool in a proj
 PROTECTED_STEP = ("this folder is inside or above a protected path; start the tool in a project "
                   "folder")
 LINK_STEP = "{} in the project is a link; replace it with a real file or folder"
+# a program of the user's `[broker] commands` in a place the session writes: the gateway runs it
+# on protected data, so a session that changed it would run its own code there
+COMMAND_STEP = ("{} holds, or is inside, a program of [broker] commands or a link on its path, "
+                "which the gateway runs on protected data, and the session writes it; keep your "
+                "scripts apart from the places a session writes (the project, [launch] write_to, "
+                "the spool, phiward's tool folder, the macOS per-user temp folder): move them, "
+                "set their new place in [broker] commands, run `phiward pin` and restart the "
+                "broker, or start the tool elsewhere")
 DASH_DASH = ("launch passes --add-dir (for [launch] write_to) or --settings to Claude Code as the "
              "last arguments, so `--` cannot be among them: drop the `--` and put the prompt last")
 CLAUDE_STEP = ("run Claude Code's own program directly (the native binary, or the npm package's "
@@ -427,6 +436,84 @@ def _path_step(entry: str, env: Dict[str, str], shown: str = "") -> str:
         return why + (f"Run `deactivate` (or take {name} off PATH), then start again; in the "
                       "session, use .venv/bin/python or uv run")
     return why + f"Take {name} off PATH (direnv: `direnv deny`), then start again"
+
+
+def _way(path: str) -> Optional[List[str]]:
+    """Each place the kernel passes to reach the absolute `path`, in its order: each name
+    where it lies (a link there could be changed) and the folder or file it leads to, a `..`
+    taken after the link before it. None when a link loop stops the walk: where it leads is
+    unknown."""
+    here, out = "/", []
+    for part in path.split("/"):
+        if part in ("", "."):
+            continue
+        at = os.path.normpath(os.path.join(here, part))
+        here = os.path.realpath(at)
+        if os.path.islink(here):  # realpath stops at a loop
+            return None
+        out += [at, here]
+    return out
+
+
+def _gateway_places(cfg: config.Config) -> Tuple[Optional[List[str]], List[str]]:
+    """What the gateway may run for the user's `[broker] commands` (a repo list only narrows,
+    run.listed_run_path): every place on the way to each path entry, and to each file of a
+    listed folder and each bare name as the broker finds them (`broker._folder_files`, its
+    PATH); and the listed folders themselves (both spellings). By path, so an entry not made
+    yet counts. (None, []) when a link loop stops a walk."""
+    from phiward import broker
+    places: List[str] = []
+    folders: List[str] = []
+    path = None
+    for entry in cfg.user_commands or []:
+        names = config.COMMAND_PRESETS.get(entry[1:], ()) if entry.startswith("@") else (entry,)
+        for e in names:
+            if "/" in e:
+                full = os.path.expanduser(e)
+                if not full.startswith("/"):
+                    continue  # names nothing (the config check refuses it)
+                way = _way(full)
+                if way is None:
+                    return None, []
+                if way and (e.endswith("/") or os.path.isdir(way[-1])):
+                    folders += way[-2:]
+                    files = [f for f in broker._folder_files(way[-1]) if f.startswith("/")]
+                else:
+                    files = []
+            else:
+                if path is None:
+                    path = broker.program_path()
+                found = shutil.which(e, path=path)
+                way, files = [], [found] if found else []
+            places += way
+            for f in files:
+                w = _way(os.path.abspath(f))
+                if w is None:
+                    return None, []
+                places += w
+    return places, folders
+
+
+def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, str],
+                          cfg: config.Config) -> str:
+    """The refusal when a place the session writes (the project, the `[launch] write_to`
+    folders kept, the spool, the macOS per-user temp folder, the tool folders under
+    ~/.phiward/tools) holds a program of the user's `[broker] commands` or a place on its way
+    (a link too), or is inside a listed folder; else "". Launch and doctor both say it."""
+    places = [("this folder (the project)", project)]
+    places += [(f"[launch] write_to {p}", p) for p in listed]
+    spool = config.spool_dir(env)
+    places.append((f"the spool {spool}", spool))
+    tmp = _darwin_user_dir("DARWIN_USER_TEMP_DIR") if sys.platform == "darwin" else ""
+    places += [("the per-user temp folder", tmp)] if tmp else []
+    places.append(("phiward's tool folder", os.path.join(_real_home(env), ".phiward", "tools")))
+    way, folders = _gateway_places(cfg)
+    for name, p in places:
+        for x in dict.fromkeys([os.path.normpath(p), os.path.realpath(p)]):
+            if way is None or any(config._deny_inside(g, x) for g in way) or any(
+                    config._deny_inside(x, f) for f in folders):
+                return COMMAND_STEP.format(name)
+    return ""
 
 
 def _folder_checks(full: str, cfg: config.Config, env: Dict[str, str]) -> Tuple[str, str]:
@@ -2401,6 +2488,9 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         if info is not None:
             info["write_to"], info["notes"] = list(listed), notes
         _scan_tops(cfg, project, listed)
+    why = gateway_program_place(project, listed, env, cfg)
+    if why:
+        raise LaunchError(why)
     if project in cfg.no_phi_folders:  # Mode A's opt-out; launch stays all or nothing
         sys.stderr.write("phiward launch: NOTE: the operator lists this folder in [no_phi] "
                          "folders; launch confines it all the same (plain claude here is "

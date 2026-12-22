@@ -231,6 +231,131 @@ def test_a_listed_folder_that_may_not_be_written_stops_the_start(tree, monkeypat
         assert "[broker] write_to" in msg.split(STEP)[0].split(str(entry), 1)[1], msg
 
 
+def _script(d, name="count.sh"):
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text("#!/bin/sh\n")
+    return d / name
+
+
+def _linked_in(t, place, name):
+    """A link in a place the session writes to a folder outside it: the gateway follows it at
+    each request, and the session could point it elsewhere."""
+    real = t / "opt" / "tools"
+    _script(real)
+    place.mkdir(parents=True, exist_ok=True)
+    os.symlink(real, place / name)
+    return place / name
+
+
+def _loop(t):
+    """A link loop through the project on the entry's path: realpath cannot follow it."""
+    folder(t, "opt")
+    os.symlink(t / "repo" / "m", t / "opt" / "l")
+    os.symlink(t / "opt" / "l", t / "repo" / "m")
+    return f"{t / 'opt' / 'l' / 'x'}/"
+
+
+def _listed_place(t, entry, place=None):
+    """`[launch] write_to` holds `place` (the entry's own folder by default)."""
+    listed(place or t / "sib")
+    return entry
+
+
+def _temp(t):
+    return f"{wholetool._darwin_user_dir('DARWIN_USER_TEMP_DIR')}/phiward-made-up/x.sh"
+
+
+def _dotdot(t):
+    """`opt/lnk/../tools/` with `opt/lnk` -> `repo/sub`: the kernel follows the link before the
+    `..`, so the gateway's folder is `repo/tools`, not `opt/tools`."""
+    _script(t / "opt" / "tools")
+    _script(t / "repo" / "tools")
+    folder(t, "repo/sub")
+    os.symlink(t / "repo" / "sub", t / "opt" / "lnk")
+    return f"{t / 'opt' / 'lnk'}/../tools/"
+
+
+def _link_out(t):
+    """A listed folder outside the project with a program that is a link to a script in it."""
+    folder(t, "opt/tools")
+    os.symlink(_script(t / "repo"), t / "opt" / "tools" / "count.sh")
+    return f"{t / 'opt' / 'tools'}/"
+
+
+def _bare(t):
+    """A bare name: the broker's PATH folder (`home/bin`, see the test) holds a link to a script
+    in the project."""
+    folder(t, "home/bin")
+    script = _script(t / "repo")
+    script.chmod(0o755)  # what the broker finds on PATH is a program
+    os.symlink(script, t / "home" / "bin" / "count.sh")
+    return "count.sh"
+
+
+PROJECT = "this folder (the project)"
+# each case: the user list's entry, the project (default: repo), PHIWARD_SPOOL, the place named
+GATEWAY_PLACES = {
+    "a listed script": lambda t: (_script(t / "repo" / "bin"), None, None, PROJECT),
+    "a listed folder": lambda t: (f"{folder(t, 'repo/bin')}/", None, None, PROJECT),
+    "a listed script not made yet": lambda t: (t / "repo" / "bin" / "new.sh", None, None, PROJECT),
+    "inside a listed folder": lambda t: (f"{t / 'tools'}/", folder(t, "tools/proj"), None, PROJECT),
+    "a link in it to a listed folder":
+        lambda t: (f"{_linked_in(t, t / 'repo', 'tools')}/", None, None, PROJECT),
+    "a listed script under a link in it":
+        lambda t: (_linked_in(t, t / "repo", "lk") / "count.sh", None, None, PROJECT),
+    "a link loop through it": lambda t: (_loop(t), None, None, PROJECT),
+    "a [launch] write_to folder that holds a listed script":
+        lambda t: (_listed_place(t, _script(t / "sib" / "bin")), None, None, "[launch] write_to"),
+    "a [launch] write_to folder inside a listed folder":
+        lambda t: (_listed_place(t, f"{t / 'tools'}/", folder(t, "tools/sub")), None, None,
+                   "[launch] write_to"),
+    "a link in the spool to a listed folder":
+        lambda t: (f"{_linked_in(t, t / 'own-spool', 'lk')}/", None, t / "own-spool",
+                   "the spool"),
+    "in the per-user temp folder": lambda t: (_temp(t), None, None, "the per-user temp folder"),
+    "a listed folder not made yet": lambda t: (f"{t / 'repo' / 'new'}/", None, None, PROJECT),
+    "a `..` after a link on the way": lambda t: (_dotdot(t), None, None, PROJECT),
+    "a link in a listed folder into it": lambda t: (_link_out(t), None, None, PROJECT),
+    "a bare name found through a link into it": lambda t: (_bare(t), None, None, PROJECT),
+    "in phiward's tool folder": lambda t: (f"{t / 'home' / '.phiward' / 'tools' / 'x'}/", None,
+                                           None, "phiward's tool folder")}
+
+
+@pytest.mark.parametrize("case", sorted(GATEWAY_PLACES))
+def test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start(
+        tree, case, monkeypatch):
+    """The gateway runs the programs of the user's `[broker] commands` on protected data; a
+    session that could change one, or a link on its path, would run its own code there. Launch
+    refuses to start, and doctor says the same."""
+    if "temp" in case and sys.platform != "darwin":
+        pytest.skip("the per-user temp folder is a write place on macOS only")
+    from phiward import broker
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": str(tree / "home" / "bin")})
+    entry, cwd, spool, name = GATEWAY_PLACES[case](tree)
+    user(f"[broker]\ncommands = ['{entry}']\n")
+    project = cwd or tree / "repo"
+    env = dict(os.environ, **({"PHIWARD_SPOOL": str(spool)} if spool else {}))
+    with pytest.raises(wholetool.LaunchError) as exc:
+        build(tree, cwd=project, env=env)
+    msg = str(exc.value)
+    tail = wholetool.COMMAND_STEP.split("{}")[1]
+    assert msg.startswith(name) and msg.endswith(tail), msg
+    assert not os.path.exists(tool_folder(env)), "a run folder was made"
+    lines = doctor.launch_report(str(project), str(tree / "home"), config.load(str(project)),
+                                 env)
+    assert any("launch would refuse" in x and msg in x for x in lines), lines
+
+
+@needs_confine
+def test_a_repo_lists_script_does_not_stop_the_start(tree):
+    """A `.phiward.toml` list only narrows: what runs is the user list's path (or, with none,
+    any program anyway), so a script it names may be the agent's to change."""
+    _script(tree / "repo" / "bin")
+    (tree / "repo" / ".phiward.toml").write_text(
+        f"[broker]\ncommands = ['{tree / 'repo' / 'bin' / 'count.sh'}']\n")
+    close(build(tree))
+
+
 def _spool_link_into_phiward(tree):
     folder(tree, "home/.phiward")
     os.symlink(tree / "home" / ".phiward", tree / "lnk")

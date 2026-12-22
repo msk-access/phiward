@@ -1457,6 +1457,9 @@ def launch_report(project: str, home: str, cfg: config.Config,
     listed, missing, _dropped, cannot = wt._sort_write_to(cfg, env, real)
     for entry, why in cannot:
         refused(wt.WRITE_TO_STEP.format(entry, why))
+    why = wt.gateway_program_place(real, listed, env, cfg)
+    if why:
+        refused(why)
     for m in missing:
         out.append(f"  NOTE: {wt.WRITE_TO_MISSING.format(m)}.")
     if cfg.launch_write_to:

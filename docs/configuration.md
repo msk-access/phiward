@@ -352,7 +352,8 @@ For `phiward run --remote HOST -- CMD` ([hpc.md](hpc.md)). User config only.
     the home folder or above it, a dot-folder of the home folder, in `~/Library`, is, holds or is
     inside a `PATH` folder (your home folder on `PATH` makes that every folder in it; an empty,
     relative or `..` `PATH` entry refuses every folder), holds a phiward file (the config, the
-    spool), or overlaps a `[broker] write_to` folder or a credential. On Linux that refuses `/tmp`: it holds the default
+    spool), holds or is inside a program `[broker] commands` names by path, or overlaps a
+    `[broker] write_to` folder or a credential. On Linux that refuses `/tmp`: it holds the default
     Kerberos ticket cache.
   - Not `[broker] write_to`: that one is the gateway's grant to write *inside* roots, hidden
     from a session; this one is what the session itself writes, and may never overlap a root or
@@ -415,8 +416,8 @@ The grants. Nothing asks the operator at run time: what is not written here is r
   When it is set, any other program is refused. A listed program starts in a private folder, not
   in the agent's: give paths in full. You approve the listed programs as they are:
   `phiward setup` does it when it writes the config, and `phiward pin` does it again. The broker
-  runs no listed program whose content differs from what you approved, and stops when one
-  changes while it runs. After you update a listed program, check it and run `phiward pin`, then
+  runs no listed program whose content differs from what you approved, and refuses requests
+  when one changes while it runs. After you update a listed program, check it and run `phiward pin`, then
   restart the broker. Approval is per node, in the node's own pins file
   (`pinned/<node>.toml` next to the config): the node is named by its host name, or on macOS by
   the computer's local host name only (System Settings > General > Sharing > Local hostname),
@@ -426,7 +427,11 @@ The grants. Nothing asks the operator at run time: what is not written here is r
   Approval covers every file of a listed folder and its subfolders, so keep
   a script's helpers there; a folder with more than 2000 files is never approved. Files and
   folders named by path, and listed programs you own, are protected from agent writes
-  (`(cd ~ && phiward install claude --user --write)`). `pin` and `doctor` find the programs on the running
+  (`(cd ~ && phiward install claude --user --write)`; run it again after you change the list).
+  `phiward launch` does not start when a place the session writes (the project, a `[launch]
+  write_to` folder, the spool, phiward's tool folder, the macOS per-user temp folder) holds or
+  is inside a file or folder named here, a program found in such a folder or by its name, or a
+  link on its path: keep your scripts where no session writes. `pin` and `doctor` find the programs on the running
   broker's `PATH`, and name any that are new, changed or not installed. **Set it when you work with real patient data**: without it, code
   that the agent writes can run on protected data and print what it reads in a form masking
   does not catch (for example encoded). A program that runs other code it is given (an
