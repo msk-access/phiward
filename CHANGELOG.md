@@ -491,10 +491,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   Before, a session could plant them, and a `git status` you ran in another terminal during the
   session ran what they named; the report at the end of the session named them only afterwards.
   They stay in `.git` and change nothing for git, except that `git rev-parse --git-common-dir`
-  and `--git-path` print absolute paths. Not covered: a nested repository the session makes and
-  stages into the index (docs/launch.md). Do not remove them while a session runs. Going back
-  to an older phiward needs no step for them: in a submodule's git folder, `commondir` is padded
-  with newlines, so an older phiward takes it as missing and still hides the main `.git`. Two
+  and `--git-path` print absolute paths, and that git ignores `core.bare` and `core.worktree`
+  while `commondir` is there (docs/launch.md says what to do in such a repository). Not
+  covered: a nested repository the session makes and stages into the index (docs/launch.md). Do
+  not remove them while a session runs. Going back to an older phiward needs no step for them:
+  in a submodule's git folder, `commondir` is padded with newlines, so an older phiward takes it
+  as missing and still hides the main `.git`. Two
   exceptions (docs/launch.md): a short `commondir` that `git submodule absorbgitdirs` moved
   there, and the `doctor` of 0.2.0b1, which warns about `.git/commondir` and says to remove the
   folder it names. That folder is your `.git`: never remove it.

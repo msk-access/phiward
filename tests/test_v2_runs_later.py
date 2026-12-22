@@ -549,8 +549,8 @@ def _git_folder(d):
     return d
 
 
-@pytest.mark.parametrize("case", ["missing", "submodule", "submodule-named-.git", "there",
-                                  "not-a-git-folder", "link-on-path",
+@pytest.mark.parametrize("case", ["missing", "below-a-.git-folder", "submodule", "submodule-named-.git",
+                                  "separate-git-dir", "there", "not-a-git-folder", "link-on-path",
                                   "link-after-check", "write-fails", "no-hard-links",
                                   "pass-through-parent"])
 def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree, monkeypatch,
@@ -565,10 +565,17 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
     from phiward import config, wholetool
     repo = tree / "repo"
     gd = repo / ".git"
-    if case.startswith("submodule"):
-        gd = _git_folder(gd / "modules" / ("sub" if case == "submodule" else "x/.git"))
+    main = {"below-a-.git-folder": repo / ".git" / "w" / ".git",
+            "separate-git-dir": repo / "store"}.get(case, gd)
+    gd = entry = main
+    sub = {"submodule": "sub", "submodule-named-.git": "x/.git", "separate-git-dir": "x/.git"}
+    if case in sub:  # reached through a `.git` file
+        gd = _git_folder(main / "modules" / sub[case])
+        entry = repo / "sub" / ".git"
+        entry.parent.mkdir()
+        entry.write_text(f"gitdir: {gd}\n")
     elif case == "not-a-git-folder":
-        gd = repo / "notes"
+        gd = entry = repo / "notes"
         gd.mkdir()
     else:
         _git_folder(gd)
@@ -579,7 +586,7 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
     before = sorted(os.listdir(gd))
     if case in ("link-on-path", "link-after-check"):
         (tree / "via").symlink_to(repo)
-        gd = tree / "via" / ".git"
+        gd = entry = tree / "via" / ".git"
     if case == "link-after-check":  # the check saw a real folder; a link came in before the open
         monkeypatch.setattr(wholetool, "_no_link_on_path", lambda p: True)
     if case == "pass-through-parent":  # a folder above the project it may pass, not list (HPC)
@@ -594,27 +601,26 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
             raise OSError(1, "Operation not permitted")
         monkeypatch.setattr(wholetool.os, "link", no_link)
     try:
-        made = wholetool._placeholders(str(repo), [(str(gd), str(gd))])
+        made = wholetool._placeholders(str(repo), [(str(gd), str(entry))])
     finally:
         os.chmod(tree, 0o755)
     names = sorted(os.listdir(gd))
     if case == "pass-through-parent":  # O_PATH needs only search permission (Linux, as launch)
         made_here = hasattr(os, "O_PATH") or os.geteuid() == 0  # root passes 0311 either way
         assert ("config.worktree" in names) == made_here and (".git/hooks" in made) == made_here, made
-    elif case == "missing":
+    elif case in ("missing", "below-a-.git-folder"):
         assert (gd / "config.worktree").read_text() == "" and list((gd / "hooks").iterdir()) == []
         if _unnamed_files_work(gd):  # one name only: nothing left to write it through
-            assert (gd / "commondir").read_text() == ".\n" and ".git/commondir" in made, made
+            assert (gd / "commondir").read_text() == ".\n", made
+            assert os.path.relpath(gd / "commondir", repo) in made, made
             assert os.stat(gd / "commondir").st_nlink == 1 and len(names) == len(before) + 3
         else:
             assert "commondir" not in names, names
-    elif case.startswith("submodule"):
+    elif case in sub:
         if _unnamed_files_work(gd):
             text = (gd / "commondir").read_text()
             assert text.rstrip("\n") == "." and len(text) > 4096, len(text)
-            (repo / "sub").mkdir()
-            (repo / "sub" / ".git").write_text(f"gitdir: {gd}\n")
-            assert str(repo / ".git") in config.git_dirs(str(repo / "sub" / ".git"))
+            assert str(main) in config.git_dirs(str(entry))
     elif case == "there":
         assert (gd / "commondir").read_text() == "." and (gd / "hooks" / "pre-commit").exists()
         assert (gd / "config.worktree").read_text() == "", names
