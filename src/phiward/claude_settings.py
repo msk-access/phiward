@@ -1175,7 +1175,8 @@ def _skipped(path: str, trees: Sequence[str]) -> bool:
 
 
 def _code_walk(starts: Sequence[Tuple[str, Optional[int], str]], home: str = "",
-               skip: Sequence[str] = (), links: Optional[List[str]] = None
+               skip: Sequence[str] = (), links: Optional[List[str]] = None,
+               data: Sequence[str] = ()
                ) -> "Tuple[List[Tuple[str, str]], List[Tuple[str, str, str]]]":
     """The code roots below `starts` ([(a real code folder, how deep to walk or None, how it is
     named)]): each start, and where every link inside one leads, a linked folder walked in turn
@@ -1183,8 +1184,9 @@ def _code_walk(starts: Sequence[Tuple[str, Optional[int], str]], home: str = "",
     there)], [(why, real path, link)] for `doctor`: "tree" a tree past TREE_WALK, "total" one not
     walked once LINK_WALK was passed (both still code as a whole; links deep in them not
     followed), "wide" a target that is or holds the home or user config folder, not taken as
-    code). Folders named in `skip` (`_skipped`) are not walked. `links`, when given, gets every
-    link met, also one that leads where another led before."""
+    code). Folders named in `skip` (`_skipped`) are not walked, nor those named in `data` that
+    sit in a git folder (next to its HEAD: a submodule's git folder named `refs` is walked).
+    `links`, when given, gets every link met, also one that leads where another led before."""
     roots: List[Tuple[str, str]] = []
     notes: List[Tuple[str, str, str]] = []
     keep = [os.path.realpath(home)] + ([os.path.realpath(user_dir(home))] if home else [])
@@ -1230,7 +1232,9 @@ def _code_walk(starts: Sequence[Tuple[str, Optional[int], str]], home: str = "",
                             if not _too_wide(real, keep):
                                 roots.append((real, e.path))  # a file, or nothing yet
                     elif (limit is None or depth < limit) and e.is_dir(follow_symlinks=False) \
-                            and not (skip and _skipped(e.path, skip)):
+                            and not (skip and _skipped(e.path, skip)) \
+                            and not (e.name in data
+                                     and os.path.isfile(os.path.join(here, "HEAD"))):
                         stack.append((e.path, depth + 1))
                 except OSError:
                     continue  # an entry that vanished, or cannot be read (/dev/fd)

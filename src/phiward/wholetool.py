@@ -676,7 +676,7 @@ def seatbelt_tool_profile(cfg: config.Config, places: Sequence[str], project: st
     # with `.claude`)
     trees = "|".join(_rx(t) for t in SKIP_TREES if t.split("/")[0] not in RUNS_LATER_DIRS)
     later: List[str] = []
-    gits = git_folders(tops, places, server, "darwin")
+    gits, git_linked = git_folders(tops, places, _real_home(env), server, "darwin")
     for gd, entry in gits:
         rule = f'(regex #"^{_rx(gd)}/({ctl})(/.*)?$")'
         if rule not in ro:
@@ -691,8 +691,12 @@ def seatbelt_tool_profile(cfg: config.Config, places: Sequence[str], project: st
         ro.append(f'(require-all (regex #"^{_rx(top)}/(.*/)?({files})$") {inside})')
         later += [e for e in runs_later_in(top) if e not in later]
     linked = runs_later_links(later, places, _real_home(env))
-    linked += runs_later_links(git_entries(gits), places, _real_home(env), GIT_WALK_SKIP, True)
+    linked += [t for t in git_linked if t not in linked]
     ro += [f"(subpath {s(t)})" for t in confine._spellings(linked)]
+    # the folders on the way to them, and the project and write_to folders themselves: not moved
+    # aside, removed or swapped for others (what is inside them is written as before)
+    ro += [f"(literal {s(a)})" for a in confine._spellings(
+        tops + pinned_folders(linked, gits, places, server))]
     if server:
         # a wrapped MCP server (`--entry`) runs inside a Mode A session that is not confined:
         # every git folder of the project is read-only as a whole too, made before the server
@@ -999,10 +1003,11 @@ def git_link_problem(gits: Sequence[Tuple[str, str]], links: Sequence[str],
     return ""
 
 
-def git_folders(tops: Sequence[str], places: Sequence[str], whole: bool = False,
-                platform: str = sys.platform) -> List[Tuple[str, str]]:
-    """git_dirs_in of each of `tops`, with gitdirs in any of `places`; LaunchError with the step
-    where git_link_problem finds one (launch and doctor both say it)."""
+def git_folders(tops: Sequence[str], places: Sequence[str], home: str, whole: bool = False,
+                platform: str = sys.platform) -> Tuple[List[Tuple[str, str]], List[str]]:
+    """git_dirs_in of each of `tops`, with gitdirs in any of `places`, and where the links in
+    their control entries lead in a write place (runs_later_links); LaunchError with the step
+    where git_link_problem or that walk finds a problem (launch and doctor both say it)."""
     gits: List[Tuple[str, str]] = []
     links: List[str] = []
     for top in tops:
@@ -1010,7 +1015,7 @@ def git_folders(tops: Sequence[str], places: Sequence[str], whole: bool = False,
     why = git_link_problem(gits, links, places, whole, platform)
     if why:
         raise LaunchError(why)
-    return gits
+    return gits, runs_later_links(git_entries(gits), places, home, GIT_DATA, True)
 
 
 def git_entries(gits: Sequence[Tuple[str, str]]) -> List[str]:
@@ -1044,8 +1049,9 @@ def _gitdir_of(dot_git: str) -> str:
 SKIP_TREES = ("node_modules", ".venv", "venv", "site-packages", "renv/library", ".tox", "target",
               ".git", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache",
               ".claude/worktrees")
-# the git entries' link walk does not enter object stores (a submodule's holds many entries)
-GIT_WALK_SKIP = SKIP_TREES + ("objects",)
+# the git entries' link walk does not enter a git folder's own data (a submodule's object store,
+# refs and logs can hold many entries; git runs nothing from them)
+GIT_DATA = ("objects", "refs", "logs")
 RUNS_LATER_WALK = 50000  # entries runs_later_in looks at, past SKIP_TREES
 # where runs_later_in stopped at its bound, said at the start and again in the exit report
 WALK_NOTES: List[str] = []
@@ -1088,12 +1094,13 @@ def runs_later_in(project: str, limit: Optional[int] = None) -> List[str]:
 
 
 def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str,
-                     skip: Sequence[str] = SKIP_TREES, chains: bool = False) -> List[str]:
+                     data: Sequence[str] = (), chains: bool = False) -> List[str]:
     """Where the links among and inside `entries` (runs_later_in) really lead, for those that
     lead into a place the session writes: each is made read-only too, so a write through
     `.claude/skills -> ../shared/skills` or to `shared/skills` itself fails. A target outside
     every write place is read-only already. The walk is claude_settings' link walk (each linked
-    tree in turn, bounded by TREE_WALK and LINK_WALK; folders named in `skip` not walked).
+    tree in turn, bounded by TREE_WALK and LINK_WALK; SKIP_TREES, and `data` in a git folder,
+    not walked).
     Raises LaunchError where it cannot decide: a walk past its bound, a target too wide to be
     code (`/`, the home folder), or one that holds a write place (the project itself).
     `chains` (the git entries): also where a link is named through another link that lies in a
@@ -1119,8 +1126,8 @@ def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str,
                 judge(real, e)  # a file, or nothing yet
         elif os.path.isdir(e):
             starts.append((os.path.realpath(e), None, ""))
-    roots, notes = claude_settings._code_walk(starts, home, skip,
-                                              links=met if chains else None)
+    roots, notes = claude_settings._code_walk(starts, home, SKIP_TREES,
+                                              links=met if chains else None, data=data)
     for why, real, via in notes:
         what = {"wide": "leads to a folder too wide to make read-only"}.get(
             why, f"has more entries than launch walks for links ({claude_settings.TREE_WALK} "
@@ -1155,6 +1162,21 @@ def _way(t: str, places: Sequence[str]) -> List[str]:
                 if cur not in out:
                     out.append(cur)
     return out
+
+
+def pinned_folders(linked: Sequence[str], gits: Sequence[Tuple[str, str]],
+                   places: Sequence[str], server: bool = False) -> List[str]:
+    """The folders a session must not move aside, remove or swap for others, outer first: those
+    between a write place and where a link that runs later leads (`linked`), and each git folder
+    a `.git` file names (git_folders) with the folders on its way. Linux binds each over itself;
+    macOS denies writes to the folder itself (and to the project and `[launch] write_to`
+    folders, which Linux binds as places)."""
+    named = [gd for gd, entry in gits if gd != entry and not server]
+    out: List[str] = []
+    for t in list(linked) + named:
+        out += [a for a in _way(t, places) if a not in out]
+    out += [gd for gd in named if gd not in out]
+    return sorted(out, key=lambda q: q.count(os.sep))
 
 
 def _ci_rx(name: str) -> str:
@@ -1621,13 +1643,11 @@ def bwrap_tool_args(cfg: config.Config, places: Sequence[str], project: str,
                          "entries masked; a protected entry made or replaced in them during the "
                          "session is not hidden\n")
     tops = [project] + ([] if server else [t for t in listed if t != project])
-    gits = git_folders(tops, places, server, "linux")
+    gits, git_linked = git_folders(tops, places, _real_home(env), server, "linux")
     later: List[str] = []
     for top in tops:
         later += [e for e in runs_later_in(top) if e not in later]
     linked = runs_later_links(later, places, _real_home(env))
-    git_linked = runs_later_links(git_entries(gits), places, _real_home(env), GIT_WALK_SKIP,
-                                  True)
     linked += [t for t in git_linked if t not in linked]
     guards = confine._spellings(config.guard_files(env))
     # a descriptor for every bind except the view's (those are named, below): the places, the
@@ -1635,10 +1655,7 @@ def bwrap_tool_args(cfg: config.Config, places: Sequence[str], project: str,
     # guard files
     # a folder on the way from a write place to where a git control link leads, and a git folder
     # a `.git` file names, with the folders on its way: bound over themselves (below)
-    pinned: List[str] = []
-    for t in git_linked + [gd for gd, entry in gits if gd != entry and not server]:
-        pinned += [a for a in _way(t, places) if a not in pinned]
-    pinned += [gd for gd, entry in gits if gd != entry and not server and gd not in pinned]
+    pinned = pinned_folders(linked, gits, places, server)
     _raise_fd_limit(len(places) + 3 + len(gits) * (len(GIT_CONTROL) + 1) + len(pinned) +
                     len(later) + len(linked) + len(guards) + 64)
 

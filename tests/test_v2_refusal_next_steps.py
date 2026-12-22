@@ -144,10 +144,12 @@ def test_the_launch_section_reuses_the_version_doctor_read(tree, native, monkeyp
     _launch(tree, PATH=native, version=None)
 
 
-@pytest.mark.parametrize("case", ["settings", "git-hooks-linux", "git-hooks-darwin"])
+@pytest.mark.parametrize("case", ["settings", "git-hooks-linux", "git-hooks-darwin",
+                                  "git-hook-chain"])
 def test_doctor_warns_about_a_linked_settings_or_git_folder(tree, case):
     """A linked settings folder; a git `hooks` folder that is a link, which launch refuses on
-    Linux only (macOS keeps the link itself by name)."""
+    Linux only (macOS keeps the link itself by name); a hook that leads through a link in the
+    project, which launch refuses on both."""
     (tree / "dotfiles").mkdir()
     if case == "settings":
         os.symlink(tree / "dotfiles", tree / "repo" / ".vscode")
@@ -157,6 +159,16 @@ def test_doctor_warns_about_a_linked_settings_or_git_folder(tree, case):
     gd = tree / "repo" / ".git"
     (gd / "objects").mkdir(parents=True)
     (gd / "HEAD").write_text("ref: refs/heads/main\n")
+    if case == "git-hook-chain":
+        (tree / "repo" / "scripts").mkdir()
+        (tree / "repo" / "scripts" / "pre-commit").write_text("#!/bin/sh\n")
+        os.symlink("scripts", tree / "repo" / "l")
+        (gd / "hooks").mkdir()
+        os.symlink("../../l/pre-commit", gd / "hooks" / "pre-commit")
+        out = _text(_launch(tree))
+        assert f"{tree / 'repo' / 'l'}, a link in a place the session writes" in out, out
+        assert "ln -sfn" in out, out
+        return
     os.symlink(tree / "dotfiles", gd / "hooks")
     platform = case.rsplit("-", 1)[1]
     out = _text(_launch(tree, platform=platform))

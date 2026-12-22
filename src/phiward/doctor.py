@@ -1463,7 +1463,7 @@ def launch_report(project: str, home: str, cfg: config.Config,
     # the git folders: launch's own check of their links and second names, and its step
     try:
         wt.git_folders([real] + list(listed), wt.write_places(real, env, extra=listed),
-                       platform=platform)
+                       wt._real_home(env), platform=platform)
     except wt.LaunchError as exc:
         refused(str(exc))
     if cfg.launch_write_to:

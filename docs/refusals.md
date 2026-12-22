@@ -84,11 +84,19 @@ Doctor says the same before the start.
   git's `.sample` hooks do not count: git never runs them.
 
 A hook that is a plain link into the project (`.git/hooks/pre-commit ->
-../../scripts/pre-commit`) is not refused: where it leads is read-only in the session. On
-Linux, the folders on the way to it (`scripts`), and a git folder a `.git` file names, cannot
-be renamed or removed in the session either ("Device or resource busy"). A `.git` file of a
-worktree whose git folder was pruned: run `git worktree prune`, then remove the worktree's
-folder.
+../../scripts/pre-commit`) is not refused: where it leads is read-only in the session. The
+folders on the way to it (`scripts`), and a git folder a `.git` file names, cannot be renamed,
+removed or swapped in the session either; the same holds for where a link in `.claude` or an
+editor folder leads (`.claude/skills -> ../shared/skills`: `shared`), and on macOS for the
+project and each `[launch] write_to` folder itself. Files inside them can be made, changed and
+removed as usual. In the session, `git mv scripts tools` ends `fatal: renaming 'scripts' failed:
+Device or resource busy` (Linux) or `Operation not permitted` (macOS), and `git rm -r scripts`
+ends `fatal: git rm: 'scripts/pre-commit':` with the same reason and changes nothing. Make such
+a change in your own terminal, outside the session, then start launch again.
+
+A `.git` file of a worktree whose git folder was pruned names a folder that is no longer there,
+so it gets the "which is not a git folder" message. Its command removes the `.git` file; the
+worktree's folder is then an ordinary folder, to keep or remove.
 
 **A `[launch] write_to` folder the session may not write** (a link, a file, a folder above or
 inside a protected path, your home or a dot-folder in it, a `PATH` folder, the spool, a

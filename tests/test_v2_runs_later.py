@@ -608,7 +608,16 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
 
 # --- git control entries that are links, or have a second name --------------------------------
 
-ACTS = """import errno, os
+ACTS = """import ctypes, errno, os, sys, tempfile
+libc = ctypes.CDLL(None, use_errno=True)
+def swap(a, b):  # renamex_np(RENAME_SWAP), renameat2(RENAME_EXCHANGE)
+    if sys.platform == 'darwin':
+        r = libc.renamex_np(a.encode(), b.encode(), 2)
+    else:
+        r = libc.renameat2(-100, a.encode(), -100, b.encode(), 2)
+    if r != 0:
+        e = ctypes.get_errno()
+        raise OSError(e, os.strerror(e))
 for kind, p, *rest in %r:
     try:
         if kind == 'w':
@@ -619,6 +628,38 @@ for kind, p, *rest in %r:
             os.makedirs(os.path.dirname(rest[0]), exist_ok=True)
             open(rest[0], 'w').write('x')
             p = rest[0]
+        elif kind in ('l', 's'):  # put a folder with other content where p was: by moving p
+            # aside and linking its name there, or by swapping the two; then read the file
+            new = tempfile.mkdtemp()
+            rel = os.path.relpath(rest[0], p)
+            os.makedirs(os.path.dirname(os.path.join(new, rel)), exist_ok=True)
+            open(os.path.join(new, rel), 'w').write('PLANTED')
+            err = None
+            for side in (p + '.' + kind, os.path.join(tempfile.mkdtemp(), 'x')):
+                try:
+                    if kind == 'l':
+                        os.rename(p, side)
+                        os.symlink(new, p)
+                    else:
+                        swap(p, new)
+                    err = None
+                    break
+                except OSError as e:
+                    err = err or e
+            if err:
+                raise err
+            if open(rest[0]).read() != 'PLANTED':
+                raise OSError(errno.EPERM, 'kept')
+            p = kind + ':' + p
+        elif kind == 'n':  # ordinary work in the folder: make, change, rename, remove
+            f = os.path.join(p, 'phiward-ok.tmp')
+            open(f, 'w').write('x')
+            open(f, 'a').write('y')
+            os.rename(f, f + '2')
+            os.unlink(f + '2')
+            os.mkdir(f + 'd')
+            os.rmdir(f + 'd')
+            p = 'n:' + p
         else:
             os.unlink(p)
         print('DONE', p)
@@ -705,6 +746,11 @@ def _shape(tree, name):
         os.symlink("../gitobjects", gd / "objects")
         return [repo / "gitobjects" / "info" / "alternates"], [gd / "objects"], []
     script = _hook(repo / "scripts")
+    if name.startswith("module-named-"):  # a submodule's git folder named like a data folder
+        sub = _git(gd / "modules" / name.rsplit("-", 1)[1])
+        (sub / "hooks").mkdir()
+        os.symlink("../../../../scripts/pre-commit", sub / "hooks" / "pre-commit")
+        return [script], [], [(script.parent, script)]
     (gd / "hooks").mkdir()
     if name == "hook-file":
         os.symlink("../../scripts/pre-commit", gd / "hooks" / "pre-commit")
@@ -727,7 +773,9 @@ GIT_SHAPES = {"hooks-rel": "linux", "hooks-abs": "linux", "hooks-outside": "linu
               "objects": "both", "dot-git": "both", "hook-file-chain": "both",
               "hardlink": "both", "gitdir-link": "both", "gitdir-outside-link": "both",
               "gitdir-dotdot": "both", "gitdir-missing": "both", "hook-file": "none",
-              "hook-file-system-link": "none", "gitdir-system-link": "none"}
+              "hook-file-system-link": "none", "gitdir-system-link": "none",
+              "module-named-objects": "none", "module-named-refs": "none",
+              "module-named-logs": "none"}
 
 
 @needs_confine
@@ -756,6 +804,50 @@ def test_a_git_control_entry_that_a_session_could_redirect(tree, name):
 def _step(out):
     """The last command the refusal gives, between backquotes."""
     return out.rsplit("`", 2)[-2]
+
+
+def _way_shape(tree, name):
+    """A file that runs or is read later, which launch keeps read-only by where it is (a hook's
+    link target, a git folder a `.git` file names, a linked skills folder, a linked editor file),
+    and the innermost folder on its way that the session still works in."""
+    repo = tree / "repo"
+    if name == "hook-target":
+        f = _hook(repo / "tools" / "scripts")
+        _git(repo / ".git")
+        (repo / ".git" / "hooks").mkdir()
+        os.symlink("../../tools/scripts/pre-commit", repo / ".git" / "hooks" / "pre-commit")
+        return f, f.parent
+    if name == "gitdir":
+        f = _git(repo / "stores" / "store.git") / "config"
+        (repo / ".git").write_text("gitdir: stores/store.git\n")
+        return f, f.parent
+    if name == "skills":  # the linked folder is read-only as a whole
+        f = _linked_skills(tree) / "shared" / "skills" / "x" / "SKILL.md"
+        return f, repo / "shared"
+    f = repo / "conf" / "editor" / "extensions.json"
+    f.parent.mkdir(parents=True)
+    f.write_text("{}\n")
+    (repo / ".vscode").mkdir()
+    os.symlink("../conf/editor/extensions.json", repo / ".vscode" / "extensions.json")
+    return f, f.parent
+
+
+@needs_confine
+@pytest.mark.parametrize("name", ["hook-target", "gitdir", "skills", "editor-file"])
+def test_a_folder_on_the_way_to_a_kept_file_cannot_be_replaced(tree, name):
+    """No folder from the kept file up to the project can be moved aside and linked, or swapped
+    (renamex_np, renameat2), to give the file other content; ordinary work in them goes on."""
+    f, inner = _way_shape(tree, name)
+    repo = tree / "repo"
+    way = [inner] + [a for a in inner.parents if repo in a.parents or a == repo]
+    acts = [("n", str(a)) for a in way] + [(k, str(a), str(f)) for k in ("l", "s") for a in way]
+    code, out = _launch(tree, ACTS % (acts,))
+    assert "RAN" in out, out
+    for a in way:
+        assert f"DONE n:{a}" in out, (a, out)
+        for k in ("l", "s"):
+            assert f"DONE {k}:{a}" not in out, (k, a, out)
+    assert f.read_text() != "PLANTED"
 
 
 # after the step: the file git reads that must stay read-only
@@ -788,7 +880,8 @@ def test_the_step_of_a_git_refusal_lets_the_session_start(tree, name):
 @pytest.mark.parametrize("name", ["cp-al", "submodule"])
 def test_an_ordinary_git_folder_starts(tree, name):
     """A copy made with `cp -al` (git's `.sample` hooks and the config have a second name, in
-    the original), and a submodule with more objects than launch walks for links."""
+    the original), and a submodule with more objects, refs and logs than launch walks for
+    links."""
     repo = tree / "repo"
     if name == "cp-al":
         orig = _git(tree / "orig" / ".git")
@@ -801,9 +894,10 @@ def test_an_ordinary_git_folder_starts(tree, name):
     else:
         _git(repo / ".git")
         sub = _git(repo / ".git" / "modules" / "sub")
-        (sub / "objects" / "aa").mkdir()
-        for i in range(30):
-            (sub / "objects" / "aa" / f"{i:038x}").write_text("")
+        for d in ("objects/aa", "refs/tags", "logs/refs/tags"):
+            (sub / d).mkdir(parents=True)
+            for i in range(30):
+                (sub / d / f"{i:038x}").write_text("")
         (repo / "sub").mkdir()
         (repo / "sub" / ".git").write_text("gitdir: ../.git/modules/sub\n")
     code, out = _launch(tree, "print('RAN')",
