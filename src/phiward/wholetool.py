@@ -1017,8 +1017,8 @@ def _ci_rx(name: str) -> str:
 
 # `commondir` in a git folder that a `.git` file names (a submodule, a worktree): git drops the
 # newlines and reads `.`. The releases up to 0.2.0b3 read at most 4096 bytes and take a longer file
-# as missing, so they still hide the main `.git` above it (with `.` alone they do not). In a `.git`
-# folder it is `.` alone: the doctor (from 0.2.0b2) accepts that, and reports the long one
+# as missing, so they still hide the main `.git` above it (with `.` alone they do not). In any other
+# git folder it is `.` alone: the doctor (from 0.2.0b2) accepts that, and reports the long one
 _OWN_FOLDER = "." + "\n" * 4096
 
 
