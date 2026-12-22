@@ -455,29 +455,26 @@ def test_the_user_prompt_hook_blocks_with_json_when_awk_cannot_run(tmp_path):
 
 # --- Mode B: the entry beside the fast hook in the session's own settings -----------------------
 
-def _launch_settings(folder, data=None):
+def _launch_settings(data):
     from phiward import wholetool
-    if data is not None:
-        (folder / "settings.json").write_text(json.dumps(data))
-    fd = os.open(str(folder), os.O_RDONLY)
-    try:
-        wholetool.ADAPTERS["claude"].turn_own_sandbox_off(fd)
-    finally:
-        os.close(fd)
-    return json.loads((folder / "settings.json").read_text())
+    data = json.loads(json.dumps(data))
+    wholetool.ADAPTERS["claude"].turn_own_sandbox_off(data)
+    return data
 
 
-def test_launch_writes_the_prompt_entry_and_replaces_its_own(tmp_path):
+def test_launch_writes_the_prompt_entry_and_replaces_its_own():
     mine = {"type": "command", "command": "/opt/tools/my-prompt-log"}
     decoy = {"type": "command", "command": "/usr/bin/true phiward prompt-scan claude"}
-    s = _launch_settings(tmp_path, {"hooks": {"UserPromptSubmit": [{"hooks": [mine]},
-                                                                   {"hooks": [decoy]}]}})
+    odd = {"hooks": None}  # a group launch cannot read is not its own: kept as it is
+    s = _launch_settings({"hooks": {"UserPromptSubmit": [odd, {"hooks": [mine]},
+                                                         {"hooks": [decoy]}]}})
+    assert s["hooks"]["UserPromptSubmit"].pop(0) == odd
     got = _prompt_entries(s)
     ours = [h for h in got if h.get("args", [])[-2:] == ["prompt-scan", "claude"]]
     assert mine in got and decoy not in got and len(ours) == 1
     assert ours[0]["timeout"] == 10 and ours[0]["onFailure"] == "block"
     assert ours[0]["args"][:2] == ["-I", "-S"] and ours[0]["args"][2].endswith("/entry.py")
-    assert _launch_settings(tmp_path) == s  # once, however often it runs
+    assert _launch_settings(s) == s  # once, however often it runs
 
 
 # the prompts are written into the code, not given as arguments: on Linux, launch adds

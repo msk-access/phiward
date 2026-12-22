@@ -156,18 +156,15 @@ class Adapter:
     config_env: str = ""  # the variable that moves its config folder
     extra_env: Dict[str, str] = field(default_factory=dict)
 
-    def turn_own_sandbox_off(self, folder_fd: int) -> None:
-        """The tool's settings in its own folder: its sandbox off on macOS (sandboxes do not
-        nest; this profile replaces it), on Linux no retry of a Bash command outside it, the
-        fast hook as a first layer, and the prompt scan (the session can remove it: a stated
-        limit)."""
+    def turn_own_sandbox_off(self, data: Dict[str, Any]) -> None:
+        """The tool's settings (`data`, changed in place) for one session: its sandbox off on
+        macOS (sandboxes do not nest; this profile replaces it), on Linux no retry of a Bash
+        command outside it, the fast hook as a first layer, and the prompt scan (the session can
+        remove it: a stated limit)."""
         if self.name != "claude":
             return
-        data = _read_json_at(folder_fd, "settings.json")
-        before = json.dumps(data, sort_keys=True)
+        # their shapes were checked (carryover._settings_shape): a wrong one is refused
         sb = data.setdefault("sandbox", {})
-        if not isinstance(sb, dict):
-            sb = data["sandbox"] = {}
         if sys.platform == "darwin":
             sb["enabled"] = False
         else:
@@ -182,8 +179,6 @@ class Adapter:
                     "args": ["-I", "-S", entry] + words, "timeout": timeout,
                     "onFailure": "block"}
         hooks = data.setdefault("hooks", {})
-        if not isinstance(hooks, dict):
-            hooks = data["hooks"] = {}
 
         def text(h: Dict[str, Any]) -> str:
             args = h.get("args") if isinstance(h.get("args"), list) else []
@@ -192,11 +187,10 @@ class Adapter:
         def others(event: str, what: str) -> list:
             # our entry replaced each time (phiward may have moved; a decoy left by a session
             # is dropped); other entries kept
-            groups = hooks.get(event) if isinstance(hooks.get(event), list) else []
-            return [g for g in groups if not (isinstance(g, dict) and any(
-                isinstance(h, dict) and what in text(h)
-                and any(n in text(h) for n in config.PROGRAMS)
-                for h in g.get("hooks", []) if isinstance(g.get("hooks"), list)))]
+            return [g for g in hooks.get(event, []) if not (
+                isinstance(g, dict) and isinstance(g.get("hooks"), list) and any(
+                    isinstance(h, dict) and what in text(h)
+                    and any(n in text(h) for n in config.PROGRAMS) for h in g["hooks"]))]
 
         pre = others("PreToolUse", "hook claude")
         pre.append({"matcher": "Read|Grep|Glob|Bash|Edit|Write|NotebookEdit|MultiEdit",
@@ -212,8 +206,6 @@ class Adapter:
         prompt = others("UserPromptSubmit", "prompt-scan claude")
         prompt.append({"hooks": [launched(["prompt-scan", "claude"], 10)]})
         hooks["UserPromptSubmit"] = prompt
-        if json.dumps(data, sort_keys=True) != before:
-            _write_at(folder_fd, "settings.json", json.dumps(data, indent=2) + "\n")
 
 
 ADAPTERS: Dict[str, Adapter] = {
@@ -318,25 +310,6 @@ LOGIN_NOTE = ("each session starts with a fresh config folder, so Claude Code as
 
 
 # -- safe file work in agent-writable folders -----------------------------------
-
-
-def _read_json_at(dfd: int, name: str) -> dict:
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
-    except FileNotFoundError:
-        return {}
-    except OSError:
-        raise LaunchError(f"the tool's {name} is not a plain file (a link?)")
-    try:
-        st = os.fstat(fd)
-        if (st.st_mode & 0o170000) != 0o100000 or st.st_nlink != 1:
-            raise LaunchError(f"the tool's {name} is not a plain file with one link")
-        data = json.loads(os.read(fd, 1 << 20).decode("utf-8") or "{}")
-    except ValueError:
-        data = {}
-    finally:
-        os.close(fd)
-    return data if isinstance(data, dict) else {}
 
 
 def _write_at(dfd: int, name: str, text: str) -> None:
