@@ -2270,7 +2270,8 @@ limit: <code>project scan: ok (N files)</code>, or <code>WARNING: project scan: 
 &lt;SAMPLEID&gt; in 1 file name; ...</code>. With <code>--show-paths</code>, it lists each file as
 <code>data/&lt;SUBJECT&gt;.csv: line 2: &lt;SUBJECT&gt;</code> (the path masked, at most 50 files). A NOTE counts
 what it did not read. In <code>/</code>, the home folder or above it, it says <code>project scan: skipped (not
-a project folder)</code>; with no rule for subject IDs, <code>project scan: off</code>. A finding does not
+a project folder)</code> (an activated <code>.venv</code>, on <code>PATH</code> or with phiward installed in it, does not
+skip it); with no rule for subject IDs, <code>project scan: off</code>. A finding does not
 change the exit status; <code>--headless</code> lists it as a reason (it scans for 2 s at most).</p>
 <p>Before the <code>Claude Code:</code> section, doctor warns when the hook layer cannot be on for a reason
 outside the wiring: the phiward plugin is enabled but has no installed copy, or Claude Code is
