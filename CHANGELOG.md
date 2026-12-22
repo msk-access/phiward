@@ -46,7 +46,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   file again. An older phiward on the same home folder still writes that copy, so upgrade it
   on each machine.
 - `phiward carryover add` and `accept` say when another trusted file is missing or was changed on
-  disk. Before, they dropped it from the record and no later start named it.
+  disk. Before, they dropped it from the record and no later start named it. When the trusted
+  `.claude.json` itself was changed on disk, they refuse until you move it away. Before, they
+  took its keys as trusted, or replaced it when it could not be read.
+- When the record of a session cannot be read, `launch` says why and what was not kept.
 - `doctor`, `install` and `mcp` name the line and column of a Claude Code JSON file they cannot
   read.
 

@@ -26,6 +26,7 @@ MESSAGES = {
         name="settings.json", tool="claude"),
     "launch, a trusted .claude.json": carryover.MAIN_STEP.format(
         name=".claude.json", tool="claude"),
+    "carryover add, a .claude.json changed on disk": carryover.CHANGED_STEP.format(path="PATH"),
     "proxy, plain HTTP": netproxy.ONLY_CONNECT,
     "copy out of a root": copying.NOT_IN_ROOT,
     "a write place, HOME on PATH": config.PATH_HOME.split("; ")[1],

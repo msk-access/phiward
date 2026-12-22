@@ -679,8 +679,9 @@ class _Unreadable(CarryoverError):
     """Why a JSON file cannot be used: a reason for a message, never the file's content."""
 
 
-def _read_file(path: str) -> Optional[bytes]:
-    """A plain file with one name, of at most MAX_FILE bytes; None when it is missing."""
+def _read_file(path: str, any_size: bool = False) -> Optional[bytes]:
+    """A plain file with one name, of at most MAX_FILE bytes unless `any_size`; None when it is
+    missing."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -693,6 +694,8 @@ def _read_file(path: str) -> Optional[bytes]:
         os.close(fd)
         raise _Unreadable("it is not a plain file with one name (a folder, a hard link?)")
     with os.fdopen(fd, "rb") as fh:
+        if any_size:
+            return fh.read()
         raw = fh.read(MAX_FILE + 1) if st.st_size <= MAX_FILE else b""
     if st.st_size > MAX_FILE or len(raw) > MAX_FILE:
         raise _Unreadable(f"it is larger than {MAX_FILE >> 20} MiB")
@@ -732,6 +735,21 @@ def _claude_object(path: str) -> dict:
     if data is None or why:
         raise _Unreadable(why)
     return data
+
+
+def _session_record(path: str) -> Tuple[Optional[dict], str]:
+    """A session's record, or None and why. Of any size: it holds that session's settings, and no
+    session can write it (all of ~/.phiward but its own run folder)."""
+    try:
+        raw = _read_file(path, any_size=True)
+        if raw is None:
+            return None, "it is missing"
+        d = json.loads(raw.decode("utf-8"))
+    except _Unreadable as exc:
+        return None, str(exc)
+    except (OSError, ValueError, RecursionError) as exc:
+        return None, claude_settings.json_reason(exc)
+    return (d, "") if isinstance(d, dict) else (None, "not a JSON object")
 
 
 def _unwritable(data: object) -> str:
@@ -785,6 +803,10 @@ SETTINGS_STEP = ("In your own terminal, put a corrected copy in its place: `phiw
 MAIN_STEP = ("In your own terminal, first move that file to a folder outside ~/.phiward, then add "
              "yours again: `phiward carryover add ~/{name} --tool {tool}`")
 
+CHANGED_STEP = ("{path} was changed on disk, so it is not used. Nothing was changed. In your own "
+                "terminal, move that file to a folder outside ~/.phiward, then run the same "
+                "command again. Read the moved file for keys you want back, and add them")
+
 RUNS, TRASH = "runs", "trash"
 OURS = {RUNS, TRASH}  # the tool folder's own entries; anything else is from an older layout
 
@@ -809,6 +831,7 @@ class Store:
         self._run_fd: Optional[int] = None
         self.run = ""
         self.lost: List[str] = []  # trusted items the last command found missing or changed
+        self.begun_again = False  # .claude.json was missing, and was made with the new keys only
 
     # the record: {"version": 5, "paths": {name: sig|None}}; a session's record, in sessions/<id>:
     # {"config": path, "built": {name: sig}, "json_built": object}
@@ -1119,17 +1142,18 @@ class Store:
 
     def _finish(self, base: str, name: str, why: str) -> List[str]:
         rec_path = os.path.join(self.sessions, name + ".json")
-        rec = _read_json(rec_path)
+        rec, why_not = _session_record(rec_path)
         t = _to_trash(base, name)
         msgs: List[str] = []
         if not t:
             return msgs  # another launcher finished it, or it could not be moved (it stays)
-        if isinstance(rec, dict):
+        if rec is not None:
             msgs += self._compare(t, rec, why)
             msgs += self._keep_transcripts(t, rec)
         else:  # rule D: never lost without a word
-            msgs.append("phiward launch: a session's record was missing or could not be read "
-                        "(the carry-over folder may have been deleted); its changes were not kept")
+            msgs.append(f"phiward launch: the record of a session ({_esc(rec_path)}) cannot be "
+                        f"used: {why_not}. What that session changed in its instructions and "
+                        "settings, and its transcripts, were not kept")
         try:
             os.unlink(rec_path)
         except FileNotFoundError:
@@ -1319,16 +1343,15 @@ class Store:
                 os.rename(tmp, dst)
             m["paths"][name] = signature(dst) if tmp else None
         put = {name for name, _ in items}
+        self.begun_again = self.spec.json_main in put and self.spec.json_main in self.lost
         self.lost = [n for n in self.lost if n not in put]
 
     def _merge_base(self, m: dict) -> dict:
         """The trusted .claude.json, for `add` and `accept` to write keys into. One changed on
-        disk is not vouched for: its keys are taken when it can be read."""
-        if m["paths"].get(self.spec.json_main) is None:
-            try:
-                return _claude_object(os.path.join(self.trusted, self.spec.json_main))
-            except _Unreadable:
-                return {}
+        disk is refused: its keys are not trusted, and replacing it would lose the old ones."""
+        path = os.path.join(self.trusted, self.spec.json_main)
+        if m["paths"].get(self.spec.json_main) is None and os.path.lexists(path):
+            raise CarryoverError(CHANGED_STEP.format(path=_esc(path)))
         return self._trusted_object(self.spec.json_main, m)
 
     def accept(self, qid: str, only: Sequence[str] = ()) -> List[str]:
@@ -2007,6 +2030,9 @@ def _say_lost(store: Store) -> None:
     """`add` and `accept` save the record without these items, so no later start names them."""
     if store.lost:
         sys.stderr.write(f"phiward carryover: {_lost_note(store.lost)}\n")
+    if store.begun_again:
+        sys.stderr.write(f"phiward carryover: the trusted {store.spec.json_main} was missing: the "
+                         "keys you added to it before are gone. Add the ones you need again\n")
 
 
 def main(argv: List[str]) -> int:

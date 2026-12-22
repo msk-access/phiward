@@ -446,6 +446,8 @@ def test_a_damaged_claude_json_can_be_added_again(tree, damaged):
     assert add(tree, mine, ".claude.json")[0] == 0
     (store_dir(tree) / "trusted" / ".claude.json").write_text(damaged)
     assert "add or accept it again" in launch(tree, "print('RAN')")[2]
+    assert "move that file" in add(tree, mine, ".claude.json")[2]
+    (store_dir(tree) / "trusted" / ".claude.json").rename(tree / "pub" / "moved.json")
     assert add(tree, mine, ".claude.json")[0] == 0
     assert "FAKE-srv" in sees(tree, ".claude.json")
 
@@ -539,3 +541,73 @@ def test_add_and_accept_say_which_other_trusted_file_is_gone(tree, command, how)
     code, out, err = add(tree, mine)  # the step: that file itself is not named again
     assert code == 0 and "missing or damaged" not in err, out + err
     assert "FAKE-rule" in sees(tree, "settings.json")
+
+
+def test_a_session_with_large_settings_keeps_what_it_changed(tree, monkeypatch):
+    """The session's record holds the settings again, so it is larger than the settings limit."""
+    monkeypatch.setattr(carryover, "MAX_FILE", 4000)
+    store = carryover.Store("claude", str(tree / "home"))
+    store.add(str(put(tree / "pub" / "settings.json", RULE + ', "pad": "' + "x" * 3700 + '"}')))
+    base(tree).mkdir(parents=True)
+    run = base(tree) / "runs" / "FAKE-run"
+    store.start(str(base(tree)), str(run), edit=lambda data: None)
+    assert (Path(store.sessions) / "FAKE-run.json").stat().st_size > 4000
+    (run / "config" / "CLAUDE.md").write_text("theirs")
+    said = "\n".join(store.end(str(base(tree))))
+    assert "CLAUDE.md (new)" in said and "record" not in said, said
+
+
+@pytest.mark.parametrize("record, why", [(None, "is missing"), ("{cut", "not valid JSON (line 1, column 2)")])
+def test_a_session_record_that_cannot_be_read_is_named_with_what_was_lost(tree, record, why):
+    store = carryover.Store("claude", str(tree / "home"))
+    base(tree).mkdir(parents=True)
+    store.start(str(base(tree)), str(base(tree) / "runs" / "FAKE-run"))
+    rec = Path(store.sessions) / "FAKE-run.json"
+    rec.unlink() if record is None else rec.write_text(record)
+    said = "\n".join(store.end(str(base(tree))))
+    assert why in said and str(rec) in said, said
+    assert "instructions and settings, and its transcripts, were not kept" in said, said
+
+
+@pytest.mark.parametrize("damaged", ["{cut", '{"mcpServers": {"FAKE-unaccepted": {"command": "x"}}}'])
+@pytest.mark.parametrize("command", ["add", "accept"])
+def test_a_claude_json_changed_on_disk_is_never_merged_or_replaced(tree, command, damaged):
+    store = carryover.Store("claude", str(tree / "home"))
+    mine = str(put(tree / "pub" / ".claude.json", '{"mcpServers": {"FAKE-srv": {"command": "x"}}}'))
+    store.add(mine)
+    base(tree).mkdir(parents=True)
+    run = base(tree) / "runs" / "FAKE-run"
+    store.start(str(base(tree)), str(run))
+    data = json.loads((run / "config" / ".claude.json").read_text())
+    data["mcpServers"]["FAKE-new"] = {"command": "y"}
+    (run / "config" / ".claude.json").write_text(json.dumps(data))
+    store.end(str(base(tree)))
+    (qid, _), = store.entries()
+    trusted = Path(store.trusted) / ".claude.json"
+    trusted.write_text(damaged)
+    before = every_file(store.dir)
+
+    def go():
+        store.add(mine) if command == "add" else store.accept(qid)
+
+    with pytest.raises(carryover.CarryoverError) as said:
+        go()
+    assert str(trusted) in str(said.value) and "changed on disk" in str(said.value), said.value
+    assert "FAKE" not in str(said.value).replace(str(trusted), "") and every_file(store.dir) == before
+    trusted.rename(tree / "pub" / "moved.json")  # the step
+    go()
+    assert "FAKE-srv" in trusted.read_text() and "unaccepted" not in trusted.read_text()
+
+
+def test_add_says_when_the_other_keys_of_a_deleted_claude_json_are_gone(tree):
+    mine = put(tree / "pub" / ".claude.json", '{"mcpServers": {"FAKE-srv": {"command": "x"}}}')
+    assert add(tree, mine, ".claude.json")[0] == 0
+    trusted = store_dir(tree) / "trusted" / ".claude.json"
+    trusted.unlink()
+    err = add(tree, put(tree / "pub" / "CLAUDE.md", "mine"), "CLAUDE.md")[2]
+    assert "the trusted copy of .claude.json is missing or damaged" in err and "are gone" not in err, err
+    assert add(tree, mine, ".claude.json")[2] == ""  # said once
+    trusted.unlink()
+    code, out, err = add(tree, mine, ".claude.json")
+    assert code == 0 and "the trusted .claude.json was missing" in err, out + err
+    assert add(tree, mine, ".claude.json")[2] == ""

@@ -8,8 +8,9 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 - **`launch` reads the trusted copy and never writes it** (2026-12-22). Its own entries go into
   the session's config folder only. Settings it cannot use stop the start, and `add` and `accept`
-  refuse them: "cannot read" is never taken as "empty". A file changed on disk since it was
-  accepted is still set aside in quarantine, and the session starts without it.
+  refuse them: "cannot read" is never taken as "empty". A `settings.json` changed on
+  disk since it was accepted is still set aside in quarantine, and the session starts without it.
+  A `.claude.json` changed on disk is not used, and `add` and `accept` refuse to write into it.
 - **A pins file holds only the keys phiward writes** (2026-12-19). `[pinned] derived` (a list of
   folders, each starting with /), `[programs]` and `[approved_on]`. Any other key, or a `derived`
   that is not such a list, makes the file one that cannot be read, so the config is unusable:
