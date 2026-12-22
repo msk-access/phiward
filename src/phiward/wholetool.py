@@ -309,6 +309,11 @@ GIT_DIR_NONE = ("the .git file {} names {}, which is not a git folder, in a plac
                 "writes; remove the .git file, or make it name the git folder: {}")
 GIT_LINK_CHAIN = ("{} leads through {}, a link in a place the session writes, which a session "
                   "could replace; point it at the real path: {}")
+LINK_MISSING = ("a link in the project leads to {}, which does not exist, so it cannot be made "
+                "read-only; make it or replace the link")
+GIT_MODULES_WIDE = ("{} holds more than {} entries in folders that are not git folders (one "
+                    "without a HEAD, such as a damaged submodule's), which launch looks through "
+                    "to find submodules' git folders; move it out of the git folder: {}")
 GIT_HOOK_NAMES = ("{} has a second name (a hard link), and a change made through that name "
                   "would change the hook; make it a file of its own: {}")
 DASH_DASH = ("launch passes --add-dir (for [launch] write_to) or --settings to Claude Code as the "
@@ -1012,32 +1017,46 @@ def git_folders(tops: Sequence[str], places: Sequence[str], home: str, whole: bo
     links: List[str] = []
     for top in tops:
         gits += [g for g in git_dirs_in(top, within=places, links=links) if g not in gits]
-    why = git_link_problem(gits, links, places, whole, platform)
+    entries, nested = git_entries(gits)
+    # below `modules` and `worktrees`, an entry itself is kept with the folder that holds it (a
+    # Linux bind, a macOS rule by name), as macOS keeps every entry: a link above one counts
+    why = git_link_problem(gits, links, places, whole, platform) or \
+        git_link_problem([(g, g) for g in nested], [], places, whole, "darwin")
     if why:
         raise LaunchError(why)
-    return gits, runs_later_links(git_entries(gits), places, home, True)
+    linked = runs_later_links(entries, places, home, True)
+    for t in linked if platform.startswith("linux") else []:  # a bind needs the file
+        if not os.path.lexists(t):
+            raise LaunchError(LINK_MISSING.format(t))
+    return gits, linked
 
 
-def git_entries(gits: Sequence[Tuple[str, str]]) -> List[str]:
+def git_entries(gits: Sequence[Tuple[str, str]]) -> Tuple[List[str], List[str]]:
     """The GIT_CONTROL entries that exist of each git folder, and of each git folder below its
     `modules` (a submodule's, also `a/b` and one in a submodule) and `worktrees`: where their
-    links lead is made read-only too (runs_later_links). `modules` and `worktrees` are not
-    walked whole: below `modules`, only folders that are not git folders are looked through
-    (a submodule's object, LFS or annex store is never entered)."""
+    links lead is made read-only too (runs_later_links); and those git folders found below.
+    `modules` and `worktrees` are not walked whole: below `modules`, only folders that are not
+    git folders are looked through (a submodule's object, LFS or annex store is never
+    entered), up to TREE_WALK entries for each `modules`, past which LaunchError says which
+    folder holds them."""
     out: List[str] = []
-    todo = [gd for gd, _entry in gits if os.path.isdir(gd)]
+    nested: List[str] = []
+    todo = [(gd, entry) for gd, entry in gits if os.path.isdir(gd)]
     done: Set[str] = set()
     while todo:
-        gd = todo.pop(0)
+        gd, entry = todo.pop(0)
         if gd in done:
             continue
         done.add(gd)
+        if (gd, entry) not in gits:
+            nested.append(gd)
         for c in GIT_CONTROL:
             q = os.path.join(gd, c)
             if os.path.lexists(q) and (c not in ("modules", "worktrees") or os.path.islink(q)):
                 out.append(q)
         for c in ("modules", "worktrees"):
             look = [os.path.join(gd, c)]
+            seen = 0
             while look:
                 here = look.pop(0)
                 try:
@@ -1046,15 +1065,23 @@ def git_entries(gits: Sequence[Tuple[str, str]]) -> List[str]:
                 except OSError:  # none, or one git cannot read either
                     found = []
                 for e in found:
+                    seen += 1
+                    if seen > claude_settings.TREE_WALK:
+                        top = os.path.join(gd, c, os.path.relpath(here, os.path.join(gd, c))
+                                           .split(os.sep)[0])
+                        away = os.path.join(os.path.dirname(entry),
+                                            os.path.basename(top) + ".from-git-modules")
+                        raise LaunchError(GIT_MODULES_WIDE.format(
+                            top, claude_settings.TREE_WALK, f"`mv {_q(top)} {_q(away)}`"))
                     if e.is_symlink():
                         out.append(e.path)  # followed as an entry
                     elif not e.is_dir():
                         continue
                     elif c == "worktrees" or config._looks_like_git_dir(e.path):
-                        todo.append(e.path)
+                        todo.append((e.path, entry))
                     else:
                         look.append(e.path)
-    return out
+    return out, nested
 
 
 def _gitdir_of(dot_git: str) -> str:
@@ -1754,8 +1781,7 @@ def bwrap_tool_args(cfg: config.Config, places: Sequence[str], project: str,
             bind(q, True)
     for t in linked:
         if not os.path.lexists(t):
-            raise LaunchError(f"a link in the project leads to {t}, which does not exist, so "
-                              "it cannot be made read-only; make it or replace the link")
+            raise LaunchError(LINK_MISSING.format(t))
         bind(t, True)
     for gd, entry in gits:
         if _no_link_on_path(entry):
@@ -2174,12 +2200,13 @@ except OSError as e:
 
 
 
-def _git_snapshot(project: str, limit: int = 20000) -> Dict[str, str]:
-    """The git control files of every git folder in the project: content hashes, with links
-    recorded and never followed, only below folders with no link on their path, at most
-    `limit` entries."""
+def _git_snapshot(project: str, within: Sequence[str], limit: int = 20000) -> Dict[str, str]:
+    """The git control files of every git folder in the project, and of one its `.git` file
+    names in `within` (a `[launch] write_to` folder, where launch makes no placeholders):
+    content hashes, with links recorded and never followed, only below folders with no link on
+    their path, at most `limit` entries."""
     out: Dict[str, str] = {}
-    for gd, entry in git_dirs_in(project):
+    for gd, entry in git_dirs_in(project, within=within):
         for q in [entry] + [os.path.join(gd, c) for c in GIT_CONTROL]:
             if len(out) >= limit or not os.path.lexists(q):
                 continue
@@ -2205,7 +2232,7 @@ def _git_snapshots(tops: Sequence[str]) -> Dict[str, str]:
     """`_git_snapshot` of the project and each `[launch] write_to` folder, as one."""
     out: Dict[str, str] = {}
     for top in tops:
-        out.update(_git_snapshot(top))
+        out.update(_git_snapshot(top, tops))
     return out
 
 

@@ -457,7 +457,9 @@ def test_a_session_writes_a_listed_folder_but_not_what_runs_later_there(tree, wh
 @needs_confine
 def test_a_git_folder_in_a_listed_folder_named_by_a_git_file_in_the_project_is_kept(tree):
     """The project's `.git` file names a git folder in a listed folder: its config and hooks
-    are read-only, as those of a git folder in the project, and it cannot be moved aside."""
+    are read-only, as those of a git folder in the project, and it cannot be moved aside. A
+    missing control file: on macOS it cannot be made; on Linux launch makes nothing in a
+    listed folder, so it can be, and the report at the end names it."""
     s = folder(tree)
     store = s / "store.git"
     (store / "objects").mkdir(parents=True)
@@ -467,14 +469,21 @@ def test_a_git_folder_in_a_listed_folder_named_by_a_git_file_in_the_project_is_k
     (tree / "repo" / ".git").write_text(f"gitdir: {store}\n")
     listed(s)
     targets = [store / "config", store / "hooks" / "pre-commit"]
-    # first moved aside, where it can be (macOS keeps the files by name; Linux cannot move it)
+    # first moved aside: it cannot be, on either system
     move = (f"import os\ntry:\n    os.rename({str(store)!r}, {str(store)!r} + '.old')\n"
             "    print('MOVED')\nexcept OSError:\n    pass\n")
-    _code, out = _launch(tree, move + _tries([str(s / "ok.txt")] + [str(t) for t in targets]))
+    made = [store / "commondir", store / "config.worktree", store / "shallow",
+            store / "info" / "exclude", store / "objects" / "info" / "alternates"]
+    _code, out = _launch(tree, move + _tries([str(s / "ok.txt")] + [str(t) for t in
+                                                                     targets + made]))
     assert f"DONE {s / 'ok.txt'}" in out, out
     for t in targets:
         assert _refused(out, t), (t, out)
-    assert ("MOVED" in out) != LINUX, out
+    assert "MOVED" not in out, out
+    report = out.split("changed", 1)[-1] if "git control file(s)" in out else ""
+    for m in made:
+        assert (f"DONE {m}" in out and f"  {m}\n" in report) if LINUX else _refused(out, m), \
+            (m, out)
 
 
 @needs_confine

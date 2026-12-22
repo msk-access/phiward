@@ -89,7 +89,12 @@ in `.git/modules`, also `a/b` and a submodule in a submodule). It walks `hooks`,
 others as a whole, up to 50,000 entries in one tree and 200,000 in all. Past that, the message
 ends "has more entries than launch walks for links"; a hooks folder that large is a link to the
 wrong folder, or files that belong elsewhere. A submodule's object, LFS or annex store is never
-walked.
+walked. To find the submodules' git folders, launch looks through the folders in `.git/modules`
+that are not git folders, up to 50,000 entries. A folder there without a `HEAD` (a damaged
+submodule's git folder) is looked through too; past the limit the message ends:
+  move it out of the git folder
+
+  The command moves that folder next to the `.git` it belongs to, out of git's way.
 
 A hook that is a plain link into the project (`.git/hooks/pre-commit ->
 ../../scripts/pre-commit`) is not refused: where it leads is read-only in the session. The
@@ -99,8 +104,10 @@ editor folder leads (`.claude/skills -> ../shared/skills`: `shared`), and on mac
 project and each `[launch] write_to` folder itself. Files inside them can be made, changed and
 removed as usual. In the session, `git mv scripts tools` ends `fatal: renaming 'scripts' failed:
 Device or resource busy` (Linux) or `Operation not permitted` (macOS), and `git rm -r scripts`
-ends `fatal: git rm: 'scripts/pre-commit':` with the same reason and changes nothing. Make such
-a change in your own terminal, outside the session, then start launch again.
+ends `fatal: git rm: 'scripts/pre-commit':` with the same reason and changes nothing. On Linux
+each such folder is a mount of its own, so `git mv run.sh scripts/run.sh` (a file into or out of
+it) ends `Invalid cross-device link`; plain `mv` copies instead and works. Make such a change in
+your own terminal, outside the session, then start launch again.
 
 A `.git` file of a worktree whose git folder was pruned names a folder that is no longer there,
 so it gets the "which is not a git folder" message. Its command removes the `.git` file; the

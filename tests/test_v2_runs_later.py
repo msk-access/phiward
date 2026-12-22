@@ -748,11 +748,20 @@ def _shape(tree, name):
     script = _hook(repo / "scripts")
     if name.startswith("module-"):  # a submodule's git folder: named like a data folder, or
         # in a submodule named `a/b`; its hook leads to the project, or through a link there
-        rel = {"module-nested": "a/b/modules/refs", "module-chain": "sub"}.get(
-            name, name.rsplit("-", 1)[-1])
+        rel = {"module-nested": "a/b/modules/refs"}.get(
+            name, "sub" if name in ("module-chain", "module-hardlink", "module-objects")
+            else name.rsplit("-", 1)[-1])
         sub = _git(gd / "modules" / rel)
         _git(gd / "modules" / "a" / "b") if name == "module-nested" else None
         (sub / "hooks").mkdir()
+        if name == "module-hardlink":  # a second name, in a submodule that is not checked out
+            os.link(script, sub / "hooks" / "pre-commit")
+            return [script], [], []
+        if name == "module-objects":  # a linked object store: its alternates stay writable
+            (repo / "gitobjects" / "info").mkdir(parents=True)
+            (sub / "objects").rmdir()
+            os.symlink("../../../gitobjects", sub / "objects")
+            return [repo / "gitobjects" / "info" / "alternates"], [], []
         up = "../" * (len(rel.split("/")) + 3)
         if name == "module-chain":
             os.symlink("scripts", repo / "l")
@@ -784,7 +793,8 @@ GIT_SHAPES = {"hooks-rel": "linux", "hooks-abs": "linux", "hooks-outside": "linu
               "hook-file-system-link": "none", "gitdir-system-link": "none",
               "module-named-objects": "none", "module-named-refs": "none",
               "module-named-logs": "none", "module-named-lfs": "none",
-              "module-nested": "none", "module-chain": "both"}
+              "module-nested": "none", "module-chain": "both", "module-hardlink": "both",
+              "module-objects": "both"}
 
 
 @needs_confine
@@ -920,4 +930,22 @@ def test_an_ordinary_git_folder_starts(tree, name):
         (repo / "sub" / ".git").write_text("gitdir: ../.git/modules/sub\n")
     code, out = _launch(tree, "print('RAN')",
                         pre="from phiward import claude_settings\nclaude_settings.TREE_WALK = 20")
+    assert "RAN" in out, out
+
+
+@needs_confine
+def test_a_folder_without_head_in_modules_past_the_limit_refuses_with_a_step(tree):
+    """A submodule's git folder with no HEAD (damaged) is looked through like any folder that is
+    not a git folder; past the limit launch refuses, names it, and its step lets it start."""
+    repo = tree / "repo"
+    _git(repo / ".git")
+    broken = repo / ".git" / "modules" / "broken"
+    (broken / "lfs" / "objects").mkdir(parents=True)
+    for i in range(30):
+        (broken / "lfs" / "objects" / f"{i:062x}").write_text("")
+    pre = "from phiward import claude_settings\nclaude_settings.TREE_WALK = 20"
+    code, out = _launch(tree, "print('RAN')", pre=pre)
+    assert "RAN" not in out and code != 0 and str(broken) in out, out
+    subprocess.run(_step(out), shell=True, check=True, cwd=str(repo))
+    code, out = _launch(tree, "print('RAN')", pre=pre)
     assert "RAN" in out, out
