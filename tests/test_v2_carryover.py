@@ -633,6 +633,34 @@ def test_a_refused_add_does_not_make_the_record_again(tree, record):
     assert json.loads(manifest.read_text())["paths"]["settings.json"]
 
 
+@pytest.mark.parametrize("cause, said", [
+    ("no record", "the carry-over record was missing"),
+    ("changed", "the trusted copy of settings.json is missing or damaged")])
+def test_a_refused_start_does_not_save_the_record_so_the_next_one_still_says_why(tree, cause, said):
+    """It saved the record first, and its messages were lost with the refusal."""
+    store = carryover.Store("claude", str(tree / "home"))
+    store.add(str(put(tree / "pub" / "settings.json", RULE + "}")))
+    store.add(str(put(tree / "pub" / "CLAUDE.md", "mine")))
+    manifest, trusted = Path(store.manifest_path), Path(store.trusted)
+    if cause == "no record":
+        manifest.unlink()
+    else:
+        (trusted / "settings.json").write_text("{}")
+    before = manifest.read_bytes() if manifest.exists() else None
+    os.link(trusted / "CLAUDE.md", tree / "pub" / "second-name.md")  # a start does not copy it
+    base(tree).mkdir(parents=True)
+
+    def start(n):
+        return "\n".join(store.start(str(base(tree)), str(base(tree) / "runs" / f"FAKE-{n}"),
+                                     edit=lambda data: None))
+    with pytest.raises(carryover.CarryoverError):
+        start(1)
+    assert (manifest.read_bytes() if manifest.exists() else None) == before
+    (tree / "pub" / "second-name.md").unlink()
+    assert said in start(2)
+    assert said not in start(3)  # said once: the start that works saves the record
+
+
 def test_accept_names_a_trusted_file_that_is_gone_also_when_a_later_step_fails(tree):
     store = carryover.Store("claude", str(tree / "home"))
     store.add(str(put(tree / "pub" / "settings.json", RULE + "}")))

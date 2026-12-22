@@ -987,11 +987,9 @@ class Store:
         msgs += _clean_runs(base, run, lambda n: self._finish(base, n, "the last session did not "
                                                                        "finish"))
         with self._locked():
-            made_again = self._load()[1] != "ok"
+            save = self._load()[1] != "ok"  # made again
             m, warn = self._record()
             msgs += warn
-            if made_again:
-                self._save(m)
             if edit is not None:
                 bad = os.path.join(self.trusted, SETTINGS)
                 if m["paths"].get(SETTINGS) is None and os.path.lexists(bad):
@@ -1000,8 +998,7 @@ class Store:
                     msgs += self._finish_entry(qid, qdir, "the trusted settings.json was changed on "
                                                "disk; sessions start without it until you add or "
                                                "accept it", [SETTINGS], [], [], copied=[SETTINGS])
-                if warn:
-                    self._save(m)  # an item not used is said once
+                save = save or bool(warn)  # an item not used is said once
             try:
                 rec = self._build(config, m, memory, edit)
             except OSError as exc:
@@ -1009,6 +1006,8 @@ class Store:
                     raise CarryoverError("not enough disk space to start; see `phiward "
                                          f"carryover status --tool {self.tool}`")
                 raise
+            if save:  # only now: a refused start loses its messages, so the next one says them
+                self._save(m)
             if self.spec.transcripts and TRANSCRIPT_KEY.fullmatch(transcripts):
                 rec["transcripts"] = transcripts
                 msgs += self._bring_transcripts(config, transcripts)
