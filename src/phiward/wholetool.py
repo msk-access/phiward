@@ -1024,8 +1024,14 @@ def _make_at(folder: str, name: str, text: Optional[str], whole: bool = False) -
     writable): it is written and flushed with no name (O_TMPFILE, Linux), then linked into
     place, which never replaces one. Where that is refused it is not made."""
     nofollow = os.O_NOFOLLOW | os.O_CLOEXEC
-    try:
-        top = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | nofollow)
+    try:  # part by part from `/`: a link anywhere on the path, also one swapped in, stops it
+        top = os.open("/", os.O_RDONLY | os.O_DIRECTORY | nofollow)
+        for part in [p for p in folder.split("/") if p]:
+            try:
+                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | nofollow, dir_fd=top)
+            finally:
+                os.close(top)
+            top = nxt
     except OSError:
         return False
     made = False

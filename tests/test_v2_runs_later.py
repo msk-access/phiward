@@ -513,6 +513,25 @@ def test_a_git_status_during_the_session_runs_nothing_the_session_planted(tree):
         assert list((repo / ".git" / "hooks").iterdir()) == []
 
 
+def _unnamed_files_work(d):
+    """Whether the file system under `d` takes an unnamed file and links it (O_TMPFILE, Linux):
+    where it does not, launch makes no `commondir`."""
+    try:
+        fd = os.open(str(d), os.O_TMPFILE | os.O_WRONLY, 0o644)
+    except (AttributeError, OSError):
+        return False
+    top = os.open(str(d), os.O_RDONLY | os.O_DIRECTORY)
+    try:  # with dst_dir_fd, as launch does: linkat follows /proc/self/fd (plain link does not)
+        os.link(f"/proc/self/fd/{fd}", ".probe", dst_dir_fd=top, follow_symlinks=True)
+        os.unlink(".probe", dir_fd=top)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+        os.close(top)
+
+
 def _git_folder(d):
     (d / "objects").mkdir(parents=True)
     (d / "HEAD").write_text("ref: refs/heads/main\n")
@@ -520,14 +539,15 @@ def _git_folder(d):
 
 
 @pytest.mark.parametrize("case", ["missing", "there", "not-a-git-folder", "link-on-path",
-                                  "write-fails", "no-hard-links"])
+                                  "link-after-check", "write-fails", "no-hard-links"])
 def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree, monkeypatch,
                                                                              case):
     """Each branch of making them: missing ones are made; one that is there (Claude Code's own
     `.`, a user's hooks) is kept; a folder git would not use (a `.git` file can name any
-    folder), or one behind a link, gets nothing; a write that fails leaves no file with content
-    missing (git never meets an empty `commondir` or `.mcp.json`) and no second name. Only
-    Linux makes `commondir`, the one platform that calls this (it needs O_TMPFILE)."""
+    folder), or one behind a link (also a link swapped in after the check), gets nothing; a
+    write that fails leaves no file with content missing (git never meets an empty `commondir`
+    or `.mcp.json`) and no second name. `commondir` is made only where the file system takes
+    an unnamed file (O_TMPFILE: Linux, the one platform that calls this)."""
     from phiward import wholetool
     repo = tree / "repo"
     gd = repo / ".git"
@@ -541,9 +561,11 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
         (gd / "hooks").mkdir()
         (gd / "hooks" / "pre-commit").write_text("#!/bin/sh\n")
     before = sorted(os.listdir(gd))
-    if case == "link-on-path":
+    if case in ("link-on-path", "link-after-check"):
         (tree / "via").symlink_to(repo)
         gd = tree / "via" / ".git"
+    if case == "link-after-check":  # the check saw a real folder; a link came in before the open
+        monkeypatch.setattr(wholetool, "_no_link_on_path", lambda p: True)
     if case == "write-fails":
         def full(fd, data):
             raise OSError(28, "No space left on device")
@@ -556,7 +578,7 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
     names = sorted(os.listdir(gd))
     if case == "missing":
         assert (gd / "config.worktree").read_text() == "" and list((gd / "hooks").iterdir()) == []
-        if LINUX:  # one name only: nothing left to write it through
+        if _unnamed_files_work(gd):  # one name only: nothing left to write it through
             assert (gd / "commondir").read_text() == ".\n" and ".git/commondir" in made, made
             assert os.stat(gd / "commondir").st_nlink == 1 and len(names) == len(before) + 3
         else:
