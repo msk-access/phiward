@@ -200,6 +200,13 @@ class Adapter:
         pre.append({"matcher": "Read|Grep|Glob|Bash|Edit|Write|NotebookEdit|MultiEdit",
                     "hooks": [launched(["hook", "claude", "--launched"], 5)]})
         hooks["PreToolUse"] = pre
+        # after a call the kernel refused: the step for a file that runs later, as context. The
+        # call has failed already and this hook never refuses, so no onFailure
+        after = dict(launched(["hook", "claude", "--launched", "--failed"], 5))
+        del after["onFailure"]
+        failed = others("PostToolUseFailure", "hook claude")
+        failed.append({"matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [after]})
+        hooks["PostToolUseFailure"] = failed
         prompt = others("UserPromptSubmit", "prompt-scan claude")
         prompt.append({"hooks": [launched(["prompt-scan", "claude"], 10)]})
         hooks["UserPromptSubmit"] = prompt
@@ -2482,6 +2489,9 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         if adapter.name == "claude":
             child_env["CLAUDE_CODE_TMPDIR"] = tmp
     child_env["PHIWARD_HOOK_ROOTS"] = hook_roots(cfg)
+    # the folders whose files that run later are read-only (the profile's tops): where the hook
+    # after a refused call looks for such a name
+    child_env["PHIWARD_HOOK_TOPS"] = json.dumps([project] + [t for t in listed if t != project])
     child_env["PHIWARD_LAUNCH_DEPTH"] = str(int(env.get("PHIWARD_LAUNCH_DEPTH", "0") or 0) + 1)
     if transcripts:  # set last: an operator's own value (it passes CLAUDE_) never wins
         child_env["CLAUDE_CODE_PROJECT_DIR_NAME"] = transcripts

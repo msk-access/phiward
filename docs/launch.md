@@ -91,7 +91,9 @@ phiward launch --tool claude
   names the cause (inside another sandbox, or a profile that does not compile).
 - The hooks `launch` writes into the session's settings (the fast hook and the prompt check)
   run from a file in phiward's package, `<python> -I -S <package>/phiward/entry.py ...`, with
-  `onFailure: "block"`. So `launch --tool claude` refuses, on macOS and Linux, a Claude Code
+  `onFailure: "block"`. A third hook runs after a call the kernel refused
+  (`PostToolUseFailure`): it only adds the step for a file that runs later, so it has no
+  `onFailure`. So `launch --tool claude` refuses, on macOS and Linux, a Claude Code
   older than 2.1.295, which would not honour them. It never starts a program inside the
   project or the session's folders to learn the version. It asks the native binary
   `TOOL --version`, from `/`. It never starts a script (the npm build): the script's
@@ -426,7 +428,11 @@ when in doubt, reinstall: the step names the command for the tool that installed
 - **Files that other tools run later are read-only.** Skills, agents, commands, hooks and
   settings in the project's `.claude`, and editor and agent-tool settings (`.vscode`, `.idea`,
   `.cursor`, `.gemini`, `.codex`), cannot be written inside `launch`: edit them in your own
-  terminal, or bring them in with `phiward carryover add`. Claude Code's `--worktree` and agent worktrees
+  terminal, or bring them in with `phiward carryover add`. The write fails with "Operation not
+  permitted" on macOS and "Read-only file system" on Linux. After such a write by a file tool
+  (Write, Edit, MultiEdit, NotebookEdit), phiward's hook adds one line with this step beside the
+  error; a shell command, and a write to the folder a link leads to (`shared/skills` for
+  `.claude/skills -> ../shared/skills`), get the error alone ([refusals.md](refusals.md)). Claude Code's `--worktree` and agent worktrees
   (`isolation: worktree`; both write `.claude/worktrees/`) and `/loop` durable tasks (`.claude/scheduled_tasks.json`) do not work
   inside `launch`: `--worktree` stops with an error, and a durable task fails with an error (a
   task for this session only works). A "don't ask again" answer (Claude Code writes it to

@@ -73,7 +73,7 @@ exceptions:
 | P4 | Claude Code | the Python | once per session, with the plugin | phiward's MCP server (the gateway's tools) |
 | L1 | `phiward launch` | `/usr/bin/sandbox-exec` | once per launched session or wrapped MCP server | runs the agent tool, or the server, in the tool's profile |
 | L2 | `phiward launch` | `/usr/bin/getconf` | each launch | asks for the per-user temp folder |
-| L3 | Claude Code, under `launch` | the Python | each tool call and prompt | the hook in a launched session |
+| L3 | Claude Code, under `launch` | the Python | each tool call and prompt, and each refused file write | the hook in a launched session |
 | L4 | `launch`, a wrapped server, `doctor`, the session note | the Python | each start | phiward checks its own installed files, in a separate Python |
 | L5 | `launch --tool claude`, `install`, `doctor` | Claude Code | each start | asks Claude Code its version (`--version`, from `/`) |
 | M1 | Claude Code | the Python | once per session, per wrapped MCP server | starts a wrapped MCP server under `phiward launch` |
@@ -188,8 +188,9 @@ L1 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /[^
 L2 argv  /usr/bin/getconf DARWIN_USER_TEMP_DIR
 L2 regex ^/usr/bin/getconf DARWIN_USER_TEMP_DIR$
 L3 argv  <python> -I -S <PKG>/phiward/entry.py hook claude --launched
+L3 argv  <python> -I -S <PKG>/phiward/entry.py hook claude --launched --failed
 L3 argv  <python> -I -S <PKG>/phiward/entry.py prompt-scan claude
-L3 regex ^[^ ]+/bin/python[0-9.]* -I -S [^ ]+/site-packages/phiward/entry\.py (hook claude --launched|prompt-scan claude)$
+L3 regex ^[^ ]+/bin/python[0-9.]* -I -S [^ ]+/site-packages/phiward/entry\.py (hook claude --launched( --failed)?|prompt-scan claude)$
 L4 argv  <python> -I -S -B -X pycache_prefix=/dev/null/phiward <PKG>/phiward/selfcheck.py <record>
 L4 argv  <python> -I -S -B -X pycache_prefix=/dev/null/phiward <PKG>/phiward/selfcheck.py --full <record> <python>
 L4 regex ^[^ ]+/bin/python[0-9.]* -I -S -B -X pycache_prefix=/dev/null/phiward [^ ]+/site-packages/phiward/selfcheck\.py [^ ]

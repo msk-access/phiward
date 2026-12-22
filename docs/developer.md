@@ -135,13 +135,16 @@ sequenceDiagram
 5. **`claude.main`** writes the reply of the table above.
 
 Under `phiward launch` (Mode B) the kernel decides. The hook there is a quick first layer
-(`fasthook.py`).
+(`fasthook.py`). A second hook in the same file, `hook claude --launched --failed`, runs after a
+call the kernel refused (`PostToolUseFailure`). It refuses nothing: for a write to a file that
+runs later, it adds the step beside the error.
 
 A prompt goes through another hook, before Claude Code sends it: `phiward prompt-scan claude`
 (`promptscan.py`). It builds the sanitizer from the user config's packs and patterns, without
 the detail rules, positions, names and entries (`Sanitizer.from_config(identifiers_only=True)`),
 and refuses the prompt when the sanitizer would change a line of it, or the absolute form of a
-path-like word in it. `hook claude` and `fasthook` refuse any event but `PreToolUse`.
+path-like word in it. `hook claude` and the fast hook refuse any event but `PreToolUse`; the `--failed` hook answers
+`PostToolUseFailure` only, and is silent for any other event.
 
 ## One gateway request
 

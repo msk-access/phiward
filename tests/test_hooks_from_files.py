@@ -114,6 +114,12 @@ def test_the_launched_hooks_run_phiwards_module_file(tmp_path):
     assert scan == [{"type": "command", "command": sys.executable,
                      "args": ["-I", "-S", entry, "prompt-scan", "claude"],
                      "timeout": 10, "onFailure": "block"}], scan
+    # after a write the kernel refused: only adds the step, so a failure of its own blocks nothing
+    assert s["hooks"]["PostToolUseFailure"] == [
+        {"matcher": "Write|Edit|MultiEdit|NotebookEdit",
+         "hooks": [{"type": "command", "command": sys.executable,
+                    "args": ["-I", "-S", entry, "hook", "claude", "--launched", "--failed"],
+                    "timeout": 5}]}], s["hooks"]
     assert _launched(tmp_path) == s  # replaced, never doubled
 
 
