@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -324,7 +325,9 @@ UNUSABLE = {
     "a byte-order mark": ("\ufeff" + RULE + "}", "byte-order mark"),
     "NaN": (RULE + ', "a": NaN}', "NaN is not JSON"),
     "a number out of range": (RULE + ', "a": 1e999}', "a number is out of range"),
-    "too deep": (RULE + ', "a": ' + "[" * 100_000 + "]" * 100_000 + "}", "nested too deeply"),
+    # how deep Python 3.14 reads depends on the stack: this is past it on every runner
+    "too deep": (RULE + ', "a": ' + "[" * 5_000_000 + "]" * 5_000_000 + "}",
+                 "nested too deeply"),
     "hooks, a list": (RULE + ', "hooks": []}', "`hooks` is not an object"),
     "a hook event, an object": (RULE + ', "hooks": {"PreToolUse": {"FAKE": 1}}}',
                                 "`hooks.PreToolUse` is not a list"),
@@ -354,6 +357,29 @@ def test_add_refuses_settings_launch_cannot_use(tree, case):
     trusted = store_dir(tree) / "trusted"
     assert os.listdir(trusted) == ["settings.json"]
     assert (trusted / "settings.json").read_bytes() == mine.read_bytes()
+
+
+@pytest.mark.parametrize("name, text", [
+    ("settings.json", RULE + ', "a": %s}'),
+    (".claude.json", '{"projects": {"/FAKE-p": {"allowedTools": %s}}}')], ids=["settings", "claude.json"])
+def test_a_deeply_nested_file_costs_no_more_than_its_size(tree, monkeypatch, name, text):
+    """Python 3.14 reads values many thousand levels deep; written with an indent, their size grows
+    with the square of the depth (20 KB became 200 MB)."""
+    monkeypatch.setattr(carryover, "MAX_FILE", 100_000)  # the reader's buffer is this large
+    store = carryover.Store("claude", str(tree / "home"))
+    mine = put(tree / "pub" / name, text % ("[" + ", ".join(["[" * 500 + "]" * 500] * 20) + "]"))
+    tracemalloc.start()
+    try:
+        store.add(str(mine))
+        base(tree).mkdir(parents=True)
+        run = base(tree) / "runs" / "FAKE-run"
+        store.start(str(base(tree)), str(run), edit=lambda data: None)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    written = [Path(store.trusted) / name, run / "config" / name, Path(store.sessions) / "FAKE-run.json"]
+    sizes = {str(f.name): f.stat().st_size for f in written}
+    assert max(sizes.values()) < 30_000 and peak < 3_000_000, (sizes, peak)
 
 
 @needs_confine

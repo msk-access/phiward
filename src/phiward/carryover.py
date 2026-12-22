@@ -755,7 +755,7 @@ def _session_record(path: str) -> Tuple[Optional[dict], str]:
 def _unwritable(data: object) -> str:
     """Why `data` cannot be written as JSON (`1e999` is read as a number JSON has no text for)."""
     try:
-        json.dumps(data, indent=2, allow_nan=False)
+        json.dumps(data, allow_nan=False)
     except (ValueError, RecursionError) as exc:
         return claude_settings.json_reason(exc)
     return ""
@@ -782,7 +782,8 @@ def _claude_file(name: str, path: str) -> dict:
 
 
 def _write_json(path: str, data: object) -> None:
-    safeio.write_new(path, json.dumps(data, indent=2) + "\n")
+    # no indent: it grows with the square of the depth, and Python 3.14 reads very deep values
+    safeio.write_new(path, json.dumps(data) + "\n")
 
 
 def _esc(s: str) -> str:
