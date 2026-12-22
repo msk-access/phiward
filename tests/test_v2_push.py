@@ -766,18 +766,28 @@ def _running(word):
     """The pids of the processes that run (a zombie, not reaped yet, does not) with `word` in
     their command line: each test's sleep has a number of its own."""
     if os.path.isdir("/proc/self"):
-        out = []
-        for d in os.listdir("/proc"):
-            try:
-                with open(f"/proc/{d}/cmdline", "rb") as fh:
-                    line = fh.read().replace(b"\0", b" ").decode("utf-8", "replace")
-                with open(f"/proc/{d}/stat") as fh:
-                    state = fh.read().rsplit(")", 1)[1].split()[0]
-            except (OSError, IndexError):
-                continue
-            if word in line and state != "Z":
-                out.append(int(d))
-        return out
+        out, seen = [], set()
+        while True:  # until a listing has nothing new: one that is read may have started another
+            new = [d for d in os.listdir("/proc") if d.isdigit() and d not in seen]
+            if not new:
+                return out
+            seen.update(new)
+            for d in new:
+                end = time.monotonic() + 1
+                try:
+                    while True:
+                        with open(f"/proc/{d}/cmdline", "rb") as fh:
+                            line = fh.read().replace(b"\0", b" ").decode("utf-8", "replace")
+                        with open(f"/proc/{d}/stat") as fh:
+                            stat = fh.read().rsplit(")", 1)[1].split()
+                        state, kernel = stat[0], int(stat[6]) & 0x200000  # PF_KTHREAD: has none
+                        # empty in the middle of an exec (`sh` becomes `sleep`): look again
+                        if line or state == "Z" or kernel or time.monotonic() >= end:
+                            break
+                except (OSError, IndexError):
+                    continue
+                if word in line and state != "Z":
+                    out.append(int(d))
     r = subprocess.run(["ps", "-A", "-o", "pid=,stat=,command="], capture_output=True,
                        text=True)
     return [int(w[0]) for w in (line.split(None, 2) for line in r.stdout.splitlines())
