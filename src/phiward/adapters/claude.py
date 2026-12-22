@@ -417,7 +417,11 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
             try:
                 hidden.record_config_dir(dict(os.environ))
             except hidden.RecordError as exc:
-                ferr.write(f"phiward: {exc}.\n")
+                # a job's own HOME whose folder the account's record cannot take
+                acct = getattr(exc, "account_home", "")
+                step = (f" Or set HOME to your account's home folder ({acct}), or run Claude "
+                        "Code under `phiward launch`." if acct else "")
+                ferr.write(f"phiward: {exc}.{step}\n")
                 decisionlog.record("hook", DENY, "error")
                 return 2
         # Only Claude Code's own payload (it carries permission_mode) can be confined by Claude
