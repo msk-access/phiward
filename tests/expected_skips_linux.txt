@@ -5,8 +5,6 @@
 # namespace there): test_g3_an_overlay_whose_lower_links_to_the_root_is_an_alias.
 # The sandbox check's letter-case tests need a volume that ignores letter case (macOS).
 tests/test_confinement.py::test_gateway_network_grant
-tests/test_launch_write_to.py::test_a_path_entry_the_broker_cannot_follow[a PATH folder that can be entered but not listed]
-tests/test_launch_write_to.py::test_a_path_entry_the_broker_cannot_follow[a link through a folder that can be entered but not listed]
 tests/test_launch_write_to.py::test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start[a listed folder in it spelled in another case]
 tests/test_launch_write_to.py::test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start[a listed script in it spelled in another case]
 tests/test_launch_write_to.py::test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start[in the per-user temp folder]

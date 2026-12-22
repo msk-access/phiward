@@ -72,18 +72,19 @@ When a folder of that `PATH` holds a link that leads into a place the session wr
 installed as a link), a listed script that calls it by name would run what the session wrote.
 The message names the link, then says: a listed script that calls it by name would run what the session wrote; remove that link, or keep what it leads to apart from the places a session writes, or start the tool elsewhere
 
-When launch cannot follow the way to a folder of that `PATH`, or to a link in one, it judges where
-the way stops. When it stops at a place the session writes (one closed to you, which the session
-could open), launch refuses as above. When you cannot follow it either (a folder only root can
-enter, a link loop), the broker, which runs as you, never runs what is there, and launch starts.
-When you can follow it and phiward cannot, launch does not start. For a folder, the message
-names it, then says: so it cannot tell whether the session writes it; make that folder readable to you and free of link loops, or take it off that PATH: and the step above. For a link, it names the link, then says:
-though you can, so it cannot tell whether it leads into a place the session writes; make the folders on its way readable to you (on macOS one you can only enter is not enough), or remove that link
+Launch judges each path the broker may look at (a folder of that `PATH`, a link in one, a listed
+program and each folder on its way) by one rule:
+- it leads into, or its way stops at, a place the session writes (one closed to you, which the
+  session could open): launch refuses as above;
+- else you cannot follow it either (a folder only root can enter, a link loop, a link to
+  nothing): the broker, which runs as you, finds nothing there, and launch starts;
+- else, when phiward cannot tell (another error, such as one of an NFS home; a folder you can
+  enter but not list, whose links launch cannot see), launch does not start. For a folder, the
+  message names it, then says: so it cannot tell whether the session writes it; make that folder readable to you and free of link loops, or take it off that PATH: and the step above. For a link, it names the link, then
+  says: though you can, so it cannot tell whether it leads into a place the session writes; make the folders on its way readable to you, or remove that link
 
 Launch judges this with your groups. A broker started from a shell with another group (`newgrp`,
-`sg`) may enter a folder that you cannot: start the broker and the tool from the same shell. On
-macOS phiward looks through a folder only when it can list it: a `PATH` folder you can enter but
-not list, or one on the way to a link there, refuses; make it readable to you.
+`sg`) may enter a folder that you cannot: start the broker and the tool from the same shell.
 
 When no broker runs and the login service's file is there but cannot be read (or records no
 PATH), launch does not start: what that broker would search is unknown. The message names the

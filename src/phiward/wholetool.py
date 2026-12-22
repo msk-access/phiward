@@ -325,10 +325,11 @@ BROKER_PATH_STEP = ("{} is on the PATH of {}, and the session writes it ({}): a 
 PATH_LOOK = ("phiward cannot look at {}, a folder on the PATH of {}, so it cannot tell whether "
              "the session writes it; make that folder readable to you and free of link loops, "
              "or take it off that PATH: {}")
+# the errors that say you cannot follow a path either (launch's rule 2): the broker finds nothing
+UNFOLLOWED = (errno.EACCES, errno.ELOOP, errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG)
 PATH_LINK_LOOK = ("phiward cannot follow {}, a link in a folder on the PATH of {}, though you can, "
                   "so it cannot tell whether it leads into a place the session writes; make the "
-                  "folders on its way readable to you (on macOS one you can only enter is not "
-                  "enough), or remove that link: {}")
+                  "folders on its way readable to you, or remove that link: {}")
 PATH_LINK = ("{} on the PATH of {} leads into a place the session writes ({}): a listed script "
              "that calls it by name would run what the session wrote; remove that link, or keep "
              "what it leads to apart from the places a session writes, or start the tool "
@@ -532,43 +533,44 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
 
     folded = [(config._folded(t), n) for t, n in texts.items()]
 
-    def way(p: str) -> str:
-        """The place a folder on the way to `p` is (links followed as the kernel does), or "".
-        OSError when the way cannot be followed to its end."""
+    def judge(p: str, folder: bool = False, links: Optional[List[str]] = None) -> Optional[str]:
+        """The one rule for a path the broker may look at (a PATH folder, a link in one, a
+        listed program or a folder on its way), links followed as the kernel does:
+        1. it leads into, or its walk stops at, a place the session writes: that place;
+        2. else you cannot follow it (a folder: enter it) either, by an error that says so:
+           None, skip it (the broker runs as you and finds nothing there);
+        3. else "" when its way is judged to its end (a folder named in `links`: also listed,
+           its links added), or OSError: phiward cannot tell (another error, such as one of NFS;
+           a way the kernel follows and the walk cannot; a folder you can enter but not list)."""
         w = pathid.walk_full(p)
         hit = next((ids[i] for i in w.ids if i in ids), "")
         if not hit and folded:  # as config._deny_inside, each side folded once
             mine = config._folded(w.canon)
             hit = next((n for ys, n in folded if any(config.inside(x, y) for x in mine
                                                      for y in ys)), "")
-        if not hit and not w.complete:  # a place met before the walk stopped still names it
-            raise OSError(errno.EACCES, "the way cannot be followed", p)
-        return hit
-
-    def beyond(p: str, enter: str) -> Optional[str]:
-        """For a way `way` cannot follow: the place where it stops, if it stops at one (the
-        session could open it); else None when the kernel cannot follow it either (the broker,
-        the same user, never runs what is there); else the OSError goes on."""
         cur = "/"
-        for part in os.path.realpath(p).split("/")[1:]:
-            cur = os.path.join(cur, part)
+        for part in ([] if hit or w.complete else os.path.realpath(p).split("/")[1:]):
+            cur = os.path.join(cur, part)  # where the walk stopped: a place, closed to you?
             try:
                 st = os.stat(cur)
             except OSError:
                 break
-            if (st.st_dev, st.st_ino) in ids:
-                return ids[(st.st_dev, st.st_ino)]
+            hit = ids.get((st.st_dev, st.st_ino), "")
+            if hit:
+                break
+        if hit:
+            return hit
         try:
-            os.stat(enter)
-        except OSError:
-            return None
-        raise OSError(errno.EACCES, "the way cannot be followed", p)
-
-    def judge(p: str, enter: str) -> Optional[str]:
-        try:
-            return way(p)
-        except (OSError, ValueError):
-            return beyond(p, enter)
+            os.stat(os.path.join(p, ".") if folder else p)
+        except OSError as e:
+            if e.errno in UNFOLLOWED:
+                return None
+            raise
+        if not w.complete:
+            raise OSError(errno.EACCES, "the way cannot be followed", p)
+        if links is not None:
+            links += [e.path for e in os.scandir(p) if e.is_symlink()]
+        return ""
     path, source = broker.broker_path()
     if source == "service unreadable":
         from phiward import service
@@ -578,12 +580,8 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
     whose, step = PATH_STEPS.get(source, ("", ""))
     links: List[str] = []  # each link in a PATH folder (a tool installed as a link), judged last
     for d in path.split(":"):  # a listed script may call any name on it
-        if not d.startswith("/"):
-            continue
         try:
-            w = judge(d, os.path.join(d, "."))  # None: no one here can enter it
-            if w == "" and os.path.lexists(d):  # one not made yet holds nothing: its way is judged
-                links += [e.path for e in os.scandir(d) if e.is_symlink()]
+            w = judge(d, True, links) if d.startswith("/") else None
         except (OSError, ValueError):
             return PATH_LOOK.format(d, whose, step)
         if w:
@@ -593,12 +591,12 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
         bad = next((f for f in found.files if f.startswith("unreadable:")), "")
         if bad:
             return COMMAND_LOOK.format(bad.split(":", 1)[1])
-        judged: Dict[str, str] = {}  # each folder once; then each link on its own
+        judged: Dict[str, Optional[str]] = {}  # each folder once; then each link on its own
         for p in found.looked + [f for f in found.files if f.startswith("/")]:
             d = os.path.dirname(p)
             if d not in judged:
-                judged[d] = way(d)
-            w = judged[d] or (way(p) if os.path.islink(p) else "")
+                judged[d] = judge(d, True)
+            w = judged[d] or (judge(p) if judged[d] == "" and os.path.islink(p) else "")
             if w:
                 return COMMAND_STEP.format(w)
     except (OSError, ValueError) as e:
@@ -608,7 +606,7 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
             return COMMAND_STEP.format(name)
     for link in links:  # after the listed programs: a listed link gets their message
         try:
-            w = judge(link, link)
+            w = judge(link)
         except (OSError, ValueError):
             return PATH_LINK_LOOK.format(link, whose, step)
         if w:

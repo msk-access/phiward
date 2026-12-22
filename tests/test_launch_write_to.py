@@ -18,6 +18,7 @@ may write besides the project.
 
 Made-up trees only (`FAKE-PT-0001`; tests/conftest.py)."""
 
+import errno
 import json
 import os
 import shutil
@@ -390,7 +391,6 @@ GATEWAY_PLACES = {
     "a listed script under a link in it":
         lambda t: (_linked_in(t, t / "repo", "lk") / "count.sh", None, None, PROJECT),
     "a link loop through it": lambda t: (_loop(t), None, None, PROJECT),
-    "a link loop on the way": lambda t: (_loop_out(t), None, None, CANNOT),
     "a [launch] write_to folder that holds a listed script":
         lambda t: (_listed_place(t, _script(t / "sib" / "bin")), None, None, "[launch] write_to"),
     "a [launch] write_to folder inside a listed folder":
@@ -578,7 +578,26 @@ def _closed_tools(t):
     return _tool_link(t, _shut(t, "home/.phiward/tools") / "tool")
 
 
-# each case: the PATH folders before home/bin, given the tree; whether launch starts
+def _dead_first(t):
+    """The listed name's first hit: a link into a folder the user cannot enter."""
+    os.symlink(_shut(t, "home/shut") / "tool", folder(t, "home/bin0") / "count.sh")
+    return [t / "home" / "bin0"]
+
+
+def _listed_loop(t):
+    """A listed folder through a link loop outside the places: no one can follow it."""
+    user(f"[broker]\ncommands = ['{_loop_out(t)}']\n")
+    return []
+
+
+def _file_entry(t):
+    (t / "home" / "afile").write_text("")
+    return [t / "home" / "afile"]
+
+
+# each case: the PATH folders before home/bin, given the tree; whether launch starts (a link
+# through a folder that can be entered but not listed: phiward follows it where it can open such
+# a folder, Linux; on macOS it cannot, and cannot tell)
 UNFOLLOWED = {
     "a link into a folder the user cannot enter":
         (lambda t: _tool_link(t, _shut(t, "home/shut") / "tool"), True),
@@ -587,9 +606,15 @@ UNFOLLOWED = {
     "a link into phiward's closed tool folder": (_closed_tools, False),
     "a PATH folder that is a link loop": (lambda t: [_tool_link(t, "tool")[0] / "tool"], True),
     "a link through a folder that can be entered but not listed":
-        (lambda t: _tool_link(t, _shut(t, "home/dark", 0o311) / "tool"), False),
+        (lambda t: _tool_link(t, _shut(t, "home/dark", 0o311) / "tool"), sys.platform != "darwin"),
     "a PATH folder that can be entered but not listed": (lambda t: [_shut(t, "home/dark", 0o311)],
-                                                          False)}
+                                                          False),
+    "a PATH folder that is a link to nothing":
+        (lambda t: [_tool_link(t, t / "home" / "gone")[0] / "tool"], True),
+    "a PATH entry that is a file": (_file_entry, True),
+    "a listed name whose first hit cannot be followed": (_dead_first, True),
+    "a listed folder through a link loop": (_listed_loop, True),
+    "a PATH folder that gives another error (EIO)": (lambda t: [_shut(t, "home/shut")], False)}
 
 
 @pytest.mark.parametrize("case", sorted(UNFOLLOWED))
@@ -601,15 +626,19 @@ def test_a_path_entry_the_broker_cannot_follow(tree, monkeypatch, case):
     refuses and names the link."""
     if os.geteuid() == 0:
         pytest.skip("root enters every folder")
-    if "listed" in case and sys.platform != "darwin":
-        pytest.skip("on Linux phiward looks through a folder it can enter")
     from phiward import broker
     _script(tree / "home" / "bin").chmod(0o755)
     make, starts = UNFOLLOWED[case]
     first = make(tree)
     path = ":".join(str(d) for d in first + [tree / "home" / "bin"])
     monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": path})
-    user("[broker]\ncommands = ['count.sh']\n")
+    if "[broker]" not in Path(os.environ["PHIWARD_CONFIG"]).read_text():
+        user("[broker]\ncommands = ['count.sh']\n")
+    if "EIO" in case:  # a folder of an NFS home that does not answer: no skip, it cannot tell
+        real_stat, eio = os.stat, os.path.join(first[0], ".")
+        monkeypatch.setattr(os, "stat", lambda p, *a, **k: (
+            (_ for _ in ()).throw(OSError(errno.EIO, "I/O error", p)) if p == eio
+            else real_stat(p, *a, **k)))
     try:
         if starts:
             close(build(tree))
