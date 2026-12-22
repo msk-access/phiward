@@ -309,7 +309,9 @@ SERVICE_UNREAD = ("phiward cannot read the PATH in the broker's login service fi
 PATH_STEPS = {
     "here": ("the broker running here",
              "restart the broker from a shell whose PATH leaves that folder out (deactivate the "
-             "project's environment, or take it off PATH)"),
+             "project's environment, or take it off PATH); a broker that runs as the login "
+             "service gets its PATH from the service file: from such a shell, write it again "
+             "in your own terminal, `(cd ~ && phiward broker --service --write)`"),
     "service": ("the broker's login service",
                 "in your own terminal, from a shell whose PATH leaves that folder out "
                 "(deactivate the project's environment), write the service again: "
@@ -323,6 +325,10 @@ BROKER_PATH_STEP = ("{} is on the PATH of {}, and the session writes it ({}): a 
 PATH_LOOK = ("phiward cannot look at {}, a folder on the PATH of {}, so it cannot tell whether "
              "the session writes it; make that folder readable to you and free of link loops, "
              "or take it off that PATH: {}")
+PATH_LINK = ("{} on the PATH of {} leads into a place the session writes ({}): a listed script "
+             "that calls it by name would run what the session wrote; remove that link, or keep "
+             "what it leads to apart from the places a session writes, or start the tool "
+             "elsewhere")
 OTHER_HOST_NOTE = ("the broker that answers runs on another host, so launch cannot check its "
                    "PATH, nor the programs of [broker] commands it finds there by name; run "
                    "`phiward doctor` on that host, or start the broker here")
@@ -536,9 +542,14 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
     if source == "other host":
         path = ""  # its PATH is not known here: what is named by path is judged all the same
     whose, step = PATH_STEPS.get(source, ("", ""))
+    links: List[str] = []  # each link in a PATH folder (a tool installed as a link), judged last
     for d in path.split(":"):  # a listed script may call any name on it
+        if not d.startswith("/"):
+            continue
         try:
-            w = way(d) if d.startswith("/") else ""
+            w = way(d)
+            if not w and os.path.lexists(d):  # one not made yet holds nothing: its way is judged
+                links += [e.path for e in os.scandir(d) if e.is_symlink()]
         except (OSError, ValueError):
             return PATH_LOOK.format(d, whose, step)
         if w:
@@ -561,6 +572,13 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
     for name, p in places:
         if any(config._deny_inside(os.path.realpath(p), f) for f in found.walked):
             return COMMAND_STEP.format(name)
+    for link in links:  # after the listed programs: a listed link gets their message
+        try:
+            w = way(link)
+        except (OSError, ValueError):
+            return PATH_LOOK.format(link, whose, step)
+        if w:
+            return PATH_LINK.format(link, whose, w)
     return ""
 
 

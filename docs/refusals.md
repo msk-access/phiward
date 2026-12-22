@@ -54,18 +54,23 @@ project, a `[launch] write_to` folder, the spool, the macOS per-user temp folder
 folder holds, or is inside, a script or folder that `[broker] commands` of your user config names
 by path, or a program the gateway would run from such a folder (or a subfolder) or find by its
 name on the broker's `PATH`. Each link on the way counts, also one in the middle of a chain or
-behind a link to a folder, and so does a path not made yet or spelled in another letter case, for a name each one the broker's
-search reads. Launch judges what the broker finds, on the `PATH` of the broker that will answer:
-the running one's; with none running, the one the login service records, else your shell's. Doctor says the same. The gateway runs those programs on protected data, and a session
+behind a link to a folder, and so does a path not made yet or spelled in another letter case.
+For a name, so does each place the broker's search reads on the way to it. Launch judges what
+the broker finds, on the `PATH` of the broker that will answer: the one running here; with none
+running, the one the login service records, else your shell's. Doctor says the same. The gateway runs those programs on protected data, and a session
 writes those places as a whole, so it could change one and run its own code there. The message
 names the place, then says: holds, or is inside, a program of [broker] commands or a link on its path, which the gateway runs on protected data, and the session writes it; keep your scripts apart from the places a session writes (the project, [launch] write_to, the spool, phiward's tool folder, the macOS per-user temp folder): move them, set their new place in [broker] commands, run `phiward pin` and restart the broker, or start the tool elsewhere
 
 When the session writes a folder of the broker's `PATH`, launch does not start: a listed
 program, or a name a listed script calls, could be found there first. The message names the
 folder, whose `PATH` it is and the place, then says: a gateway program, or a name it calls, could be found there first; then the step for where that `PATH` comes from:
-- the broker running here: restart the broker from a shell whose PATH leaves that folder out (deactivate the project's environment, or take it off PATH)
+- the broker running here: restart the broker from a shell whose PATH leaves that folder out (deactivate the project's environment, or take it off PATH); a broker that runs as the login service gets its PATH from the service file: from such a shell, write it again in your own terminal, `(cd ~ && phiward broker --service --write)`
 - the broker's login service (no broker runs): in your own terminal, from a shell whose PATH leaves that folder out (deactivate the project's environment), write the service again: `(cd ~ && phiward broker --service --write)`
 - this shell (no broker runs, no login service): start the broker and the tool from a shell whose PATH leaves that folder out (deactivate the project's environment, or take it off PATH)
+
+When a folder of that `PATH` holds a link that leads into a place the session writes (a tool
+installed as a link), a listed script that calls it by name would run what the session wrote.
+The message names the link, then says: a listed script that calls it by name would run what the session wrote; remove that link, or keep what it leads to apart from the places a session writes, or start the tool elsewhere
 
 When launch cannot look at a folder of that `PATH` (a link loop, a folder above it that it
 cannot read), it does not start either. The message names the folder, then says: so it cannot tell whether the session writes it; make that folder readable to you and free of link loops, or take it off that PATH: and the step above.

@@ -1066,13 +1066,13 @@ def pack_programs(name: str) -> Tuple[List[str], List[str]]:
     """The programs of the built-in list `name` that the broker would find, and those it would
     not, in the list's order, on `broker.broker_path()`: the PATH of the broker that will
     answer, as `phiward pin`, doctor and launch take it."""
-    import shutil
     from phiward import broker
-    path = broker.broker_path()[0]
+    names = config.COMMAND_PRESETS[name]
+    table = broker.resolve(names, broker.broker_path()[0])  # the broker's own finder
     found: List[str] = []
     missing: List[str] = []
-    for n in config.COMMAND_PRESETS[name]:
-        (found if path and shutil.which(n, path=path) else missing).append(n)
+    for n in names:
+        (found if table.found.get(n) else missing).append(n)
     return found, missing
 
 

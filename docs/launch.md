@@ -188,8 +188,9 @@ write_to = ["~/work/shared-results", "/data/me/scratch"]
     every folder in it, and an empty, relative or `..` `PATH` entry refuses every folder);
   - a folder that holds a phiward file (the config, its code) or is the spool;
   - a folder that holds, or is inside, a script or folder that `[broker] commands` of the user
-    config names, a program the gateway runs from such a folder or by its name, or a link on its
-    path (the gateway runs it on protected data); launch
+    config names, a program the gateway runs from such a folder or by its name, a link on its
+    path, or a folder of the broker's `PATH` or what a link there leads to (the gateway runs it
+    on protected data); launch
     refuses such a project, spool or temp folder too, with the step to keep your scripts apart;
   - inside Claude Code's config folder (`CLAUDE_CONFIG_DIR`; the project too), which no session
     can read;

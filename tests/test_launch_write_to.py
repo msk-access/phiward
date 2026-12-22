@@ -358,6 +358,15 @@ def _earlier_link(t, made):
     return "count.sh"
 
 
+def _path_link(t):
+    """The broker's PATH: `home/bin0` holds `mytool`, a link to a tool in the project (installed
+    by a link), before `home/bin` (holds the listed program, which may call `mytool`)."""
+    _script(t / "home" / "bin").chmod(0o755)
+    folder(t, "home/bin0")
+    os.symlink(_script(t / "repo" / "bin", "mytool"), t / "home" / "bin0" / "mytool")
+    return "count.sh"
+
+
 def _unreadable(t):
     """A listed folder that can be entered but not read: what it holds cannot be known."""
     _script(t / "opt" / "tools")
@@ -368,6 +377,7 @@ def _unreadable(t):
 PROJECT = "this folder (the project)"
 CANNOT = None  # the refusal says phiward cannot look at the way
 ON_PATH = "PATH"  # the refusal names a folder of the broker's PATH in a place the session writes
+PATH_LINK = "PATH link"  # the refusal names a link in a folder of the broker's PATH
 UNUSABLE = "the phiward config cannot be used"  # the config check refuses the entry
 # each case: the user list's entry, the project (default: repo), PHIWARD_SPOOL, the place named
 GATEWAY_PLACES = {
@@ -415,6 +425,8 @@ GATEWAY_PLACES = {
                    PROJECT),
     "a listed folder in it spelled in another case":
         lambda t: (folder(t, "repo/bin") and f"{t / 'REPO' / 'bin'}/", None, None, PROJECT),
+    "a link in an earlier PATH folder into it, for a name a script calls":
+        lambda t: (_path_link(t), None, None, PATH_LINK),
     "a listed name with a NUL": lambda t: ('"/x\\u0000y/"', None, None, UNUSABLE),
     "a listed folder that cannot be read": lambda t: (_unreadable(t), None, None, CANNOT)}
 
@@ -452,6 +464,10 @@ def test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start
     elif name is UNUSABLE:
         assert msg.startswith(UNUSABLE) and "NUL" in config.load(str(project)).problem, msg
         return
+    elif name is PATH_LINK:
+        head = wholetool.PATH_LINK.split("{}")[0]
+        assert msg.startswith(head + str(tree / "home" / "bin0" / "mytool")), msg
+        assert PROJECT in msg, msg
     elif name is ON_PATH:
         assert " is on the PATH of " in msg and wholetool.PATH_STEPS["shell"][1] in msg, msg
     else:
@@ -515,6 +531,8 @@ def test_launch_judges_the_path_of_the_broker_that_will_answer(tree, monkeypatch
     else:
         who, step = wholetool.PATH_STEPS[source]
         assert msg.startswith(str(tree / "repo" / "pbin")) and who in msg and step in msg, msg
+        if source in ("here", "service"):  # a broker here may be the login service's
+            assert "`(cd ~ && phiward broker --service --write)`" in step, step
     want = path if source in ("here", "service") else shell
     assert broker.broker_path() == (want, source or "service unreadable")
 

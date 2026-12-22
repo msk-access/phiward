@@ -353,8 +353,8 @@ For `phiward run --remote HOST -- CMD` ([hpc.md](hpc.md)). User config only.
     inside a `PATH` folder (your home folder on `PATH` makes that every folder in it; an empty,
     relative or `..` `PATH` entry refuses every folder), holds a phiward file (the config, the
     spool), or overlaps a `[broker] write_to` folder or a credential. It also refuses one that
-    holds or is inside a program the gateway runs for `[broker] commands`, or a link on its
-    way ([refusals.md](refusals.md)). On Linux that refuses `/tmp`: it holds the default
+    holds or is inside a program the gateway runs for `[broker] commands`, a link on its way,
+    or a folder of the broker's `PATH` or what a link there leads to ([refusals.md](refusals.md)). On Linux that refuses `/tmp`: it holds the default
     Kerberos ticket cache.
   - Not `[broker] write_to`: that one is the gateway's grant to write *inside* roots, hidden
     from a session; this one is what the session itself writes, and may never overlap a root or

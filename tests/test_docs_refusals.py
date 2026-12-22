@@ -29,6 +29,7 @@ MESSAGES = {
     "launch, a PATH of this shell": wholetool.PATH_STEPS["shell"][1],
     "launch, a PATH folder it cannot look at": wholetool.PATH_LOOK.split("{}, ")[2].split(": ")[0],
     "launch, a broker on another host": wholetool.OTHER_HOST_NOTE,
+    "launch, a link in a folder of the broker's PATH": wholetool.PATH_LINK.split("({}): ")[1],
     "launch, a login service file it cannot read": wholetool.SERVICE_UNREAD.split("; ", 1)[1],
     "launch, a [launch] write_to folder": wholetool.WRITE_TO_STEP.split("{}")[2],
     "launch, PHIWARD_SPOOL": wholetool.SPOOL_STEP.split("{}")[2],

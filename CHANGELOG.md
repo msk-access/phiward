@@ -505,7 +505,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   cannot look at that way (a folder it cannot read, a link loop). It judges what the broker
   finds, on the `PATH` of the broker that will answer: the one running here, else the one the
   login service records, else your shell's; the step for a `PATH` folder fits where it comes
-  from, and a service file it cannot read refuses too. A broker on another host gets a NOTE:
+  from, and a service file it cannot read refuses too; so does a link in a `PATH` folder that
+  leads into a place the session writes (a tool installed as a link, which a listed script may
+  call by name). A broker on another host gets a NOTE:
   launch cannot see its `PATH`. It compares folders by identity, so another spelling (letter
   case on macOS, a link) is the same place; `doctor` says the same. `pin`, `doctor` and setup
   take the same `PATH` as the broker. The session writes
