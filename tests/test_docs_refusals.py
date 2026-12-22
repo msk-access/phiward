@@ -28,7 +28,7 @@ MESSAGES = {
     "launch, a link chain in git": wholetool.GIT_LINK_CHAIN.split("{}")[2].strip(" ,:"),
     "launch, a hook with a second name": wholetool.GIT_HOOK_NAMES.split("{}")[1].strip(" ,:"),
     "launch, a folder in modules past the limit":
-        wholetool.GIT_MODULES_WIDE.split("{}")[2].split("; ")[-1].strip(" ,:"),
+        wholetool.GIT_MODULES_MOVE.split("{}")[0].strip(" ,:"),
     "launch, a [launch] write_to folder": wholetool.WRITE_TO_STEP.split("{}")[2],
     "launch, PHIWARD_SPOOL": wholetool.SPOOL_STEP.split("{}")[2],
     "proxy, plain HTTP": netproxy.ONLY_CONNECT,
