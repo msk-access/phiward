@@ -428,8 +428,10 @@ when in doubt, reinstall: the step names the command for the tool that installed
   settings in the project's `.claude`, and editor and agent-tool settings (`.vscode`, `.idea`,
   `.cursor`, `.gemini`, `.codex`), cannot be written inside `launch`: edit them in your own
   terminal, or bring them in with `phiward carryover add`. The write fails with "Operation not
-  permitted" on macOS and "Read-only file system" on Linux, and phiward's hook adds one line
-  with this step beside the error ([refusals.md](refusals.md)). Claude Code's `--worktree` and agent worktrees
+  permitted" on macOS and "Read-only file system" on Linux. After such a write by a file tool
+  (Write, Edit, MultiEdit, NotebookEdit), phiward's hook adds one line with this step beside the
+  error; a shell command, and a write to the folder a link leads to (`shared/skills` for
+  `.claude/skills -> ../shared/skills`), get the error alone ([refusals.md](refusals.md)). Claude Code's `--worktree` and agent worktrees
   (`isolation: worktree`; both write `.claude/worktrees/`) and `/loop` durable tasks (`.claude/scheduled_tasks.json`) do not work
   inside `launch`. A folder that a link in them leads to (`.claude/skills -> ../.agents/skills`)
   is read-only too; `launch` refuses to start when such a link leads to a folder that holds the

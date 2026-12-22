@@ -123,15 +123,19 @@ def _below_a_top(s: str, cwd: str, tops: list) -> str:
     tops; or "". A name above a top (the project of a worktree under `.claude`) does not count."""
     if "\x00" in s:
         return ""
-    target = os.path.normpath(os.path.join(cwd, os.path.expanduser(s)))
+    raw = os.path.join(cwd, os.path.expanduser(s))
+    # `..` after a link leads where the link does, as for the kernel; without `..` the names
+    # are the ones the kernel passed (a linked `.claude/skills` still names `.claude`)
+    target = os.path.realpath(raw) if ".." in raw.split("/") else os.path.normpath(raw)
     fold = sys.platform == "darwin"
+    parts = target.split("/")
     for top in tops:
         if not (isinstance(top, str) and top.startswith("/")):
             continue
-        prefix = top.rstrip("/") + "/"
-        if (target.casefold().startswith(prefix.casefold()) if fold
-                else target.startswith(prefix)):
-            return _later_name(target[len(prefix):].split("/"))
+        head = top.rstrip("/").split("/")  # part by part: a folded name can change length
+        if len(parts) > len(head) and all((a.casefold() == b.casefold()) if fold else a == b
+                                          for a, b in zip(parts, head)):
+            return _later_name(parts[len(head):])
     return ""
 
 

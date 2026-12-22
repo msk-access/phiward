@@ -121,7 +121,8 @@ def test_b12_a_refused_write_to_a_file_that_runs_later_gets_the_step(tree, tool,
 
 @pytest.mark.parametrize("case", ["other-error", "plain-name", "name-above-the-top",
                                   "outside-the-tops", "no-tops", "tops-not-json", "nul",
-                                  "not-json", "interrupt", "read", "bash"])
+                                  "not-json", "interrupt", "read", "bash", "dotdot-after-link",
+                                  "casefold-length"])
 def test_b13_other_failures_get_no_runs_later_step(tree, case):
     repo = tree / "repo"
     env, cwd = _tops(tree), repo
@@ -143,6 +144,13 @@ def test_b13_other_failures_get_no_runs_later_step(tree, case):
         inp = {"file_path": str(repo / ".vscode" / "a\x00b")}
     elif case == "read":
         tool = "Read"
+    elif case == "dotdot-after-link":  # `..` after a link: the kernel leaves the project
+        (tree / "out").mkdir()
+        (repo / "link").symlink_to(tree / "out")
+        inp = {"file_path": str(repo / "link") + "/../.claude/settings.json"}
+    elif case == "casefold-length":  # `ß` folds to `ss`: what follows the top is `a.claude`
+        env = _tops(tree, tree / "ss" / "proj")
+        inp = {"file_path": str(tree / "ß" / "proj" / "a.claude" / "b")}
     elif case == "bash":  # a shell's error is free text: the step is for the file tools only
         tool, inp = "Bash", {"command": "echo x > .Rprofile"}
         error = "Exit code 1\n/bin/sh: 1: cannot create .Rprofile: Operation not permitted"
