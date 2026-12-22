@@ -9,7 +9,6 @@ import os
 import subprocess
 import sys
 import time
-import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -326,9 +325,8 @@ UNUSABLE = {
     "a byte-order mark": ("\ufeff" + RULE + "}", "byte-order mark"),
     "NaN": (RULE + ', "a": NaN}', "NaN is not JSON"),
     "a number out of range": (RULE + ', "a": 1e999}', "a number is out of range"),
-    # how deep Python 3.14 reads depends on the stack: this is past it on every runner
-    "too deep": (RULE + ', "a": ' + "[" * 5_000_000 + "]" * 5_000_000 + "}",
-                 "nested too deeply"),
+    "too deep": (RULE + ', "a": ' + "[" * 100_000 + "]" * 100_000 + "}",
+                 "nested more than 100 levels deep"),
     "hooks, a list": (RULE + ', "hooks": []}', "`hooks` is not an object"),
     "a hook event, an object": (RULE + ', "hooks": {"PreToolUse": {"FAKE": 1}}}',
                                 "`hooks.PreToolUse` is not a list"),
@@ -363,24 +361,16 @@ def test_add_refuses_settings_launch_cannot_use(tree, case):
 @pytest.mark.parametrize("name, text", [
     ("settings.json", RULE + ', "a": %s}'),
     (".claude.json", '{"projects": {"/FAKE-p": {"allowedTools": %s}}}')], ids=["settings", "claude.json"])
-def test_a_deeply_nested_file_costs_no_more_than_its_size(tree, monkeypatch, name, text):
-    """Python 3.14 reads values many thousand levels deep; written with an indent, their size grows
-    with the square of the depth (20 KB became 200 MB)."""
-    monkeypatch.setattr(carryover, "MAX_FILE", 100_000)  # the reader's buffer is this large
+def test_what_launch_writes_of_a_nested_file_is_about_as_large_as_the_file(tree, name, text):
+    """Written with an indent, the size grows with the square of the depth."""
     store = carryover.Store("claude", str(tree / "home"))
-    mine = put(tree / "pub" / name, text % ("[" + ", ".join(["[" * 500 + "]" * 500] * 20) + "]"))
-    tracemalloc.start()
-    try:
-        store.add(str(mine))
-        base(tree).mkdir(parents=True)
-        run = base(tree) / "runs" / "FAKE-run"
-        store.start(str(base(tree)), str(run), edit=lambda data: None)
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
-    written = [Path(store.trusted) / name, run / "config" / name, Path(store.sessions) / "FAKE-run.json"]
-    sizes = {str(f.name): f.stat().st_size for f in written}
-    assert max(sizes.values()) < 30_000 and peak < 3_000_000, (sizes, peak)
+    mine = put(tree / "pub" / name, text % ("[" + ", ".join(["[" * 90 + "]" * 90] * 200) + "]"))
+    store.add(str(mine))
+    base(tree).mkdir(parents=True)
+    run = base(tree) / "runs" / "FAKE-run"
+    store.start(str(base(tree)), str(run), edit=lambda data: None)
+    for f in (Path(store.trusted) / name, run / "config" / name, Path(store.sessions) / "FAKE-run.json"):
+        assert f.stat().st_size < 2 * mine.stat().st_size, f
 
 
 @needs_confine
@@ -568,6 +558,47 @@ def test_add_and_accept_say_which_other_trusted_file_is_gone(tree, command, how)
     code, out, err = add(tree, mine)  # the step: that file itself is not named again
     assert code == 0 and "missing or damaged" not in err, out + err
     assert "FAKE-rule" in sees(tree, "settings.json")
+
+
+@pytest.mark.parametrize("name, text", [
+    ("settings.json", RULE + ', "a": %s}'),
+    (".claude.json", '{"projects": {"/FAKE-p": {"allowedTools": %s}}}')], ids=["settings", "claude.json"])
+def test_add_and_a_start_refuse_the_same_nesting_on_every_python(tree, name, text):
+    """Python's own limit depends on its version, the stack and the caller: `add` let in what a
+    start refused, and 3.14 read values that used up the memory."""
+    outer = text.count("{") - (name == "settings.json")  # the objects around the value
+    store = carryover.Store("claude", str(tree / "home"))
+
+    def nested(levels):
+        deep = levels - outer
+        return put(tree / "pub" / name, text % ("[" * deep + "]" * deep))
+    store.add(str(nested(100)))
+    store.check_start()
+    with pytest.raises(carryover.CarryoverError, match="nested more than 100 levels deep"):
+        store.add(str(nested(101)))
+    put(Path(store.trusted) / name, nested(101).read_bytes())
+    os.remove(store.manifest_path)  # made again from the trusted copy, so the file is looked at
+    with pytest.raises(carryover.CarryoverError, match="nested more than 100 levels deep"):
+        store.check_start()
+
+
+@pytest.mark.parametrize("record", ["missing", "old"])
+def test_a_refused_add_does_not_make_the_record_again(tree, record):
+    """The record says what is trusted: a command that says "Nothing was changed" saves none."""
+    store = carryover.Store("claude", str(tree / "home"))
+    store.add(str(put(tree / "pub" / "settings.json", RULE + "}")))
+    manifest = Path(store.manifest_path)
+    if record == "missing":
+        manifest.unlink()
+    else:
+        manifest.write_text('{"version": 4, "paths": {}}')
+    before = manifest.read_bytes() if manifest.exists() else None
+    with pytest.raises(carryover.CarryoverError, match="Nothing was changed"):
+        store.add(str(put(tree / "pub" / "bad" / "settings.json", RULE)))
+    assert (manifest.read_bytes() if manifest.exists() else None) == before
+    base(tree).mkdir(parents=True)
+    store.start(str(base(tree)), str(base(tree) / "runs" / "FAKE-run"))  # a start makes it
+    assert json.loads(manifest.read_text())["paths"]["settings.json"]
 
 
 def test_accept_names_a_trusted_file_that_is_gone_also_when_a_later_step_fails(tree):

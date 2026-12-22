@@ -720,6 +720,20 @@ SETTINGS = "settings.json"
 LAUNCH_EVENTS = ("PreToolUse", "PostToolUseFailure", "UserPromptSubmit")
 
 
+# Python's own limit depends on its version, the stack and the caller; no real file comes near this
+MAX_NESTING = 100
+
+
+def _too_deep(data: object) -> bool:
+    level = [data]
+    for _ in range(MAX_NESTING):
+        level = [c for v in level for c in (v.values() if isinstance(v, dict) else v)
+                 if isinstance(c, (dict, list))]
+        if not level:
+            return False
+    return True
+
+
 def _claude_object(path: str) -> dict:
     """Claude Code's settings.json or .claude.json, as Claude Code reads it; `{}` when it is
     missing or blank. One that cannot be read, or written again as JSON, raises _Unreadable: it
@@ -729,6 +743,8 @@ def _claude_object(path: str) -> dict:
         data, why, _twice = claude_settings.parse_json((raw or b"").decode("utf-8"))
     except UnicodeDecodeError as exc:
         data, why = None, claude_settings.json_reason(exc)
+    if why == "nested too deeply" or data is not None and _too_deep(data):
+        raise _Unreadable(f"nested more than {MAX_NESTING} levels deep")
     why = why or _unwritable(data)
     if why.startswith("not valid JSON"):
         why += "; Claude Code takes strict JSON: no comments, no trailing commas"
@@ -782,7 +798,7 @@ def _claude_file(name: str, path: str) -> dict:
 
 
 def _write_json(path: str, data: object) -> None:
-    # no indent: it grows with the square of the depth, and Python 3.14 reads very deep values
+    # no indent: it grows with the square of the depth
     safeio.write_new(path, json.dumps(data) + "\n")
 
 
@@ -882,7 +898,8 @@ class Store:
 
     def _record(self) -> Tuple[dict, List[str]]:
         """The trusted record, checked against the trusted copy: an item missing or changed on
-        disk is not used, and is reported (rule D)."""
+        disk is not used, and is reported (rule D). The caller saves it: a refused command
+        changes nothing."""
         msgs: List[str] = []
         m, kind = self._load()
         if kind != "ok" or m is None:
@@ -890,7 +907,6 @@ class Store:
             if kind == "missing" and m["paths"]:
                 msgs.append("phiward launch: the carry-over record was missing; it was made "
                             "again from the trusted copy")
-            self._save(m)
             return m, msgs
         bad = []
         for rel, sig in list(m["paths"].items()):
@@ -959,8 +975,11 @@ class Store:
         msgs += _clean_runs(base, run, lambda n: self._finish(base, n, "the last session did not "
                                                                        "finish"))
         with self._locked():
+            made_again = self._load()[1] != "ok"
             m, warn = self._record()
             msgs += warn
+            if made_again:
+                self._save(m)
             if edit is not None:
                 bad = os.path.join(self.trusted, SETTINGS)
                 if m["paths"].get(SETTINGS) is None and os.path.lexists(bad):

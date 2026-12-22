@@ -79,11 +79,11 @@ not clear it. The message names the spool and why, and ends:
 **Settings in the trusted copy that launch cannot use.** Claude Code reads strict JSON: no
 comments and no trailing commas. It skips a file it cannot read, so its deny rules and hooks
 would not hold. Launch refuses to start instead. The same goes for a file that is not UTF-8,
-starts with a byte-order mark, is not an object or is larger than 64 MiB. It also goes for a
+starts with a byte-order mark, is not an object, is larger than 64 MiB or is nested more than 100
+levels deep. It also goes for a
 `sandbox`, a `hooks`, or one of the hook events launch adds its own entry to (`PreToolUse`,
 `PostToolUseFailure`, `UserPromptSubmit`) of another shape than Claude Code's. The message names
-the file and the line, never its content. A file nested close to a thousand levels deep can pass
-`add` and still be refused at the start ("nested too deeply"). Doctor warns about it before you start. For
+the file and the line, never its content. Doctor warns about it before you start. For
 `settings.json` the step is:
 In your own terminal, put a corrected copy in its place: `phiward carryover add FILE --as settings.json --tool claude` (FILE is outside ~/.phiward)
 
