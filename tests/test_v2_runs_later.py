@@ -604,3 +604,208 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
         assert "commondir" not in names and len(names) == len(before) + 2, names
     else:
         assert names == before, names
+
+
+# --- git control entries that are links, or have a second name --------------------------------
+
+ACTS = """import errno, os
+for kind, p, *rest in %r:
+    try:
+        if kind == 'w':
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, 'a').write('x')
+        elif kind == 'm':  # move the folder aside, make it again, write the file in it
+            os.rename(p, p + '.old')
+            os.makedirs(os.path.dirname(rest[0]), exist_ok=True)
+            open(rest[0], 'w').write('x')
+            p = rest[0]
+        else:
+            os.unlink(p)
+        print('DONE', p)
+    except OSError as e:
+        print('REFUSED', errno.errorcode.get(e.errno, e.errno), p)
+print('RAN')
+"""
+
+
+def _git(d):
+    """A git folder git itself would use, with a config."""
+    _git_folder(d)
+    (d / "refs").mkdir()
+    (d / "config").write_text("[core]\n")
+    return d
+
+
+def _hook(d, name="pre-commit"):
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text("#!/bin/sh\n# made-up FAKE-PT-0001\n")
+    return d / name
+
+
+def _shape(tree, name):
+    """The shape `name` in the repo: (the files a session tries to write, the links it tries to
+    remove, (a folder it moves aside and makes again, the file it writes there))."""
+    repo = tree / "repo"
+    gd = repo / ".git"
+    if name == "dot-git":
+        _git(repo / "store.git")
+        os.symlink("store.git", gd)
+        return [repo / "store.git" / "config"], [gd], []
+    if name.startswith("gitdir-"):
+        store = _git(repo / "store.git")
+        spelled = "store.git"
+        if name == "gitdir-link":  # spelled through a link in the project
+            store = _git(repo / "stores" / "store.git")
+            os.symlink("stores", repo / "l")
+            spelled = repo / "l" / "store.git"
+        elif name == "gitdir-outside-link":  # a link in the project to a folder outside
+            _git(tree / "outside" / "store.git")
+            os.symlink(str(tree / "outside"), repo / "lnk")
+            spelled = "lnk/store.git"
+        elif name == "gitdir-dotdot":  # `..` after a link: git takes it where the link leads
+            _git(repo / "d" / "store.git")
+            (repo / "d" / "e").mkdir()
+            os.symlink("d/e", repo / "l2")
+            spelled = "l2/../store.git"
+        elif name == "gitdir-missing":
+            spelled = "nothere.git"
+        elif name == "gitdir-system-link":  # through a link above the project (/home -> /gpfs)
+            os.symlink(str(tree), tree / "lnhome")
+            spelled = tree / "lnhome" / "repo" / "store.git"
+        _hook(store / "hooks")
+        gd.write_text(f"gitdir: {spelled}\n")
+        return [store / "config", store / "hooks" / "pre-commit"], [], \
+            [(store, store / "config")]
+    _git(gd)
+    if name.startswith("hooks-"):
+        if name == "hooks-outside":
+            target = _hook(tree / "shared" / "hooks").parent
+            os.symlink(str(target), gd / "hooks")
+        elif name == "hooks-dangling":
+            os.symlink("../nohooks", gd / "hooks")
+            target = repo / "nohooks"
+        else:
+            target = _hook(repo / "githooks").parent
+            if name == "hooks-chain":
+                os.symlink("githooks", repo / "h1")
+                os.symlink("../h1", gd / "hooks")
+            else:
+                os.symlink("../githooks" if name == "hooks-rel" else str(target), gd / "hooks")
+        through = [] if name == "hooks-dangling" else [gd / "hooks" / "pre-commit"]
+        return [target / "pre-commit"] + through, [gd / "hooks"], []
+    if name == "config":
+        (repo / "gitconfig").write_text("[core]\n")
+        (gd / "config").unlink()
+        os.symlink("../gitconfig", gd / "config")
+        return [repo / "gitconfig"], [gd / "config"], []
+    if name == "objects":  # objects/info/alternates through a link
+        (repo / "gitobjects" / "info").mkdir(parents=True)
+        (repo / "gitobjects" / "info" / "alternates").write_text("")
+        shutil.rmtree(gd / "objects")
+        os.symlink("../gitobjects", gd / "objects")
+        return [repo / "gitobjects" / "info" / "alternates"], [gd / "objects"], []
+    script = _hook(repo / "scripts")
+    (gd / "hooks").mkdir()
+    if name == "hook-file":
+        os.symlink("../../scripts/pre-commit", gd / "hooks" / "pre-commit")
+    elif name == "hook-file-chain":
+        os.symlink("scripts", repo / "l")
+        os.symlink("../../l/pre-commit", gd / "hooks" / "pre-commit")
+    elif name == "hook-file-system-link":
+        os.symlink(str(tree), tree / "lnhome")
+        os.symlink(str(tree / "lnhome" / "repo" / "scripts" / "pre-commit"),
+                   gd / "hooks" / "pre-commit")
+    elif name == "hardlink":
+        os.link(script, gd / "hooks" / "pre-commit")
+    return [script], [], [(script.parent, script)]
+
+
+# where the start is refused: everywhere, on Linux only (macOS keeps the link itself by name),
+# or nowhere (the target is made read-only)
+GIT_SHAPES = {"hooks-rel": "linux", "hooks-abs": "linux", "hooks-outside": "linux",
+              "hooks-dangling": "linux", "config": "linux", "hooks-chain": "both",
+              "objects": "both", "dot-git": "both", "hook-file-chain": "both",
+              "hardlink": "both", "gitdir-link": "both", "gitdir-outside-link": "both",
+              "gitdir-dotdot": "both", "gitdir-missing": "both", "hook-file": "none",
+              "hook-file-system-link": "none", "gitdir-system-link": "none"}
+
+
+@needs_confine
+@pytest.mark.parametrize("name", sorted(GIT_SHAPES))
+def test_a_git_control_entry_that_a_session_could_redirect(tree, name):
+    """Each shape: the start is refused with a step that names the entry, or the session starts
+    and can neither write where the entry leads, nor remove the link, nor move a folder on the
+    way aside and make it again."""
+    writes, unlinks, moves = _shape(tree, name)
+    ok = tree / "repo" / "src" / "ok.py"
+    acts = [("w", str(p)) for p in writes] + [("u", str(p)) for p in unlinks] + \
+        [("m", str(d), str(f)) for d, f in moves] + [("w", str(ok))]
+    code, out = _launch(tree, ACTS % (acts,))
+    refused = GIT_SHAPES[name] == "both" or (GIT_SHAPES[name] == "linux" and LINUX)
+    if refused:
+        assert "RAN" not in out and code != 0, out
+        assert "`" in out, out  # the step, as a command
+        return
+    assert "RAN" in out and f"DONE {ok}" in out, out
+    for p in writes + unlinks:
+        assert _refused(out, p), (p, out)
+    for _d, f in moves:
+        assert f"DONE {f}" not in out, (f, out)
+
+
+def _step(out):
+    """The last command the refusal gives, between backquotes."""
+    return out.rsplit("`", 2)[-2]
+
+
+# after the step: the file git reads that must stay read-only
+AFTER_STEP = {"hooks-rel": ".git/hooks/pre-commit", "dot-git": "store.git/config",
+              "hardlink": ".git/hooks/pre-commit", "hook-file-chain": "scripts/pre-commit",
+              "gitdir-link": "stores/store.git/config", "objects": ".git/objects/info/alternates"}
+
+
+@needs_confine
+@pytest.mark.parametrize("name", sorted(AFTER_STEP))
+def test_the_step_of_a_git_refusal_lets_the_session_start(tree, name):
+    _shape(tree, name)
+    repo = tree / "repo"
+    code, out = _launch(tree, "print('RAN')")
+    if "RAN" in out:  # macOS keeps this one by name: nothing to step over
+        assert GIT_SHAPES[name] == "linux" and not LINUX, out
+        return
+    subprocess.run(["sh", "-c", _step(out)], cwd=str(repo), check=True)
+    kept = repo / AFTER_STEP[name]
+    code, out = _launch(tree, ACTS % ([("w", str(kept))],))
+    assert "RAN" in out and _refused(out, kept), out
+    if name == "dot-git" and shutil.which("git"):  # git uses the same folder as before
+        genv = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        r = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=str(repo), env=genv,
+                           capture_output=True, text=True)
+        assert os.path.realpath(r.stdout.strip()) == str(repo / "store.git"), r
+
+
+@needs_confine
+@pytest.mark.parametrize("name", ["cp-al", "submodule"])
+def test_an_ordinary_git_folder_starts(tree, name):
+    """A copy made with `cp -al` (git's `.sample` hooks and the config have a second name, in
+    the original), and a submodule with more objects than launch walks for links."""
+    repo = tree / "repo"
+    if name == "cp-al":
+        orig = _git(tree / "orig" / ".git")
+        _hook(orig / "hooks", "pre-commit.sample")
+        for dirpath, _dirs, files in os.walk(orig):
+            dest = repo / ".git" / os.path.relpath(dirpath, orig)
+            dest.mkdir(parents=True, exist_ok=True)
+            for f in files:
+                os.link(os.path.join(dirpath, f), dest / f)
+    else:
+        _git(repo / ".git")
+        sub = _git(repo / ".git" / "modules" / "sub")
+        (sub / "objects" / "aa").mkdir()
+        for i in range(30):
+            (sub / "objects" / "aa" / f"{i:038x}").write_text("")
+        (repo / "sub").mkdir()
+        (repo / "sub" / ".git").write_text("gitdir: ../.git/modules/sub\n")
+    code, out = _launch(tree, "print('RAN')",
+                        pre="from phiward import claude_settings\nclaude_settings.TREE_WALK = 20")
+    assert "RAN" in out, out

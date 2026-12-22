@@ -144,11 +144,25 @@ def test_the_launch_section_reuses_the_version_doctor_read(tree, native, monkeyp
     _launch(tree, PATH=native, version=None)
 
 
-def test_doctor_warns_about_a_linked_settings_folder(tree):
+@pytest.mark.parametrize("case", ["settings", "git-hooks-linux", "git-hooks-darwin"])
+def test_doctor_warns_about_a_linked_settings_or_git_folder(tree, case):
+    """A linked settings folder; a git `hooks` folder that is a link, which launch refuses on
+    Linux only (macOS keeps the link itself by name)."""
     (tree / "dotfiles").mkdir()
-    os.symlink(tree / "dotfiles", tree / "repo" / ".vscode")
-    out = _text(_launch(tree))
-    assert "WARNING" in out and ".vscode in the project is a link" in out, out
+    if case == "settings":
+        os.symlink(tree / "dotfiles", tree / "repo" / ".vscode")
+        out = _text(_launch(tree))
+        assert "WARNING" in out and ".vscode in the project is a link" in out, out
+        return
+    gd = tree / "repo" / ".git"
+    (gd / "objects").mkdir(parents=True)
+    (gd / "HEAD").write_text("ref: refs/heads/main\n")
+    os.symlink(tree / "dotfiles", gd / "hooks")
+    platform = case.rsplit("-", 1)[1]
+    out = _text(_launch(tree, platform=platform))
+    linux = platform == "linux"
+    assert (f"{gd / 'hooks'} is a link" in out) == linux, out
+    assert ("cp -a" in out) == linux, out
 
 
 def test_doctor_warns_when_the_folder_is_inside_a_protected_path(tree):

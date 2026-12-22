@@ -20,6 +20,13 @@ MESSAGES = {
     "launch, a project folder": wholetool.PROJECT_STEP.split("{}")[1],
     "launch, a protected path": wholetool.PROTECTED_STEP,
     "launch, a link": wholetool.LINK_STEP.split("{}")[1],
+    "launch, a .git link": wholetool.GIT_DOT_LINK.split("{}")[1].strip(" ,:"),
+    "launch, a git control entry link": wholetool.GIT_ENTRY_LINK.split("{}")[1].strip(" ,:"),
+    "launch, a gitdir through a link": wholetool.GIT_DIR_LINK.split("{}")[2].strip(" ,:"),
+    "launch, a .git file that names no git folder":
+        wholetool.GIT_DIR_NONE.split("{}")[2].strip(" ,:"),
+    "launch, a link chain in git": wholetool.GIT_LINK_CHAIN.split("{}")[2].strip(" ,:"),
+    "launch, a hook with a second name": wholetool.GIT_HOOK_NAMES.split("{}")[1].strip(" ,:"),
     "launch, a [launch] write_to folder": wholetool.WRITE_TO_STEP.split("{}")[2],
     "launch, PHIWARD_SPOOL": wholetool.SPOOL_STEP.split("{}")[2],
     "proxy, plain HTTP": netproxy.ONLY_CONNECT,

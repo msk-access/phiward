@@ -1466,9 +1466,14 @@ test`), or read the change before you run it outside.
   print a cache warning (the cache is never written under `launch`). The per-user temp folder is
   writable (the compiler uses it);
 - <a id="open-git-control-files"></a>both systems: git control files are covered for the repositories found when `launch` starts (top,
-  nested, submodules; up to 50,000 entries, skipping `node_modules`, `.venv` and similar).
-  Repositories created during a session and git hook managers (`.husky/`) are not: see the rule
-  above. `.claude` is read-only as a whole (its settings can hold hooks), so Claude Code's "don't
+  nested, submodules; up to 50,000 entries, skipping `node_modules`, `.venv` and similar),
+  with where the links among them lead and the git folder a `.git` file names. Where a session
+  could reach them another way, the start is refused with a step: a `.git` that is a link, a
+  hook with a second name (a hard link), a link that leads through another link in a write
+  place, a link above a control entry, and on Linux a control entry that is itself a link
+  ([refusals.md](refusals.md#phiward-launch-mode-b)). Of the control files, only hooks are
+  checked for a second name. Repositories created during a session and git hook managers
+  (`.husky/`) are not covered: see the rule above. `.claude` is read-only as a whole (its settings can hold hooks), so Claude Code's "don't
   ask again" answers, `--worktree` and `/loop` durable tasks do not stay in the project under
   `launch`. An answer holds for the rest of the session, and Claude Code says it could not save
   it. A durable `/loop` task fails with an error (a task for this session only works), and

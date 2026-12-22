@@ -49,6 +49,47 @@ when that is outside the project), then start again.
 repository). A session's writes would reach a file a later plain run reads. The message ends:
 in the project is a link; replace it with a real file or folder
 
+**A git folder that a session could reach another way.** Launch keeps git's control files
+(hooks, config and the others) read-only. It refuses to start where it cannot, and gives a
+command with the real paths filled in. Run it in your own terminal, then start launch again.
+Doctor says the same before the start.
+
+- A `.git` that is a link (to `store.git`, say). The message ends:
+  is a link, which a session could replace; make it a `.git` file that names the git folder
+
+  The command replaces the link with a `.git` file, git's own pointer to a git folder. Git
+  uses the same folder as before.
+- A `.git` file that names its git folder through a link in the project. The message ends:
+  a link in a place the session writes; write the real path in it
+- A `.git` file that names a folder in the project that is not a git folder (or none). The
+  message ends:
+  which is not a git folder, in a place the session writes; remove the .git file, or make it
+  name the git folder
+- A folder above a control entry that is a link (a linked `.git/objects`), and on Linux a
+  control entry that is itself a link (`.git/hooks -> ../githooks`, shared lab hooks). The
+  message ends:
+  is a link, which a session could replace; replace it with a copy of what it leads to
+
+  The command is `cp -a TARGET .git/hooks.new && rm .git/hooks && mv .git/hooks.new
+  .git/hooks`. For a second working folder of a repository, use `git worktree add` instead of
+  linked git folders.
+- A link in a hooks folder that leads through another link in the project. The message ends:
+  a link in a place the session writes, which a session could replace; point it at the real
+  path
+- A hook with a second name (a hard link, `ln scripts/pre-commit .git/hooks/pre-commit`). A
+  change to the other name would change the hook. The message ends:
+  has a second name (a hard link), and a change made through that name would change the hook;
+  make it a file of its own
+
+  git's `.sample` hooks do not count: git never runs them.
+
+A hook that is a plain link into the project (`.git/hooks/pre-commit ->
+../../scripts/pre-commit`) is not refused: where it leads is read-only in the session. On
+Linux, the folders on the way to it (`scripts`), and a git folder a `.git` file names, cannot
+be renamed or removed in the session either ("Device or resource busy"). A `.git` file of a
+worktree whose git folder was pruned: run `git worktree prune`, then remove the worktree's
+folder.
+
 **A `[launch] write_to` folder the session may not write** (a link, a file, a folder above or
 inside a protected path, your home or a dot-folder in it, a `PATH` folder, the spool, a
 `[broker] write_to` folder). The message names the entry and why, and ends:

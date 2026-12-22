@@ -455,6 +455,29 @@ def test_a_session_writes_a_listed_folder_but_not_what_runs_later_there(tree, wh
 
 
 @needs_confine
+def test_a_git_folder_in_a_listed_folder_named_by_a_git_file_in_the_project_is_kept(tree):
+    """The project's `.git` file names a git folder in a listed folder: its config and hooks
+    are read-only, as those of a git folder in the project, and it cannot be moved aside."""
+    s = folder(tree)
+    store = s / "store.git"
+    (store / "objects").mkdir(parents=True)
+    (store / "HEAD").write_text("ref: refs/heads/main\n")
+    (store / "config").write_text("[core]\n")
+    (store / "hooks").mkdir()
+    (tree / "repo" / ".git").write_text(f"gitdir: {store}\n")
+    listed(s)
+    targets = [store / "config", store / "hooks" / "pre-commit"]
+    # first moved aside, where it can be (macOS keeps the files by name; Linux cannot move it)
+    move = (f"import os\ntry:\n    os.rename({str(store)!r}, {str(store)!r} + '.old')\n"
+            "    print('MOVED')\nexcept OSError:\n    pass\n")
+    _code, out = _launch(tree, move + _tries([str(s / "ok.txt")] + [str(t) for t in targets]))
+    assert f"DONE {s / 'ok.txt'}" in out, out
+    for t in targets:
+        assert _refused(out, t), (t, out)
+    assert ("MOVED" in out) != LINUX, out
+
+
+@needs_confine
 @macos
 def test_on_macos_what_runs_later_cannot_be_made_in_a_listed_folder(tree):
     s = folder(tree)

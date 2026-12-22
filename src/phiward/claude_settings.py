@@ -1175,7 +1175,7 @@ def _skipped(path: str, trees: Sequence[str]) -> bool:
 
 
 def _code_walk(starts: Sequence[Tuple[str, Optional[int], str]], home: str = "",
-               skip: Sequence[str] = ()
+               skip: Sequence[str] = (), links: Optional[List[str]] = None
                ) -> "Tuple[List[Tuple[str, str]], List[Tuple[str, str, str]]]":
     """The code roots below `starts` ([(a real code folder, how deep to walk or None, how it is
     named)]): each start, and where every link inside one leads, a linked folder walked in turn
@@ -1183,7 +1183,8 @@ def _code_walk(starts: Sequence[Tuple[str, Optional[int], str]], home: str = "",
     there)], [(why, real path, link)] for `doctor`: "tree" a tree past TREE_WALK, "total" one not
     walked once LINK_WALK was passed (both still code as a whole; links deep in them not
     followed), "wide" a target that is or holds the home or user config folder, not taken as
-    code). Folders named in `skip` (`_skipped`) are not walked."""
+    code). Folders named in `skip` (`_skipped`) are not walked. `links`, when given, gets every
+    link met, also one that leads where another led before."""
     roots: List[Tuple[str, str]] = []
     notes: List[Tuple[str, str, str]] = []
     keep = [os.path.realpath(home)] + ([os.path.realpath(user_dir(home))] if home else [])
@@ -1219,6 +1220,8 @@ def _code_walk(starts: Sequence[Tuple[str, Optional[int], str]], home: str = "",
                     break
                 try:
                     if e.is_symlink():
+                        if links is not None:
+                            links.append(e.path)
                         real = os.path.realpath(e.path)
                         if os.path.isdir(real):
                             todo.append((real, None, e.path))
@@ -1588,32 +1591,36 @@ def _reinstall_step(name: str) -> str:
             "(docs/setup.md)")
 
 
-def _agent_can_change(p: str, roots: List[str], depth: int = 0) -> str:
+def _agent_can_change(p: str, roots: List[str], depth: int = 0, links_only: bool = False) -> str:
     """The first place on the way to the absolute path `p` that the agent can change, or "": a
     folder inside `roots` that holds an entry on the way (the agent can replace the entry, a
     link or a folder), or `p` itself inside them. Each link on the way is judged the same way,
     then where it leads; `..` is taken after the link before it, as the kernel takes it. OSError
-    for a loop of links."""
+    for a loop of links. `links_only`: only a link on the way that lies inside `roots` counts
+    (the path to a file the agent may write, but whose way it must not redirect)."""
     if depth > 40:
         raise OSError(40, "too many levels of links", p)
     cur = "/"
     for part in p.split("/"):
         if part in ("", "."):
             continue
-        if inside(cur, roots):
+        if not links_only and inside(cur, roots):
             return cur
         if part == "..":
             cur = os.path.dirname(cur)
             continue
         nxt = os.path.join(cur, part)
         if os.path.islink(nxt):
-            w = _agent_can_change(os.path.join(cur, os.readlink(nxt)), roots, depth + 1)
+            if links_only and inside(cur, roots):
+                return nxt
+            w = _agent_can_change(os.path.join(cur, os.readlink(nxt)), roots, depth + 1,
+                                  links_only)
             if w:
                 return w
             cur = os.path.realpath(nxt)
         else:
             cur = nxt
-    return cur if inside(cur, roots) else ""
+    return cur if not links_only and inside(cur, roots) else ""
 
 
 def _sandbox_program(name: str, path: str, project: str, home: str, src: str = ""
