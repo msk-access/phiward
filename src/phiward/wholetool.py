@@ -301,6 +301,10 @@ PROTECTED_STEP = ("this folder is inside or above a protected path; start the to
 LINK_STEP = "{} in the project is a link; replace it with a real file or folder"
 # a program of the user's `[broker] commands` in a place the session writes: the gateway runs it
 # on protected data, so a session that changed it would run its own code there
+SERVICE_UNREAD = ("phiward cannot read the PATH in the broker's login service file {}, so it "
+                  "cannot tell which programs of [broker] commands that broker would run; write "
+                  "the file again (`phiward broker --service --write`), or start the broker "
+                  "yourself")
 BROKER_PATH_STEP = ("{} is on the PATH of the broker, and the session writes it ({}): a gateway "
                     "program, or a name it calls, could be found there first; restart the broker "
                     "from a shell whose PATH leaves that folder out (deactivate the project's "
@@ -477,8 +481,7 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
     listed folder; else "". What is judged is what the broker found (`broker.resolve`) on the
     PATH of the broker that will answer (`broker.answering_path`). Launch and doctor both say
     it."""
-    from phiward import broker
-    from phiward.claude_settings import _agent_can_change, inside
+    from phiward import broker, pathid
     if not cfg.user_commands:
         return ""
     places = [("this folder (the project)", project)]
@@ -488,37 +491,52 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
     tmp = _darwin_user_dir("DARWIN_USER_TEMP_DIR") if sys.platform == "darwin" else ""
     places += [("the per-user temp folder", tmp)] if tmp else []
     places.append(("phiward's tool folder", os.path.join(_real_home(env), ".phiward", "tools")))
-    roots: Dict[str, str] = {}
+    # a place by its identity (any spelling, link or letter case leads to it), else, when it is
+    # not made yet, by its spelling
+    ids: Dict[Tuple[int, int], str] = {}
+    texts: Dict[str, str] = {}
     for name, p in places:
-        roots.setdefault(os.path.realpath(p), name)
-    rl = list(roots)
+        i = pathid.identity(p)
+        if i:
+            ids.setdefault(i, name)
+        else:
+            texts.setdefault(pathid.canon_new(os.path.abspath(p)), name)
 
-    def named(w: str) -> str:
-        return next((n for r, n in roots.items() if config._deny_inside(os.path.realpath(w), r)),
-                    places[0][0])
+    def way(p: str) -> str:
+        """The place a folder on the way to `p` is (links followed as the kernel does), or "".
+        OSError when the way cannot be followed to its end."""
+        w = pathid.walk_full(p)
+        hit = next((ids[i] for i in w.ids if i in ids), "") or next(
+            (n for t, n in texts.items() if config._deny_inside(w.canon, t)), "")
+        if not hit and not w.complete:  # a place met before the walk stopped still names it
+            raise OSError(errno.EACCES, "the way cannot be followed", p)
+        return hit
     try:
         path = broker.answering_path()
+    except (OSError, ValueError):
+        from phiward import service
+        return SERVICE_UNREAD.format(service.service_file(""))
+    try:
         for d in path.split(":"):  # a listed script may call any name on it
-            w = _agent_can_change(d, rl) if d.startswith("/") else ""
+            w = way(d) if d.startswith("/") else ""
             if w:
-                return BROKER_PATH_STEP.format(d, named(w))
+                return BROKER_PATH_STEP.format(d, w)
         found = broker.resolve(cfg.user_commands, path)
         bad = next((f for f in found.files if f.startswith("unreadable:")), "")
         if bad:
             return COMMAND_LOOK.format(bad.split(":", 1)[1])
-        ways: Dict[str, str] = {}  # each folder's way once; then each link on its own
+        judged: Dict[str, str] = {}  # each folder once; then each link on its own
         for p in found.looked + [f for f in found.files if f.startswith("/")]:
             d = os.path.dirname(p)
-            if d not in ways:
-                ways[d] = _agent_can_change(d, rl)
-            w = ways[d] or (_agent_can_change(p, rl) if os.path.islink(p) else
-                            p if inside(p, rl) else "")
+            if d not in judged:
+                judged[d] = way(d)
+            w = judged[d] or (way(p) if os.path.islink(p) else "")
             if w:
-                return COMMAND_STEP.format(named(w))
+                return COMMAND_STEP.format(w)
     except (OSError, ValueError) as e:
-        return COMMAND_LOOK.format(getattr(e, "filename", None) or "a place")
-    for r, name in roots.items():
-        if any(config._deny_inside(r, f) for f in found.walked):
+        return COMMAND_LOOK.format(getattr(e, "filename", None) or "a place on the way")
+    for name, p in places:
+        if any(config._deny_inside(os.path.realpath(p), f) for f in found.walked):
             return COMMAND_STEP.format(name)
     return ""
 

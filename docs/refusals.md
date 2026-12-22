@@ -54,7 +54,7 @@ project, a `[launch] write_to` folder, the spool, the macOS per-user temp folder
 folder holds, or is inside, a script or folder that `[broker] commands` of your user config names
 by path, or a program the gateway would run from such a folder (or a subfolder) or find by its
 name on the broker's `PATH`. Each link on the way counts, also one in the middle of a chain or
-behind a link to a folder, and so does a path not made yet, for a name each one the broker's
+behind a link to a folder, and so does a path not made yet or spelled in another letter case, for a name each one the broker's
 search reads. Launch judges what the broker finds, on the `PATH` of the broker that will answer:
 the running one's; with none running, the one the login service records, else your shell's. Doctor says the same. The gateway runs those programs on protected data, and a session
 writes those places as a whole, so it could change one and run its own code there. The message
@@ -63,6 +63,10 @@ names the place, then says: holds, or is inside, a program of [broker] commands 
 When the session writes a folder of the broker's `PATH`, launch does not start: a listed
 program, or a name a listed script calls, could be found there first. The message names the
 folder and the place, then says: a gateway program, or a name it calls, could be found there first; restart the broker from a shell whose PATH leaves that folder out (deactivate the project's environment, or take it off PATH), or start the tool elsewhere
+
+When no broker runs and the login service's file is there but cannot be read (or records no
+PATH), launch does not start: what that broker would search is unknown. The message names the
+file, then says: write the file again (`phiward broker --service --write`), or start the broker yourself
 
 When phiward cannot look at the way (a folder it cannot read, a link loop), launch does not
 start either. The message names the place, then says: on the way to a program of [broker] commands, so it cannot tell whether the session could change that program; make that way readable to you and free of link loops, or take the entry out of [broker] commands, run `phiward pin` and restart the broker

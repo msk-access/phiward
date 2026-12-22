@@ -32,7 +32,7 @@ from pathlib import Path
 import pytest
 
 from helpers import fake_native_claude, needs_confine, tool_py
-from phiward import (carryover, claude_settings, config, confine, doctor, projectscan,
+from phiward import (carryover, claude_settings, config, confine, doctor, pathid, projectscan,
                      pseudonymize, service, wholetool)
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
@@ -410,6 +410,11 @@ GATEWAY_PLACES = {
         lambda t: (_earlier_link(t, False), None, None, PROJECT),
     "a name in an earlier PATH folder that leads into it, not runnable":
         lambda t: (_earlier_link(t, True), None, None, PROJECT),
+    "a listed script in it spelled in another case":
+        lambda t: (_script(t / "repo" / "bin") and t / "REPO" / "bin" / "count.sh", None, None,
+                   PROJECT),
+    "a listed folder in it spelled in another case":
+        lambda t: (folder(t, "repo/bin") and f"{t / 'REPO' / 'bin'}/", None, None, PROJECT),
     "a listed name with a NUL": lambda t: ('"/x\\u0000y/"', None, None, UNUSABLE),
     "a listed folder that cannot be read": lambda t: (_unreadable(t), None, None, CANNOT)}
 
@@ -424,6 +429,8 @@ def test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start
         pytest.skip("the per-user temp folder is a write place on macOS only")
     if "cannot be read" in case and os.geteuid() == 0:
         pytest.skip("root reads every folder")
+    if "case" in case and pathid.case_sensitive(str(tree)):
+        pytest.skip("the volume tells letter case apart: another case is another file")
     from phiward import broker
     path = str(tree / "home" / "bin")
     if "PATH folder" in case:
@@ -469,10 +476,15 @@ def _service_file(tree, path):
         f.write_text(f'[Service]\nEnvironment="PATH={path}"\n')
 
 
-@pytest.mark.parametrize("which", ["the running broker's", "the login service's"])
+@pytest.mark.parametrize("which", ["the running broker's", "the login service's",
+                                   "an unreadable login service file",
+                                   "a garbled login service file"])
 def test_launch_judges_the_path_of_the_broker_that_will_answer(tree, monkeypatch, which):
     """The broker's PATH as it searches it: a running broker's as it wrote it (not filtered
-    again here), else the login service's recorded one, else this shell's."""
+    again here), else the login service's recorded one, else this shell's. A service file that
+    is there but cannot be read refuses: what that broker would search is unknown."""
+    if "unreadable" in which and os.geteuid() == 0:
+        pytest.skip("root reads every file")
     from phiward import broker
     _script(tree / "home" / "bin").chmod(0o755)
     folder(tree, "repo/pbin")
@@ -483,10 +495,17 @@ def test_launch_judges_the_path_of_the_broker_that_will_answer(tree, monkeypatch
                             lambda spool=None: {"path": "/usr/bin", "path_written": path})
     else:
         _service_file(tree, path)
+    f = Path(service.service_file(str(tree / "home")))
+    if "unreadable" in which:
+        f.chmod(0)
+    elif "garbled" in which:
+        f.write_bytes(b"<?xml version='1.0'?><plist><dict><key>" if sys.platform == "darwin"
+                      else b"\xff\xfe[Service]\n")
     user("[broker]\ncommands = ['count.sh']\n")
     with pytest.raises(wholetool.LaunchError) as exc:
         build(tree)
-    assert str(exc.value).endswith(wholetool.BROKER_PATH_STEP.split("{}")[-1]), str(exc.value)
+    step = wholetool.SERVICE_UNREAD if "service file" in which else wholetool.BROKER_PATH_STEP
+    assert str(exc.value).endswith(step.split("{}")[-1]), str(exc.value)
 
 
 def test_what_launch_lets_start_the_broker_runs_unchanged(tree, monkeypatch):

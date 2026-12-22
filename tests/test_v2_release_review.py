@@ -1892,6 +1892,11 @@ def test_pin_uses_the_running_brokers_path(tree, monkeypatch):
     from phiward import broker
     monkeypatch.setattr(broker, "read_status", lambda spool=None: {"path": "/broker/bin:/usr/bin"})
     assert broker.program_path() == "/broker/bin:/usr/bin"
+    # the PATH as the broker wrote it, not filtered again where pin runs: pin approves what
+    # the broker searches
+    monkeypatch.setattr(broker, "read_status", lambda spool=None: {
+        "path": "/usr/bin", "path_written": "/opt/tools:/usr/bin"})
+    assert broker.program_path() == "/opt/tools:/usr/bin"
     monkeypatch.setattr(broker, "read_status", lambda spool=None: {})
     assert broker.program_path() == broker.command_env().get("PATH", "")
 

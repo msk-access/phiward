@@ -519,14 +519,18 @@ def program_path() -> str:
     file), so `pin` and `doctor` in the operator's terminal see what the broker sees; else this
     process's command PATH."""
     st = read_status()
-    p = st.get("path") if isinstance(st, dict) else None
-    return p if isinstance(p, str) and p else command_env().get("PATH", "")
+    for key in ("path_written", "path"):  # as the broker searches it: one PATH for all
+        p = st.get(key) if isinstance(st, dict) else None
+        if isinstance(p, str) and p:
+            return p
+    return command_env().get("PATH", "")
 
 
 def answering_path() -> str:
     """The PATH of the broker that will answer a session's requests, as that broker searches
     it: a running broker's, as it wrote it (not filtered again in this folder); else the one
-    the login service records; else this process's command PATH."""
+    the login service records; else this process's command PATH. OSError or ValueError when
+    the login service's file cannot be read (`service.recorded_path`)."""
     st = read_status()
     p = st.get("path_written") if isinstance(st, dict) else None
     if isinstance(p, str) and p:
@@ -545,7 +549,9 @@ class Programs:
         self.path = path
         self.found: Dict[str, str] = {}  # a name: the first runnable file of it on `path`, or ""
         self.files: List[str] = []  # each approved file, by the path it is reached at, or a marker
-        self.looked: List[str] = []  # every path read on the way, misses included
+        self.looked: List[str] = []  # every path read on the way that is there (for a name not
+        # there yet, its PATH folder decides: launch judges each PATH folder)
+        self.names: Dict[str, Optional[Set[str]]] = {}  # a PATH folder's names, read once
         self.folders: Dict[str, str] = {}  # a folder entry: the folder it really is
         self.walked: List[str] = []  # every folder walked, as it really is (links followed)
 
@@ -554,12 +560,22 @@ class Programs:
         if name not in self.found:
             self.found[name] = ""
             for d in self.path.split(":"):
-                if d.startswith("/"):  # the broker's PATH has no other (service.path_entries)
-                    f = os.path.join(d, name)
+                if not d.startswith("/"):  # the broker's PATH has no other (service.path_entries)
+                    continue
+                if d not in self.names:  # each folder read once, not each name looked up
+                    try:
+                        # folded: a volume that ignores case finds the name in any case
+                        self.names[d] = {n.casefold() for n in os.listdir(d)}
+                    except OSError:  # a folder that cannot be listed: each name is looked up
+                        self.names[d] = None
+                f = os.path.join(d, name)
+                if self.names[d] is not None and name.casefold() not in self.names[d]:
+                    continue
+                if os.path.lexists(f):
                     self.looked.append(f)
-                    if os.path.isfile(f) and os.access(f, os.X_OK):
-                        self.found[name] = f
-                        break
+                if _runnable(f):
+                    self.found[name] = f
+                    break
         return self.found[name]
 
 

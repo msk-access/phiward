@@ -504,7 +504,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   (also one not made yet, or a link anywhere on the way, in a chain too); also when phiward
   cannot look at that way (a folder it cannot read, a link loop). It judges what the broker
   finds, on the `PATH` of the running broker, else the one the login service records, else your
-  shell's; `doctor` says the same. The session writes
+  shell's; a service file it cannot read refuses too. It compares folders by identity, so
+  another spelling (letter case on macOS, a link) is the same place; `doctor` says the same. The session writes
   such a place as a whole, so it could change a program the gateway runs on protected
   data. Keep your scripts apart from them: set their new place in `[broker] commands`, run
   `phiward pin` and restart the broker (docs/refusals.md). A project's own `.phiward.toml` list does not count.
