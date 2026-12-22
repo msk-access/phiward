@@ -1265,6 +1265,41 @@ def test_listed_programs_run_only_after_the_operator_approves_them(tree, monkeyp
     assert "phiward pin" in out.getvalue()
 
 
+def test_the_broker_checks_the_programs_it_runs(tree, monkeypatch):
+    """A listed folder link that changes while the broker starts: what it approves and
+    fingerprints is what it found and runs, so a program it found but was not approved is
+    refused."""
+    import io
+    from phiward import broker, pin, run
+    monkeypatch.setattr(run, "execute", lambda *a, **k: 0)
+    a, b = tree / "tools" / "a", tree / "tools" / "b"
+    old = _tool(a, "mytool", "#!/bin/sh\necho a\n")
+    _tool(b, "mytool", "#!/bin/sh\necho b\n")
+    link = tree / "tools" / "cur"
+    os.symlink(b, link)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    user = Path(os.environ["PHIWARD_CONFIG"])
+    user.write_text(user.read_text() + f'\n[broker]\ncommands = ["{link}/"]\n')
+    pin.write_pins(config.load(str(tree / "repo")))  # approves b
+    real, calls = broker.resolve, []
+
+    def swap_after_first(*args):  # the link goes to b right after the broker found a
+        if not calls:
+            os.remove(link)
+            os.symlink(a, link)
+        got = real(*args)
+        if not calls:
+            os.remove(link)
+            os.symlink(b, link)
+        calls.append(1)
+        return got
+    monkeypatch.setattr(broker, "resolve", swap_after_first)
+    req = {"cmd": "run", "args": ["--", str(old)], "cwd": str(tree / "repo")}
+    out = io.StringIO()
+    assert broker.Broker(_Spool(), io.StringIO()).execute("r1", req, out) == 3, out.getvalue()
+    assert "program(s) of [broker] commands differ" in out.getvalue(), out.getvalue()
+
+
 @pytest.mark.parametrize("name", ["pinned.toml", "pinned/FAKE-node1.example.toml"])
 def test_the_agent_cannot_write_a_pins_file(tree, name):
     # also with PHIWARD_CONFIG set, where only the files beside the config are guarded

@@ -32,7 +32,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import fake_native_claude, needs_confine, tool_py
+from helpers import CONFINE_WHY, fake_native_claude, needs_confine, tool_py
 from phiward import (carryover, claude_settings, config, confine, doctor, pathid, projectscan,
                      pseudonymize, service, wholetool)
 
@@ -494,7 +494,8 @@ def _service_file(tree, path):
 
 BROKER_PATHS = {  # where the PATH of the broker that will answer comes from: its source word
     "a broker here": "here", "the login service": "service", "this shell": "shell",
-    "an unreadable login service file": None, "a garbled login service file": None}
+    "an unreadable login service file": None, "a garbled login service file": None,
+    "an oversized login service file": None}
 
 
 @pytest.mark.parametrize("which", sorted(BROKER_PATHS))
@@ -522,6 +523,8 @@ def test_launch_judges_the_path_of_the_broker_that_will_answer(tree, monkeypatch
     elif "garbled" in which:
         f.write_bytes(b"<?xml version='1.0'?><plist><dict><key>" if sys.platform == "darwin"
                       else b"\xff\xfe[Service]\n")
+    elif "oversized" in which:  # past what phiward reads: the rest is unknown
+        f.write_bytes(f.read_bytes() + b"\n" * (1 << 20))
     user("[broker]\ncommands = ['count.sh']\n")
     with pytest.raises(wholetool.LaunchError) as exc:
         build(tree)
@@ -537,6 +540,7 @@ def test_launch_judges_the_path_of_the_broker_that_will_answer(tree, monkeypatch
     assert broker.broker_path() == (want, source or "service unreadable")
 
 
+@needs_confine
 def test_a_broker_on_another_host_gets_a_note(tree, monkeypatch, capsys):
     """A broker on another host (a spool shared by login nodes) answers: launch cannot see its
     PATH, so it judges no PATH folder and says so with a step; it still refuses a listed path
@@ -666,6 +670,8 @@ def test_a_path_entry_the_broker_cannot_follow(tree, monkeypatch, case):
     from phiward import broker
     _script(tree / "home" / "bin").chmod(0o755)
     make, starts = UNFOLLOWED[case]
+    if starts and CONFINE_WHY is not None:  # a start needs the sandbox; a refusal comes first
+        pytest.skip(f"no confinement: {CONFINE_WHY}")
     first = make(tree)
     path = ":".join(str(d) for d in first + [tree / "home" / "bin"])
     monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": path})
@@ -717,9 +723,11 @@ def test_writing_the_service_again_records_this_shells_path(tree, monkeypatch):
     assert service.recorded_path().startswith(str(b))
 
 
+@needs_confine
 def test_what_launch_lets_start_the_broker_runs_unchanged(tree, monkeypatch):
     """A link to a large folder early in a listed folder, then a helper in a subfolder that
-    leads into the project: launch refuses, or the broker approves nothing (one count)."""
+    leads into the project: launch starts (it counts as the broker does), and the operator
+    cannot approve the listed folder."""
     from phiward import broker, pin
     monkeypatch.setattr(broker, "FOLDER_LIMIT", 5)
     monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": "/usr/bin:/bin"})
@@ -731,11 +739,13 @@ def test_what_launch_lets_start_the_broker_runs_unchanged(tree, monkeypatch):
     os.symlink(_script(tree / "repo", "h.sh"), tools / "aa" / "h.sh")
     os.symlink(tree / "opt" / "big", tools / "zz")
     user(f"[broker]\ncommands = ['{tools}/']\n")
-    try:
-        build(tree)
-    except wholetool.LaunchError:
-        return
-    assert pin.unapproved(config.load(str(tree / "repo")), path="/usr/bin:/bin")
+    close(build(tree))
+    cfg = config.load(str(tree / "repo"))
+    pin.write_pins(cfg)  # what the operator approves: the folder past the limit never is
+    # only the folder past the limit is recorded, and it stays unapproved: no file of a part
+    # inventory (run.sh, the helper) is approved
+    assert pin.program_record(cfg, "/usr/bin:/bin") == [f"too-many  {tools / 'zz'}"]
+    assert pin.unapproved(cfg, path="/usr/bin:/bin") == [str(tools / "zz")]
 
 
 def _gpfs(t):

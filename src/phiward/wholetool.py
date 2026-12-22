@@ -88,7 +88,7 @@ read protected data. It works with protected data only through the gateway (`phi
 Start it from the project folder, in your own terminal. It refuses to start in /, in your
 home or a folder above it, in a dot folder of your home, in a folder that holds a phiward
 folder, when a place it writes holds or is inside a program the gateway runs for [broker]
-commands or a folder of the broker's PATH, or in a folder inside or above protected data. It
+commands, or holds a folder of the broker's PATH, or in a folder inside or above protected data. It
 also refuses when the config has a problem or when no protected paths are configured. An activated .venv puts a project folder on
 PATH, which launch refuses: run `deactivate` first, and in the session use .venv/bin/python or
 uv run.

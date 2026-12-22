@@ -670,7 +670,7 @@ def listed_programs(cfg: "config.Config", path: str) -> List[str]:
     return resolve(cfg.user_commands, path).files
 
 
-def config_print(path: Optional[str] = None) -> str:
+def config_print(path: Optional[str] = None, found: Optional[List[str]] = None) -> str:
     """A fingerprint of what decides what the gateway may do and what it masks: the user config,
     the pins (what they decide on this node: `pin.node_view`), and the names and pack files the
     config names. Content and resolved place only (an editor's same-content save, or `phiward
@@ -678,7 +678,9 @@ def config_print(path: Optional[str] = None) -> str:
     The broker takes it at start and refuses requests when it changes, so a change that the
     agent manages to make has no effect until the operator restarts the broker. `path` is the
     PATH on which listed programs are found (doctor passes the running broker's); by default
-    this process's command PATH. Only the hash leaves this function, never a path or a value."""
+    this process's command PATH; `found`: the programs already found there (the broker passes
+    its own, so it fingerprints what it runs). Only the hash leaves this function, never a path
+    or a value."""
     import hashlib
     from phiward import pin
     h = hashlib.sha256()
@@ -709,7 +711,7 @@ def config_print(path: Optional[str] = None) -> str:
     try:
         if path is None:
             path = command_env().get("PATH", "")
-        progs = listed_programs(cfg, path) if cfg else []
+        progs = found if found is not None else listed_programs(cfg, path) if cfg else []
     except Exception:  # noqa: BLE001
         progs = ["unreadable"]
     for prog in progs:
@@ -753,7 +755,8 @@ class Broker:
             self.programs = resolve(config.load("/").user_commands, self.path)
         except Exception:  # noqa: BLE001 - a config that cannot load refuses every request
             self.programs = Programs(self.path)
-        self.config_print = config_print(self.path)
+        # one scan for what it runs, fingerprints and checks against the approvals
+        self.config_print = config_print(self.path, self.programs.files)
         try:  # the account of each ssh alias, as at this start (remote.identity_problem)
             from phiward import remote
             remote.take_identities(config.load("/"))
@@ -764,7 +767,8 @@ class Broker:
         try:
             from phiward import pin
             # on this broker's own PATH (another broker's status file names its own)
-            self.unapproved = pin.unapproved(config.load("/"), path=self.path)
+            self.unapproved = pin.unapproved(config.load("/"), path=self.path,
+                                             files=self.programs.files)
         except Exception:  # noqa: BLE001 - when in doubt, nothing runs
             self.unapproved = ["unreadable"]
         # the user's rules mask their examples, and the roots a made-up path (phicheck): checked
