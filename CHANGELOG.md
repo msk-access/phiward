@@ -39,8 +39,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - `launch` no longer writes the trusted `settings.json`: it adds its own hooks to the session's
   copy only. A trusted `settings.json` or `.claude.json` that cannot be used (a comment, a
   trailing comma, not UTF-8, larger than 64 MiB, ...) stops the start with the line and the
-  step, and nothing is changed. `phiward carryover add` and `accept` refuse such a
-  `settings.json`, and `doctor` warns about one. A `settings.json` over 1 MiB now works. **If you
+  step, and nothing is changed. `phiward carryover add` and `accept` never put such a file into
+  the trusted copy, and `doctor` warns about one. A `settings.json` over 1 MiB now works. **If you
   added a `settings.json` before this release,** look at
   `~/.phiward/carryover/claude/trusted/settings.json`: when your rules are not in it, add your
   file again. An older phiward on the same home folder still writes that copy, so upgrade it
