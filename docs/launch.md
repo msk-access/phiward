@@ -348,6 +348,10 @@ What this breaks:
   Items you do not name stay in quarantine. `add ~/.claude.json` takes only its MCP servers,
   trust and allowed-tools keys, never the login or the history; an MCP server's `env` and
   header values there are readable by the agent.
+
+  `launch` adds its own hooks to the session's copy of `settings.json` and never writes the
+  trusted copy. `add` and `accept` refuse a `settings.json` that launch cannot use, and a start
+  refuses one that is there already ([refusals.md](refusals.md)).
 - **The project report.** It lists every file the session changed that is read as instructions
   for models (`CLAUDE.md`, `AGENTS.md`, `.claude/`), every file that runs later (git control
   files of any repository, hooks, build files, `.pth`, scripts, executables) and every settings

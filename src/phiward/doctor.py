@@ -1436,6 +1436,7 @@ def launch_report(project: str, home: str, cfg: config.Config,
     phiward is installed is `installed` (doctor's self-check; None: not known, no line). A PATH
     entry is named relative to the project unless `show`."""
     import shutil
+    from phiward import carryover
     from phiward import wholetool as wt
     env = dict(os.environ) if env is None else env
     real = os.path.realpath(project)
@@ -1483,6 +1484,12 @@ def launch_report(project: str, home: str, cfg: config.Config,
         why = wt.base_url_refusal(env["ANTHROPIC_BASE_URL"], cfg.launch_private_networks)
         if why:
             refused(why)
+    store = carryover.Store("claude", os.path.realpath(home))
+    if os.access(store.dir, os.R_OK | os.X_OK):  # hidden from a session: then only launch can tell
+        try:
+            store.check_start()
+        except (carryover.CarryoverError, OSError) as exc:
+            refused(f"--tool claude: {exc}")
     if platform.startswith("linux"):
         abi = wt.landlock_abi()
         if abi >= wt.UNIX_ABI:

@@ -310,3 +310,140 @@ def test_spike_server_policy_and_builtin_plugin_records_are_not_quarantined(tree
     _, _, err = launch(tree, code)
     assert "quarantine" not in err, err
     assert sees(tree, "remote-settings.json") == "None"
+
+
+# --- settings launch cannot read: refused, never replaced ------------------------------------------
+
+RULE = '{"permissions": {"deny": ["Read(./FAKE-rule)"]}'  # not closed: each case ends it
+UNUSABLE = {
+    "a comment": ("// FAKE-note\n" + RULE + "}", "not valid JSON (line 1, column 1)"),
+    "a trailing comma": (RULE + ",\n}", "not valid JSON (line "),
+    "cut short": (RULE, "not valid JSON (line 1, column "),
+    "an array": ("[" + RULE + "}]", "not a JSON object"),
+    "not UTF-8": ((RULE + ',\n"a": "\u00e9"}').encode("latin-1"), "not UTF-8 text (line 2)"),
+    "a byte-order mark": ("\ufeff" + RULE + "}", "byte-order mark"),
+    "NaN": (RULE + ', "a": NaN}', "NaN is not JSON"),
+    "a number out of range": (RULE + ', "a": 1e999}', "a number is out of range"),
+    "too deep": (RULE + ', "a": ' + "[" * 100_000 + "]" * 100_000 + "}", "nested too deeply"),
+    "hooks, a list": (RULE + ', "hooks": []}', "`hooks` is not an object"),
+    "a hook event, an object": (RULE + ', "hooks": {"PreToolUse": {"FAKE": 1}}}',
+                                "`hooks.PreToolUse` is not a list"),
+    "sandbox, a string": (RULE + ', "sandbox": "FAKE"}', "`sandbox` is not an object"),
+}
+
+
+def put(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+    return path
+
+
+def add(tree, path, name="settings.json"):
+    return ag(tree, "carryover", "add", str(path), "--as", name, "--tool", "claude")
+
+
+@pytest.mark.parametrize("case", UNUSABLE)
+def test_add_refuses_settings_launch_cannot_use(tree, case):
+    text, why = UNUSABLE[case]
+    mine = put(tree / "pub" / "settings.json", RULE + "}")
+    assert add(tree, mine)[0] == 0
+    bad = put(tree / "pub" / "bad.json", text)
+    code, out, err = add(tree, bad)
+    assert code == 1 and why in err and str(bad) in err and "Nothing was changed" in err, out + err
+    assert "FAKE" not in err, err  # the place in the file, never its content
+    trusted = store_dir(tree) / "trusted"
+    assert os.listdir(trusted) == ["settings.json"]
+    assert (trusted / "settings.json").read_bytes() == mine.read_bytes()
+
+
+@needs_confine
+@pytest.mark.parametrize("size", [(1 << 20) - 120, 3 << 20], ids=["just under 1 MiB", "3 MiB"])
+def test_large_settings_hold_in_each_session_and_launch_never_rewrites_them(tree, size):
+    mine = put(tree / "pub" / "settings.json", RULE + ', "pad": "' + "x" * size + '"}')
+    assert add(tree, mine)[0] == 0
+    for _ in range(2):
+        code, out, err = launch(tree, f"import os\ns = open(os.path.join({CFG}, 'settings.json')).read()\n"
+                                      "print('SEES', 'FAKE-rule' in s, s.count('--launched\"'))")
+        assert "SEES True 2" in out, out + err  # the rule, and launch's two entries once each
+    assert (store_dir(tree) / "trusted" / "settings.json").read_bytes() == mine.read_bytes()
+
+
+@needs_confine
+@pytest.mark.parametrize("name", ["settings.json", ".claude.json"])
+def test_a_start_refuses_a_trusted_file_it_cannot_read_and_its_step_works(tree, name):
+    """The file came in before `add` checked it (`reset` signs what is there)."""
+    from phiward import config, doctor
+    assert launch(tree, "print('first')")[0] == 0
+    bad = put(store_dir(tree) / "trusted" / name, "// FAKE-note\n{}")
+    assert ag(tree, "carryover", "reset", "--tool", "claude")[0] == 0
+    record = (store_dir(tree) / "manifest.json").read_bytes()
+    left = base(tree) / "runs" / "left"  # a session whose launcher was killed
+    left.mkdir()
+    code, out, err = launch(tree, "print('RAN')")
+    assert code == 126 and "RAN" not in out and "line 1, column 1" in err and str(bad) in err, err
+    assert "FAKE" not in err and "phiward carryover add" in err, err
+    assert bad.read_bytes() == b"// FAKE-note\n{}"
+    assert (store_dir(tree) / "manifest.json").read_bytes() == record
+    assert os.listdir(base(tree) / "runs") == ["left"]  # not cleaned: its messages would be lost
+    project = str(tree / "repo")
+    lines = "\n".join(doctor.launch_report(project, str(tree / "home"), config.load(project)))
+    assert "launch would refuse to start here" in lines and str(bad) in lines, lines
+    good = {"settings.json": RULE + "}", ".claude.json": '{"mcpServers": {"FAKE-rule": {"command": "x"}}}'}
+    mine = put(tree / "pub" / name, good[name])
+    if name == ".claude.json":  # `add` merges into the trusted copy: it is moved away first
+        code, _, err = add(tree, mine, name)
+        assert code == 1 and "first move that file" in err and bad.exists(), err
+        bad.rename(tree / "pub" / "moved.json")
+    code, out, err = add(tree, mine, name)
+    assert code == 0, out + err
+    assert "FAKE-rule" in sees(tree, name)
+
+
+@needs_confine
+def test_accept_refuses_settings_a_session_broke_until_they_are_corrected(tree):
+    launch(tree, writes("settings.json", "{FAKE") + writes("CLAUDE.md", "kept"))
+    qid = ag(tree, "carryover", "show", "--tool", "claude")[1].split()[0]
+    code, out, err = ag(tree, "carryover", "accept", qid, "--tool", "claude")
+    broken = store_dir(tree) / "quarantine" / qid / "files" / "settings.json"
+    assert code == 1 and str(broken) in err and "line 1, column 2" in err, out + err
+    assert not (store_dir(tree) / "trusted" / "CLAUDE.md").exists()  # all or nothing
+    broken.write_text(RULE + "}")
+    assert ag(tree, "carryover", "accept", qid, "--tool", "claude")[0] == 0
+    assert "FAKE-rule" in sees(tree, "settings.json") and "kept" in sees(tree, "CLAUDE.md")
+
+
+@needs_confine
+def test_a_blank_settings_file_holds_only_what_launch_writes(tree):
+    assert add(tree, put(tree / "pub" / "settings.json", "\n"))[0] == 0
+    assert "--launched" in sees(tree, "settings.json")
+
+
+@pytest.mark.parametrize("name", ["settings.json", ".claude.json"])
+def test_add_refuses_a_hard_link_and_a_folder(tree, name):
+    mine = put(tree / "pub" / "one.json", RULE + "}")
+    os.link(mine, tree / "pub" / "two.json")
+    (tree / "pub" / "folder").mkdir()
+    for src, why in (("two.json", "hard link"), ("folder", "a folder")):
+        code, out, err = add(tree, tree / "pub" / src, name)
+        assert code == 1 and why in err, out + err
+
+
+@needs_confine
+def test_accept_never_writes_a_claude_json_that_a_start_refuses(tree):
+    code = ("import os\nopen(os.path.join(" + CFG + ", '.claude.json'), 'w').write("
+            "'{\"mcpServers\": {\"FAKE\": {\"timeout\": 1e999}}}')\n")
+    launch(tree, code)
+    qid = ag(tree, "carryover", "show", "--tool", "claude")[1].split()[0]
+    code, out, err = ag(tree, "carryover", "accept", qid, "--tool", "claude")
+    assert code == 1 and "a number is out of range" in err, out + err
+    assert launch(tree, "print('RAN')")[1].strip() == "RAN"
+
+
+@needs_confine
+def test_a_damaged_claude_json_can_be_added_again(tree):
+    mine = put(tree / "pub" / ".claude.json", '{"mcpServers": {"FAKE-srv": {"command": "x"}}}')
+    assert add(tree, mine, ".claude.json")[0] == 0
+    (store_dir(tree) / "trusted" / ".claude.json").write_text("{cut")
+    assert "add or accept it again" in launch(tree, "print('RAN')")[2]
+    assert add(tree, mine, ".claude.json")[0] == 0
+    assert "FAKE-srv" in sees(tree, ".claude.json")

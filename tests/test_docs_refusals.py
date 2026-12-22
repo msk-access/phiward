@@ -4,7 +4,7 @@ the docs and the messages stay in step. Backticks and line breaks are not compar
 import re
 from pathlib import Path
 
-from phiward import config, copying, doctor, fasthook, netproxy, session_note, wholetool
+from phiward import carryover, config, copying, doctor, fasthook, netproxy, session_note, wholetool
 
 PAGE = Path(__file__).resolve().parents[1] / "docs" / "refusals.md"
 
@@ -22,6 +22,10 @@ MESSAGES = {
     "launch, a link": wholetool.LINK_STEP.split("{}")[1],
     "launch, a [launch] write_to folder": wholetool.WRITE_TO_STEP.split("{}")[2],
     "launch, PHIWARD_SPOOL": wholetool.SPOOL_STEP.split("{}")[2],
+    "launch, a trusted settings.json": carryover.SETTINGS_STEP.format(
+        name="settings.json", tool="claude"),
+    "launch, a trusted .claude.json": carryover.MAIN_STEP.format(
+        name=".claude.json", tool="claude"),
     "proxy, plain HTTP": netproxy.ONLY_CONNECT,
     "copy out of a root": copying.NOT_IN_ROOT,
     "a write place, HOME on PATH": config.PATH_HOME.split("; ")[1],

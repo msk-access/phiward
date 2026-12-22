@@ -32,7 +32,7 @@ import stat
 import sys
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from phiward import claude_settings, safeio
 
@@ -675,28 +675,91 @@ def _set(data: dict, path: Sequence[str], value: object) -> None:
 _MISSING = object()
 
 
-def _read_json(path: str) -> object:
-    """A JSON object; None when the file is missing; _MISSING when it cannot be read as one (a
-    file the tool may still read)."""
+class _Unreadable(CarryoverError):
+    """Why a JSON file cannot be used: a reason for a message, never the file's content."""
+
+
+def _read_file(path: str) -> Optional[bytes]:
+    """A plain file with one name, of at most MAX_FILE bytes; None when it is missing."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return None
-    except OSError:
-        return _MISSING
+    except OSError as exc:
+        raise _Unreadable("it is a link" if exc.errno == errno.ELOOP
+                          else f"it cannot be opened ({type(exc).__name__})") from exc
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+        os.close(fd)
+        raise _Unreadable("it is not a plain file with one name (a folder, a hard link?)")
+    with os.fdopen(fd, "rb") as fh:
+        raw = fh.read(MAX_FILE + 1) if st.st_size <= MAX_FILE else b""
+    if st.st_size > MAX_FILE or len(raw) > MAX_FILE:
+        raise _Unreadable(f"it is larger than {MAX_FILE >> 20} MiB")
+    return raw
+
+
+def _read_json(path: str) -> object:
+    """A JSON object; None when the file is missing; _MISSING when it cannot be read as one (a
+    file the tool may still read)."""
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1 or st.st_size > MAX_FILE:
-            os.close(fd)
-            return _MISSING
-        with os.fdopen(fd, "rb") as fh:
-            raw = fh.read(MAX_FILE + 1)
-        if len(raw) > MAX_FILE:
-            return _MISSING
+        raw = _read_file(path)
+        if raw is None:
+            return None
         d = json.loads(raw.decode("utf-8"))  # strict: what Python cannot read is not trusted
-    except (OSError, ValueError, RecursionError):
+    except (_Unreadable, OSError, ValueError, RecursionError):
         return _MISSING
     return d if isinstance(d, dict) else _MISSING
+
+
+SETTINGS = "settings.json"
+# the hook events launch adds its own entries to (wholetool.Adapter.turn_own_sandbox_off)
+LAUNCH_EVENTS = ("PreToolUse", "PostToolUseFailure", "UserPromptSubmit")
+
+
+def _claude_object(path: str) -> dict:
+    """Claude Code's settings.json or .claude.json, as Claude Code reads it; `{}` when it is
+    missing or blank. One that cannot be read, or written again as JSON, raises _Unreadable: it
+    is never taken as empty."""
+    raw = _read_file(path)
+    try:
+        data, why, _twice = claude_settings.parse_json((raw or b"").decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        data, why = None, claude_settings.json_reason(exc)
+    why = why or _unwritable(data)
+    if why.startswith("not valid JSON"):
+        why += "; Claude Code takes strict JSON: no comments, no trailing commas"
+    if data is None or why:
+        raise _Unreadable(why)
+    return data
+
+
+def _unwritable(data: object) -> str:
+    """Why `data` cannot be written as JSON (`1e999` is read as a number JSON has no text for)."""
+    try:
+        json.dumps(data, indent=2, allow_nan=False)
+    except (ValueError, RecursionError) as exc:
+        return claude_settings.json_reason(exc)
+    return ""
+
+
+def _settings_shape(data: dict) -> str:
+    """What launch adds its entries to must have the shape Claude Code reads, or be missing."""
+    for key in ("sandbox", "hooks"):
+        if not isinstance(data.get(key, {}), dict):
+            return f"`{key}` is not an object"
+    for event in LAUNCH_EVENTS:
+        if not isinstance(data.get("hooks", {}).get(event, []), list):
+            return f"`hooks.{event}` is not a list"
+    return ""
+
+
+def _claude_settings_object(path: str) -> dict:
+    data = _claude_object(path)
+    why = _settings_shape(data)
+    if why:
+        raise _Unreadable(why)
+    return data
 
 
 def _write_json(path: str, data: object) -> None:
@@ -708,6 +771,13 @@ def _esc(s: str) -> str:
 
 
 # -- the trusted state ------------------------------------------------------------------------------
+
+# what to do about a trusted settings.json, and a trusted .claude.json, that cannot be used (`add`
+# replaces the first whole and writes keys into the second)
+SETTINGS_STEP = ("In your own terminal, put a corrected copy in its place: `phiward carryover add "
+                 "FILE --as {name} --tool {tool}` (FILE is outside ~/.phiward)")
+MAIN_STEP = ("In your own terminal, first move that file to a folder outside ~/.phiward, then add "
+             "yours again: `phiward carryover add ~/{name} --tool {tool}`")
 
 RUNS, TRASH = "runs", "trash"
 OURS = {RUNS, TRASH}  # the tool folder's own entries; anything else is from an older layout
@@ -805,12 +875,41 @@ class Store:
 
     # -- start ----------------------------------------------------------------------------------------
 
-    def start(self, base: str, run: str, memory: bool = False, edit=None,
-              transcripts: str = "") -> List[str]:
+    def _trusted_object(self, name: str, m: dict) -> dict:
+        """The trusted settings.json or .claude.json; `{}` when the record has none (missing, or
+        changed on disk: not used). One that cannot be used is refused, with the step."""
+        if m["paths"].get(name) is None:
+            return {}
+        path = os.path.join(self.trusted, name)
+        try:
+            return (_claude_settings_object if name == SETTINGS else _claude_object)(path)
+        except _Unreadable as exc:
+            step = SETTINGS_STEP if name == SETTINGS else MAIN_STEP
+            raise CarryoverError(f"{_esc(path)} cannot be used: {exc}. "
+                                 + step.format(name=name, tool=self.tool)) from exc
+
+    def check_start(self) -> None:
+        """Raises what the next start would refuse in the trusted settings. It writes nothing
+        (doctor asks it too). A file changed on disk is not refused: a start does not use it."""
+        if not self.spec.enabled:
+            return
+        m, kind = self._load()
+        if m is None or kind != "ok":
+            m = self._resign()
+        for name in (SETTINGS, self.spec.json_main):
+            sig = m["paths"].get(name)
+            if name in self.spec.trusted_names() and sig is not None and \
+                    signature(os.path.join(self.trusted, name)) == sig:
+                self._trusted_object(name, m)
+
+    def start(self, base: str, run: str, memory: bool = False,
+              edit: Optional[Callable[[dict], None]] = None, transcripts: str = "") -> List[str]:
         """Make and lock this session's run folder, finish any session whose launcher is gone,
-        and build `<run>/config` from the trusted copy. `transcripts`: this project's folder of
+        and build `<run>/config` from the trusted copy, which a start never writes. `edit` adds
+        the launcher's own entries to the session's settings. `transcripts`: this project's folder of
         kept transcripts (its 16 hex name), copied in now and kept again at the end; "" keeps
         none."""
+        self.check_start()  # first: a refused start has moved and changed nothing
         msgs = _layout(base)
         # made and locked under the lock of runs/, which every cleaner takes too, so no other
         # launcher can finish a folder between its making and its lock
@@ -832,23 +931,17 @@ class Store:
             m, warn = self._record()
             msgs += warn
             if edit is not None:
-                bad = os.path.join(self.trusted, "settings.json")
-                if m["paths"].get("settings.json") is None and os.path.lexists(bad):
-                    qid, qdir = self._new_qid()  # damaged: kept for the operator, made again
-                    _move(bad, os.path.join(qdir, "files", "settings.json"))
+                bad = os.path.join(self.trusted, SETTINGS)
+                if m["paths"].get(SETTINGS) is None and os.path.lexists(bad):
+                    qid, qdir = self._new_qid()  # damaged: kept for the operator
+                    _move(bad, os.path.join(qdir, "files", SETTINGS))
                     msgs += self._finish_entry(qid, qdir, "the trusted settings.json was changed on "
-                                               "disk; a new one was made with only the launcher's "
-                                               "hook", ["settings.json"], [], [], copied=["settings.json"])
-                os.makedirs(self.trusted, mode=0o700, exist_ok=True)
-                dfd = _opendir(self.trusted)
-                try:
-                    edit(dfd)  # the launcher's own hook entry, made on the trusted copy
-                finally:
-                    os.close(dfd)
-                m["paths"]["settings.json"] = signature(os.path.join(self.trusted, "settings.json"))
-                self._save(m)
+                                               "disk; sessions start without it until you add or "
+                                               "accept it", [SETTINGS], [], [], copied=[SETTINGS])
+                if warn:
+                    self._save(m)  # an item not used is said once
             try:
-                rec = self._build(config, m, memory)
+                rec = self._build(config, m, memory, edit)
             except OSError as exc:
                 if _nospace(exc):
                     raise CarryoverError("not enough disk space to start; see `phiward "
@@ -965,29 +1058,28 @@ class Store:
                 f"read it, then: phiward carryover add PATH --tool {self.tool}. If a session of an "
                 "older phiward is still running, quit it."]
 
-    def _build(self, config: str, m: dict, memory: bool) -> dict:
+    def _build(self, config: str, m: dict, memory: bool,
+               edit: Optional[Callable[[dict], None]] = None) -> dict:
         """The run folder is new and no session runs in it yet: built by path."""
+        main_data = self._trusted_object(self.spec.json_main, m)
+        settings = self._trusted_object(SETTINGS, m)
         os.makedirs(config, mode=0o700)
         for rel, sig in sorted(m["paths"].items()):
             if sig is not None:
                 _copy(os.path.join(self.trusted, rel), os.path.join(config, rel))
         if self.spec.json_main and self.spec.json_defaults:
-            jp = os.path.join(config, self.spec.json_main)
-            data = _read_json(jp)
-            data = data if isinstance(data, dict) else {}
             for k, v in self.spec.json_defaults.items():
-                data.setdefault(k, v)
-            _write_json(jp, data)
+                main_data.setdefault(k, v)
+            _write_json(os.path.join(config, self.spec.json_main), main_data)
         if self.spec.memory_setting:
-            s = os.path.join(config, "settings.json")
-            data = _read_json(s)
-            data = data if isinstance(data, dict) else {}
+            if edit is not None:
+                edit(settings)
             if memory:
-                data[self.spec.memory_setting] = os.path.join(config, self.spec.memory_rel)
+                settings[self.spec.memory_setting] = os.path.join(config, self.spec.memory_rel)
                 os.makedirs(os.path.join(config, self.spec.memory_rel), mode=0o700, exist_ok=True)
             else:
-                data.pop(self.spec.memory_setting, None)
-            _write_json(s, data)
+                settings.pop(self.spec.memory_setting, None)
+            _write_json(os.path.join(config, SETTINGS), settings)
         main_json = _read_json(os.path.join(config, self.spec.json_main)) if self.spec.json_main else None
         built_json = {}
         for n in os.listdir(config):
@@ -1177,6 +1269,13 @@ class Store:
                     tmp = os.path.join(self.trusted, f".phiward-{secrets.token_hex(6)}")
                     staged.append((name, tmp))
                     _copy(src, tmp)  # by descriptor; refuses hard links, special files, huge trees
+                    if name == SETTINGS:
+                        try:
+                            _claude_settings_object(tmp)
+                        except _Unreadable as exc:
+                            raise CarryoverError(
+                                f"{_esc(src)} cannot be used as {name}: {exc}. Nothing was changed. "
+                                "Correct that file, then run the same command again") from exc
                     sig = signature(tmp)
                     if _has_link(sig) or (sig and TOO_LARGE in sig):
                         raise CarryoverError(f"{_esc(name)} is or holds a link, or is too large; it "
@@ -1203,6 +1302,14 @@ class Store:
             if tmp:
                 os.rename(tmp, dst)
             m["paths"][name] = signature(dst) if tmp else None
+
+    def _merge_base(self, m: dict) -> dict:
+        """The trusted .claude.json, for `add` and `accept` to write keys into. One changed on
+        disk is not vouched for: its keys are taken when it can be read."""
+        if m["paths"].get(self.spec.json_main) is None:
+            obj = _read_json(os.path.join(self.trusted, self.spec.json_main))
+            return obj if isinstance(obj, dict) else {}
+        return self._trusted_object(self.spec.json_main, m)
 
     def accept(self, qid: str, only: Sequence[str] = ()) -> List[str]:
         """The operator keeps a quarantined change: it is written into the trusted copy (all or
@@ -1242,10 +1349,14 @@ class Store:
             if unknown:
                 raise CarryoverError(f"not in this entry: {', '.join(_esc(u) for u in unknown)}")
             if changes:
-                obj = _read_json(os.path.join(self.trusted, self.spec.json_main))
-                obj = obj if isinstance(obj, dict) else {}
+                obj = self._merge_base(m)
                 for ch in changes:
                     _set(obj, ch["key"], ch.get("value"))
+                why = _unwritable(obj)
+                if why:
+                    raise CarryoverError(f"the {self.spec.json_main} keys of this entry cannot be "
+                                         f"kept: {why}. Nothing was changed. Accept the other items "
+                                         "by name")
                 tmpj = os.path.join(self.dir, f".phiward-{secrets.token_hex(6)}.json")
                 _write_json(tmpj, obj)
                 items.append((self.spec.json_main, tmpj))
@@ -1276,10 +1387,10 @@ class Store:
         whole: only its JSON_ADD keys (MCP servers, trust and allowed tools), merged into the
         trusted copy's; the return value then names the keys taken."""
         name = name or os.path.basename(os.path.normpath(src))
-        if self.spec.json_main and name == self.spec.json_main:
-            return self._add_json(src)
         if not os.path.lexists(src):
             raise CarryoverError(f"{_esc(src)} does not exist")
+        if self.spec.json_main and name == self.spec.json_main:
+            return self._add_json(src)
         ag_home = os.path.realpath(os.path.dirname(os.path.dirname(self.dir)))
         real = os.path.realpath(src)
         if real == ag_home or real.startswith(ag_home + os.sep) or ag_home.startswith(real + os.sep):
@@ -1291,13 +1402,14 @@ class Store:
         return name
 
     def _add_json(self, src: str) -> str:
-        data = _read_json(src)
-        if not isinstance(data, dict):
-            raise CarryoverError(f"{_esc(src)} cannot be read as a JSON object")
+        try:
+            data = _claude_object(src)
+        except _Unreadable as exc:
+            raise CarryoverError(f"{_esc(src)} cannot be used as {self.spec.json_main}: {exc}. "
+                                 "Nothing was changed") from exc
         with self._locked():
             m, _ = self._record()
-            obj = _read_json(os.path.join(self.trusted, self.spec.json_main))
-            obj = obj if isinstance(obj, dict) else {}
+            obj = self._merge_base(m)
             taken: List[str] = []
             for kp in self.spec.json_notable:
                 if kp[-1] in JSON_NOT_ADDED:
@@ -1857,7 +1969,8 @@ HELP = USAGE + """
 Commands:
   status            show the size of each carry-over folder (sessions, trash, quarantine,
                     the trusted copy, the kept transcripts) and what it costs to delete it
-  add PATH          put an instruction file or folder of your own into the trusted copy
+  add PATH          put an instruction file or folder of your own into the trusted copy (a
+                    settings.json that launch cannot use is refused, with the place in it)
   show              list the changes in quarantine, each with its ID and items
   accept ID [ITEM...]  keep a change from quarantine (all of it, or only the named items);
                     every later session starts with it
