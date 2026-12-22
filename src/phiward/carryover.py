@@ -1383,6 +1383,8 @@ class Store:
         disk is refused: its keys are not trusted, and replacing it would lose the old ones."""
         path = os.path.join(self.trusted, self.spec.json_main)
         if m["paths"].get(self.spec.json_main) is None and os.path.lexists(path):
+            # named here, with the step that works
+            self.lost = [n for n in self.lost if n != self.spec.json_main]
             raise CarryoverError(CHANGED_STEP.format(path=_esc(path)))
         return self._trusted_object(self.spec.json_main, m)
 
@@ -1502,8 +1504,12 @@ class Store:
         """What `carryover show` prints: each quarantine entry, its items, and for a change to
         the tool's JSON file the value `accept` would write (escaped, cut at SHOW_VALUE)."""
         out: List[str] = []
-        trusted = _read_json(os.path.join(self.trusted, self.spec.json_main)) \
-            if self.spec.json_main else None
+        trusted = None
+        if self.spec.json_main:
+            try:
+                trusted = _claude_object(os.path.join(self.trusted, self.spec.json_main))
+            except (_Unreadable, OSError):
+                pass  # shown without the old values
         for qid, c in self.entries():
             if qid.endswith(".accepted"):
                 continue

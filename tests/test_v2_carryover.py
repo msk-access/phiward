@@ -648,6 +648,34 @@ def test_accept_names_a_trusted_file_that_is_gone_also_when_a_later_step_fails(t
     assert code == 1 and "the trusted copy of settings.json is missing or damaged" in err, out + err
 
 
+def test_accept_names_a_claude_json_changed_on_disk_once_with_the_step_that_works(tree):
+    """It also said "add or accept it again", which is refused again."""
+    store = carryover.Store("claude", str(tree / "home"))
+    store.add(str(put(tree / "pub" / ".claude.json", '{"mcpServers": {"FAKE-a": {"command": "FAKE"}}}')))
+    base(tree).mkdir(parents=True)
+    run = base(tree) / "runs" / "FAKE-run"
+    store.start(str(base(tree)), str(run))
+    mine = run / "config" / ".claude.json"
+    data = json.loads(mine.read_text())
+    data["mcpServers"]["FAKE-b"] = {"command": "FAKE"}
+    mine.write_text(json.dumps(data))
+    store.end(str(base(tree)))
+    qid = store.entries()[0][0]
+    put(Path(store.trusted) / ".claude.json", "{}")
+    code, out, err = ag(tree, "carryover", "accept", qid, "--tool", "claude")
+    assert code == 1 and "was changed on disk" in err, out + err
+    assert "missing or damaged" not in err, err
+
+
+def test_show_does_not_parse_a_trusted_claude_json_nested_too_deep(tree, monkeypatch):
+    store = carryover.Store("claude", str(tree / "home"))
+    put(Path(store.trusted) / ".claude.json", '{"FAKE-deep": ' + "[" * 101 + "]" * 101 + "}")
+    parsed, loads = [], json.loads
+    monkeypatch.setattr(json, "loads", lambda text, **kw: parsed.append(text) or loads(text, **kw))
+    assert store.show_lines() == ["nothing in quarantine"]
+    assert not [t for t in parsed if "FAKE-deep" in t]
+
+
 def test_settings_with_many_repeated_keys_are_added_in_reasonable_time(tree):
     """Each repeated key was looked up in a list: 40,000 of them (1 MB) took 6 seconds."""
     keys = ", ".join(f'"FAKE-{i}": 1' for i in range(100_000))
