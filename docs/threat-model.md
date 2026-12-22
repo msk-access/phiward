@@ -771,8 +771,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   compares each, at each request, by the path it found; the file is then opened again to run
   it, so a change made exactly between that check and the start would not be seen (a later
   step runs the checked file itself). So keep your scripts where no session writes. `launch`
-  refuses to start when a place the session writes holds or is inside one, a link on its
-  path, or a folder of the broker's `PATH`; in Mode A, `install` puts them in the
+  refuses to start when a place the session writes holds or is inside one, or holds a link on
+  its way or a folder of the broker's `PATH`; in Mode A, `install` puts them in the
   sandbox's `denyWrite` and the hook refuses file tools that write them (run `install` again
   after you change the list). Approval covers each listed file, and every file in a
   listed folder and its subfolders, links to folders there too (up to 2000 files); it does not cover other files a listed

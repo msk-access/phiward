@@ -247,14 +247,18 @@ def read_pins(env: Optional[dict] = None) -> List[str]:
     return pins_view(env)[0]
 
 
-def program_record(cfg: config.Config, path: Optional[str] = None) -> List[str]:
+def program_record(cfg: config.Config, path: Optional[str] = None,
+                   files: Optional[Sequence[str]] = None) -> List[str]:
     """The programs `[broker] commands` allows, as the broker finds them now, each as
     "sha256  path" (content, not just the name): what the operator approves with `pin`. `path`:
-    the PATH to find bare names on (the broker passes its own); else `broker.broker_path`."""
+    the PATH to find bare names on (the broker passes its own); else `broker.broker_path`.
+    `files`: the programs already found (the broker's own scan)."""
     import hashlib
     from phiward import broker
     out: List[str] = []
-    for prog in broker.listed_programs(cfg, broker.broker_path()[0] if path is None else path):
+    if files is None:
+        files = broker.listed_programs(cfg, broker.broker_path()[0] if path is None else path)
+    for prog in files:
         if prog.startswith(("too-many:", "missing:", "linked:", "unreadable:")):
             out.append(f"{prog.split(':', 1)[0]}  {prog.split(':', 1)[1]}")
             continue
@@ -345,13 +349,13 @@ def read_approved(env: Optional[dict] = None) -> List[str]:
 
 
 def unapproved(cfg: config.Config, env: Optional[dict] = None,
-               path: Optional[str] = None) -> List[str]:
+               path: Optional[str] = None, files: Optional[Sequence[str]] = None) -> List[str]:
     """The listed programs that differ from what the operator approved (empty without a list).
     A program too large to check, or one that cannot be read, is never approved."""
     if not cfg.command_lists:
         return []
     have = set(read_approved(env))
-    return [r.split("  ", 1)[1] for r in program_record(cfg, path)
+    return [r.split("  ", 1)[1] for r in program_record(cfg, path, files)
             if r not in have or r.startswith(("too-many  ", "unreadable  ", "linked  "))]
 
 

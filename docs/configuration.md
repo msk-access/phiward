@@ -428,7 +428,8 @@ The grants. Nothing asks the operator at run time: what is not written here is r
   Approval covers every file of a listed folder and its subfolders, also those behind a link to
   a folder there, so keep a script's helpers there; a folder with more than 2000 files is never
   approved (the message names the folder or link where the count passed), nor is one with a
-  subfolder phiward cannot read. The broker finds the listed programs once, when it starts, on
+  subfolder you can enter but phiward cannot list (a subfolder you cannot enter is skipped: the
+  broker finds nothing there). The broker finds the listed programs once, when it starts, on
   the PATH it has then, and gives every command that PATH: a program or folder added later
   runs only after `phiward pin` and a restart. Only this user config's list is approved; a
   project's `.phiward.toml` list only narrows what runs. Files and
