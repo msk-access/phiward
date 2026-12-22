@@ -584,7 +584,7 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
         os.chmod(tree, 0o755)
     names = sorted(os.listdir(gd))
     if case == "pass-through-parent":  # O_PATH needs only search permission (Linux, as launch)
-        made_here = hasattr(os, "O_PATH") and os.geteuid() != 0
+        made_here = hasattr(os, "O_PATH") or os.geteuid() == 0  # root passes 0311 either way
         assert ("config.worktree" in names) == made_here and (".git/hooks" in made) == made_here, made
     elif case == "missing":
         assert (gd / "config.worktree").read_text() == "" and list((gd / "hooks").iterdir()) == []
