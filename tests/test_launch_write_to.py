@@ -559,20 +559,77 @@ def test_a_broker_on_another_host_gets_a_note(tree, monkeypatch, capsys):
     assert str(exc.value).startswith(PROJECT), str(exc.value)
 
 
-def test_a_path_folder_launch_cannot_look_at_names_its_step(tree, monkeypatch):
-    """A folder of the broker's PATH whose way cannot be followed (here a link loop): the
-    message names that folder and a step for a PATH folder, not one for an entry."""
+def _shut(t, name, mode=0o000):
+    """A folder with a tool in it, closed to its owner as `mode` says."""
+    d = t / name
+    _script(d, "tool").chmod(0o755)
+    d.chmod(mode)
+    return d
+
+
+def _tool_link(t, target):
+    """`home/bin0/tool`, a link to `target`; the PATH folders before home/bin."""
+    os.symlink(target, folder(t, "home/bin0") / "tool")
+    return [t / "home" / "bin0"]
+
+
+def _closed_tools(t):
+    """phiward's tool folder (a place the session writes), closed: the session could open it."""
+    return _tool_link(t, _shut(t, "home/.phiward/tools") / "tool")
+
+
+# each case: the PATH folders before home/bin, given the tree; whether launch starts
+UNFOLLOWED = {
+    "a link into a folder the user cannot enter":
+        (lambda t: _tool_link(t, _shut(t, "home/shut") / "tool"), True),
+    "a link loop": (lambda t: _tool_link(t, "tool"), True),
+    "a PATH folder the user cannot enter": (lambda t: [_shut(t, "home/shut")], True),
+    "a link into phiward's closed tool folder": (_closed_tools, False),
+    "a PATH folder that is a link loop": (lambda t: [_tool_link(t, "tool")[0] / "tool"], True),
+    "a link through a folder that can be entered but not listed":
+        (lambda t: _tool_link(t, _shut(t, "home/dark", 0o311) / "tool"), False),
+    "a PATH folder that can be entered but not listed": (lambda t: [_shut(t, "home/dark", 0o311)],
+                                                          False)}
+
+
+@pytest.mark.parametrize("case", sorted(UNFOLLOWED))
+def test_a_path_entry_the_broker_cannot_follow(tree, monkeypatch, case):
+    """A link in a folder of the broker's PATH, or such a folder, whose way phiward cannot
+    follow: when the kernel cannot follow it either, the broker (the same user) never runs what
+    is there, and launch starts; when the way stops at a place the session writes, the session
+    could open it, and launch refuses; when the kernel follows it but phiward cannot look, it
+    refuses and names the link."""
+    if os.geteuid() == 0:
+        pytest.skip("root enters every folder")
+    if "listed" in case and sys.platform != "darwin":
+        pytest.skip("on Linux phiward looks through a folder it can enter")
     from phiward import broker
-    os.symlink("loop", tree / "home" / "loop")
-    monkeypatch.setattr(broker, "command_env",
-                        lambda env=None: {"PATH": f"{tree / 'home' / 'loop'}:/usr/bin:/bin"})
+    _script(tree / "home" / "bin").chmod(0o755)
+    make, starts = UNFOLLOWED[case]
+    first = make(tree)
+    path = ":".join(str(d) for d in first + [tree / "home" / "bin"])
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": path})
     user("[broker]\ncommands = ['count.sh']\n")
-    with pytest.raises(wholetool.LaunchError) as exc:
-        build(tree)
-    head = wholetool.PATH_LOOK.split("{}")[0]
-    msg = str(exc.value)
-    assert msg.startswith(head + str(tree / "home" / "loop")), msg
-    assert wholetool.PATH_STEPS["shell"][1] in msg, msg
+    try:
+        if starts:
+            close(build(tree))
+            return
+        with pytest.raises(wholetool.LaunchError) as exc:
+            build(tree)
+        msg = str(exc.value)
+        link = str(tree / "home" / "bin0" / "tool")
+        if "tool folder" in case:
+            assert msg.startswith(wholetool.PATH_LINK.split("{}")[0] + link), msg
+            assert "phiward's tool folder" in msg, msg
+        elif "PATH folder" in case:  # the message names that folder and a step for a PATH folder
+            assert msg.startswith(wholetool.PATH_LOOK.split("{}")[0] + str(first[0])), msg
+            assert wholetool.PATH_STEPS["shell"][1] in msg, msg
+        else:
+            assert msg.startswith(wholetool.PATH_LINK_LOOK.split("{}")[0] + link), msg
+    finally:
+        for d in ("home/shut", "home/.phiward/tools", "home/dark"):
+            if (tree / d).exists():
+                (tree / d).chmod(0o755)
 
 
 def test_writing_the_service_again_records_this_shells_path(tree, monkeypatch):

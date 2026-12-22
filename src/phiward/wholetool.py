@@ -325,6 +325,10 @@ BROKER_PATH_STEP = ("{} is on the PATH of {}, and the session writes it ({}): a 
 PATH_LOOK = ("phiward cannot look at {}, a folder on the PATH of {}, so it cannot tell whether "
              "the session writes it; make that folder readable to you and free of link loops, "
              "or take it off that PATH: {}")
+PATH_LINK_LOOK = ("phiward cannot follow {}, a link in a folder on the PATH of {}, though you can, "
+                  "so it cannot tell whether it leads into a place the session writes; make the "
+                  "folders on its way readable to you (on macOS one you can only enter is not "
+                  "enough), or remove that link: {}")
 PATH_LINK = ("{} on the PATH of {} leads into a place the session writes ({}): a listed script "
              "that calls it by name would run what the session wrote; remove that link, or keep "
              "what it leads to apart from the places a session writes, or start the tool "
@@ -526,15 +530,45 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
         else:
             texts.setdefault(pathid.canon_new(os.path.abspath(p)), name)
 
+    folded = [(config._folded(t), n) for t, n in texts.items()]
+
     def way(p: str) -> str:
         """The place a folder on the way to `p` is (links followed as the kernel does), or "".
         OSError when the way cannot be followed to its end."""
         w = pathid.walk_full(p)
-        hit = next((ids[i] for i in w.ids if i in ids), "") or next(
-            (n for t, n in texts.items() if config._deny_inside(w.canon, t)), "")
+        hit = next((ids[i] for i in w.ids if i in ids), "")
+        if not hit and folded:  # as config._deny_inside, each side folded once
+            mine = config._folded(w.canon)
+            hit = next((n for ys, n in folded if any(config.inside(x, y) for x in mine
+                                                     for y in ys)), "")
         if not hit and not w.complete:  # a place met before the walk stopped still names it
             raise OSError(errno.EACCES, "the way cannot be followed", p)
         return hit
+
+    def beyond(p: str, enter: str) -> Optional[str]:
+        """For a way `way` cannot follow: the place where it stops, if it stops at one (the
+        session could open it); else None when the kernel cannot follow it either (the broker,
+        the same user, never runs what is there); else the OSError goes on."""
+        cur = "/"
+        for part in os.path.realpath(p).split("/")[1:]:
+            cur = os.path.join(cur, part)
+            try:
+                st = os.stat(cur)
+            except OSError:
+                break
+            if (st.st_dev, st.st_ino) in ids:
+                return ids[(st.st_dev, st.st_ino)]
+        try:
+            os.stat(enter)
+        except OSError:
+            return None
+        raise OSError(errno.EACCES, "the way cannot be followed", p)
+
+    def judge(p: str, enter: str) -> Optional[str]:
+        try:
+            return way(p)
+        except (OSError, ValueError):
+            return beyond(p, enter)
     path, source = broker.broker_path()
     if source == "service unreadable":
         from phiward import service
@@ -547,8 +581,8 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
         if not d.startswith("/"):
             continue
         try:
-            w = way(d)
-            if not w and os.path.lexists(d):  # one not made yet holds nothing: its way is judged
+            w = judge(d, os.path.join(d, "."))  # None: no one here can enter it
+            if w == "" and os.path.lexists(d):  # one not made yet holds nothing: its way is judged
                 links += [e.path for e in os.scandir(d) if e.is_symlink()]
         except (OSError, ValueError):
             return PATH_LOOK.format(d, whose, step)
@@ -574,9 +608,9 @@ def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, st
             return COMMAND_STEP.format(name)
     for link in links:  # after the listed programs: a listed link gets their message
         try:
-            w = way(link)
+            w = judge(link, link)
         except (OSError, ValueError):
-            return PATH_LOOK.format(link, whose, step)
+            return PATH_LINK_LOOK.format(link, whose, step)
         if w:
             return PATH_LINK.format(link, whose, w)
     return ""
