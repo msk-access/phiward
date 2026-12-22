@@ -1024,11 +1024,16 @@ def _make_at(folder: str, name: str, text: Optional[str], whole: bool = False) -
     writable): it is written and flushed with no name (O_TMPFILE, Linux), then linked into
     place, which never replaces one. Where that is refused it is not made."""
     nofollow = os.O_NOFOLLOW | os.O_CLOEXEC
-    try:  # part by part from `/`: a link anywhere on the path, also one swapped in, stops it
-        top = os.open("/", os.O_RDONLY | os.O_DIRECTORY | nofollow)
+    # part by part from `/`: a link anywhere on the path, also one swapped in, stops it. O_PATH
+    # (Linux) needs only the right to pass a folder, not to list it (a lab folder on HPC)
+    walk = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | nofollow
+    if not folder.startswith("/"):
+        return False
+    try:
+        top = os.open("/", walk)
         for part in [p for p in folder.split("/") if p]:
             try:
-                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | nofollow, dir_fd=top)
+                nxt = os.open(part, walk, dir_fd=top)
             finally:
                 os.close(top)
             top = nxt

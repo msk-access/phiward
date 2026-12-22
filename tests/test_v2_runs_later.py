@@ -539,7 +539,8 @@ def _git_folder(d):
 
 
 @pytest.mark.parametrize("case", ["missing", "there", "not-a-git-folder", "link-on-path",
-                                  "link-after-check", "write-fails", "no-hard-links"])
+                                  "link-after-check", "write-fails", "no-hard-links",
+                                  "pass-through-parent"])
 def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree, monkeypatch,
                                                                              case):
     """Each branch of making them: missing ones are made; one that is there (Claude Code's own
@@ -566,6 +567,9 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
         gd = tree / "via" / ".git"
     if case == "link-after-check":  # the check saw a real folder; a link came in before the open
         monkeypatch.setattr(wholetool, "_no_link_on_path", lambda p: True)
+    if case == "pass-through-parent":  # a folder above the project it may pass, not list (HPC)
+        os.chmod(tree, 0o311)
+        monkeypatch.setattr(wholetool, "_no_link_on_path", lambda p: True)  # lstat needs no read
     if case == "write-fails":
         def full(fd, data):
             raise OSError(28, "No space left on device")
@@ -574,9 +578,15 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
         def no_link(*a, **k):
             raise OSError(1, "Operation not permitted")
         monkeypatch.setattr(wholetool.os, "link", no_link)
-    made = wholetool._placeholders(str(repo), [(str(gd), str(gd))])
+    try:
+        made = wholetool._placeholders(str(repo), [(str(gd), str(gd))])
+    finally:
+        os.chmod(tree, 0o755)
     names = sorted(os.listdir(gd))
-    if case == "missing":
+    if case == "pass-through-parent":  # O_PATH needs only search permission (Linux, as launch)
+        made_here = hasattr(os, "O_PATH") and os.geteuid() != 0
+        assert ("config.worktree" in names) == made_here and (".git/hooks" in made) == made_here, made
+    elif case == "missing":
         assert (gd / "config.worktree").read_text() == "" and list((gd / "hooks").iterdir()) == []
         if _unnamed_files_work(gd):  # one name only: nothing left to write it through
             assert (gd / "commondir").read_text() == ".\n" and ".git/commondir" in made, made
