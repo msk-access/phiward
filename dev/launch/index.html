@@ -1913,7 +1913,10 @@ phiward<span class="w"> </span>carryover<span class="w"> </span>status<span clas
   the keys that changed, and for <code>.claude.json</code> the value <code>accept</code> writes, so read it first.
   Items you do not name stay in quarantine. <code>add ~/.claude.json</code> takes only its MCP servers,
   trust and allowed-tools keys, never the login or the history; an MCP server's <code>env</code> and
-  header values there are readable by the agent.
+  header values there are readable by the agent.</p>
+<p><code>launch</code> adds its own hooks to the session's copy of <code>settings.json</code> and never writes the
+  trusted copy. <code>add</code> and <code>accept</code> refuse a <code>settings.json</code> that launch cannot use, and a start
+  refuses one that is there already (<a href="../refusals/">refusals.md</a>).
 - <strong>The project report.</strong> It lists every file the session changed that is read as instructions
   for models (<code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>.claude/</code>), every file that runs later (git control
   files of any repository, hooks, build files, <code>.pth</code>, scripts, executables) and every settings
