@@ -43,8 +43,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   the trusted copy, and `doctor` warns about one. A `settings.json` over 1 MiB now works. **If you
   added a `settings.json` before this release,** look at
   `~/.phiward/carryover/claude/trusted/settings.json`: when your rules are not in it, add your
-  file again. An older phiward on the same home folder still writes that copy, so upgrade it
-  on each machine.
+  file again. A file you added but never started with is now checked too: when `sandbox`, `hooks` or
+  a hook event in it has the wrong form, correct it and add it again. An older phiward on the
+  same home folder still writes that copy, so upgrade it on each machine.
 - `phiward carryover add` and `accept` say when another trusted file is missing or was changed on
   disk. Before, they dropped it from the record and no later start named it. When the trusted
   `.claude.json` itself was changed on disk, they refuse until you move it away. Before, they

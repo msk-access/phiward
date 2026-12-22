@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import tracemalloc
 from pathlib import Path
 
@@ -567,6 +568,30 @@ def test_add_and_accept_say_which_other_trusted_file_is_gone(tree, command, how)
     code, out, err = add(tree, mine)  # the step: that file itself is not named again
     assert code == 0 and "missing or damaged" not in err, out + err
     assert "FAKE-rule" in sees(tree, "settings.json")
+
+
+def test_accept_names_a_trusted_file_that_is_gone_also_when_a_later_step_fails(tree):
+    store = carryover.Store("claude", str(tree / "home"))
+    store.add(str(put(tree / "pub" / "settings.json", RULE + "}")))
+    base(tree).mkdir(parents=True)
+    run = base(tree) / "runs" / "FAKE-run"
+    store.start(str(base(tree)), str(run))
+    (run / "config" / "CLAUDE.md").write_text("theirs")
+    store.end(str(base(tree)))
+    qid = store.entries()[0][0]
+    (Path(store.trusted) / "settings.json").unlink()
+    put(Path(store.qroot) / (qid + ".accepted") / "FAKE", "in the way")  # the entry cannot be moved
+    code, out, err = ag(tree, "carryover", "accept", qid, "--tool", "claude")
+    assert code == 1 and "the trusted copy of settings.json is missing or damaged" in err, out + err
+
+
+def test_settings_with_many_repeated_keys_are_added_in_reasonable_time(tree):
+    """Each repeated key was looked up in a list: 40,000 of them (1 MB) took 6 seconds."""
+    keys = ", ".join(f'"FAKE-{i}": 1' for i in range(100_000))
+    mine = put(tree / "pub" / "settings.json", RULE + ", " + keys + ", " + keys + "}")
+    began = time.monotonic()
+    carryover.Store("claude", str(tree / "home")).add(str(mine))
+    assert time.monotonic() - began < 15  # 38 s before, on a fast machine
 
 
 def test_a_session_with_large_settings_keeps_what_it_changed(tree, monkeypatch):

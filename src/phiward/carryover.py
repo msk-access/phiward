@@ -2076,8 +2076,10 @@ def main(argv: List[str]) -> int:
             return 2
     try:
         if args[:1] == ["accept"] and len(args) >= 2:
-            done = store.accept(args[1], args[2:])
-            _say_lost(store)
+            try:
+                done = store.accept(args[1], args[2:])
+            finally:  # also when a step after the record was saved fails
+                _say_lost(store)
             sys.stdout.write(f"accepted {len(done)} item(s); they are now the trusted state\n")
             return 0
         if args[:1] == ["add"] and len(args) in (2, 4) and (len(args) == 2 or args[2] == "--as"):

@@ -87,13 +87,13 @@ def parse_json(text: str) -> Tuple[Optional[Dict[str, Any]], str, List[str]]:
     """`read_json` for a text read already."""
     if not text.strip():
         return {}, "", []
-    twice: List[str] = []
+    twice: Dict[str, None] = {}  # in order, each once
 
     def pairs(items: List[Tuple[str, Any]]) -> Dict[str, Any]:
         seen = set()
         for k, _v in items:
-            if k in seen and k not in twice:
-                twice.append(k)
+            if k in seen:
+                twice[k] = None
             seen.add(k)
         return dict(items)
     if text.startswith("\ufeff"):
@@ -102,7 +102,7 @@ def parse_json(text: str) -> Tuple[Optional[Dict[str, Any]], str, List[str]]:
         data = json.loads(text, object_pairs_hook=pairs, parse_constant=_no_constant)
     except (ValueError, RecursionError) as exc:
         return None, json_reason(exc), []
-    return (data, "", twice) if isinstance(data, dict) else (None, "not a JSON object", [])
+    return (data, "", list(twice)) if isinstance(data, dict) else (None, "not a JSON object", [])
 
 
 def read_settings(path: str) -> Tuple[Optional[Dict[str, Any]], str]:
