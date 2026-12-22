@@ -1064,7 +1064,7 @@ def main(argv: List[str]) -> int:
     state = broker.config_state(st, where) if where else ""
     if state in broker.CONFIG_PROBLEM:
         print(("WARNING: " if state == "changed" else "NOTE: ") + broker.CONFIG_PROBLEM[state])
-    for line in broker_path_lines(cfg, st) + scratch_lines(cfg, show) + decisionlog.doctor_lines():
+    for line in broker_path_lines(cfg) + scratch_lines(cfg, show) + decisionlog.doctor_lines():
         print(line)
     from phiward import fsinfo, pin
     if cfg.has_protected_paths:
@@ -1385,13 +1385,15 @@ def scratch_lines(cfg: config.Config, show: bool = False) -> List[str]:
     return out + [f"  {n}: {why}" for why, n in whys.items()]
 
 
-def broker_path_lines(cfg: config.Config, status: Dict[str, Any]) -> List[str]:
-    """A WARNING for the bare names of `[broker] commands` that the running broker's PATH (its
-    status file) does not find: `phiward run` refuses them as "not on the broker's PATH"."""
-    if not status or not cfg.command_lists or not isinstance(status.get("path"), str):
-        return []
+def broker_path_lines(cfg: config.Config) -> List[str]:
+    """A WARNING for the bare names of `[broker] commands` that the PATH of the broker running
+    here (`broker.broker_path`) does not find: `phiward run` refuses them as "not on the
+    broker's PATH"."""
     from phiward import broker
-    missing = sorted({p[len("missing:"):] for p in broker.listed_programs(cfg, status["path"])
+    path, source = broker.broker_path() if cfg.command_lists else ("", "")
+    if source != "here":
+        return []
+    missing = sorted({p[len("missing:"):] for p in broker.listed_programs(cfg, path)
                       if p.startswith("missing:")})
     if not missing:
         return []
@@ -1430,12 +1432,14 @@ def launch_report(project: str, home: str, cfg: config.Config,
                   version: Optional[Tuple[int, int, int]] = None,
                   installed: Optional[bool] = None, show: bool = False) -> List[str]:
     """`phiward launch` started in `project`: what its start would refuse, from the checks launch
-    itself runs (wholetool), and what a session there cannot do. It starts nothing and asks
-    nothing again: Claude Code's build is judged from its files, a native binary's version is
-    `version` (what doctor read; when None, a NOTE says only launch can tell), and whether
-    phiward is installed is `installed` (doctor's self-check; None: not known, no line). A PATH
-    entry is named relative to the project unless `show`."""
+    itself runs (wholetool), and what a session there cannot do. It starts nothing but `git config`
+    on the config of each git folder (Linux), and asks nothing again: Claude Code's build is
+    judged from its files, a native binary's version is `version` (what doctor read; when None, a
+    NOTE says only launch can tell), and whether phiward is installed is `installed` (doctor's
+    self-check; None: not known, no line). A PATH entry is named relative to the project unless
+    `show`."""
     import shutil
+    from phiward import carryover
     from phiward import wholetool as wt
     env = dict(os.environ) if env is None else env
     real = os.path.realpath(project)
@@ -1458,6 +1462,11 @@ def launch_report(project: str, home: str, cfg: config.Config,
     listed, missing, _dropped, cannot = wt._sort_write_to(cfg, env, real)
     for entry, why in cannot:
         refused(wt.WRITE_TO_STEP.format(entry, why))
+    why = wt.gateway_program_place(real, listed, env, cfg)
+    if why:
+        refused(why)
+    elif wt.gateway_note(cfg):
+        out.append(f"  NOTE: {wt.gateway_note(cfg)}")
     for m in missing:
         out.append(f"  NOTE: {wt.WRITE_TO_MISSING.format(m)}.")
     # the git folders: launch's own check of their links and second names, and its step
@@ -1489,7 +1498,18 @@ def launch_report(project: str, home: str, cfg: config.Config,
         why = wt.base_url_refusal(env["ANTHROPIC_BASE_URL"], cfg.launch_private_networks)
         if why:
             refused(why)
+    store = carryover.Store("claude", os.path.realpath(home))
+    if os.access(store.dir, os.R_OK | os.X_OK):  # hidden from a session: then only launch can tell
+        try:
+            store.check_start()
+        except (carryover.CarryoverError, OSError) as exc:
+            refused(f"--tool claude: {exc}")
     if platform.startswith("linux"):
+        # launch checks the folder and PATH first, and stops there
+        why = "" if kind or cannot else wt.commondir_effect(real, wt.git_dirs_in(real), env,
+                                                            listed)
+        if why:
+            refused(why)
         abi = wt.landlock_abi()
         if abi >= wt.UNIX_ABI:
             out.append(f"  launch on Linux: Landlock ABI {abi}: a session reaches only the unix "

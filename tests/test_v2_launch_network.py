@@ -1182,16 +1182,10 @@ def test_13_carry_over_finishes_while_64_tunnels_are_held(tree):
 # --- 5, 15: Linux -------------------------------------------------------------------------------
 
 @linux
-def test_5_the_session_settings_keep_bash_inside_the_inner_sandbox(tmp_path):
+def test_5_the_session_settings_keep_bash_inside_the_inner_sandbox():
     from phiward import wholetool
-    d = tmp_path / "cfg"
-    d.mkdir()
-    fd = os.open(str(d), os.O_RDONLY)
-    try:
-        wholetool.ADAPTERS["claude"].turn_own_sandbox_off(fd)
-    finally:
-        os.close(fd)
-    data = json.loads((d / "settings.json").read_text())
+    data = {}
+    wholetool.ADAPTERS["claude"].turn_own_sandbox_off(data)
     assert data["sandbox"]["allowUnsandboxedCommands"] is False, data
 
 

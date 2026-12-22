@@ -619,7 +619,7 @@ def listed_in_home(cfg: "Config") -> List[str]:
         return []
     from phiward import broker
     out = []
-    for p in broker.listed_programs(cfg, broker.program_path()):
+    for p in broker.listed_programs(cfg, broker.broker_path()[0]):
         try:
             if os.stat(p).st_uid == os.getuid():
                 out.append(p)
@@ -793,7 +793,8 @@ def git_dirs(dot_git: str) -> List[str]:
     if c != target:
         out.append(c)
     else:
-        # no commondir, or `.` (launch's placeholder, Claude Code's env scrub): a submodule
+        # no commondir, launch's placeholder (`.`, or longer than the limit), or the `.` of
+        # Claude Code's env scrub: a submodule
         # (.git/modules/X) or an old worktree: the main .git is above "modules" or "worktrees"
         parts = target.split("/")
         for marker in ("modules", "worktrees"):
@@ -916,6 +917,8 @@ def _check(data: Dict[str, Any], where: str) -> Tuple[Dict[str, Dict[str, Any]],
 def _check_paths(cfg: Config) -> str:
     for lst in cfg.command_lists:
         for e in lst:
+            if "\0" in e:  # before any path call
+                return f"[broker] commands entry {e!r} holds a NUL character"
             if "/" in e and not e.startswith("@") and not os.path.expanduser(e).startswith("/"):
                 return (f"[broker] commands entry '{e}' must be absolute (or start with ~/): "
                         "a relative one would be read against the broker's own folder")

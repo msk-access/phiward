@@ -17,9 +17,10 @@ operator's own terminal it then loads the service, or restarts it when it runs a
 """
 
 import os
+import re
 import shutil
 import sys
-from typing import List, Mapping, Tuple
+from typing import List, Mapping, Optional, Tuple
 
 from phiward import pathid
 
@@ -154,6 +155,32 @@ def _in_work_tree(folder: str, home: str) -> bool:
             return True
         d = os.path.dirname(d)
     return False
+
+
+def recorded_path(home: str = "") -> Optional[str]:
+    """The PATH the login service's file records (`_env`), or None when there is no service
+    file. OSError when the file is there but cannot be read; ValueError when it cannot be
+    parsed or records no PATH (what the service will search is then unknown)."""
+    try:
+        with open(service_file(home), "rb") as fh:
+            data = fh.read(1 << 20)
+    except FileNotFoundError:
+        return None
+    p = None
+    try:
+        if sys.platform == "darwin":
+            import plistlib
+            p = plistlib.loads(data).get("EnvironmentVariables", {}).get("PATH")
+        else:
+            for line in data.decode("utf-8").splitlines():
+                m = re.fullmatch(r'Environment="PATH=((?:[^"\\]|\\.)*)"', line.strip())
+                if m:
+                    p = re.sub(r"\\(.)", r"\1", m.group(1)).replace("%%", "%")
+    except Exception as e:  # noqa: BLE001 - any parse failure (plistlib raises several kinds)
+        raise ValueError(f"{service_file(home)} cannot be read as a service file") from e
+    if not isinstance(p, str):
+        raise ValueError(f"{service_file(home)} records no PATH")
+    return p
 
 
 def _systemd(s: str) -> str:

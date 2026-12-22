@@ -30,17 +30,17 @@ MADE_ON_LINUX = (".claude", ".vscode", ".idea", ".mcp.json")
 READ_ONLY = ("EPERM", "EROFS", "EACCES")
 
 
-def _launch(tree, code, extra=(), pre=""):
-    """`phiward launch [extra] -- python -c code` in the repo; `pre`: Python run in the launcher
-    before it starts (a smaller walk bound)."""
+def _launch(tree, code, extra=(), pre="", cwd=None):
+    """`phiward launch [extra] -- python -c code` in the repo (or `cwd`); `pre`: Python run in the
+    launcher before it starts (a smaller walk bound)."""
     env = dict(os.environ, PYTHONPATH=SRC)
     if pre:
         argv = [PY, "-c", pre + "\nimport sys\nfrom phiward.cli import main\n"
                 "sys.exit(main(sys.argv[1:]))", "launch", *extra, "--", PY, "-c", code]
     else:
         argv = [PY, "-m", "phiward", "launch", *extra, "--", PY, "-c", code]
-    r = subprocess.run(argv, cwd=str(tree / "repo"), capture_output=True, text=True, env=env,
-                       timeout=120, stdin=subprocess.DEVNULL)
+    r = subprocess.run(argv, cwd=str(cwd or tree / "repo"), capture_output=True, text=True,
+                       env=env, timeout=120, stdin=subprocess.DEVNULL)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -480,10 +480,16 @@ def test_a_git_status_during_the_session_runs_nothing_the_session_planted(tree):
     """The session plants a `commondir` that leads to a copy of `.git` whose config names a
     `core.fsmonitor`; the user's `git status` in another terminal, during the session, must not
     run it. Missing at the start, `commondir`, `config.worktree` and `hooks` are made as
-    placeholders (Linux) and stay read-only; on macOS the profile denies them by name."""
+    placeholders (Linux) and stay read-only; on macOS the profile denies them by name. The one
+    in a submodule's git folder is longer than a released phiward reads (4096 bytes), so that
+    one takes it as missing and still hides the main `.git`; git reads it as `.`. The end
+    report names no git control file: launch's own placeholders are not the session's."""
     repo = tree / "repo"
     genv = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     subprocess.run(["git", "init", "-q", "--template="], cwd=str(repo), env=genv, check=True)
+    (repo / ".git" / "modules").mkdir()
+    subprocess.run(["git", "init", "-q", "--template=", "--separate-git-dir=.git/modules/sub",
+                    "sub"], cwd=str(repo), env=genv, check=True)
     mark = tree / "fsmonitor-ran"
     prog = repo / "src" / "fsm.sh"
     prog.write_text(f"#!/bin/sh\ntouch {mark}\n")
@@ -505,12 +511,19 @@ def test_a_git_status_during_the_session_runs_nothing_the_session_planted(tree):
         out = "".join(lines) + p.communicate(timeout=120)[0]
     assert "PLANTED" in out and st.returncode == 0, (out, st.stderr)
     assert not mark.exists(), out
+    assert "git control file(s)" not in out, out
     for rel in (".git/commondir", ".git/config.worktree", ".git/hooks/post-commit"):
         assert f"REFUSED {rel}" in out, out
     if LINUX:  # the placeholders stay, and git reads them as if they were not there
         assert (repo / ".git" / "commondir").read_text() == ".\n"
         assert (repo / ".git" / "config.worktree").read_text() == ""
         assert list((repo / ".git" / "hooks").iterdir()) == []
+        if _unnamed_files_work(repo / ".git"):
+            sub = (repo / ".git" / "modules" / "sub" / "commondir").read_bytes()
+            assert sub.rstrip(b"\n") == b"." and len(sub) > 4096, len(sub)
+        st = subprocess.run(["git", "-C", "sub", "status"], cwd=str(repo), env=genv,
+                            capture_output=True, text=True)
+        assert st.returncode == 0, st.stderr
 
 
 def _unnamed_files_work(d):
@@ -538,9 +551,10 @@ def _git_folder(d):
     return d
 
 
-@pytest.mark.parametrize("case", ["missing", "there", "not-a-git-folder", "link-on-path",
-                                  "link-after-check", "write-fails", "no-hard-links",
-                                  "pass-through-parent"])
+@pytest.mark.parametrize("case", ["missing", "below-a-.git-folder", "submodule", "submodule-named-.git",
+                                  "separate-git-dir", "named-by-a-.git-file-too", "there",
+                                  "not-a-git-folder", "link-on-path", "link-after-check",
+                                  "write-fails", "no-hard-links", "pass-through-parent"])
 def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree, monkeypatch,
                                                                              case):
     """Each branch of making them: missing ones are made; one that is there (Claude Code's own
@@ -548,12 +562,23 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
     folder), or one behind a link (also a link swapped in after the check), gets nothing; a
     write that fails leaves no file with content missing (git never meets an empty `commondir`
     or `.mcp.json`) and no second name. `commondir` is made only where the file system takes
-    an unnamed file (O_TMPFILE: Linux, the one platform that calls this)."""
-    from phiward import wholetool
+    an unnamed file (O_TMPFILE: Linux, the one platform that calls this). In a submodule's git
+    folder it is past the 4096 bytes a released phiward reads, which then takes it as missing;
+    in a `.git` folder it is short, also when a `.git` file names that folder too."""
+    from phiward import config, wholetool
     repo = tree / "repo"
     gd = repo / ".git"
-    if case == "not-a-git-folder":
-        gd = repo / "notes"
+    main = {"below-a-.git-folder": repo / ".git" / "w" / ".git",
+            "separate-git-dir": repo / "store"}.get(case, gd)
+    gd = entry = main
+    sub = {"submodule": "sub", "submodule-named-.git": "x/.git", "separate-git-dir": "x/.git"}
+    if case in sub:  # reached through a `.git` file
+        gd = _git_folder(main / "modules" / sub[case])
+        entry = repo / "sub" / ".git"
+        entry.parent.mkdir()
+        entry.write_text(f"gitdir: {gd}\n")
+    elif case == "not-a-git-folder":
+        gd = entry = repo / "notes"
         gd.mkdir()
     else:
         _git_folder(gd)
@@ -564,7 +589,7 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
     before = sorted(os.listdir(gd))
     if case in ("link-on-path", "link-after-check"):
         (tree / "via").symlink_to(repo)
-        gd = tree / "via" / ".git"
+        gd = entry = tree / "via" / ".git"
     if case == "link-after-check":  # the check saw a real folder; a link came in before the open
         monkeypatch.setattr(wholetool, "_no_link_on_path", lambda p: True)
     if case == "pass-through-parent":  # a folder above the project it may pass, not list (HPC)
@@ -579,20 +604,29 @@ def test_git_placeholders_are_made_whole_only_where_missing_in_a_git_folder(tree
             raise OSError(1, "Operation not permitted")
         monkeypatch.setattr(wholetool.os, "link", no_link)
     try:
-        made = wholetool._placeholders(str(repo), [(str(gd), str(gd))])
+        gits = [(str(gd), str(entry))]
+        if case == "named-by-a-.git-file-too":
+            gits.insert(0, (str(gd), str(repo / "sub" / ".git")))
+        made = wholetool._placeholders(str(repo), gits)
     finally:
         os.chmod(tree, 0o755)
     names = sorted(os.listdir(gd))
     if case == "pass-through-parent":  # O_PATH needs only search permission (Linux, as launch)
         made_here = hasattr(os, "O_PATH") or os.geteuid() == 0  # root passes 0311 either way
         assert ("config.worktree" in names) == made_here and (".git/hooks" in made) == made_here, made
-    elif case == "missing":
+    elif case in ("missing", "below-a-.git-folder", "named-by-a-.git-file-too"):
         assert (gd / "config.worktree").read_text() == "" and list((gd / "hooks").iterdir()) == []
         if _unnamed_files_work(gd):  # one name only: nothing left to write it through
-            assert (gd / "commondir").read_text() == ".\n" and ".git/commondir" in made, made
+            assert (gd / "commondir").read_text() == ".\n", made
+            assert os.path.relpath(gd / "commondir", repo) in made, made
             assert os.stat(gd / "commondir").st_nlink == 1 and len(names) == len(before) + 3
         else:
             assert "commondir" not in names, names
+    elif case in sub:
+        if _unnamed_files_work(gd):
+            text = (gd / "commondir").read_text()
+            assert text.rstrip("\n") == "." and len(text) > 4096, len(text)
+            assert str(main) in config.git_dirs(str(entry))
     elif case == "there":
         assert (gd / "commondir").read_text() == "." and (gd / "hooks" / "pre-commit").exists()
         assert (gd / "config.worktree").read_text() == "", names
@@ -971,3 +1005,328 @@ def test_a_folder_without_head_in_modules_past_the_limit_refuses_with_a_step(tre
     assert not list(repo.rglob("*.from-git-modules")), out  # not into the work tree
     code, out = _launch(tree, "print('RAN')", pre=pre)
     assert "RAN" in out, out
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="no git here")
+_BARE = ("git init -q up && git -C up commit -q --allow-empty -m u && git clone -q --bare up {0} && "
+         "git --git-dir={0} worktree add -q wt")
+# repositories, made in the project: (the commands, the folder launch starts in, what the refusal
+# names or "" for a start)
+REPOS = {
+    "ordinary": ("git init -q .", ".", ""),
+    "submodule": ("git init -q . && git init -q up && git -C up commit -q --allow-empty -m u && "
+                  "git submodule --quiet add \"$PWD/up\" sub", ".", ""),
+    "work-tree-is-its-own": ("git init -q . && git config core.worktree ..", ".", ""),
+    "linked-worktree": ("git init -q . && git commit -q --allow-empty -m a && "
+                        "git worktree add -q wt", ".", ""),
+    "one-worktree-of-.bare": (_BARE.format(".bare") + " && echo 'gitdir: ./.bare' > .git", "wt", ""),
+    "last-one-wins-false": ("git init -q . && printf '[core]\\nbare\\n[CORE] Bare = No\\n' "
+                            "> .git/config", ".", ""),
+    "include-is-not-followed": ("git init -q . && printf '[core]\\nbare = true\\n' > .git/more && "
+                                "git config include.path more", ".", ""),
+    "extension-is-on": ("git init -q . && git config core.bare true && "
+                        "git config extensions.worktreeConfig true", ".", ""),
+    "extension-is-on-as-a-number": ("git init -q . && git config core.worktree /nowhere && "
+                                    "git config extensions.worktreeConfig 2", ".", ""),
+    "bare-is-off-as-a-number": ("git init -q . && git config core.bare 0x0", ".", ""),
+    "bare-is-no-boolean": ("git init -q . && git config core.bare maybe", ".", "bad boolean"),
+    "extension-is-off-in-another-spelling": (
+        "git init -q . && git config core.bare true && git config extensions.worktreeConfig 00",
+        ".", "core.bare"),
+    "work-tree-elsewhere": ("mkdir ct && echo x > ct/f && git init -q . && "
+                            "git config core.worktree ../ct && git add -A && git commit -q -m a",
+                            ".", "core.worktree"),
+    ".bare": (_BARE.format(".bare") + " && echo 'gitdir: ./.bare' > .git", ".", "core.bare"),
+    "bare-.git": (_BARE.format(".git"), ".", "core.bare"),
+    "last-one-wins-true": ("git init -q . && printf '[core]\\nbare = false\\n[CORE] Bare\\n' "
+                           "> .git/config", ".", "core.bare"),
+    "reftable": ("git init -q . && printf '[extensions]\\nrefStorage = reftable\\n' "
+                 ">> .git/config", ".", "reftable"),
+    "commondir-is-there": ("git init -q . && git config core.worktree /nowhere && "
+                           "printf . > .git/commondir", ".", "core.worktree"),
+    "config-git-cannot-read": ("git init -q . && printf '[core' > .git/config", ".",
+                               "bad config line"),
+}
+
+
+def _sh(cwd, line):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="file")
+    for who in ("AUTHOR", "COMMITTER"):
+        env.update({f"GIT_{who}_NAME": "x", f"GIT_{who}_EMAIL": "x@example.invalid"})
+    return subprocess.run(["sh", "-c", line], cwd=str(cwd), env=env, capture_output=True, text=True)
+
+
+def _repo(tree, case):
+    line, start, names = REPOS[case]
+    r = _sh(tree / "repo", line)
+    assert r.returncode == 0, r.stderr
+    return (tree / "repo" / start).resolve(), names
+
+
+def _effect(project, listed=(), **env):
+    from phiward import wholetool
+    return wholetool.commondir_effect(str(project), wholetool.git_dirs_in(str(project)),
+                                      dict(os.environ, **env), listed)
+
+
+@needs_git
+@pytest.mark.parametrize("case", REPOS)
+def test_launch_refuses_where_its_commondir_changes_what_git_does(tree, case):
+    """git ignores `core.bare` and `core.worktree` where `commondir` is, and cannot commit to
+    reftable refs there: launch refuses, also when `commondir` is there already. It reads the
+    settings as git does; with `extensions.worktreeConfig` on, git 2.20 or newer honours both, and
+    launch starts. A submodule's `core.worktree` leads to the submodule itself, and a git
+    folder outside the project gets no `commondir`: these start. The refusal names where to
+    start."""
+    project, names = _repo(tree, case)
+    why = _effect(project)
+    assert (names in why) if names else why == "", why
+    if names.startswith("core.") or names == "reftable":
+        assert "start in a clone" in why and ("but not commit" in why) == (names == "core.bare"), why
+
+
+def _git_stub(folder, text):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "git").write_text(f"#!/bin/sh\n{text}\n")
+    (folder / "git").chmod(0o755)
+    return f"{folder}{os.pathsep}{os.environ['PATH']}"
+
+
+@needs_git
+def test_a_git_before_2_20_ignores_the_settings_also_with_the_extension_on(tree, monkeypatch):
+    monkeypatch.setattr("phiward.claude_settings._temp_roots", list)  # the test runs in one
+    repo, _names = _repo(tree, "extension-is-on")
+    path = _git_stub(tree / "old", '[ "$1" = --version ] && echo git version 2.18.4 && exit\n'
+                                   f'exec {shutil.which("git")} "$@"')
+    assert "core.bare" in _effect(repo, PATH=path)
+    path = _git_stub(tree / "old", '[ "$1" = --version ] && echo no version >&2 && exit 1\n'
+                                   f'exec {shutil.which("git")} "$@"')
+    assert "(no version)" in _effect(repo, PATH=path)  # not taken for an old git
+
+
+@needs_git
+@pytest.mark.parametrize("where", ["none", "linked-into-the-project", "spool", "write-to", "temp",
+                                   "allow-write"])
+def test_a_git_a_session_can_write_is_never_run(tree, monkeypatch, where):
+    """launch and doctor read the config with git outside the sandbox: not with one that a session,
+    of launch or of Claude Code's own sandbox, can write (also behind a link in a PATH folder
+    outside the project). Without a git, refused."""
+    monkeypatch.setattr("phiward.claude_settings._temp_roots",
+                        lambda: [str(tree / "x")] if where == "temp" else [])
+    repo, _names = _repo(tree, "ordinary")
+    mark, listed = tree / "ran", []
+    env = {"PATH": _git_stub(tree / "x", f"touch {mark}")}
+    if where == "none":
+        env["PATH"] = str(tree / "nothing")
+    elif where == "spool":
+        env["PHIWARD_SPOOL"] = str(tree / "x")
+    elif where == "write-to":
+        listed = [str(tree / "x")]
+    elif where == "allow-write":
+        (tree / "home" / ".claude").mkdir(exist_ok=True)
+        (tree / "home" / ".claude" / "settings.json").write_text(json.dumps(
+            {"sandbox": {"filesystem": {"allowWrite": [str(tree / "x")]}}}))
+    elif where == "linked-into-the-project":
+        (tree / "x" / "git").rename(repo / "tool")
+        (tree / "x" / "git").symlink_to(repo / "tool")
+    why = _effect(repo, listed, **env)
+    assert not mark.exists() and "PATH" in why, why
+
+
+@needs_git
+@pytest.mark.parametrize("own", ["home", "xdg", "environment"])
+def test_what_you_set_for_git_does_not_stop_launch(tree, own):
+    """Your own broken git config or `GIT_*` variable says nothing about the repository."""
+    repo, _names = _repo(tree, "ordinary")
+    env = {"home": {}, "xdg": {"XDG_CONFIG_HOME": str(tree / "xdg")},
+           "environment": {"GIT_CONFIG_PARAMETERS": "'broken"}}[own]
+    (tree / "xdg" / "git").mkdir(parents=True)
+    if own != "environment":
+        (tree / {"home": "home/.gitconfig", "xdg": "xdg/git/config"}[own]).write_text("[core\n")
+    r = subprocess.run(["git", "config", "--file", str(repo / ".git" / "config"), "--list"],
+                       env=dict(os.environ, **env), capture_output=True)
+    assert r.returncode != 0
+    assert _effect(repo, **env) == ""
+
+
+@needs_git
+@pytest.mark.parametrize("text,cause", [
+    ("printf 'ld.so: x\\nno version \\033[2Kset%05000d' 1 >&2; exit 126",
+     "(ld.so: x no version \\x1b[2Kset000"),
+    ('echo "$PWD $GIT_CONFIG_NOSYSTEM" >&2; exit 1', "(/ 1)"),  # no repository, no system config
+    ("exit 3", "(exit 3)"), (None, "(Exec format error)"), ("exec sleep 60", "(no answer in 1 s)")],
+    ids=["it-says-why", "where-it-runs", "it-says-nothing", "no-start", "it-hangs"])
+def test_a_git_that_fails_is_the_cause_the_refusal_names(tree, monkeypatch, text, cause):
+    monkeypatch.setattr("phiward.claude_settings._temp_roots", list)
+    if text and "sleep" in text:
+        monkeypatch.setattr("phiward.wholetool.GIT_SECONDS", 1)
+    repo, _names = _repo(tree, "ordinary")
+    path = _git_stub(tree / "x", text or "")
+    if text is None:
+        (tree / "x" / "git").write_bytes(b"\0")
+    why = _effect(repo, PATH=path)
+    assert cause in why and "PATH" in why and why.isprintable() and len(why) < 600, why
+
+
+@needs_git
+@pytest.mark.parametrize("text", [
+    '{"sandbox": {"filesystem": {"allowWrite": ["/x\\u0000y"]}}}',
+    '{"permissions": {"additionalDirectories": ["/x\\ud800y"]}}', "[" * 200000, None],
+    ids=["no-path", "not-utf-8", "too-deep", "too-large"])
+def test_claude_settings_that_cannot_be_judged_refuse_with_the_cause(tree, text):
+    """What an agent may write is not known then, so neither is whether the git is safe to run."""
+    repo, _names = _repo(tree, "ordinary")
+    (tree / "home" / ".claude").mkdir(exist_ok=True)
+    with open(tree / "home" / ".claude" / "settings.json", "w") as fh:
+        fh.write(text or "{}")
+        if text is None:  # over the limit of phiward's reader, which Claude Code does not have
+            fh.truncate((64 << 20) + 1)
+    assert "settings of Claude Code" in _effect(repo)
+
+
+@needs_git
+def test_no_depth_of_a_settings_file_lets_a_git_it_opens_to_the_agent_run(tree, monkeypatch):
+    """The file lets the agent write the folder of the git on PATH. Launch reads the file more
+    than once, each time with another stack, and Python's limit on nesting counts the stack: at
+    every depth near it the file is judged or refused, never passed over."""
+    from phiward import claude_settings
+    monkeypatch.setattr("phiward.claude_settings._temp_roots", list)
+    repo, _names = _repo(tree, "ordinary")
+    path = _git_stub(tree / "x", "exit 0")
+    (tree / "home" / ".claude").mkdir(exist_ok=True)
+    file = tree / "home" / ".claude" / "settings.json"
+
+    def write(depth):
+        file.write_text('{"permissions": {"additionalDirectories": [%s]}, "a": %s1%s}' % (
+            json.dumps(str(tree / "x")), '{"b":' * depth, "}" * depth))
+    low, high = 1, 200000  # the depth where the reader stops here
+    while high - low > 1:
+        mid = (low + high) // 2
+        write(mid)
+        if claude_settings.read_settings(str(file))[0] is None:
+            high = mid
+        else:
+            low = mid
+    passed = []
+    for depth in [1] + list(range(high - 40, high + 10)):
+        write(depth)
+        if "can change" not in _effect(repo, PATH=path):
+            passed.append(depth)
+    assert passed == []
+
+
+@needs_git
+@pytest.mark.parametrize("where", ["user", "project"])
+@pytest.mark.parametrize("text", ['{"sandbox":', "[]", "{} // mine", "\ufeff{}"],
+                         ids=["cut-short", "not-an-object", "comment", "byte-order-mark"])
+def test_a_settings_file_claude_code_skips_does_not_stop_launch(tree, where, text):
+    """Claude Code skips it too, so it lets the agent write nowhere."""
+    repo, _names = _repo(tree, "ordinary")
+    folder = (tree / "home" if where == "user" else repo) / ".claude"
+    folder.mkdir(exist_ok=True)
+    (folder / "settings.json").write_text(text, encoding="utf-8")
+    assert _effect(repo) == ""
+
+
+@needs_git
+@pytest.mark.parametrize("name", [b"a\nRun this:\x1b[2K", b"a\xff"], ids=["line-break", "not-utf-8"])
+def test_the_refusal_shows_a_folder_name_escaped(tree, name):
+    """A session names the folder: it cannot write a line of its own into the message, and a name
+    that is not UTF-8 does not stop doctor."""
+    folder = os.fsencode(tree / "repo") + b"/" + name
+    try:
+        os.mkdir(folder)
+    except OSError:
+        pytest.skip("this file system takes no such name")
+    assert _sh(os.fsdecode(folder), "git init -q . && git config core.bare true").returncode == 0
+    why = _effect(tree / "repo")
+    assert "core.bare" in why and why.isprintable() and why.encode("utf-8"), ascii(why)
+
+
+@needs_git
+@linux
+@needs_confine
+def test_the_line_that_names_what_launch_made_is_escaped(tree):
+    (tree / "repo" / "a\nb").mkdir()
+    assert _sh(tree / "repo" / "a\nb", "git init -q .").returncode == 0
+    rc, out = _launch(tree, "print('STARTED')")
+    assert rc == 0 and r"a\nb/.git/commondir" in out and "\nb/.git" not in out, out
+
+
+COMMIT = """
+import subprocess
+g = ["git", "-c", "user.name=x", "-c", "user.email=x@example.invalid"]
+print("STATUS", subprocess.run(g + ["status", "--short"]).returncode, "COMMITTED",
+      subprocess.run(g + ["commit", "-q", "--allow-empty", "-m", "in"]).returncode == 0)
+"""
+
+
+@needs_git
+@linux
+@needs_confine
+@pytest.mark.parametrize("there", [False, True], ids=["fresh", "commondir-there"])
+@pytest.mark.parametrize("case", [".bare", "bare-.git", "work-tree-elsewhere"])
+def test_launch_refuses_before_it_makes_anything_and_starts_where_it_says(tree, case, there):
+    """A clone, or a linked worktree of the repository: launch starts there, also when the
+    repository has a `commondir` already, and git works there after it. In the session git commits
+    in the clone and, as the refusal says, not in the worktree (its git folder is outside)."""
+    repo, names = _repo(tree, case)
+    if there:
+        (repo / (".bare" if case == ".bare" else ".git") / "commondir").write_text(".\n")
+    before = sorted(str(p) for p in repo.rglob("*"))
+    rc, out = _launch(tree, "print('STARTED')")
+    assert rc != 0 and "STARTED" not in out and names in out, out
+    assert sorted(str(p) for p in repo.rglob("*")) == before, out
+    clone = tree / "clone"
+    assert _sh(tree, "git clone -q repo clone").returncode == 0
+    for place in [clone] + ([repo / "wt"] if names == "core.bare" else []):
+        rc, out = _launch(tree, COMMIT, cwd=place)
+        assert rc == 0 and f"STATUS 0 COMMITTED {place == clone}" in out, out
+        r = _sh(place, "git commit -q --allow-empty -m b && git status --porcelain -uno")
+        assert (r.returncode, r.stdout) == (0, ""), r.stderr
+
+
+def _doctor(tree, repo, platform="linux"):
+    from phiward import config, doctor
+    return "\n".join(doctor.launch_report(
+        str(repo), str(tree / "home"), config.load(str(repo)), platform=platform,
+        version=(2, 1, 300), installed=True))
+
+
+@needs_git
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_doctor_says_it_before_a_launch(tree, monkeypatch, platform):
+    """Not with a PATH folder in the project: launch refuses that first."""
+    repo, _names = _repo(tree, "work-tree-elsewhere")
+    assert ("core.worktree" in _doctor(tree, repo, platform)) == (platform == "linux")
+    monkeypatch.setenv("PATH", f"{repo}{os.pathsep}{os.environ['PATH']}")
+    assert "core.worktree" not in _doctor(tree, repo, platform)
+
+
+@needs_git
+@pytest.mark.parametrize("linked", [True, False], ids=["linked-into-it", "on-PATH-itself"])
+def test_doctor_does_not_run_a_git_in_a_write_to_folder(tree, monkeypatch, linked):
+    """As launch: a listed folder on PATH is refused before git is looked for."""
+    from phiward import config
+    monkeypatch.setattr("phiward.claude_settings._temp_roots", list)
+    repo, _names = _repo(tree, "ordinary")
+    monkeypatch.setenv("PATH", _git_stub(tree / "x", f"touch {tree / 'ran'}"))
+    if linked:
+        (tree / "sib").mkdir()
+        (tree / "x" / "git").rename(tree / "sib" / "git")
+        (tree / "x" / "git").symlink_to(tree / "sib" / "git")
+    with open(config.user_config_path(), "a") as fh:
+        fh.write(f"\n[launch]\nwrite_to = ['{tree / ('sib' if linked else 'x')}']\n")
+    out = _doctor(tree, repo)
+    assert not (tree / "ran").exists(), out
+    assert ("session can change the one first on PATH" in out) == linked, out
+    assert ("it holds a folder on PATH" in out) != linked, out
+
+
+@needs_git
+@linux
+@needs_confine
+def test_a_wrapped_server_starts_where_a_session_does_not(tree):
+    """Its git folders are read-only as a whole, so launch makes no `commondir` for it."""
+    _repo(tree, ".bare")
+    rc, out = _launch(tree, "print('STARTED')", ENTRY)
+    assert rc == 0 and "STARTED" in out, out

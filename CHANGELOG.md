@@ -36,6 +36,28 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Changed
 
+- `launch` no longer writes the trusted `settings.json`: it adds its own hooks to the session's
+  copy only. A trusted `settings.json` or `.claude.json` that cannot be used (a comment, a
+  trailing comma, not UTF-8, larger than 64 MiB, nested more than 100 levels deep, ...) stops the
+  start with the line and the step, and nothing is changed. `phiward carryover add` and `accept`
+  never put such a file into the trusted copy, and `doctor` warns about one. A `settings.json` over 1 MiB now works. **If you
+  added a `settings.json` before this release,** look at
+  `~/.phiward/carryover/claude/trusted/settings.json`: when your rules are not in it, add your
+  file again. A file you added but never started with is now checked too: when `sandbox`, `hooks` or
+  a hook event in it has the wrong form, correct it and add it again. An older phiward on the
+  same home folder still writes that copy, and replaces a `settings.json` over 1 MiB with its own.
+  So upgrade it on each machine, and end the sessions of the new version before you use an older
+  one there: it can throw away what they changed.
+- `phiward carryover add` and `accept` say when another trusted file is missing or was changed on
+  disk. Before, they dropped it from the record and no later start named it. When the trusted
+  `.claude.json` itself was changed on disk, they refuse until you move it away. Before, they
+  took its keys as trusted, or replaced it when it could not be read.
+- When the record of a session cannot be read, `launch` says why and what was not kept.
+- A refused start does not save the record of trusted files, so the next start still says which
+  trusted file it does not use.
+- `doctor`, `install` and `mcp` name the line and column of a Claude Code JSON file they cannot
+  read.
+
 - `launch`: a write to a file that runs later (`.claude`, `.vscode`, `.Rprofile`, `.mcp.json`
   and the like) or to a git control file (`.git/hooks`, `.git/config`) still fails, as before,
   but the agent now gets one line with the next step beside the kernel's error: change it in
@@ -486,16 +508,56 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Security
 
+- The broker finds the programs of `[broker] commands` once, when it starts, on the `PATH` it
+  has then, and gives every command that `PATH`: a folder or program added later (earlier on
+  `PATH`, or in a listed folder) is not searched or run until `phiward pin` and a restart, and
+  requests are refused until then. Approval now also covers the files behind a link to a folder
+  in a listed folder, and never covers a listed folder with a subfolder phiward cannot read. A
+  `[broker] commands` entry with a NUL character makes the config unusable.
+- `phiward pin` approves only your user config's `[broker] commands`. Before, in a project, it
+  also approved the paths of the project's `.phiward.toml` list, though what runs always came
+  from your user list (a project list only narrows it). If you relied on that, put the program
+  in `[broker] commands` of your user config, run `phiward pin` and restart the broker; pin
+  says so when the project has a list.
+- `phiward launch` does not start when a place the session writes (the project, a `[launch]
+  write_to` folder, the spool, phiward's tool folder, the macOS per-user temp folder) holds or is
+  inside a script or folder that `[broker] commands` of your user config names, a program the
+  gateway would run from such a folder or find by its name, or a folder of the broker's `PATH`
+  (also one not made yet, or a link anywhere on the way, in a chain too); also when phiward
+  cannot look at that way (a folder you can enter but not list). It judges what the broker
+  finds, on the `PATH` of the broker that will answer: the one running here, else the one the
+  login service records, else your shell's; the step for a `PATH` folder fits where it comes
+  from, and a service file it cannot read refuses too; so does a link in a `PATH` folder that
+  leads into a place the session writes (a tool installed as a link, which a listed script may
+  call by name). A path the broker may look at (a `PATH` folder, a link in one, a listed program)
+  that you cannot follow either (a folder only root enters, a link loop) is skipped: the broker,
+  which runs as you, finds nothing there; one phiward cannot tell about (another error, a folder
+  you can enter but not list) refuses. A broker on another host gets a NOTE:
+  launch cannot see its `PATH`. It compares folders by identity, so another spelling (letter
+  case on macOS, a link) is the same place; `doctor` says the same. `pin`, `doctor` and setup
+  take the same `PATH` as the broker. The session writes
+  such a place as a whole, so it could change a program the gateway runs on protected
+  data. Keep your scripts apart from them: set their new place in `[broker] commands`, run
+  `phiward pin` and restart the broker (docs/refusals.md). A project's own `.phiward.toml` list does not count.
 - On Linux, `launch` makes a missing `commondir` (holding `.`), `config.worktree` (empty) and
   `hooks` (an empty folder) in each git folder it finds at the start, and binds them read-only.
   Before, a session could plant them, and a `git status` you ran in another terminal during the
-  session ran what they named; the report at the end of the session named them only afterwards.
-  They stay in `.git` and change nothing for git, except that `git rev-parse --git-common-dir`
-  and `--git-path` print absolute paths. Not covered: a nested repository the session makes and
-  stages into the index (docs/launch.md). Before going back to an older phiward, remove each
-  `commondir` that holds only `.` (launch's, or Claude Code's env scrub's). While one is there,
-  an older phiward does not hide the main `.git` of a protected submodule or old worktree.
-  Removing it changes nothing for git.
+  session ran what they named; the report at the end of the session named them only afterwards. They
+  stay in `.git`. With `commondir` there, git ignores `core.bare` and `core.worktree`, and cannot
+  commit to refs in the reftable format. So `launch` does not start in a repository that sets
+  `core.bare = true`, a `core.worktree` that names another folder, or reftable refs, and names a
+  place where it does: a clone, or a linked worktree (which cannot commit); `doctor` says so too
+  (docs/refusals.md). A submodule, a linked worktree, and (with git 2.20 or newer) a repository with
+  `extensions.worktreeConfig` on start as before. `launch` now runs `git config` on the config of
+  each git folder in the project, so it needs a git on PATH that no session can write.
+  docs/launch.md lists the small changes that stay. Not covered: a nested repository the session
+  makes and stages into the index (docs/launch.md). Do not remove the placeholders while a session
+  runs. Going back to an older phiward needs no step for them: in a submodule's git folder,
+  `commondir` is padded with newlines, so an older phiward takes it as missing and still hides the
+  main `.git`. Two exceptions (docs/launch.md): a `commondir` in the git folder of a submodule or
+  worktree that holds only `.` and at most one newline, which `launch` did not make there, and
+  the `doctor` of 0.2.0b1, which warns about `.git/commondir` and says to remove the folder it
+  names. That folder is your `.git`: never remove it.
 - `PHIWARD_SPOOL` is checked as a place the session writes. `launch` does not start, and
   `install` refuses, when it is a link, the home folder or a folder above it, another
   dot-folder of the home folder, `~/Library` or a `PATH` folder. They also refuse when it is

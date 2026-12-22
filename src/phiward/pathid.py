@@ -14,6 +14,7 @@ caller (a known limit: docs/threat-model.md).
 """
 
 import contextlib
+import errno
 import os
 import stat
 import sys
@@ -73,10 +74,17 @@ def _dir_flags() -> int:
 MAX_LINKS = 40
 
 
+# the errors that say a path cannot be followed by you either (launch's rule 2): a program the
+# broker would look for there, as you, it does not find
+UNFOLLOWED = (errno.EACCES, errno.ELOOP, errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG)
+
+
 class Walk(NamedTuple):
     canon: str
     ids: List[Tuple[int, int]]  # (dev, ino) of every folder on the way, and of the last part
     complete: bool  # False: some part could not be resolved (callers fail closed)
+    stopped: Optional[Tuple[int, int]] = None  # (dev, ino) of a folder found but not opened
+    stopped_at: str = ""  # that folder's path
 
 
 def _file_flags() -> int:
@@ -105,6 +113,8 @@ def walk_full(path: str) -> Walk:
     st = os.fstat(fd)
     ids.append((st.st_dev, st.st_ino))
     links = 0
+    stopped: Optional[Tuple[int, int]] = None
+    stopped_at = ""
     tail: List[str] = []
     last_name = ""
     base_override = ""
@@ -212,6 +222,8 @@ def walk_full(path: str) -> Walk:
                     nxt = os.open(part, flags | os.O_NOFOLLOW, dir_fd=fd)
                 except OSError:
                     complete = False
+                    stopped = (st.st_dev, st.st_ino)
+                    stopped_at = os.path.join(_from_fd(fd) or "/", part)
                     break
                 os.close(fd)
                 fd = nxt
@@ -233,7 +245,8 @@ def walk_full(path: str) -> Walk:
                 out.pop()
         elif p and p != ".":
             out.append(p)
-    return Walk(os.path.join(base, *out) if out else base, ids, complete)
+    return Walk(os.path.join(base, *out) if out else base, ids, complete, stopped,
+                stopped_at)
 
 
 _PROC_SUPER_MAGIC = 0x9FA0

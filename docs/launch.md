@@ -59,7 +59,11 @@ phiward launch --tool claude
 - `--memory`: turn Claude Code's auto memory on. It then lives in the session's folder, and its
   changes go to quarantine like any other instruction.
 - `launch` refuses to start in `/`, your home, a folder above or inside protected data, a dot
-  folder, `~/Library` (macOS), a folder on your `PATH`, or a phiward folder. On Linux it also
+  folder, `~/Library` (macOS), a folder on your `PATH`, or a phiward folder. It also refuses to
+  start when a place the session writes (the project, a `[launch] write_to` folder, the spool,
+  phiward's tool folder, the macOS per-user temp folder) holds or is inside a program the
+  gateway runs for `[broker] commands`, a link on its path, or a folder of the broker's `PATH`
+  (docs/refusals.md). On Linux it also
   refuses `/tmp` itself (as the project or the spool): the session's own `/tmp` would be the shared
   one. A folder below `/tmp` works.
 - **Python environments:** an activated `.venv` puts a folder of the project on your `PATH`, so
@@ -158,10 +162,37 @@ So, before the tool starts, `launch` reads the project for subject and sample ID
 | | Can | Cannot |
 |---|---|---|
 | Files | read and write the project and the [`[launch] write_to`](#more-folders-to-write) folders (user config); write its own session folder and the spool | read protected roots, patterns or derived folders (`.git`, snapshots, and on Linux other mounts of the same data); read credentials (`~/.ssh`, `~/.aws`, `~/.claude` or `$CLAUDE_CONFIG_DIR`, other agent tools' logins, browser profiles, Kerberos tickets and keytabs, SSH keys your SSH config names, research-data and registry logins), shell histories, the Trash, or the gateway's `write_to` folders; write anywhere else |
-| Files that run later | | write, at any depth in the project and in each `[launch] write_to` folder, the `.claude`, `.vscode`, `.idea`, `.cursor`, `.gemini` and `.codex` folders (each as a whole), `.mcp.json`, `.gitmodules`, `.ripgreprc`, `.Rprofile` or `.Renviron`, or what a link inside them leads to; or git control files (hooks, config), where a link among them leads, and the git folder a `.git` file names (also through a link above the project). Where a session could reach a git folder's control files another way (a `.git` that is a link, a hook with a second name, a link above a control entry, on Linux a control entry that is itself a link), the start is refused with a step ([refusals.md](refusals.md)). Nor can a session move aside, remove or swap a folder on the way to where such a link leads, a git folder a `.git` file names, or on macOS the project or a `[launch] write_to` folder itself (ordinary work inside them goes on). On Linux `launch` makes `.claude`, `.vscode` and `.idea` in the project if there are none and `.mcp.json` as a `{}` placeholder. In each git folder it finds at the start it also makes a missing `commondir` (holding `.`, git's own folder), `config.worktree` (empty) and `hooks` (an empty folder), so a session cannot plant them for a `git status` you run during the session (on a file system that refuses an unnamed file or a hard link, `commondir` is not made). They stay in `.git` after the session and change nothing for git, except that `git rev-parse --git-common-dir` and `--git-path` print absolute paths. Before going back to an older phiward, remove each `commondir` that holds only `.` (launch's, or Claude Code's env scrub's). While one is there, an older phiward does not hide the main `.git` of a protected submodule or old worktree. Removing it changes nothing for git. Not covered: a nested repository the session makes and stages into the index; git can still run what its config names. The others, and one of these made in a subfolder during the session, can be made there, and the report at the end names them. So can an entry under `.git/worktrees` when that folder is missing at the start; your own git in the project runs nothing from it, only git run in that worktree's folder does. In a `[launch] write_to` folder launch makes nothing; one missing at the start can be made there, and the report at the end names it. This holds also for a git folder in a `[launch] write_to` folder that the project's `.git` file names: its control files that exist are read-only, and on Linux one that is missing (`commondir`, say) can be made during the session; launch does not block it, and the report at the end names it. The report looks at the git control files launch looks at, never a submodule's object, LFS or annex store, up to 50,000 entries for each git folder; where it stops at that limit, it says so and names the git folder. In a submodule's or a worktree's git folder it does not look at the files outside that list (`HEAD`, `refs`, `logs`, and the older `remotes` and `branches` files, which can name where a fetch or push of a remote not in the config goes); none of them makes git run a program. A wrapped MCP server (`--entry`) has the same profile, and cannot write the project's `.git` folders at all (on macOS also a new `.git`) |
+| Files that run later | | write, at any depth in the project and in each `[launch] write_to` folder, the `.claude`, `.vscode`, `.idea`, `.cursor`, `.gemini` and `.codex` folders (each as a whole), `.mcp.json`, `.gitmodules`, `.ripgreprc`, `.Rprofile` or `.Renviron`, or what a link inside them leads to; or git control files (hooks, config), where a link among them leads, and the git folder a `.git` file names (also through a link above the project). Where a session could reach a git folder's control files another way (a `.git` that is a link, a hook with a second name, a link above a control entry, on Linux a control entry that is itself a link), the start is refused with a step ([refusals.md](refusals.md)). Nor can a session move aside, remove or swap a folder on the way to where such a link leads, a git folder a `.git` file names, or on macOS the project or a `[launch] write_to` folder itself (ordinary work inside them goes on). On Linux `launch` makes `.claude`, `.vscode` and `.idea` in the project if there are none and `.mcp.json` as a `{}` placeholder. In each git folder it finds at the start it also makes a missing `commondir` (holding `.`, git's own folder), `config.worktree` (empty) and `hooks` (an empty folder), so a session cannot plant them for a `git status` you run during the session (on a file system that refuses an unnamed file or a hard link, `commondir` is not made). They stay in `.git` after the session. In some repositories `commondir` would change what git does: there `launch` does not start, and says where to start instead ([below](#what-commondir-changes-in-git)). Do not remove them while a session runs: that session could then plant its own. You need not remove them before going back to an older phiward: in a submodule's git folder, `launch` pads `commondir` with newlines, so that an older phiward takes it as missing and still hides the main `.git`. Two cases need a step, with no session running. (1) A `commondir` in the git folder of a submodule or worktree (under `modules` or `worktrees` in the main git folder) that holds only `.` and one newline or none was not made there by `launch` (`git submodule absorbgitdirs` can move one there); an older phiward then does not hide the main `.git`, so remove that file. (2) The `doctor` of 0.2.0b1 warns about `.git/commondir` and says to remove the file and the folder it names. That folder is your `.git`: never remove it. Remove only the file, or ignore the warning. Not covered: a nested repository the session makes and stages into the index; git can still run what its config names. The others, and one of these made in a subfolder during the session, can be made there, and the report at the end names them. So can an entry under `.git/worktrees` when that folder is missing at the start; your own git in the project runs nothing from it, only git run in that worktree's folder does. In a `[launch] write_to` folder launch makes nothing; one missing at the start can be made there, and the report at the end names it. This holds also for a git folder in a `[launch] write_to` folder that the project's `.git` file names: its control files that exist are read-only, and on Linux one that is missing (`commondir`, say) can be made during the session; launch does not block it, and the report at the end names it. The report looks at the git control files launch looks at, never a submodule's object, LFS or annex store, up to 50,000 entries for each git folder; where it stops at that limit, it says so and names the git folder. In a submodule's or a worktree's git folder it does not look at the files outside that list (`HEAD`, `refs`, `logs`, and the older `remotes` and `branches` files, which can name where a fetch or push of a remote not in the config goes); none of them makes git run a program. A wrapped MCP server (`--entry`) has the same profile, and cannot write the project's `.git` folders at all (on macOS also a new `.git`) |
 | Processes | run any program in the profile | read other terminals, signal processes outside, inject keystrokes, open or script other apps; on macOS also mount file systems or create launchd jobs |
 | Network | tunnels (CONNECT) to public addresses, through phiward's proxy; with `[network] limit`, only to the listed hosts ([below](#the-network)) | reach this machine's own services, its link or private ranges; use plain HTTP, UDP, or tools that ignore the proxy variables; reach outside unix sockets (the SSH agent, your shared SSH connection, docker); on Linux before 7.1, see Limits for what stays outside Claude Code's sandbox |
 | Protected data | `phiward run -- CMD` (masked output), `phiward copy` (no names printed) | anything else |
+
+## What `commondir` changes in git
+
+On Linux, `launch` leaves a `commondir` in each git folder of the project. git then takes that folder
+as a linked worktree's. `launch` does not start where that matters, and names a place where it does
+([refusals.md](refusals.md#phiward-launch-mode-b)); `phiward doctor` says so before:
+
+- the config sets `core.bare = true`, or a `core.worktree` that names another folder: git ignores it,
+  and a commit could record the wrong files (not with git 2.20 or newer where
+  `extensions.worktreeConfig` is on: there `launch` starts);
+- the refs are in the reftable format: git cannot commit.
+
+It also refuses these where the file system takes no `commondir` (some network shares).
+
+About 110 git commands were run with and without it (git 2.47; those for submodules also with git
+2.56), in ordinary and shallow repositories, with a submodule and with linked worktrees. These
+differences were found, and `launch` starts all the same:
+
+- `git rev-parse --git-common-dir` and `--git-path` print absolute paths;
+- `git count-objects -v` warns that the folders of `.git` are garbage: they are not, so do not remove
+  them;
+- git that is told to use a git folder whose config sets `core.worktree` (each submodule's does)
+  from another folder (`git --git-dir=.git/modules/sub status`), or that runs inside that folder,
+  does not find its files: run git in the repository's own folder;
+- in a project folder entered through a link, `git reflog expire --all` keeps the reflogs of the
+  branches, and `git log -g --all` lists those of `HEAD` twice. To clear all reflogs, use the folder's
+  real path.
 
 ## More folders to write
 
@@ -183,6 +214,11 @@ write_to = ["~/work/shared-results", "/data/me/scratch"]
     `PATH` folder (files there run later, outside launch; your home folder on `PATH` makes that
     every folder in it, and an empty, relative or `..` `PATH` entry refuses every folder);
   - a folder that holds a phiward file (the config, its code) or is the spool;
+  - a folder that holds, or is inside, a script or folder that `[broker] commands` of the user
+    config names, a program the gateway runs from such a folder or by its name, a link on its
+    path, or a folder of the broker's `PATH` or what a link there leads to (the gateway runs it
+    on protected data); launch
+    refuses such a project, spool or temp folder too, with the step to keep your scripts apart;
   - inside Claude Code's config folder (`CLAUDE_CONFIG_DIR`; the project too), which no session
     can read;
   - a `[broker] write_to` folder, or one that holds or is inside one, or a credential;
@@ -348,6 +384,10 @@ What this breaks:
   Items you do not name stay in quarantine. `add ~/.claude.json` takes only its MCP servers,
   trust and allowed-tools keys, never the login or the history; an MCP server's `env` and
   header values there are readable by the agent.
+
+  `launch` adds its own hooks to the session's copy of `settings.json` and never writes the
+  trusted copy. `add` and `accept` refuse a `settings.json` that launch cannot use, and a start
+  refuses one that is there already ([refusals.md](refusals.md)).
 - **The project report.** It lists every file the session changed that is read as instructions
   for models (`CLAUDE.md`, `AGENTS.md`, `.claude/`), every file that runs later (git control
   files of any repository, hooks, build files, `.pth`, scripts, executables) and every settings

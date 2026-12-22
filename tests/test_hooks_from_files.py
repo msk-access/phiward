@@ -92,20 +92,17 @@ def test_the_plugin_runs_its_own_script_as_the_command():
     assert mcp["mcpServers"]["phiward"] == {"command": "phiward", "args": ["mcp"]}
 
 
-def _launched(folder):
+def _launched(data=None):
     from phiward import wholetool
-    fd = os.open(str(folder), os.O_RDONLY)
-    try:
-        wholetool.ADAPTERS["claude"].turn_own_sandbox_off(fd)
-    finally:
-        os.close(fd)
-    return json.loads((folder / "settings.json").read_text())
+    data = json.loads(json.dumps(data or {}))
+    wholetool.ADAPTERS["claude"].turn_own_sandbox_off(data)
+    return data
 
 
-def test_the_launched_hooks_run_phiwards_module_file(tmp_path):
+def test_the_launched_hooks_run_phiwards_module_file():
     from phiward import wholetool
     entry = str(Path(wholetool.__file__).parent / "entry.py")
-    s = _launched(tmp_path)
+    s = _launched()
     pre = [h for g in s["hooks"]["PreToolUse"] for h in g["hooks"]]
     assert pre == [{"type": "command", "command": sys.executable,
                     "args": ["-I", "-S", entry, "hook", "claude", "--launched"],
@@ -120,17 +117,17 @@ def test_the_launched_hooks_run_phiwards_module_file(tmp_path):
          "hooks": [{"type": "command", "command": sys.executable,
                     "args": ["-I", "-S", entry, "hook", "claude", "--launched", "--failed"],
                     "timeout": 5}]}], s["hooks"]
-    assert _launched(tmp_path) == s  # replaced, never doubled
+    assert _launched(s) == s  # replaced, never doubled
 
 
-def test_the_launched_hooks_replace_the_older_inline_form(tmp_path):
+def test_the_launched_hooks_replace_the_older_inline_form():
     old = (f"{shlex.quote(sys.executable)} -I -S -c 'import sys; from phiward.cli import main; "
            "sys.exit(main())' hook claude --launched")
     mine = {"type": "command", "command": "/opt/tools/my-own-hook"}
-    (tmp_path / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [
+    s = _launched({"hooks": {"PreToolUse": [
         {"matcher": "Bash", "hooks": [{"type": "command", "command": old, "timeout": 5}]},
-        {"matcher": "Bash", "hooks": [mine]}]}}))
-    pre = [h for g in _launched(tmp_path)["hooks"]["PreToolUse"] for h in g["hooks"]]
+        {"matcher": "Bash", "hooks": [mine]}]}})
+    pre = [h for g in s["hooks"]["PreToolUse"] for h in g["hooks"]]
     assert mine in pre and len(pre) == 2 and all("-c" not in h.get("args", []) for h in pre)
     assert not any(" -c " in h["command"] for h in pre), pre
 

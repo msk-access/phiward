@@ -40,7 +40,8 @@ usage: phiward setup [--from TEAM.toml]
 
 ### phiward pin
 
-Approve the programs of `[broker] commands` on this node, and record the derived protected
+Approve the programs of your user config's `[broker] commands` on this node (a project's
+`.phiward.toml` list only narrows what runs, so it is not approved), and record the derived protected
 folders, in this node's own pins file (`pinned/<node>.toml` next to the config). Nodes that
 share your home folder each keep their own ([hpc.md](hpc.md#claude-code-on-the-login-node)).
 A pin holds a lock while it writes, on the node's own disk (`/tmp/phiward-<uid>/`); when it
@@ -94,7 +95,7 @@ usage: phiward carryover status [--tool NAME]
 | Command or option | What it does |
 |---|---|
 | `status` | Show the size of each carry-over folder, and what it costs to delete it. |
-| `add PATH` | Put an instruction file or folder of your own into the trusted copy. |
+| `add PATH` | Put an instruction file or folder of your own into the trusted copy. A `settings.json` that launch cannot use is refused, with the place in it. |
 | `show` | List the changes in quarantine, each with its ID and items. |
 | `accept ID [ITEM...]` | Keep a change from quarantine, all of it or the named items. |
 | `reset` | Make the record again from the trusted copy, when it cannot be read. |

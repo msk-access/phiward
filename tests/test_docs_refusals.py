@@ -4,7 +4,7 @@ the docs and the messages stay in step. Backticks and line breaks are not compar
 import re
 from pathlib import Path
 
-from phiward import config, copying, doctor, fasthook, netproxy, session_note, wholetool
+from phiward import carryover, config, copying, doctor, fasthook, netproxy, session_note, wholetool
 
 PAGE = Path(__file__).resolve().parents[1] / "docs" / "refusals.md"
 
@@ -29,8 +29,33 @@ MESSAGES = {
     "launch, a hook with a second name": wholetool.GIT_HOOK_NAMES.split("{}")[1].strip(" ,:"),
     "launch, a folder in modules past the limit":
         wholetool.GIT_MODULES_MOVE.split("{}")[0].strip(" ,:"),
+    "launch, its commondir": wholetool.COMMONDIR_WHY.split(",")[0],
+    "launch, its commondir, core.bare": wholetool.COMMONDIR_BARE_STEP,
+    "launch, its commondir, core.worktree": wholetool.COMMONDIR_TREE_STEP,
+    "launch, its commondir, reftable": wholetool.COMMONDIR_REFTABLE_STEP,
+    "launch, its commondir, no git": wholetool.COMMONDIR_GIT_STEP,
+    "launch, its commondir, Claude settings": wholetool.COMMONDIR_SETTINGS_STEP,
+    "launch, its commondir, an unread config": wholetool.COMMONDIR_UNREAD.split("; ")[1],
+    "launch, a gateway program": wholetool.COMMAND_STEP.split("{} ")[1],
+    "launch, a gateway program it cannot look at": wholetool.COMMAND_LOOK.split("{}, ")[1],
+    "launch, a folder of the broker's PATH": wholetool.BROKER_PATH_STEP.split("({}): ")[1]
+    .split("; ")[0],
+    "launch, a PATH of the broker running here": wholetool.PATH_STEPS["here"][1],
+    "launch, a PATH of the login service": wholetool.PATH_STEPS["service"][1],
+    "launch, a PATH of this shell": wholetool.PATH_STEPS["shell"][1],
+    "launch, a PATH folder it cannot look at": wholetool.PATH_LOOK.split("{}, ")[2].split(": ")[0],
+    "launch, a broker on another host": wholetool.OTHER_HOST_NOTE,
+    "launch, a link in a folder of the broker's PATH": wholetool.PATH_LINK.split("({}): ")[1],
+    "launch, a link in a folder of the broker's PATH it cannot follow":
+        wholetool.PATH_LINK_LOOK.split("{}, ")[2].split(": ")[0],
+    "launch, a login service file it cannot read": wholetool.SERVICE_UNREAD.split("; ", 1)[1],
     "launch, a [launch] write_to folder": wholetool.WRITE_TO_STEP.split("{}")[2],
     "launch, PHIWARD_SPOOL": wholetool.SPOOL_STEP.split("{}")[2],
+    "launch, a trusted settings.json": carryover.SETTINGS_STEP.format(
+        name="settings.json", tool="claude"),
+    "launch, a trusted .claude.json": carryover.MAIN_STEP.format(
+        name=".claude.json", tool="claude"),
+    "carryover add, a .claude.json changed on disk": carryover.CHANGED_STEP.format(path="PATH"),
     "proxy, plain HTTP": netproxy.ONLY_CONNECT,
     "copy out of a root": copying.NOT_IN_ROOT,
     "a write place, HOME on PATH": config.PATH_HOME.split("; ")[1],

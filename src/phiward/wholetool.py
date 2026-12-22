@@ -87,8 +87,9 @@ read protected data. It works with protected data only through the gateway (`phi
 
 Start it from the project folder, in your own terminal. It refuses to start in /, in your
 home or a folder above it, in a dot folder of your home, in a folder that holds a phiward
-folder, or in a folder inside or above protected data. It also refuses when the config has a
-problem or when no protected paths are configured. An activated .venv puts a project folder on
+folder, when a place it writes holds or is inside a program the gateway runs for [broker]
+commands or a folder of the broker's PATH, or in a folder inside or above protected data. It
+also refuses when the config has a problem or when no protected paths are configured. An activated .venv puts a project folder on
 PATH, which launch refuses: run `deactivate` first, and in the session use .venv/bin/python or
 uv run.
 
@@ -157,18 +158,15 @@ class Adapter:
     config_env: str = ""  # the variable that moves its config folder
     extra_env: Dict[str, str] = field(default_factory=dict)
 
-    def turn_own_sandbox_off(self, folder_fd: int) -> None:
-        """The tool's settings in its own folder: its sandbox off on macOS (sandboxes do not
-        nest; this profile replaces it), on Linux no retry of a Bash command outside it, the
-        fast hook as a first layer, and the prompt scan (the session can remove it: a stated
-        limit)."""
+    def turn_own_sandbox_off(self, data: Dict[str, Any]) -> None:
+        """The tool's settings (`data`, changed in place) for one session: its sandbox off on
+        macOS (sandboxes do not nest; this profile replaces it), on Linux no retry of a Bash
+        command outside it, the fast hook as a first layer, and the prompt scan (the session can
+        remove it: a stated limit)."""
         if self.name != "claude":
             return
-        data = _read_json_at(folder_fd, "settings.json")
-        before = json.dumps(data, sort_keys=True)
+        # their shapes were checked (carryover._settings_shape): a wrong one is refused
         sb = data.setdefault("sandbox", {})
-        if not isinstance(sb, dict):
-            sb = data["sandbox"] = {}
         if sys.platform == "darwin":
             sb["enabled"] = False
         else:
@@ -183,8 +181,6 @@ class Adapter:
                     "args": ["-I", "-S", entry] + words, "timeout": timeout,
                     "onFailure": "block"}
         hooks = data.setdefault("hooks", {})
-        if not isinstance(hooks, dict):
-            hooks = data["hooks"] = {}
 
         def text(h: Dict[str, Any]) -> str:
             args = h.get("args") if isinstance(h.get("args"), list) else []
@@ -193,11 +189,10 @@ class Adapter:
         def others(event: str, what: str) -> list:
             # our entry replaced each time (phiward may have moved; a decoy left by a session
             # is dropped); other entries kept
-            groups = hooks.get(event) if isinstance(hooks.get(event), list) else []
-            return [g for g in groups if not (isinstance(g, dict) and any(
-                isinstance(h, dict) and what in text(h)
-                and any(n in text(h) for n in config.PROGRAMS)
-                for h in g.get("hooks", []) if isinstance(g.get("hooks"), list)))]
+            return [g for g in hooks.get(event, []) if not (
+                isinstance(g, dict) and isinstance(g.get("hooks"), list) and any(
+                    isinstance(h, dict) and what in text(h)
+                    and any(n in text(h) for n in config.PROGRAMS) for h in g["hooks"]))]
 
         pre = others("PreToolUse", "hook claude")
         pre.append({"matcher": "Read|Grep|Glob|Bash|Edit|Write|NotebookEdit|MultiEdit",
@@ -213,8 +208,6 @@ class Adapter:
         prompt = others("UserPromptSubmit", "prompt-scan claude")
         prompt.append({"hooks": [launched(["prompt-scan", "claude"], 10)]})
         hooks["UserPromptSubmit"] = prompt
-        if json.dumps(data, sort_keys=True) != before:
-            _write_at(folder_fd, "settings.json", json.dumps(data, indent=2) + "\n")
 
 
 ADAPTERS: Dict[str, Adapter] = {
@@ -320,6 +313,53 @@ GIT_REPORT_WIDE = ("phiward launch: WARNING: the report did not look at all of t
 GIT_MODULES_MOVE = "move it out of the git folder and out of the work tree: {}"
 GIT_HOOK_NAMES = ("{} has a second name (a hard link), and a change made through that name "
                   "would change the hook; make it a file of its own: {}")
+# a program of the user's `[broker] commands` in a place the session writes: the gateway runs it
+# on protected data, so a session that changed it would run its own code there
+SERVICE_UNREAD = ("phiward cannot read the PATH in the broker's login service file {}, so it "
+                  "cannot tell which programs of [broker] commands that broker would run; write "
+                  "the file again in your own terminal (`(cd ~ && phiward broker --service "
+                  "--write)`), or start the broker yourself")
+# a folder of the broker's PATH, by where that PATH comes from (broker.broker_path): whose PATH
+# it is, and the step that takes the folder off it
+PATH_STEPS = {
+    "here": ("the broker running here",
+             "restart the broker from a shell whose PATH leaves that folder out (deactivate the "
+             "project's environment, or take it off PATH); a broker that runs as the login "
+             "service gets its PATH from the service file: from such a shell, write it again "
+             "in your own terminal, `(cd ~ && phiward broker --service --write)`"),
+    "service": ("the broker's login service",
+                "in your own terminal, from a shell whose PATH leaves that folder out "
+                "(deactivate the project's environment), write the service again: "
+                "`(cd ~ && phiward broker --service --write)`"),
+    "shell": ("this shell (no broker runs, and none is set up as a login service)",
+              "start the broker and the tool from a shell whose PATH leaves that folder out "
+              "(deactivate the project's environment, or take it off PATH)")}
+BROKER_PATH_STEP = ("{} is on the PATH of {}, and the session writes it ({}): a gateway program, "
+                    "or a name it calls, could be found there first; {}, or start the tool "
+                    "elsewhere")
+PATH_LOOK = ("phiward cannot look at {}, a folder on the PATH of {}, so it cannot tell whether "
+             "the session writes it; make that folder readable to you, or take "
+             "it off that PATH: {}")
+PATH_LINK_LOOK = ("phiward cannot follow {}, a link in a folder on the PATH of {}, though you can, "
+                  "so it cannot tell whether it leads into a place the session writes; make the "
+                  "folders on its way readable to you, or remove that link: {}")
+PATH_LINK = ("{} on the PATH of {} leads into a place the session writes ({}): a listed script "
+             "that calls it by name would run what the session wrote; remove that link, or keep "
+             "what it leads to apart from the places a session writes, or start the tool "
+             "elsewhere")
+OTHER_HOST_NOTE = ("the broker that answers runs on another host, so launch cannot check its "
+                   "PATH, nor the programs of [broker] commands it finds there by name; run "
+                   "`phiward doctor` on that host, or start the broker here")
+COMMAND_LOOK = ("phiward cannot look at {}, on the way to a program of [broker] commands, so "
+                "it cannot tell whether the session could change that program; make that way "
+                "readable to you, or take the entry out of [broker] "
+                "commands, run `phiward pin` and restart the broker")
+COMMAND_STEP = ("{} holds, or is inside, a program of [broker] commands or a link on its path, "
+                "which the gateway runs on protected data, and the session writes it; keep your "
+                "scripts apart from the places a session writes (the project, [launch] write_to, "
+                "the spool, phiward's tool folder, the macOS per-user temp folder): move them, "
+                "set their new place in [broker] commands, run `phiward pin` and restart the "
+                "broker, or start the tool elsewhere")
 DASH_DASH = ("launch passes --add-dir (for [launch] write_to) or --settings to Claude Code as the "
              "last arguments, so `--` cannot be among them: drop the `--` and put the prompt last")
 CLAUDE_STEP = ("run Claude Code's own program directly (the native binary, or the npm package's "
@@ -341,25 +381,6 @@ LOGIN_NOTE = ("each session starts with a fresh config folder, so Claude Code as
 
 
 # -- safe file work in agent-writable folders -----------------------------------
-
-
-def _read_json_at(dfd: int, name: str) -> dict:
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
-    except FileNotFoundError:
-        return {}
-    except OSError:
-        raise LaunchError(f"the tool's {name} is not a plain file (a link?)")
-    try:
-        st = os.fstat(fd)
-        if (st.st_mode & 0o170000) != 0o100000 or st.st_nlink != 1:
-            raise LaunchError(f"the tool's {name} is not a plain file with one link")
-        data = json.loads(os.read(fd, 1 << 20).decode("utf-8") or "{}")
-    except ValueError:
-        data = {}
-    finally:
-        os.close(fd)
-    return data if isinstance(data, dict) else {}
 
 
 def _write_at(dfd: int, name: str, text: str) -> None:
@@ -471,6 +492,122 @@ def _path_step(entry: str, env: Dict[str, str], shown: str = "") -> str:
         return why + (f"Run `deactivate` (or take {name} off PATH), then start again; in the "
                       "session, use .venv/bin/python or uv run")
     return why + f"Take {name} off PATH (direnv: `direnv deny`), then start again"
+
+
+def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, str],
+                          cfg: config.Config) -> str:
+    """The refusal when a place the session writes (the project, the `[launch] write_to`
+    folders kept, the spool, the macOS per-user temp folder, the tool folders under
+    ~/.phiward/tools) holds a folder of the broker's PATH, a program of the user's `[broker]
+    commands`, or a place on its way (a link too, or a name not made yet), or is inside a
+    listed folder; else "". What is judged is what the broker found (`broker.resolve`) on the
+    PATH of the broker that will answer (`broker.broker_path`); a broker on another host has
+    a PATH launch cannot see (`gateway_note`), so no PATH is judged then. Launch and doctor
+    both say it."""
+    from phiward import broker, pathid
+    if not cfg.user_commands:
+        return ""
+    places = [("this folder (the project)", project)]
+    places += [(f"[launch] write_to {p}", p) for p in listed]
+    spool = config.spool_dir(env)
+    places.append((f"the spool {spool}", spool))
+    tmp = _darwin_user_dir("DARWIN_USER_TEMP_DIR") if sys.platform == "darwin" else ""
+    places += [("the per-user temp folder", tmp)] if tmp else []
+    places.append(("phiward's tool folder", os.path.join(_real_home(env), ".phiward", "tools")))
+    # a place by its identity (any spelling, link or letter case leads to it), else, when it is
+    # not made yet, by its spelling
+    ids: Dict[Tuple[int, int], str] = {}
+    texts: Dict[str, str] = {}
+    for name, p in places:
+        i = pathid.identity(p)
+        if i:
+            ids.setdefault(i, name)
+        else:
+            texts.setdefault(pathid.canon_new(os.path.abspath(p)), name)
+
+    folded = [(config._folded(t), n) for t, n in texts.items()]
+
+    def judge(p: str, folder: bool = False, links: Optional[List[str]] = None) -> Optional[str]:
+        """The one rule for a path the broker may look at (a PATH folder, a link in one, a
+        listed program or a folder on its way), links followed as the kernel does:
+        1. it leads into, or its walk stops at, a place the session writes: that place;
+        2. else you cannot follow it (a folder: enter it) either, by an error that says so:
+           None, skip it (the broker runs as you and finds nothing there);
+        3. else "" when its way is judged to its end (a folder named in `links`: also listed,
+           its links added), or OSError: phiward cannot tell (another error, such as one of NFS;
+           a way the kernel follows and the walk cannot; a folder you can enter but not list)."""
+        w = pathid.walk_full(p)
+        hit = next((ids[i] for i in w.ids if i in ids), "")
+        if not hit and folded:  # as config._deny_inside, each side folded once
+            mine = config._folded(w.canon)
+            hit = next((n for ys, n in folded if any(config.inside(x, y) for x in mine
+                                                     for y in ys)), "")
+        hit = hit or (ids.get(w.stopped, "") if w.stopped else "")  # a place closed to you?
+        if hit:
+            return hit
+        # can you follow it (a folder: enter it)? Past a folder the walk found but could not
+        # open, what lies beyond is unknown: ask whether you can enter that folder
+        stop = os.path.join(w.stopped_at, ".") if not w.complete and w.stopped_at else ""
+        try:
+            os.stat(stop or (os.path.join(p, ".") if folder else p))
+        except OSError as e:
+            if e.errno in pathid.UNFOLLOWED:
+                return None
+            raise
+        if not w.complete:
+            raise OSError(errno.EACCES, "the way cannot be followed", p)
+        if links is not None:
+            links += [e.path for e in os.scandir(p) if e.is_symlink()]
+        return ""
+    path, source = broker.broker_path()
+    if source == "service unreadable":
+        from phiward import service
+        return SERVICE_UNREAD.format(service.service_file(""))
+    if source == "other host":
+        path = ""  # its PATH is not known here: what is named by path is judged all the same
+    whose, step = PATH_STEPS.get(source, ("", ""))
+    links: List[str] = []  # each link in a PATH folder (a tool installed as a link), judged last
+    for d in path.split(":"):  # a listed script may call any name on it
+        try:
+            w = judge(d, True, links) if d.startswith("/") else None
+        except (OSError, ValueError):
+            return PATH_LOOK.format(d, whose, step)
+        if w:
+            return BROKER_PATH_STEP.format(d, whose, w, step)
+    try:
+        found = broker.resolve(cfg.user_commands, path)
+        bad = next((f for f in found.files if f.startswith("unreadable:")), "")
+        if bad:
+            return COMMAND_LOOK.format(bad.split(":", 1)[1])
+        judged: Dict[str, Optional[str]] = {}  # each folder once; then each link on its own
+        for p in found.looked + [f for f in found.files if f.startswith("/")]:
+            d = os.path.dirname(p)
+            if d not in judged:
+                judged[d] = judge(d, True)
+            w = judged[d] or (judge(p) if judged[d] == "" and os.path.islink(p) else "")
+            if w:
+                return COMMAND_STEP.format(w)
+    except (OSError, ValueError) as e:
+        return COMMAND_LOOK.format(getattr(e, "filename", None) or "a place on the way")
+    for name, p in places:
+        if any(config._deny_inside(os.path.realpath(p), f) for f in found.walked):
+            return COMMAND_STEP.format(name)
+    for link in links:  # after the listed programs: a listed link gets their message
+        try:
+            w = judge(link)
+        except (OSError, ValueError):
+            return PATH_LINK_LOOK.format(link, whose, step)
+        if w:
+            return PATH_LINK.format(link, whose, w)
+    return ""
+
+
+def gateway_note(cfg: config.Config) -> str:
+    """OTHER_HOST_NOTE when a broker on another host answers and `[broker] commands` is set:
+    launch could not judge its PATH. A NOTE, not a refusal: a broker shared by the login nodes
+    of a cluster is a normal setup. Else ""."""
+    from phiward import broker
+    return OTHER_HOST_NOTE if cfg.user_commands and broker.running() == "on another host" else ""
 
 
 def _folder_checks(full: str, cfg: config.Config, env: Dict[str, str]) -> Tuple[str, str]:
@@ -1288,23 +1425,189 @@ def _ci_rx(name: str) -> str:
     return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else _rx(c) for c in name)
 
 
+# `commondir` in a git folder that only a `.git` file names (a submodule, a worktree): git drops the
+# newlines and reads `.`. The releases up to 0.2.0b3 read at most 4096 bytes and take a longer file
+# as missing, so they still hide the main `.git` above it (with `.` alone they do not). In a `.git`
+# folder it is `.` alone: the doctor (from 0.2.0b2) accepts that, and reports the long one
+_OWN_FOLDER = "." + "\n" * 4096
+
+
 def _placeholders(project: str, gits: Sequence[Tuple[str, str]] = ()) -> List[str]:
     """D15: a missing `.mcp.json` is made as a read-only `{}` placeholder, so bubblewrap can
     cover it (the folders of the one list are bound as a whole). In each git folder found at the
-    start (`gits`, from `git_dirs_in`), a missing `commondir` (`.`: git's own folder),
-    `config.worktree` (empty) and `hooks` (an empty folder) are made too: git reads them as if
-    they were not there, and a session cannot plant them for a `git status` run outside it. Only
-    in a folder git itself would use: a `.git` file can name any folder."""
+    start (`gits`, from `git_dirs_in`), a missing `commondir` (`.`: git's own folder; _OWN_FOLDER),
+    `config.worktree` (empty) and `hooks` (an empty folder) are made too: a session cannot plant
+    them for a `git status` run outside it. Where `commondir` would change what git does, launch
+    has refused to start (commondir_effect). Only in a folder git itself would use: a `.git` file
+    can name any folder. They stay after the session: removing one on the host drops the read-only
+    mount in every other session, which could then plant it."""
     made = [".mcp.json"] if _make_at(project, ".mcp.json", "{}\n") else []
+    direct = {gd for gd, entry in gits if gd == entry}  # a `.git` folder, not only a file's gitdir
     for gd, _entry in gits:
         if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd):
             continue
         rel = os.path.relpath(gd, project)
         made += [os.path.join(rel, n) for n, text, whole in (
-                     ("commondir", ".\n", True), ("config.worktree", "", False),
-                     ("hooks", None, False))
+                     ("commondir", ".\n" if gd in direct else _OWN_FOLDER, True),
+                     ("config.worktree", "", False), ("hooks", None, False))
                  if _make_at(gd, n, text, whole)]
     return made
+
+
+# why launch does not start where its `commondir` would change what git does (commondir_effect):
+# the setting, the git folder and what git would do; then where to start
+COMMONDIR_WHY = ("launch keeps a read-only `commondir` in each git folder, and with it git {2} "
+                 "({0} is set in {1}/config)")
+COMMONDIR_IGNORES = "ignores {}, so a commit could record the wrong files"
+COMMONDIR_REFTABLE = "cannot commit to refs in the reftable format"
+COMMONDIR_BARE_STEP = ("start in a clone of that repository, or in a linked worktree of it (a "
+                       "session there can read with git, but not commit)")
+COMMONDIR_TREE_STEP = "start in a clone of that repository"
+COMMONDIR_REFTABLE_STEP = "start in a clone made with `git clone --ref-format=files`"
+COMMONDIR_NO_GIT = "launch reads {}/config with git, but {}, then start again"
+COMMONDIR_GIT_STEP = "put a git that no session can write first on PATH"
+COMMONDIR_SETTINGS_STEP = "repair the settings of Claude Code"
+COMMONDIR_SETTINGS = ("the settings of Claude Code {}, so it cannot tell which programs a session "
+                      "can change; " + COMMONDIR_SETTINGS_STEP)
+GIT_SECONDS = 20  # for one `git config` on one file
+COMMONDIR_UNREAD = ("launch reads {}/config with git, but git fails there ({}); repair what it names, "
+                    "or put another git first on PATH, then start again")
+
+
+def commondir_effect(project: str, gits: Sequence[Tuple[str, str]], env: Dict[str, str],
+                     listed: Sequence[str] = ()) -> str:
+    """Why launch does not start: in a git folder of the project (`gits`, from `git_dirs_in`) its
+    `commondir` would change what git does, with the step; or "". With `commondir` there, git
+    ignores `core.bare` and `core.worktree` of the folder's `config` (from 2.20, not where
+    `extensions.worktreeConfig` is on), and cannot commit to reftable refs. A `core.worktree` that
+    leads to the folder of the `.git` entry (a submodule) is what git uses anyway. A linked
+    worktree's folder has no `config`. `listed`: the `[launch] write_to` folders."""
+    git = ""
+    for gd, entry in gits:
+        if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd):
+            continue
+        # escaped: a session can name a folder, and must not write a line of its own here
+        rel = carryover._esc(os.path.relpath(gd, project))
+        if not git:
+            git, why = _git_program(project, listed, env)
+            if why:
+                return COMMONDIR_NO_GIT.format(rel, why)
+        path = os.path.join(gd, "config")
+        got, why = _git_settings(git, path, env)
+        bare = ext = False
+        if not why:
+            bare, why = _git_bool(git, path, "core.bare", got, env)
+        if not why:
+            ext, why = _git_bool(git, path, "extensions.worktreeconfig", got, env)
+        if why:
+            return COMMONDIR_UNREAD.format(rel, why)
+        tree = got.get("core.worktree")
+        if got.get("extensions.refstorage", "files").lower() != "files":
+            key, does, step = ("extensions.refStorage", COMMONDIR_REFTABLE, COMMONDIR_REFTABLE_STEP)
+        elif bare:
+            key, does, step = "core.bare", COMMONDIR_IGNORES, COMMONDIR_BARE_STEP
+        elif tree is not None and os.path.realpath(os.path.join(gd, tree)) != \
+                os.path.realpath(os.path.dirname(entry)):
+            key, does, step = "core.worktree", COMMONDIR_IGNORES, COMMONDIR_TREE_STEP
+        else:
+            continue
+        if does == COMMONDIR_IGNORES and ext:
+            version, why = _git_version(git, env)
+            if why:
+                return COMMONDIR_UNREAD.format(rel, why)
+            if version >= (2, 20):
+                continue  # git honours both settings then, also with `commondir` there
+        return COMMONDIR_WHY.format(key, rel, does.format(key)) + "; " + step
+    return ""
+
+
+def _git_program(project: str, listed: Sequence[str], env: Dict[str, str]) -> Tuple[str, str]:
+    """The git on PATH, or why it is not run: it runs outside the sandbox, so not one that a
+    session can change (it, or a folder or link on its way), of launch or of Claude Code's own
+    sandbox."""
+    found = shutil.which("git", path=env.get("PATH") or os.defpath)
+    if not found:
+        return "", f"git is not on PATH; {COMMONDIR_GIT_STEP}"
+    writes = [os.path.realpath(p) for p in [config.spool_dir(env)] + list(listed)]
+    try:
+        # agent_writable passes over a file that phiward cannot read
+        for _level, path, _data in claude_settings.levels(project, _real_home(env)):
+            why = _past_our_limits(path)
+            if why:
+                return "", COMMONDIR_SETTINGS.format(f"cannot be read ({carryover._esc(path)} {why})")
+        writes += claude_settings.agent_writable(project, _real_home(env))
+        if b"\0" in b"".join(os.fsencode(w) for w in writes):  # Python 3.9 takes one silently
+            raise ValueError("a NUL")
+    except (ValueError, RecursionError) as exc:
+        return "", COMMONDIR_SETTINGS.format("name a folder that is no path, or nest too deep "
+                                             f"({type(exc).__name__})")
+    if claude_settings._agent_can_change(found, writes):
+        return "", ("a session can change the one first on PATH (`command -v git` names it); "
+                    + COMMONDIR_GIT_STEP)
+    return found, ""
+
+
+def _past_our_limits(path: str) -> str:
+    """Why phiward does not judge a settings file that Claude Code may read; or "", also for a
+    file that Claude Code skips too (no valid JSON): that one lets the agent write nowhere. The
+    nesting is counted in the text: Python's own limit differs from one reader to the next."""
+    try:
+        if os.stat(path).st_size > claude_settings.JSON_LIMIT:
+            return "is too large"
+        text = safeio.read_text(path, claude_settings.JSON_LIMIT, follow=True)
+    except (OSError, ValueError):
+        return ""
+    return (f"nests more than {carryover.MAX_NESTING} levels deep"
+            if carryover._too_deep(text.encode()) else "")
+
+
+def _run_git(git: str, args: Sequence[str], env: Dict[str, str]) -> Tuple[bytes, str]:
+    """git's output, or why there is none, in its own words. It runs from `/`, so it reads no
+    repository, and without the `GIT_*` variables and the user's and the system's config: a fault
+    there says nothing about the project (a git before 2.32 knows no GIT_CONFIG_GLOBAL)."""
+    own = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+    own.update(HOME=os.devnull, XDG_CONFIG_HOME=os.devnull, GIT_CONFIG_NOSYSTEM="1", LC_ALL="C")
+    try:
+        r = subprocess.run([git] + list(args), stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=GIT_SECONDS, cwd="/", env=own)
+    except subprocess.TimeoutExpired:
+        return b"", f"no answer in {GIT_SECONDS} s"
+    except OSError as exc:
+        return b"", exc.strerror or type(exc).__name__
+    if r.returncode == 0:
+        return r.stdout, ""
+    said = " ".join(os.fsdecode(r.stderr).split())  # all of it: a loader's line may come first
+    return b"", carryover._esc(said)[:300] or f"exit {r.returncode}"
+
+
+def _git_settings(git: str, path: str, env: Dict[str, str]) -> Tuple[Dict[str, str], str]:
+    """The settings of one git config file as git reads them to open a repository: the last value
+    wins, no include is followed (`--file`), a key without a value is "true"; or why they cannot
+    be read."""
+    if not os.path.lexists(path):
+        return {}, ""
+    out, why = _run_git(git, ["config", "--file", path, "--null", "--list"], env)
+    if why:
+        return {}, why
+    pairs = [x.partition("\n") for x in os.fsdecode(out).split("\0") if x]
+    return {k: v if sep else "true" for k, sep, v in pairs}, ""
+
+
+def _git_bool(git: str, path: str, key: str, got: Dict[str, str],
+              env: Dict[str, str]) -> Tuple[bool, str]:
+    """A setting as git reads a boolean (`2` is on, `0x0` is off), or why it is none. git is asked
+    only for a value other than the `false` that `git init` writes."""
+    if got.get(key, "false") == "false":
+        return False, ""
+    out, why = _run_git(git, ["config", "--file", path, "--bool", "--get", key], env)
+    return out.strip() == b"true", why
+
+
+def _git_version(git: str, env: Dict[str, str]) -> Tuple[Tuple[int, int], str]:
+    """git's version, or why it does not say one; (0, 0) for one that is not a number."""
+    out, why = _run_git(git, ["--version"], env)
+    m = re.match(rb"git version (\d+)\.(\d+)", out)
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0), why
 
 
 def _make_at(folder: str, name: str, text: Optional[str], whole: bool = False) -> bool:
@@ -2779,6 +3082,12 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         if info is not None:
             info["write_to"], info["notes"] = list(listed), notes
         _scan_tops(cfg, project, listed)
+    why = gateway_program_place(project, listed, env, cfg)
+    if why:
+        raise LaunchError(why)
+    note = gateway_note(cfg)
+    if note:
+        sys.stderr.write(f"phiward launch: NOTE: {note}\n")
     if project in cfg.no_phi_folders:  # Mode A's opt-out; launch stays all or nothing
         sys.stderr.write("phiward launch: NOTE: the operator lists this folder in [no_phi] "
                          "folders; launch confines it all the same (plain claude here is "
@@ -2920,15 +3229,19 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         for k in ("TMPDIR", "TMUX_TMPDIR", "CLAUDE_CODE_TMPDIR"):
             if k in child_env:
                 child_env[k] = "/tmp"
+        # a wrapped MCP server's git folders are bound read-only as a whole: nothing to make there
+        gits = [] if server else git_dirs_in(project)
+        why = commondir_effect(project, gits, env, listed)
+        if why:
+            raise LaunchError(why)
         made = _make_folders(project, MADE_ON_LINUX)
         if made:
             sys.stderr.write("phiward launch: made empty, read-only folders in the project: "
                              f"{', '.join(made)}\n")
-        # a wrapped MCP server's git folders are bound read-only as a whole: nothing to make
-        made = _placeholders(project, [] if server else git_dirs_in(project))
+        made = _placeholders(project, gits)
         if made:
             sys.stderr.write("phiward launch: made read-only placeholders in the project: "
-                             f"{', '.join(made)}\n")
+                             f"{carryover._esc(', '.join(made))}\n")
         # unix sockets: Landlock where the kernel can tell the session's own from those
         # outside (ABI 9); below it, Claude Code's own sandbox blocks them for Bash, and a tool
         # without one cannot make any
