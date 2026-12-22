@@ -32,6 +32,7 @@ import stat
 import sys
 import time
 from dataclasses import dataclass, field
+from itertools import accumulate
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple, Union
 
 from phiward import claude_settings, safeio
@@ -724,27 +725,38 @@ LAUNCH_EVENTS = ("PreToolUse", "PostToolUseFailure", "UserPromptSubmit")
 MAX_NESTING = 100
 
 
-def _too_deep(data: object) -> bool:
-    level = [data]
-    for _ in range(MAX_NESTING):
-        level = [c for v in level for c in (v.values() if isinstance(v, dict) else v)
-                 if isinstance(c, (dict, list))]
-        if not level:
-            return False
-    return True
+_BRACKETS = bytes.maketrans(b"[{]}", b"\1\1\0\0")
+_NOT_BRACKETS = bytes(set(range(256)) - set(b"[{]}"))
+_BLOCK = 1 << 20
+
+
+def _too_deep(raw: bytes) -> bool:
+    """Counted in the text, a block at a time: to parse a very deep one can take gigabytes
+    (Python 3.14, no limit on the stack)."""
+    raw = raw.replace(b"\\\\", b"").replace(b'\\"', b"")  # each quote left starts or ends a string
+    depth, inside = 0, b""  # inside: the quote of a string that goes on in the next block
+    for i in range(0, len(raw), _BLOCK):
+        text = inside + raw[i:i + _BLOCK]
+        inside = b'"' if text.count(b'"') % 2 else b""
+        text = re.sub(rb'"[^"]*"?', b"", text).translate(_BRACKETS, _NOT_BRACKETS)
+        levels = list(accumulate(map((-1, 1).__getitem__, text), initial=depth))
+        if max(levels) > MAX_NESTING:
+            return True
+        depth = levels[-1]
+    return False
 
 
 def _claude_object(path: str) -> dict:
     """Claude Code's settings.json or .claude.json, as Claude Code reads it; `{}` when it is
     missing or blank. One that cannot be read, or written again as JSON, raises _Unreadable: it
     is never taken as empty."""
-    raw = _read_file(path)
+    raw = _read_file(path) or b""
+    if _too_deep(raw):
+        raise _Unreadable(f"nested more than {MAX_NESTING} levels deep")
     try:
-        data, why, _twice = claude_settings.parse_json((raw or b"").decode("utf-8"))
+        data, why, _twice = claude_settings.parse_json(raw.decode("utf-8"))
     except UnicodeDecodeError as exc:
         data, why = None, claude_settings.json_reason(exc)
-    if why == "nested too deeply" or data is not None and _too_deep(data):
-        raise _Unreadable(f"nested more than {MAX_NESTING} levels deep")
     why = why or _unwritable(data)
     if why.startswith("not valid JSON"):
         why += "; Claude Code takes strict JSON: no comments, no trailing commas"

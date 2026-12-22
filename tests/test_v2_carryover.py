@@ -582,6 +582,17 @@ def test_add_and_a_start_refuse_the_same_nesting_on_every_python(tree, name, tex
         store.check_start()
 
 
+def test_nesting_is_counted_before_the_file_is_parsed(tree):
+    """With no limit on the stack, Python 3.14 took gigabytes to parse a deep file of a few MB."""
+    store = carryover.Store("claude", str(tree / "home"))
+    with pytest.raises(carryover.CarryoverError, match="nested more than 100 levels deep"):
+        store.add(str(put(tree / "pub" / "settings.json", '{"a": ' + "[" * 101)))  # never closed
+    brackets = "[{" * 200
+    quoted = json.dumps({brackets: ['"' + brackets, "\\" + brackets, '\\"' + brackets, "é" + brackets]})
+    store.add(str(put(tree / "pub" / "settings.json", quoted)))  # in a text they are no nesting
+    store.check_start()
+
+
 @pytest.mark.parametrize("record", ["missing", "old"])
 def test_a_refused_add_does_not_make_the_record_again(tree, record):
     """The record says what is trusted: a command that says "Nothing was changed" saves none."""
