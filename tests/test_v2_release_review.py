@@ -1799,12 +1799,105 @@ def test_a_scripts_folder_too_large_to_fingerprint_is_never_approved(tree, monke
     assert pin.unapproved(cfg)
 
 
+def _listed(tree, entry):
+    user = Path(os.environ["PHIWARD_CONFIG"])
+    user.write_text(user.read_text() + f'\n[broker]\ncommands = ["{entry}"]\n')
+    return config.load(str(tree / "repo"))
+
+
+def _changed_program(tree):
+    p = _tool(tree / "home" / "bin", "count.sh")
+    return str(p), lambda: p.write_text("#!/bin/sh\necho other\n")
+
+
+def _new_earlier(tree):
+    _tool(tree / "home" / "bin", "count.sh")
+    early = tree / "home" / "early"
+    early.mkdir()
+    return "count.sh", lambda: _tool(early, "count.sh", "#!/bin/sh\necho other\n")
+
+
+def _helper_behind_link(tree):
+    tools = tree / "home" / "tools"
+    _tool(tools, "run.sh")
+    helper = _tool(tree / "home" / "shared", "h.sh")
+    os.symlink("../shared", tools / "lib")
+    return f"{tools}/", lambda: helper.write_text("#!/bin/sh\necho other\n")
+
+
+BEFORE_START = {"a changed program": _changed_program,
+                "a new program in an earlier PATH folder": _new_earlier,
+                "a changed helper behind a folder link": _helper_behind_link}
+
+
+@pytest.mark.parametrize("case", sorted(BEFORE_START))
+def test_a_change_made_before_the_broker_starts_is_refused_at_its_start(tree, monkeypatch,
+                                                                        case):
+    """While no broker runs, a session may change a listed program. A broker that starts
+    later compares every listed program with the approvals (`Broker.__init__`) and refuses
+    every request on a difference."""
+    from phiward import broker, pin
+    path = f"{tree / 'home' / 'early'}:{tree / 'home' / 'bin'}"
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": path})
+    entry, change = BEFORE_START[case](tree)
+    cfg = _listed(tree, entry)
+    pin.write_pins(cfg)
+    assert pin.unapproved(cfg, path=path) == []
+    change()
+    assert pin.unapproved(cfg, path=path)
+
+
+def test_pin_approves_the_user_list_only(tree, monkeypatch, capsys):
+    """What runs comes from the user list (a project's list only narrows it), so only the user
+    list is approved; pin says what to do with a project's list."""
+    from phiward import pin
+    mine = _tool(tree / "home" / "bin", "count.sh")
+    theirs = _tool(tree / "repo" / "bin", "x.sh")
+    (tree / "repo" / ".phiward.toml").write_text(f'[broker]\ncommands = ["{theirs}"]\n')
+    cfg = _listed(tree, str(mine))
+    assert [r.split("  ", 1)[1] for r in pin.program_record(cfg)] == [str(mine)]
+    assert "[broker] commands of your user config" in pin.project_list_note(cfg)
+
+
+def test_a_folder_the_resolver_cannot_read_is_never_approved(tree, monkeypatch):
+    if os.geteuid() == 0:
+        pytest.skip("root reads every folder")
+    from phiward import pin
+    tools = tree / "home" / "tools"
+    _tool(tools, "run.sh")
+    _tool(tools / "lib", "h.sh")
+    cfg = _listed(tree, f"{tools}/")
+    pin.write_pins(cfg)
+    os.chmod(tools / "lib", 0o311)
+    try:
+        assert pin.unapproved(cfg) == [str(tools / "lib")]
+    finally:
+        os.chmod(tools / "lib", 0o755)
+
+
+def test_a_folder_link_that_passes_the_limit_is_named(tree, monkeypatch):
+    from phiward import broker, pin
+    monkeypatch.setattr(broker, "FOLDER_LIMIT", 5)
+    tools = tree / "home" / "tools"
+    _tool(tools, "run.sh")
+    for i in range(7):
+        _tool(tree / "home" / "big", f"s{i}.sh")
+    os.symlink(tree / "home" / "big", tools / "big")
+    cfg = _listed(tree, f"{tools}/")
+    pin.write_pins(cfg)
+    assert pin.unapproved(cfg) == [str(tools / "big")]
+
+
 def test_pin_uses_the_running_brokers_path(tree, monkeypatch):
     from phiward import broker
-    monkeypatch.setattr(broker, "read_status", lambda spool=None: {"path": "/broker/bin:/usr/bin"})
-    assert broker.program_path() == "/broker/bin:/usr/bin"
-    monkeypatch.setattr(broker, "read_status", lambda spool=None: {})
-    assert broker.program_path() == broker.command_env().get("PATH", "")
+    from phiward import pin
+    # the PATH as the broker wrote it, not filtered again where pin runs: pin approves what
+    # the broker searches
+    monkeypatch.setattr(broker, "_serving", lambda spool: ("here", {"path_written": "/opt/x"}))
+    seen = []
+    monkeypatch.setattr(broker, "listed_programs", lambda cfg, path: seen.append(path) or [])
+    pin.program_record(config.load("/"))
+    assert seen == ["/opt/x"]
 
 
 @pytest.mark.parametrize("body,why", [

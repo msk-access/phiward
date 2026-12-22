@@ -59,7 +59,11 @@ phiward launch --tool claude
 - `--memory`: turn Claude Code's auto memory on. It then lives in the session's folder, and its
   changes go to quarantine like any other instruction.
 - `launch` refuses to start in `/`, your home, a folder above or inside protected data, a dot
-  folder, `~/Library` (macOS), a folder on your `PATH`, or a phiward folder. On Linux it also
+  folder, `~/Library` (macOS), a folder on your `PATH`, or a phiward folder. It also refuses to
+  start when a place the session writes (the project, a `[launch] write_to` folder, the spool,
+  phiward's tool folder, the macOS per-user temp folder) holds or is inside a program the
+  gateway runs for `[broker] commands`, a link on its path, or a folder of the broker's `PATH`
+  (docs/refusals.md). On Linux it also
   refuses `/tmp` itself (as the project or the spool): the session's own `/tmp` would be the shared
   one. A folder below `/tmp` works.
 - **Python environments:** an activated `.venv` puts a folder of the project on your `PATH`, so
@@ -210,6 +214,11 @@ write_to = ["~/work/shared-results", "/data/me/scratch"]
     `PATH` folder (files there run later, outside launch; your home folder on `PATH` makes that
     every folder in it, and an empty, relative or `..` `PATH` entry refuses every folder);
   - a folder that holds a phiward file (the config, its code) or is the spool;
+  - a folder that holds, or is inside, a script or folder that `[broker] commands` of the user
+    config names, a program the gateway runs from such a folder or by its name, a link on its
+    path, or a folder of the broker's `PATH` or what a link there leads to (the gateway runs it
+    on protected data); launch
+    refuses such a project, spool or temp folder too, with the step to keep your scripts apart;
   - inside Claude Code's config folder (`CLAUDE_CONFIG_DIR`; the project too), which no session
     can read;
   - a `[broker] write_to` folder, or one that holds or is inside one, or a credential;

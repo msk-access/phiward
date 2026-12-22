@@ -1064,16 +1064,15 @@ def _machine(ask: Ask, home: str, env: Dict[str, str],
 
 def pack_programs(name: str) -> Tuple[List[str], List[str]]:
     """The programs of the built-in list `name` that the broker would find, and those it would
-    not, in the list's order, on `broker.program_path()`: the running broker's own PATH, as
-    `phiward pin` and doctor read it, else this process's PATH as the broker filters it (no
-    relative folder, none another account or the agent can write, none of a project)."""
-    import shutil
+    not, in the list's order, on `broker.broker_path()`: the PATH of the broker that will
+    answer, as `phiward pin`, doctor and launch take it."""
     from phiward import broker
-    path = broker.program_path()
+    names = config.COMMAND_PRESETS[name]
+    table = broker.resolve(names, broker.broker_path()[0])  # the broker's own finder
     found: List[str] = []
     missing: List[str] = []
-    for n in config.COMMAND_PRESETS[name]:
-        (found if path and shutil.which(n, path=path) else missing).append(n)
+    for n in names:
+        (found if table.found.get(n) else missing).append(n)
     return found, missing
 
 

@@ -75,12 +75,67 @@ Launch reads these settings with git, outside the sandbox. So it also refuses, w
 - when git fails there, or gives no answer in 20 seconds; the message has git's own words. The step: repair what it names, or put
   another git first on PATH, then start again.
 
+**A place the session writes that holds a gateway program.** Launch refuses to start when the
+project, a `[launch] write_to` folder, the spool, the macOS per-user temp folder or phiward's tool
+folder holds, or is inside, a script or folder that `[broker] commands` of your user config names
+by path, or a program the gateway would run from such a folder (or a subfolder) or find by its
+name on the broker's `PATH`. Each link on the way counts, also one in the middle of a chain or
+behind a link to a folder, and so does a path not made yet or spelled in another letter case.
+For a name, so does each place the broker's search reads on the way to it. Launch judges what
+the broker finds, on the `PATH` of the broker that will answer: the one running here; with none
+running, the one the login service records, else your shell's. Doctor says the same. The gateway runs those programs on protected data, and a session
+writes those places as a whole, so it could change one and run its own code there. The message
+names the place, then says: holds, or is inside, a program of [broker] commands or a link on its path, which the gateway runs on protected data, and the session writes it; keep your scripts apart from the places a session writes (the project, [launch] write_to, the spool, phiward's tool folder, the macOS per-user temp folder): move them, set their new place in [broker] commands, run `phiward pin` and restart the broker, or start the tool elsewhere
+
+When the session writes a folder of the broker's `PATH`, launch does not start: a listed
+program, or a name a listed script calls, could be found there first. The message names the
+folder, whose `PATH` it is and the place, then says: a gateway program, or a name it calls, could be found there first; then the step for where that `PATH` comes from:
+- the broker running here: restart the broker from a shell whose PATH leaves that folder out (deactivate the project's environment, or take it off PATH); a broker that runs as the login service gets its PATH from the service file: from such a shell, write it again in your own terminal, `(cd ~ && phiward broker --service --write)`
+- the broker's login service (no broker runs): in your own terminal, from a shell whose PATH leaves that folder out (deactivate the project's environment), write the service again: `(cd ~ && phiward broker --service --write)`
+- this shell (no broker runs, no login service): start the broker and the tool from a shell whose PATH leaves that folder out (deactivate the project's environment, or take it off PATH)
+
+When a folder of that `PATH` holds a link that leads into a place the session writes (a tool
+installed as a link), a listed script that calls it by name would run what the session wrote.
+The message names the link, then says: a listed script that calls it by name would run what the session wrote; remove that link, or keep what it leads to apart from the places a session writes, or start the tool elsewhere
+
+Launch judges each path the broker may look at (a folder of that `PATH`, a link in one, a listed
+program and each folder on its way) by one rule:
+- it leads into, or its way stops at, a place the session writes (one closed to you, which the
+  session could open): launch refuses as above;
+- else you cannot follow it either (a folder only root can enter, a link loop, a link to
+  nothing; a listed folder too): the broker, which runs as you, finds nothing there, and launch starts;
+- past a folder phiward finds on the way but cannot look into, what lies beyond is unknown:
+  launch skips the path only when you cannot enter that folder either;
+- else, when phiward cannot tell (another error, such as one of an NFS home; a folder you can
+  enter but not list, whose links launch cannot see), launch does not start. For a folder, the
+  message names it, then says: so it cannot tell whether the session writes it; make that folder readable to you, or take it off that PATH: and the step above. For a link, it names the link, then
+  says: though you can, so it cannot tell whether it leads into a place the session writes; make the folders on its way readable to you, or remove that link
+
+Launch judges this with your groups. A broker started from a shell with another group (`newgrp`,
+`sg`) may enter a folder that you cannot: start the broker and the tool from the same shell.
+
+When no broker runs and the login service's file is there but cannot be read (or records no
+PATH), launch does not start: what that broker would search is unknown. The message names the
+file, then says: write the file again in your own terminal (`(cd ~ && phiward broker --service --write)`), or start the broker yourself
+
+When the broker that answers runs on another host (login nodes that share your home folder and
+the spool), launch cannot see its `PATH`: it judges the programs listed by path, not the folders
+of that `PATH`, and starts with a NOTE: the broker that answers runs on another host, so launch cannot check its PATH, nor the programs of [broker] commands it finds there by name; run `phiward doctor` on that host, or start the broker here
+
+When phiward cannot look at the way (a folder you can enter but not list, an error other than
+the ones above), launch does not start either. The message names the place, then says: on the way to a program of [broker] commands, so it cannot tell whether the session could change that program; make that way readable to you, or take the entry out of [broker] commands, run `phiward pin` and restart the broker
+
+A path in a project's own `.phiward.toml` list does not count: that list only narrows which
+programs run (with no user list, any program may run anyway), and `phiward pin` does not approve
+it.
+
 **A `[launch] write_to` folder the session may not write** (a link, a file, a folder above or
 inside a protected path, your home or a dot-folder in it, a `PATH` folder, the spool, a
 `[broker] write_to` folder). The message names the entry and why, and ends:
 ; fix or remove it in [launch] write_to of the user config
 
-An entry that does not exist is skipped with a NOTE. With a listed folder, `--tool claude` gets
+One that holds or is inside a `[broker] commands` program gets the message of the gateway program
+above. An entry that does not exist is skipped with a NOTE. With a listed folder, `--tool claude` gets
 `--add-dir` after your arguments, so a `--` among them is refused with the message below, on
 every platform. Details: [launch.md](launch.md#more-folders-to-write).
 
@@ -332,12 +387,13 @@ them too ([threat-model.md](threat-model.md)).
 ## The gateway: `phiward run` and `phiward copy`
 
 **A program not on the broker's PATH.** The broker keeps the PATH of the terminal that started
-it. Doctor warns about each listed program it does not find there. Start the broker again from a
+it, and finds the listed programs on it once, when it starts. Doctor warns about each listed program it does not find there. Start the broker again from a
 terminal where the program works (after `conda activate`), or list the program by its full path.
 A program you do not use (setup's `@genomics` lists several): remove it from `[broker] commands`.
 
 **The config changed.** The broker refuses requests after any change to the config, the pins or
-the listed programs. Restart the broker. `phiward doctor` warns when the running broker's config
+the listed programs (one changed, or one added to a listed folder or earlier on the broker's
+PATH). Check the change, run `phiward pin`, and restart the broker. `phiward doctor` warns when the running broker's config
 is not the current one, and says when it cannot tell (an older broker).
 
 **A copy out of a root.** A copy may not take protected data out of the protected folders:

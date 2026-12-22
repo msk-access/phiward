@@ -91,7 +91,7 @@ class _Spool:
 def _broker_refusal(tree, monkeypatch):
     from phiward import broker
     b = broker.Broker(_Spool(), io.StringIO())
-    monkeypatch.setattr(broker, "config_print", lambda: "changed")
+    monkeypatch.setattr(broker, "config_print", lambda path=None: "changed")
     out = io.StringIO()
     code = b.execute("r1", {"cmd": "run",
                             "args": ["--", "cat", str(tree / "phi" / "FAKE-PT-0001.bam")],
@@ -373,7 +373,7 @@ def test_each_gateway_request_gets_one_entry(tree, monkeypatch, case, want):
     else:
         # the command's own checks of its cancel marker, while it runs
         monkeypatch.setattr(run, "execute",
-                            lambda args, cwd, env, out, cancelled: ran.append(1) or
+                            lambda args, cwd, env, out, cancelled, programs=None: ran.append(1) or
                             (130 if cancelled() else 0))
     fd = os.open(str(tree / "out.log"), os.O_WRONLY | os.O_CREAT, 0o600)
     b.run_job("r1", fd)

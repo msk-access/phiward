@@ -133,9 +133,9 @@ def test_program_path_is_the_running_broker_s(tree, monkeypatch):
     monkeypatch.setattr(brk, "command_env", lambda: {"PATH": "/usr/bin:/bin"})
     brk.write_status()
     monkeypatch.setattr(brk, "command_env", lambda: {"PATH": "/this/process/bin"})
-    assert brk.program_path() == "/this/process/bin"  # no heartbeat: no broker runs
+    assert brk.broker_path() == ("/this/process/bin", "shell")  # no heartbeat: no broker runs
     (spool / "broker.alive").write_text("")
-    assert brk.program_path() == "/usr/bin:/bin"
+    assert brk.broker_path() == ("/usr/bin:/bin", "here")
 
 
 def test_the_broker_s_path_keeps_only_safe_folders(tree, monkeypatch):
@@ -149,8 +149,10 @@ def test_the_broker_s_path_keeps_only_safe_folders(tree, monkeypatch):
     monkeypatch.setattr(brk, "command_env", lambda: {"PATH": f"{shared}:/usr/bin:relative"})
     brk.write_status()
     (spool / "broker.alive").write_text("")
-    assert brk.program_path() == "/usr/bin"
+    # the PATH as the broker searches it (it filtered its own at its start: command_env), so
+    # pin approves what the broker runs; never another filter in the reader's folder
+    assert brk.broker_path() == (f"{shared}:/usr/bin:relative", "here")
     os.chmod(config.status_path(), 0o644)  # not the broker's own private file any more
     monkeypatch.setattr(brk, "command_env", lambda: {"PATH": "/this/process/bin"})
-    assert brk.program_path() == "/this/process/bin"
+    assert brk.broker_path() == ("/this/process/bin", "shell")  # its file is not trusted
     assert st_.S_IMODE(os.stat(config.status_path()).st_mode) == 0o644

@@ -352,7 +352,9 @@ For `phiward run --remote HOST -- CMD` ([hpc.md](hpc.md)). User config only.
     the home folder or above it, a dot-folder of the home folder, in `~/Library`, is, holds or is
     inside a `PATH` folder (your home folder on `PATH` makes that every folder in it; an empty,
     relative or `..` `PATH` entry refuses every folder), holds a phiward file (the config, the
-    spool), or overlaps a `[broker] write_to` folder or a credential. On Linux that refuses `/tmp`: it holds the default
+    spool), or overlaps a `[broker] write_to` folder or a credential. It also refuses one that
+    holds or is inside a program the gateway runs for `[broker] commands`, a link on its way,
+    or a folder of the broker's `PATH` or what a link there leads to ([refusals.md](refusals.md)). On Linux that refuses `/tmp`: it holds the default
     Kerberos ticket cache.
   - Not `[broker] write_to`: that one is the gateway's grant to write *inside* roots, hidden
     from a session; this one is what the session itself writes, and may never overlap a root or
@@ -415,19 +417,35 @@ The grants. Nothing asks the operator at run time: what is not written here is r
   When it is set, any other program is refused. A listed program starts in a private folder, not
   in the agent's: give paths in full. You approve the listed programs as they are:
   `phiward setup` does it when it writes the config, and `phiward pin` does it again. The broker
-  runs no listed program whose content differs from what you approved, and stops when one
-  changes while it runs. After you update a listed program, check it and run `phiward pin`, then
+  runs no listed program whose content differs from what you approved, and refuses requests
+  when one changes while it runs. After you update a listed program, check it and run `phiward pin`, then
   restart the broker. Approval is per node, in the node's own pins file
   (`pinned/<node>.toml` next to the config): the node is named by its host name, or on macOS by
   the computer's local host name only (System Settings > General > Sharing > Local hostname),
   which does not change with Wi-Fi or a VPN. A node with no such name approves nothing, and
   `phiward pin` there says so. Nodes that share your home folder each write only their own
   file. Run `phiward pin` on each node that runs a broker.
-  Approval covers every file of a listed folder and its subfolders, so keep
-  a script's helpers there; a folder with more than 2000 files is never approved. Files and
+  Approval covers every file of a listed folder and its subfolders, also those behind a link to
+  a folder there, so keep a script's helpers there; a folder with more than 2000 files is never
+  approved (the message names the folder or link where the count passed), nor is one with a
+  subfolder phiward cannot read. The broker finds the listed programs once, when it starts, on
+  the PATH it has then, and gives every command that PATH: a program or folder added later
+  runs only after `phiward pin` and a restart. Only this user config's list is approved; a
+  project's `.phiward.toml` list only narrows what runs. Files and
   folders named by path, and listed programs you own, are protected from agent writes
-  (`(cd ~ && phiward install claude --user --write)`). `pin` and `doctor` find the programs on the running
-  broker's `PATH`, and name any that are new, changed or not installed. **Set it when you work with real patient data**: without it, code
+  (`(cd ~ && phiward install claude --user --write)`; run it again after you change the list).
+  `phiward launch` does not start when a place the session writes (the project, a `[launch]
+  write_to` folder, the spool, phiward's tool folder, the macOS per-user temp folder) holds or
+  is inside a file or folder named here, a program found in such a folder or by its name, a
+  link on its path, or a folder of the broker's `PATH`: keep your scripts where no session
+  writes. Launch, `pin` and `doctor` take the `PATH` of the broker that will answer: the one
+  running here, else the one the login service records, else your shell's. A broker started
+  later with another `PATH` is judged only by the approvals: it refuses every request when a
+  listed program differs from them. A broker on another host (login nodes that share your
+  home): launch cannot see its `PATH` and says so in a NOTE; run `phiward doctor` on that host.
+  A listed name whose letters are stored in another Unicode form (macOS) is not found: it is
+  "not installed", and the broker refuses it. `pin` and `doctor` name the programs that are
+  new, changed or not installed. **Set it when you work with real patient data**: without it, code
   that the agent writes can run on protected data and print what it reads in a form masking
   does not catch (for example encoded). A program that runs other code it is given (an
   interpreter, a shell, `git`, `find`, `xargs`, `make`, `sort`, a workflow engine) undoes the
