@@ -759,13 +759,15 @@ def test_a_git_a_session_can_write_is_never_run(tree, monkeypatch, where):
 
 
 @needs_git
-@pytest.mark.parametrize("own", ["your-config", "your-environment"])
+@pytest.mark.parametrize("own", ["home", "xdg", "environment"])
 def test_what_you_set_for_git_does_not_stop_launch(tree, own):
-    """A broken `~/.gitconfig` or `GIT_*` variable says nothing about the repository."""
+    """Your own broken git config or `GIT_*` variable says nothing about the repository."""
     repo, _names = _repo(tree, "ordinary")
-    env = {"GIT_CONFIG_PARAMETERS": "'broken"} if own == "your-environment" else {}
-    if not env:
-        (tree / "home" / ".gitconfig").write_text("[core\n")
+    env = {"home": {}, "xdg": {"XDG_CONFIG_HOME": str(tree / "xdg")},
+           "environment": {"GIT_CONFIG_PARAMETERS": "'broken"}}[own]
+    (tree / "xdg" / "git").mkdir(parents=True)
+    if own != "environment":
+        (tree / {"home": "home/.gitconfig", "xdg": "xdg/git/config"}[own]).write_text("[core\n")
     r = subprocess.run(["git", "config", "--file", str(repo / ".git" / "config"), "--list"],
                        env=dict(os.environ, **env), capture_output=True)
     assert r.returncode != 0
@@ -774,16 +776,34 @@ def test_what_you_set_for_git_does_not_stop_launch(tree, own):
 
 @needs_git
 @pytest.mark.parametrize("text,cause", [
-    ("printf 'no version \\033[2Kset%05000d' 1 >&2; exit 126", "no version \\x1b[2Kset000"),
-    ("exit 3", "exit 3"), (None, "OSError")], ids=["it-says-why", "it-says-nothing", "no-start"])
+    ("printf 'ld.so: x\\nno version \\033[2Kset%05000d' 1 >&2; exit 126",
+     "(ld.so: x no version \\x1b[2Kset000"),
+    ('echo "$PWD $GIT_CONFIG_NOSYSTEM" >&2; exit 1', "(/ 1)"),  # no repository, no system config
+    ("exit 3", "(exit 3)"), (None, "(Exec format error)"), ("exec sleep 60", "(no answer in 1 s)")],
+    ids=["it-says-why", "where-it-runs", "it-says-nothing", "no-start", "it-hangs"])
 def test_a_git_that_fails_is_the_cause_the_refusal_names(tree, monkeypatch, text, cause):
     monkeypatch.setattr("phiward.claude_settings._temp_roots", list)
+    if text and "sleep" in text:
+        monkeypatch.setattr("phiward.wholetool.GIT_SECONDS", 1)
     repo, _names = _repo(tree, "ordinary")
     path = _git_stub(tree / "x", text or "")
     if text is None:
         (tree / "x" / "git").write_bytes(b"\0")
     why = _effect(repo, PATH=path)
     assert cause in why and "PATH" in why and why.isprintable() and len(why) < 600, why
+
+
+@needs_git
+@pytest.mark.parametrize("text", [
+    '{"sandbox": {"filesystem": {"allowWrite": ["/x\\u0000y"]}}}',
+    '{"permissions": {"additionalDirectories": ["/x\\ud800y"]}}', "[" * 200000],
+    ids=["no-path", "not-utf-8", "too-deep"])
+def test_claude_settings_that_cannot_be_judged_refuse_with_the_cause(tree, text):
+    """What an agent may write is not known then, so neither is whether the git is safe to run."""
+    repo, _names = _repo(tree, "ordinary")
+    (tree / "home" / ".claude").mkdir(exist_ok=True)
+    (tree / "home" / ".claude" / "settings.json").write_text(text)
+    assert "settings of Claude Code" in _effect(repo)
 
 
 @needs_git
@@ -844,20 +864,48 @@ def test_launch_refuses_before_it_makes_anything_and_starts_where_it_says(tree, 
         assert (r.returncode, r.stdout) == (0, ""), r.stderr
 
 
+def _doctor(tree, repo, platform="linux"):
+    from phiward import config, doctor
+    return "\n".join(doctor.launch_report(
+        str(repo), str(tree / "home"), config.load(str(repo)), platform=platform,
+        version=(2, 1, 300), installed=True))
+
+
 @needs_git
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
 def test_doctor_says_it_before_a_launch(tree, monkeypatch, platform):
-    """Not with a PATH folder in the project (launch refuses that first): doctor would run the
-    `git` a session put there."""
-    from phiward import config, doctor
+    """Not with a PATH folder in the project: launch refuses that first."""
     repo, _names = _repo(tree, "work-tree-elsewhere")
-    out = "\n".join(doctor.launch_report(str(repo), str(tree / "home"), config.load(str(repo)),
-                                         platform=platform, version=(2, 1, 300), installed=True))
-    assert ("core.worktree" in out) == (platform == "linux"), out
-    (repo / "bin").mkdir()
-    (repo / "bin" / "git").write_text(f"#!/bin/sh\ntouch {tree}/ran\n")
-    (repo / "bin" / "git").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{repo / 'bin'}{os.pathsep}{os.environ['PATH']}")
-    doctor.launch_report(str(repo), str(tree / "home"), config.load(str(repo)),
-                         platform=platform, version=(2, 1, 300), installed=True)
-    assert not (tree / "ran").exists()
+    assert ("core.worktree" in _doctor(tree, repo, platform)) == (platform == "linux")
+    monkeypatch.setenv("PATH", f"{repo}{os.pathsep}{os.environ['PATH']}")
+    assert "core.worktree" not in _doctor(tree, repo, platform)
+
+
+@needs_git
+@pytest.mark.parametrize("linked", [True, False], ids=["linked-into-it", "on-PATH-itself"])
+def test_doctor_does_not_run_a_git_in_a_write_to_folder(tree, monkeypatch, linked):
+    """As launch: a listed folder on PATH is refused before git is looked for."""
+    from phiward import config
+    monkeypatch.setattr("phiward.claude_settings._temp_roots", list)
+    repo, _names = _repo(tree, "ordinary")
+    monkeypatch.setenv("PATH", _git_stub(tree / "x", f"touch {tree / 'ran'}"))
+    if linked:
+        (tree / "sib").mkdir()
+        (tree / "x" / "git").rename(tree / "sib" / "git")
+        (tree / "x" / "git").symlink_to(tree / "sib" / "git")
+    with open(config.user_config_path(), "a") as fh:
+        fh.write(f"\n[launch]\nwrite_to = ['{tree / ('sib' if linked else 'x')}']\n")
+    out = _doctor(tree, repo)
+    assert not (tree / "ran").exists(), out
+    assert ("session can change the one first on PATH" in out) == linked, out
+    assert ("it holds a folder on PATH" in out) != linked, out
+
+
+@needs_git
+@linux
+@needs_confine
+def test_a_wrapped_server_starts_where_a_session_does_not(tree):
+    """Its git folders are read-only as a whole, so launch makes no `commondir` for it."""
+    _repo(tree, ".bare")
+    rc, out = _launch(tree, "print('STARTED')", ENTRY)
+    assert rc == 0 and "STARTED" in out, out

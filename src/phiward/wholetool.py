@@ -1054,8 +1054,10 @@ COMMONDIR_BARE_STEP = ("start in a clone of that repository, or in a linked work
                        "session there can read with git, but not commit)")
 COMMONDIR_TREE_STEP = "start in a clone of that repository"
 COMMONDIR_REFTABLE_STEP = "start in a clone made with `git clone --ref-format=files`"
-COMMONDIR_NO_GIT = ("launch reads {}/config with git, but {}; put a git that no session can write "
-                    "first on PATH, then start again")
+COMMONDIR_NO_GIT = "launch reads {}/config with git, but {}, then start again"
+COMMONDIR_GIT_STEP = "put a git that no session can write first on PATH"
+COMMONDIR_SETTINGS_STEP = "repair the settings of Claude Code"
+GIT_SECONDS = 20  # for one `git config` on one file
 COMMONDIR_UNREAD = ("launch reads {}/config with git, but git fails there ({}); repair what it names, "
                     "or put another git first on PATH, then start again")
 # git's spellings; launch takes any other as "bare", and as "the extension is not on"
@@ -1106,12 +1108,19 @@ def _git_program(project: str, listed: Sequence[str], env: Dict[str, str]) -> Tu
     sandbox."""
     found = shutil.which("git", path=env.get("PATH") or os.defpath)
     if not found:
-        return "", "git is not on PATH"
-    found = os.path.join(os.getcwd(), found)
+        return "", f"git is not on PATH; {COMMONDIR_GIT_STEP}"
     writes = [os.path.realpath(p) for p in [config.spool_dir(env)] + list(listed)]
-    writes += claude_settings.agent_writable(project, _real_home(env))
+    try:
+        writes += claude_settings.agent_writable(project, _real_home(env))
+        if b"\0" in b"".join(os.fsencode(w) for w in writes):  # Python 3.9 takes one silently
+            raise ValueError("a NUL")
+    except (ValueError, RecursionError) as exc:
+        return "", ("the settings of Claude Code name a folder that is no path, or nest too deep "
+                    f"({type(exc).__name__}), so it cannot tell which programs a session can "
+                    f"change; {COMMONDIR_SETTINGS_STEP}")
     if claude_settings._agent_can_change(found, writes):
-        return "", "a session can change the one first on PATH (`command -v git` names it)"
+        return "", ("a session can change the one first on PATH (`command -v git` names it); "
+                    + COMMONDIR_GIT_STEP)
     return found, ""
 
 
@@ -1123,18 +1132,21 @@ def _run_git(git: str, args: Sequence[str], env: Dict[str, str]) -> Tuple[bytes,
     own.update(HOME=os.devnull, XDG_CONFIG_HOME=os.devnull, GIT_CONFIG_NOSYSTEM="1", LC_ALL="C")
     try:
         r = subprocess.run([git] + list(args), stdin=subprocess.DEVNULL, capture_output=True,
-                           timeout=20, cwd="/", env=own)
-    except (OSError, subprocess.SubprocessError) as exc:
-        return b"", type(exc).__name__
+                           timeout=GIT_SECONDS, cwd="/", env=own)
+    except subprocess.TimeoutExpired:
+        return b"", f"no answer in {GIT_SECONDS} s"
+    except OSError as exc:
+        return b"", exc.strerror or type(exc).__name__
     if r.returncode == 0:
         return r.stdout, ""
-    said = os.fsdecode(r.stderr).strip().split("\n")[0][:200]
-    return b"", carryover._esc(said) or f"exit {r.returncode}"
+    said = " ".join(os.fsdecode(r.stderr).split())  # all of it: a loader's line may come first
+    return b"", carryover._esc(said)[:300] or f"exit {r.returncode}"
 
 
 def _git_settings(git: str, path: str, env: Dict[str, str]) -> Tuple[Dict[str, str], str]:
     """The settings of one git config file as git reads them to open a repository: the last value
-    wins, no include is followed (`--file`), a key without a value is "true"; or why they cannot be read."""
+    wins, no include is followed (`--file`), a key without a value is "true"; or why they cannot
+    be read."""
     if not os.path.lexists(path):
         return {}, ""
     out, why = _run_git(git, ["config", "--file", path, "--null", "--list"], env)
