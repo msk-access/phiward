@@ -657,6 +657,9 @@ REPOS = {
                                 "git config include.path more", ".", ""),
     "extension-is-on": ("git init -q . && git config core.bare true && "
                         "git config extensions.worktreeConfig true", ".", ""),
+    "extension-is-off-in-another-spelling": (
+        "git init -q . && git config core.bare true && git config extensions.worktreeConfig 00",
+        ".", "core.bare"),
     "work-tree-elsewhere": ("mkdir ct && echo x > ct/f && git init -q . && "
                             "git config core.worktree ../ct && git add -A && git commit -q -m a",
                             ".", "core.worktree"),
@@ -669,7 +672,7 @@ REPOS = {
     "commondir-is-there": ("git init -q . && git config core.worktree /nowhere && "
                            "printf . > .git/commondir", ".", "core.worktree"),
     "config-git-cannot-read": ("git init -q . && printf '[core' > .git/config", ".",
-                               "cannot read"),
+                               "bad config line"),
 }
 
 
@@ -688,10 +691,10 @@ def _repo(tree, case):
     return (tree / "repo" / start).resolve(), names
 
 
-def _effect(project, **env):
+def _effect(project, listed=(), **env):
     from phiward import wholetool
     return wholetool.commondir_effect(str(project), wholetool.git_dirs_in(str(project)),
-                                      dict(os.environ, **env))
+                                      dict(os.environ, **env), listed)
 
 
 @needs_git
@@ -707,7 +710,7 @@ def test_launch_refuses_where_its_commondir_changes_what_git_does(tree, case):
     why = _effect(project)
     assert (names in why) if names else why == "", why
     if names.startswith("core.") or names == "reftable":
-        assert "clone" in why and ("linked worktree" in why) == (names == "core.bare"), why
+        assert "start in a clone" in why and ("but not commit" in why) == (names == "core.bare"), why
 
 
 def _git_stub(folder, text):
@@ -718,7 +721,8 @@ def _git_stub(folder, text):
 
 
 @needs_git
-def test_a_git_before_2_20_ignores_the_settings_also_with_the_extension_on(tree):
+def test_a_git_before_2_20_ignores_the_settings_also_with_the_extension_on(tree, monkeypatch):
+    monkeypatch.setattr("phiward.claude_settings._temp_roots", list)  # the test runs in one
     repo, _names = _repo(tree, "extension-is-on")
     path = _git_stub(tree / "old", '[ "$1" = --version ] && echo git version 2.18.4 && exit\n'
                                    f'exec {shutil.which("git")} "$@"')
@@ -726,22 +730,60 @@ def test_a_git_before_2_20_ignores_the_settings_also_with_the_extension_on(tree)
 
 
 @needs_git
-@pytest.mark.parametrize("where", ["none", "linked-into-the-project", "spool"])
-def test_a_git_a_session_can_write_is_never_run(tree, where):
-    """launch and doctor read the config with git outside the sandbox: not with one a session can
-    write (also behind a link in a PATH folder outside the project). Without a git, refused."""
+@pytest.mark.parametrize("where", ["none", "linked-into-the-project", "spool", "write-to", "temp",
+                                   "allow-write"])
+def test_a_git_a_session_can_write_is_never_run(tree, monkeypatch, where):
+    """launch and doctor read the config with git outside the sandbox: not with one that a session,
+    of launch or of Claude Code's own sandbox, can write (also behind a link in a PATH folder
+    outside the project). Without a git, refused."""
+    monkeypatch.setattr("phiward.claude_settings._temp_roots",
+                        lambda: [str(tree / "x")] if where == "temp" else [])
     repo, _names = _repo(tree, "ordinary")
-    mark, env = tree / "ran", {"PATH": str(tree / "nothing")}
-    if where == "spool":
-        env = {"PATH": _git_stub(tree / "spool", f"touch {mark}"),
-               "PHIWARD_SPOOL": str(tree / "spool")}
+    mark, listed = tree / "ran", []
+    env = {"PATH": _git_stub(tree / "x", f"touch {mark}")}
+    if where == "none":
+        env["PATH"] = str(tree / "nothing")
+    elif where == "spool":
+        env["PHIWARD_SPOOL"] = str(tree / "x")
+    elif where == "write-to":
+        listed = [str(tree / "x")]
+    elif where == "allow-write":
+        (tree / "home" / ".claude").mkdir(exist_ok=True)
+        (tree / "home" / ".claude" / "settings.json").write_text(json.dumps(
+            {"sandbox": {"filesystem": {"allowWrite": [str(tree / "x")]}}}))
     elif where == "linked-into-the-project":
-        _git_stub(repo / "tools", f"touch {mark}")
-        (tree / "out").mkdir()
-        (tree / "out" / "git").symlink_to(repo / "tools" / "git")
-        env["PATH"] = f"{tree / 'out'}{os.pathsep}{os.environ['PATH']}"
-    why = _effect(repo, **env)
+        (tree / "x" / "git").rename(repo / "tool")
+        (tree / "x" / "git").symlink_to(repo / "tool")
+    why = _effect(repo, listed, **env)
     assert not mark.exists() and "PATH" in why, why
+
+
+@needs_git
+@pytest.mark.parametrize("own", ["your-config", "your-environment"])
+def test_what_you_set_for_git_does_not_stop_launch(tree, own):
+    """A broken `~/.gitconfig` or `GIT_*` variable says nothing about the repository."""
+    repo, _names = _repo(tree, "ordinary")
+    env = {"GIT_CONFIG_PARAMETERS": "'broken"} if own == "your-environment" else {}
+    if not env:
+        (tree / "home" / ".gitconfig").write_text("[core\n")
+    r = subprocess.run(["git", "config", "--file", str(repo / ".git" / "config"), "--list"],
+                       env=dict(os.environ, **env), capture_output=True)
+    assert r.returncode != 0
+    assert _effect(repo, **env) == ""
+
+
+@needs_git
+@pytest.mark.parametrize("text,cause", [
+    ("printf 'no version \\033[2Kset%05000d' 1 >&2; exit 126", "no version \\x1b[2Kset000"),
+    ("exit 3", "exit 3"), (None, "OSError")], ids=["it-says-why", "it-says-nothing", "no-start"])
+def test_a_git_that_fails_is_the_cause_the_refusal_names(tree, monkeypatch, text, cause):
+    monkeypatch.setattr("phiward.claude_settings._temp_roots", list)
+    repo, _names = _repo(tree, "ordinary")
+    path = _git_stub(tree / "x", text or "")
+    if text is None:
+        (tree / "x" / "git").write_bytes(b"\0")
+    why = _effect(repo, PATH=path)
+    assert cause in why and "PATH" in why and why.isprintable() and len(why) < 600, why
 
 
 @needs_git
@@ -762,11 +804,30 @@ def test_the_refusal_shows_a_folder_name_escaped(tree, name):
 @needs_git
 @linux
 @needs_confine
+def test_the_line_that_names_what_launch_made_is_escaped(tree):
+    (tree / "repo" / "a\nb").mkdir()
+    assert _sh(tree / "repo" / "a\nb", "git init -q .").returncode == 0
+    rc, out = _launch(tree, "print('STARTED')")
+    assert rc == 0 and r"a\nb/.git/commondir" in out and "\nb/.git" not in out, out
+
+
+COMMIT = """
+import subprocess
+g = ["git", "-c", "user.name=x", "-c", "user.email=x@example.invalid"]
+print("STATUS", subprocess.run(g + ["status", "--short"]).returncode, "COMMITTED",
+      subprocess.run(g + ["commit", "-q", "--allow-empty", "-m", "in"]).returncode == 0)
+"""
+
+
+@needs_git
+@linux
+@needs_confine
 @pytest.mark.parametrize("there", [False, True], ids=["fresh", "commondir-there"])
 @pytest.mark.parametrize("case", [".bare", "bare-.git", "work-tree-elsewhere"])
 def test_launch_refuses_before_it_makes_anything_and_starts_where_it_says(tree, case, there):
-    """A linked worktree of the repository, or a clone: launch starts there, also when the
-    repository has a `commondir` already, and git works there after it."""
+    """A clone, or a linked worktree of the repository: launch starts there, also when the
+    repository has a `commondir` already, and git works there after it. In the session git commits
+    in the clone and, as the refusal says, not in the worktree (its git folder is outside)."""
     repo, names = _repo(tree, case)
     if there:
         (repo / (".bare" if case == ".bare" else ".git") / "commondir").write_text(".\n")
@@ -777,8 +838,8 @@ def test_launch_refuses_before_it_makes_anything_and_starts_where_it_says(tree, 
     clone = tree / "clone"
     assert _sh(tree, "git clone -q repo clone").returncode == 0
     for place in [clone] + ([repo / "wt"] if names == "core.bare" else []):
-        rc, out = _launch(tree, "print('STARTED')", cwd=place)
-        assert rc == 0 and "STARTED" in out, out
+        rc, out = _launch(tree, COMMIT, cwd=place)
+        assert rc == 0 and f"STATUS 0 COMMITTED {place == clone}" in out, out
         r = _sh(place, "git commit -q --allow-empty -m b && git status --porcelain -uno")
         assert (r.returncode, r.stdout) == (0, ""), r.stderr
 

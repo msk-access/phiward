@@ -56,15 +56,20 @@ then works otherwise, so launch does not start there. The message begins: launch
 `commondir` in each git folder. It names the setting and where to start:
 
 - `core.bare` is on (a `.bare` folder behind a `.git` file, or a bare `.git`, with worktrees): start
-  in a linked worktree of that repository, or in a clone.
+  in a clone of that repository, or in a linked worktree of it (a session there can read with git,
+  but not commit): its main git folder is outside the project, so you commit in your own terminal.
 - `core.worktree` names another folder: start in a clone of that repository.
 - The refs are in the reftable format: start in a clone made with `git clone --ref-format=files`. Or
   convert the repository once with git's own `git refs migrate --ref-format=files` (git 2.48 or newer,
   no linked worktrees).
 
-Launch reads these settings with git, outside the sandbox. It also refuses, with the cause, when git
-is not on PATH or a session can change it (put a git that no session can write first on PATH, then
-start again), and when git cannot read the config (repair that file, then start again).
+Launch reads these settings with git, outside the sandbox. So it also refuses, with the cause:
+
+- when git is not on PATH, or a session can change the git first on PATH: one in the project, the
+  spool, a `[launch] write_to` folder, a temp folder, or a folder Claude Code's own settings let the
+  agent write. The step: put a git that no session can write first on PATH, then start again.
+- when git fails there; the message has git's own words. The step: repair what it names, or put
+  another git first on PATH, then start again.
 
 **A `[launch] write_to` folder the session may not write** (a link, a file, a folder above or
 inside a protected path, your home or a dot-folder in it, a `PATH` folder, the spool, a
