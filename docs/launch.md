@@ -175,10 +175,13 @@ On Linux, `launch` leaves a `commondir` in each git folder of the project. git t
 as a linked worktree's. `launch` does not start where that matters, and names a place where it does
 ([refusals.md](refusals.md#phiward-launch-mode-b)); `phiward doctor` says so before:
 
-- the config sets `core.bare = true`, or a `core.worktree` that names another folder: git ignores it,
-  and a commit could record the wrong files (not with git 2.20 or newer where
-  `extensions.worktreeConfig` is on: there `launch` starts);
-- the refs are in the reftable format: git cannot commit.
+- the config sets `core.bare = true`, or a `core.worktree` that names another folder: git can ignore
+  it, and a commit could record the wrong files (git 2.20 or newer honours it where
+  `extensions.worktreeConfig` is on; `launch` refuses there too, and
+  [refusals.md](refusals.md#phiward-launch-mode-b) says how to move the setting);
+- the refs are in the reftable format: git cannot commit;
+- phiward cannot be certain what git reads in the config, mostly a file edited by hand. `launch`
+  reads it itself and runs no git; the message names the line and the step.
 
 It also refuses these where the file system takes no `commondir` (some network shares).
 

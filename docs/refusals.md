@@ -120,6 +120,7 @@ your own terminal, outside the session, then start launch again.
 A `.git` file of a worktree whose git folder was pruned names a folder that is no longer there,
 so it gets the "which is not a git folder" message. Its command removes the `.git` file; the
 worktree's folder is then an ordinary folder, to keep or remove.
+
 **A repository where launch's `commondir` would change what git does** (Linux). Launch keeps a
 read-only `commondir` in each git folder of the project, so a session cannot plant one that your own
 git would follow ([launch.md](launch.md#what-commondir-changes-in-git)). In some repositories git
@@ -134,28 +135,43 @@ then works otherwise, so launch does not start there. The message begins: launch
   convert the repository once with git's own `git refs migrate --ref-format=files` (git 2.48 or newer,
   no linked worktrees).
 
-Launch reads these settings with git, outside the sandbox. So it also refuses, with the cause:
+With `extensions.worktreeConfig` on, git 2.20 or newer honours `core.bare` and `core.worktree` also
+with a `commondir` there. Launch does not know which git you use, so it refuses all the same. Move the
+setting, as git's own documentation says, and launch starts. Run the two commands in the
+folder where launch refused, with the git folder the message names (the part before `/config`) in
+place of `GITDIR`. Do not leave `--git-dir` out: git could then change another repository. For
+`core.bare`:
 
-- when git is not on PATH, or a session can change the git first on PATH: one in the project, the
-  spool, a `[launch] write_to` folder, a temp folder, or a folder Claude Code's own settings let the
-  agent write. The step: put a git that no session can write first on PATH, then start again.
-- when that git is a script, and a session can change the program that runs it (the one its `#!`
-  line names, and the one `env` then finds on PATH), or phiward cannot tell: that program is
-  missing or a script itself, the line is longer than 126 characters, `env` has an option or an
-  assignment, or the line names a file to run. A plain wrapper (`#!/bin/sh`) works. The step is
-  the same.
-- when the settings of Claude Code cannot tell which folders an agent may write: an entry that is
-  no path (it holds a NUL or half a character), or a file that nests more than 100 levels deep or
-  is larger than 64 MiB. The step: repair the settings of Claude Code, then start again. A file that is not valid
-  JSON does not stop launch here: Claude Code skips it, so it lets the agent write nowhere.
-- when git fails there, or gives no answer in 20 seconds; the message has git's own words. Also
-  when launch needs git's version (the config sets `extensions.worktreeConfig`) and it is unknown.
-  The step: repair what it names, or put
-  another git first on PATH, then start again.
+```
+git --git-dir=GITDIR config --worktree core.bare true
+git --git-dir=GITDIR config --unset core.bare
+```
 
-For this git, launch leaves out of `LD_LIBRARY_PATH`, `LD_PRELOAD` and `LD_AUDIT` each entry a
-session can change, and each that is empty, relative, holds a `$` or cannot be looked at. The rest
-stays, such as the library folder of a site module.
+For `core.worktree`, with the path the config has now in place of `PATH`:
+
+```
+git --git-dir=GITDIR config --worktree core.worktree PATH
+git --git-dir=GITDIR config --unset core.worktree
+```
+
+`git sparse-checkout` of a recent git has done this already.
+
+Launch and `phiward doctor` read each `config` file themselves and start no git. Where phiward is not
+certain that every git reads the file as it does, launch refuses. The message begins: launch cannot
+be certain what git reads in. It names the file, the cause and the step, then start again:
+
+- a line in a form phiward does not read: one git refuses too (the mark of a merge conflict, a broken
+  section header), or one of the three settings below with a tab inside its value, or a space before a
+  `\` that carries the value on to the next line. The step: repair or remove it, or write it as a plain name = value line.
+- `core.bare` is something else than `true`, `false`, `yes`, `no`, `on`, `off`, `1` or `0`: write true
+  or false. (git takes other numbers too.)
+- `core.worktree` or `extensions.refStorage` has no value: give it one, or remove that line.
+- the `config` is no file phiward can read (a folder, a pipe, no permission), or larger than 4 MiB; repair it.
+
+Where `extensions.refStorage` names something else than `files` or reftable, the message begins:
+launch cannot be certain what git does with the refs of. The step is the one for reftable.
+
+What `git init`, `git clone`, `git submodule` and `git sparse-checkout` write is read.
 
 **A place the session writes that holds a gateway program.** Launch refuses to start when the
 project, a `[launch] write_to` folder, the spool, the macOS per-user temp folder or phiward's tool

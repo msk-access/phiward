@@ -2210,37 +2210,6 @@ def _launch_env() -> Dict[str, str]:
     return out
 
 
-def _loader_entries(var: str, value: str) -> List[str]:
-    """The entries of a loader variable (LOADER_VARS), as the loader splits it: an empty one in
-    LD_LIBRARY_PATH is the current folder."""
-    if var == "LD_LIBRARY_PATH":
-        return value.replace(";", ":").split(":")
-    return [e for e in value.replace(" ", ":").split(":") if e]
-
-
-def loader_env(env: Mapping[str, str], roots: List[str]) -> Dict[str, str]:
-    """`env` for a program phiward starts outside the sandbox: LOADER_VARS keep, in order, only
-    the entries that nothing written in `roots` can change (a site module's folder). Left out
-    too: an empty or relative one, one with a `$` (the loader fills it in), one that cannot be
-    looked at. A name with no `/` in LD_PRELOAD or LD_AUDIT stays: it is found in the system's
-    folders and in what is kept of LD_LIBRARY_PATH. A variable with no entry left is unset."""
-    def keep(var: str, e: str) -> bool:
-        if "$" in e:
-            return False
-        if not e.startswith("/"):
-            return var != "LD_LIBRARY_PATH" and "/" not in e
-        try:
-            return not _agent_can_change(e, roots)
-        except OSError:
-            return False
-    out = dict(env)
-    for var in LOADER_VARS:
-        kept = [e for e in _loader_entries(var, out.pop(var, "")) if keep(var, e)]
-        if kept:
-            out[var] = ":".join(kept)
-    return out
-
-
 def loader_reason(project: str, home: str, env: Optional[Mapping[str, str]] = None
                   ) -> Optional[Reason]:
     """Why a loader variable Claude Code passes bwrap and socat (LOADER_VARS, from `env`, by
@@ -2258,7 +2227,9 @@ def loader_reason(project: str, home: str, env: Optional[Mapping[str, str]] = No
             v = values.get(var)
             if not isinstance(v, str) or not v:
                 continue
-            for e in _loader_entries(var, v):
+            entries = (v.replace(";", ":").split(":") if var == "LD_LIBRARY_PATH" else
+                       [e for e in v.replace(" ", ":").split(":") if e])
+            for e in entries:
                 if var != "LD_LIBRARY_PATH" and "/" not in e:
                     continue
                 if not e.startswith("/"):

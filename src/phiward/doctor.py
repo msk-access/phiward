@@ -1432,12 +1432,11 @@ def launch_report(project: str, home: str, cfg: config.Config,
                   version: Optional[Tuple[int, int, int]] = None,
                   installed: Optional[bool] = None, show: bool = False) -> List[str]:
     """`phiward launch` started in `project`: what its start would refuse, from the checks launch
-    itself runs (wholetool), and what a session there cannot do. It starts nothing but `git config`
-    on the config of each git folder (Linux), and asks nothing again: Claude Code's build is
-    judged from its files, a native binary's version is `version` (what doctor read; when None, a
-    NOTE says only launch can tell), and whether phiward is installed is `installed` (doctor's
-    self-check; None: not known, no line). A PATH entry is named relative to the project unless
-    `show`."""
+    itself runs (wholetool), and what a session there cannot do. It starts nothing and asks
+    nothing again: Claude Code's build is judged from its files, a native binary's version is
+    `version` (what doctor read; when None, a NOTE says only launch can tell), and whether
+    phiward is installed is `installed` (doctor's self-check; None: not known, no line). A PATH
+    entry is named relative to the project unless `show`."""
     import shutil
     from phiward import carryover
     from phiward import wholetool as wt
@@ -1506,8 +1505,7 @@ def launch_report(project: str, home: str, cfg: config.Config,
             refused(f"--tool claude: {exc}")
     if platform.startswith("linux"):
         # launch checks the folder and PATH first, and stops there
-        why = "" if kind or cannot else wt.commondir_effect(real, wt.git_dirs_in(real), env,
-                                                            listed)
+        why = "" if kind or cannot else wt.commondir_effect(real, wt.git_dirs_in(real))
         if why:
             refused(why)
         abi = wt.landlock_abi()

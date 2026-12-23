@@ -548,11 +548,11 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   commit to refs in the reftable format. So `launch` does not start in a repository that sets
   `core.bare = true`, a `core.worktree` that names another folder, or reftable refs, and names a
   place where it does: a clone, or a linked worktree (which cannot commit); `doctor` says so too
-  (docs/refusals.md). A submodule, a linked worktree, and (with git 2.20 or newer) a repository with
-  `extensions.worktreeConfig` on start as before. `launch` now runs `git config` on the config of
-  each git folder in the project, so it needs a git on PATH that no session can write. A git that is
-  a script also needs an interpreter that no session can change, and git gets no entry of
-  `LD_LIBRARY_PATH`, `LD_PRELOAD` or `LD_AUDIT` that a session can change (docs/refusals.md).
+  (docs/refusals.md). A submodule and a linked worktree start as before. `launch` and
+  `doctor` read the config of each git folder themselves and run no git for it. Where phiward is not
+  certain what git reads there (mostly a file edited by hand), `launch` refuses and names the file,
+  the cause and the step. It also refuses `core.bare = true` or another `core.worktree` in a config
+  with `extensions.worktreeConfig` on, whatever the version of git (docs/refusals.md).
   docs/launch.md lists the small changes that stay. Not covered: a nested repository the session
   makes and stages into the index (docs/launch.md). Do not remove the placeholders while a session
   runs. Going back to an older phiward needs no step for them: in a submodule's git folder,
