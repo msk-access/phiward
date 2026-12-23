@@ -18,6 +18,7 @@ may write besides the project.
 
 Made-up trees only (`FAKE-PT-0001`; tests/conftest.py)."""
 
+import errno
 import json
 import os
 import shutil
@@ -31,8 +32,8 @@ from pathlib import Path
 
 import pytest
 
-from helpers import fake_native_claude, needs_confine, tool_py
-from phiward import (carryover, claude_settings, config, confine, doctor, projectscan,
+from helpers import CONFINE_WHY, fake_native_claude, needs_confine, tool_py
+from phiward import (carryover, claude_settings, config, confine, doctor, pathid, projectscan,
                      pseudonymize, service, wholetool)
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
@@ -229,6 +230,567 @@ def test_a_listed_folder_that_may_not_be_written_stops_the_start(tree, monkeypat
     assert not os.path.exists(tool_folder(env)), "a run folder was made"
     if "broker" in case:
         assert "[broker] write_to" in msg.split(STEP)[0].split(str(entry), 1)[1], msg
+
+
+def _script(d, name="count.sh"):
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text("#!/bin/sh\n")
+    return d / name
+
+
+def _linked_in(t, place, name):
+    """A link in a place the session writes to a folder outside it: the gateway follows it at
+    each request, and the session could point it elsewhere."""
+    real = t / "opt" / "tools"
+    _script(real)
+    place.mkdir(parents=True, exist_ok=True)
+    os.symlink(real, place / name)
+    return place / name
+
+
+def _loop(t):
+    """A link loop through the project on the entry's path: realpath cannot follow it."""
+    folder(t, "opt")
+    os.symlink(t / "repo" / "m", t / "opt" / "l")
+    os.symlink(t / "opt" / "l", t / "repo" / "m")
+    return f"{t / 'opt' / 'l' / 'x'}/"
+
+
+def _loop_out(t):
+    """A link loop outside the places the session writes: where the entry leads is unknown."""
+    folder(t, "opt")
+    os.symlink(t / "opt" / "b", t / "opt" / "a")
+    os.symlink(t / "opt" / "a", t / "opt" / "b")
+    return f"{t / 'opt' / 'a' / 'x'}/"
+
+
+def _listed_place(t, entry, place=None):
+    """`[launch] write_to` holds `place` (the entry's own folder by default)."""
+    listed(place or t / "sib")
+    return entry
+
+
+def _temp(t):
+    return f"{wholetool._darwin_user_dir('DARWIN_USER_TEMP_DIR')}/phiward-made-up/x.sh"
+
+
+def _dotdot(t):
+    """`opt/lnk/../tools/` with `opt/lnk` -> `repo/sub`: the kernel follows the link before the
+    `..`, so the gateway's folder is `repo/tools`, not `opt/tools`."""
+    _script(t / "opt" / "tools")
+    _script(t / "repo" / "tools")
+    folder(t, "repo/sub")
+    os.symlink(t / "repo" / "sub", t / "opt" / "lnk")
+    return f"{t / 'opt' / 'lnk'}/../tools/"
+
+
+def _link_out(t):
+    """A listed folder outside the project with a program that is a link to a script in it."""
+    folder(t, "opt/tools")
+    os.symlink(_script(t / "repo"), t / "opt" / "tools" / "count.sh")
+    return f"{t / 'opt' / 'tools'}/"
+
+
+def _bare(t):
+    """A bare name: the broker's PATH folder (`home/bin`, see the test) holds a link to a script
+    in the project."""
+    folder(t, "home/bin")
+    script = _script(t / "repo")
+    script.chmod(0o755)  # what the broker finds on PATH is a program
+    os.symlink(script, t / "home" / "bin" / "count.sh")
+    return "count.sh"
+
+
+def _chain(t, last):
+    """`a -> repo/l -> opt/real/<last>`: a link in the middle of a chain is in the project."""
+    real = t / "opt" / "real"
+    _script(real).chmod(0o755)
+    folder(t, "opt")
+    os.symlink(real / last if last else real, t / "repo" / "l")
+    return t / "repo" / "l"
+
+
+def _chain_bare(t):
+    folder(t, "home/bin")
+    os.symlink(_chain(t, "count.sh"), t / "home" / "bin" / "count.sh")
+    return "count.sh"
+
+
+def _chain_folder(t):
+    folder(t, "home")
+    os.symlink(_chain(t, ""), t / "home" / "scripts")
+    return f"{t / 'home' / 'scripts'}/"
+
+
+def _chain_in_folder(t):
+    folder(t, "opt/tools")
+    os.symlink(_chain(t, "count.sh"), t / "opt" / "tools" / "count.sh")
+    return f"{t / 'opt' / 'tools'}/"
+
+
+def _subfolder_link(t):
+    """A link in a listed folder to a folder of helpers in the project."""
+    _script(t / "opt" / "tools")
+    _script(t / "repo" / "lib", "helper.sh")
+    os.symlink(t / "repo" / "lib", t / "opt" / "tools" / "lib")
+    return f"{t / 'opt' / 'tools'}/"
+
+
+def _shadow(made):
+    """A bare name: the broker's PATH has a folder in the project (not a git work tree) before
+    the one that holds the program, so the session can put its own program there first."""
+    def make(t):
+        _script(t / "home" / "bin").chmod(0o755)
+        if made:
+            folder(t, "repo/pbin")
+        return "count.sh"
+    return make
+
+
+def _earlier_link(t, made):
+    """The broker's PATH: `home/bin0` (holds a link into the project, to a file not made yet or
+    not runnable) before `home/bin` (holds the program). The session could make the file
+    runnable, and the broker would find it first."""
+    _script(t / "home" / "bin").chmod(0o755)
+    folder(t, "home/bin0")
+    if made:
+        _script(t / "repo").chmod(0o644)
+    os.symlink(t / "repo" / "count.sh", t / "home" / "bin0" / "count.sh")
+    return "count.sh"
+
+
+def _path_link(t):
+    """The broker's PATH: `home/bin0` holds `mytool`, a link to a tool in the project (installed
+    by a link), before `home/bin` (holds the listed program, which may call `mytool`)."""
+    _script(t / "home" / "bin").chmod(0o755)
+    folder(t, "home/bin0")
+    os.symlink(_script(t / "repo" / "bin", "mytool"), t / "home" / "bin0" / "mytool")
+    return "count.sh"
+
+
+def _unreadable(t):
+    """A listed folder that can be entered but not read: what it holds cannot be known."""
+    _script(t / "opt" / "tools")
+    (t / "opt" / "tools").chmod(0o311)
+    return f"{t / 'opt' / 'tools'}/"
+
+
+PROJECT = "this folder (the project)"
+CANNOT = None  # the refusal says phiward cannot look at the way
+ON_PATH = "PATH"  # the refusal names a folder of the broker's PATH in a place the session writes
+PATH_LINK = "PATH link"  # the refusal names a link in a folder of the broker's PATH
+UNUSABLE = "the phiward config cannot be used"  # the config check refuses the entry
+# each case: the user list's entry, the project (default: repo), PHIWARD_SPOOL, the place named
+GATEWAY_PLACES = {
+    "a listed script": lambda t: (_script(t / "repo" / "bin"), None, None, PROJECT),
+    "a listed folder": lambda t: (f"{folder(t, 'repo/bin')}/", None, None, PROJECT),
+    "a listed script not made yet": lambda t: (t / "repo" / "bin" / "new.sh", None, None, PROJECT),
+    "inside a listed folder": lambda t: (f"{t / 'tools'}/", folder(t, "tools/proj"), None, PROJECT),
+    "a link in it to a listed folder":
+        lambda t: (f"{_linked_in(t, t / 'repo', 'tools')}/", None, None, PROJECT),
+    "a listed script under a link in it":
+        lambda t: (_linked_in(t, t / "repo", "lk") / "count.sh", None, None, PROJECT),
+    "a link loop through it": lambda t: (_loop(t), None, None, PROJECT),
+    "a [launch] write_to folder that holds a listed script":
+        lambda t: (_listed_place(t, _script(t / "sib" / "bin")), None, None, "[launch] write_to"),
+    "a [launch] write_to folder inside a listed folder":
+        lambda t: (_listed_place(t, f"{t / 'tools'}/", folder(t, "tools/sub")), None, None,
+                   "[launch] write_to"),
+    "a link in the spool to a listed folder":
+        lambda t: (f"{_linked_in(t, t / 'own-spool', 'lk')}/", None, t / "own-spool",
+                   "the spool"),
+    "in the per-user temp folder": lambda t: (_temp(t), None, None, "the per-user temp folder"),
+    "a listed folder not made yet": lambda t: (f"{t / 'repo' / 'new'}/", None, None, PROJECT),
+    "a `..` after a link on the way": lambda t: (_dotdot(t), None, None, PROJECT),
+    "a link in a listed folder into it": lambda t: (_link_out(t), None, None, PROJECT),
+    "a bare name found through a link into it": lambda t: (_bare(t), None, None, PROJECT),
+    "in phiward's tool folder": lambda t: (f"{t / 'home' / '.phiward' / 'tools' / 'x'}/", None,
+                                           None, "phiward's tool folder"),
+    "a bare name through a link chain through it": lambda t: (_chain_bare(t), None, None, PROJECT),
+    "a listed folder through a link chain through it":
+        lambda t: (_chain_folder(t), None, None, PROJECT),
+    "a program in a listed folder through a link chain through it":
+        lambda t: (_chain_in_folder(t), None, None, PROJECT),
+    "a link in a listed folder to a subfolder in it":
+        lambda t: (_subfolder_link(t), None, None, PROJECT),
+    "a PATH folder in it before a bare name": lambda t: (_shadow(True)(t), None, None, ON_PATH),
+    "a PATH folder in it not made yet before a bare name":
+        lambda t: (_shadow(False)(t), None, None, ON_PATH),
+    "a name in an earlier PATH folder that leads into it, not made yet":
+        lambda t: (_earlier_link(t, False), None, None, PROJECT),
+    "a name in an earlier PATH folder that leads into it, not runnable":
+        lambda t: (_earlier_link(t, True), None, None, PROJECT),
+    "a listed script in it spelled in another case":
+        lambda t: (_script(t / "repo" / "bin") and t / "REPO" / "bin" / "count.sh", None, None,
+                   PROJECT),
+    "a listed folder in it spelled in another case":
+        lambda t: (folder(t, "repo/bin") and f"{t / 'REPO' / 'bin'}/", None, None, PROJECT),
+    "a link in an earlier PATH folder into it, for a name a script calls":
+        lambda t: (_path_link(t), None, None, PATH_LINK),
+    "a listed name with a NUL": lambda t: ('"/x\\u0000y/"', None, None, UNUSABLE),
+    "a listed folder that cannot be read": lambda t: (_unreadable(t), None, None, CANNOT)}
+
+
+@pytest.mark.parametrize("case", sorted(GATEWAY_PLACES))
+def test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start(
+        tree, case, monkeypatch):
+    """The gateway runs the programs of the user's `[broker] commands` on protected data; a
+    session that could change one, or a link on its path, would run its own code there. Launch
+    refuses to start, and doctor says the same."""
+    if "temp" in case and sys.platform != "darwin":
+        pytest.skip("the per-user temp folder is a write place on macOS only")
+    if "cannot be read" in case and os.geteuid() == 0:
+        pytest.skip("root reads every folder")
+    if "case" in case and pathid.case_sensitive(str(tree)):
+        pytest.skip("the volume tells letter case apart: another case is another file")
+    from phiward import broker
+    path = str(tree / "home" / "bin")
+    if "PATH folder" in case:
+        path = f"{tree / 'repo' / 'pbin'}:{path}"
+        if "earlier" in case:
+            path = f"{tree / 'home' / 'bin0'}:{tree / 'home' / 'bin'}"
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": path})
+    entry, cwd, spool, name = GATEWAY_PLACES[case](tree)
+    quoted = entry if str(entry).startswith('"') else f"'{entry}'"  # a basic string: escapes
+    user(f"[broker]\ncommands = [{quoted}]\n")
+    project = cwd or tree / "repo"
+    env = dict(os.environ, **({"PHIWARD_SPOOL": str(spool)} if spool else {}))
+    with pytest.raises(wholetool.LaunchError) as exc:
+        build(tree, cwd=project, env=env)
+    msg = str(exc.value)
+    if name is CANNOT:
+        head, tail = wholetool.COMMAND_LOOK.split("{}")
+        assert msg.startswith(head) and msg.endswith(tail), msg
+    elif name is UNUSABLE:
+        assert msg.startswith(UNUSABLE) and "NUL" in config.load(str(project)).problem, msg
+        return
+    elif name is PATH_LINK:
+        head = wholetool.PATH_LINK.split("{}")[0]
+        assert msg.startswith(head + str(tree / "home" / "bin0" / "mytool")), msg
+        assert PROJECT in msg, msg
+    elif name is ON_PATH:
+        assert " is on the PATH of " in msg and wholetool.PATH_STEPS["shell"][1] in msg, msg
+    else:
+        tail = wholetool.COMMAND_STEP.split("{}")[1]
+        assert msg.startswith(name) and msg.endswith(tail), msg
+    assert not os.path.exists(tool_folder(env)), "a run folder was made"
+    lines = doctor.launch_report(str(project), str(tree / "home"), config.load(str(project)),
+                                 env)
+    assert any("launch would refuse" in x and msg in x for x in lines), lines
+
+
+def _service_file(tree, path):
+    """A login service whose recorded PATH is `path`, as `phiward broker --service` writes it."""
+    from phiward import service
+    f = Path(service.service_file(str(tree / "home")))
+    f.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "darwin":
+        import plistlib
+        f.write_bytes(plistlib.dumps({"Label": service.LABEL,
+                                      "EnvironmentVariables": {"PATH": path}}))
+    else:
+        f.write_text(f'[Service]\nEnvironment="PATH={path}"\n')
+
+
+BROKER_PATHS = {  # where the PATH of the broker that will answer comes from: its source word
+    "a broker here": "here", "the login service": "service", "this shell": "shell",
+    "an unreadable login service file": None, "a garbled login service file": None,
+    "an oversized login service file": None}
+
+
+@pytest.mark.parametrize("which", sorted(BROKER_PATHS))
+def test_launch_judges_the_path_of_the_broker_that_will_answer(tree, monkeypatch, which):
+    """The broker's PATH as it searches it: a broker here's as it wrote it (not filtered again
+    in this folder), else the login service's recorded one, else this shell's; the step fits
+    where it comes from. A service file that is there but cannot be read refuses: what that
+    broker would search is unknown."""
+    if "unreadable" in which and os.geteuid() == 0:
+        pytest.skip("root reads every file")
+    from phiward import broker
+    _script(tree / "home" / "bin").chmod(0o755)
+    folder(tree, "repo/pbin")
+    path = f"{tree / 'repo' / 'pbin'}:{tree / 'home' / 'bin'}"
+    shell = path if which == "this shell" else "/usr/bin:/bin"
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": shell})
+    if which == "a broker here":
+        monkeypatch.setattr(broker, "_serving", lambda spool: (
+            "here", {"path": "/usr/bin", "path_written": path}))
+    elif "service" in which:
+        _service_file(tree, path)
+    f = Path(service.service_file(str(tree / "home")))
+    if "unreadable" in which:
+        f.chmod(0)
+    elif "garbled" in which:
+        f.write_bytes(b"<?xml version='1.0'?><plist><dict><key>" if sys.platform == "darwin"
+                      else b"\xff\xfe[Service]\n")
+    elif "oversized" in which:  # past what phiward reads: the rest is unknown
+        f.write_bytes(f.read_bytes() + b"\n" * (1 << 20))
+    user("[broker]\ncommands = ['count.sh']\n")
+    with pytest.raises(wholetool.LaunchError) as exc:
+        build(tree)
+    msg, source = str(exc.value), BROKER_PATHS[which]
+    if source is None:
+        assert msg.endswith(wholetool.SERVICE_UNREAD.split("{}")[-1]), msg
+    else:
+        who, step = wholetool.PATH_STEPS[source]
+        assert msg.startswith(str(tree / "repo" / "pbin")) and who in msg and step in msg, msg
+        if source in ("here", "service"):  # a broker here may be the login service's
+            assert "`(cd ~ && phiward broker --service --write)`" in step, step
+    want = path if source in ("here", "service") else shell
+    assert broker.broker_path() == (want, source or "service unreadable")
+
+
+@needs_confine
+def test_a_broker_on_another_host_gets_a_note(tree, monkeypatch, capsys):
+    """A broker on another host (a spool shared by login nodes) answers: launch cannot see its
+    PATH, so it judges no PATH folder and says so with a step; it still refuses a listed path
+    the session writes, whichever host runs it."""
+    from phiward import broker
+    folder(tree, "repo/pbin")
+    monkeypatch.setattr(broker, "command_env",
+                        lambda env=None: {"PATH": f"{tree / 'repo' / 'pbin'}:/usr/bin:/bin"})
+    monkeypatch.setattr(broker, "_serving", lambda spool: ("on another host", {}))
+    user("[broker]\ncommands = ['count.sh']\n")
+    close(build(tree))
+    assert f"NOTE: {wholetool.OTHER_HOST_NOTE}" in capsys.readouterr().err
+    lines = doctor.launch_report(str(tree / "repo"), str(tree / "home"),
+                                 config.load(str(tree / "repo")), dict(os.environ))
+    assert any(wholetool.OTHER_HOST_NOTE in x for x in lines), lines
+    cfg = Path(os.environ["PHIWARD_CONFIG"])
+    cfg.write_text(cfg.read_text().replace("'count.sh'", f"'{_script(tree / 'repo' / 'bin')}'"))
+    with pytest.raises(wholetool.LaunchError) as exc:
+        build(tree)
+    assert str(exc.value).startswith(PROJECT), str(exc.value)
+
+
+def _shut(t, name, mode=0o000):
+    """A folder with a tool in it, closed to its owner as `mode` says."""
+    d = t / name
+    _script(d, "tool").chmod(0o755)
+    d.chmod(mode)
+    return d
+
+
+def _tool_link(t, target):
+    """`home/bin0/tool`, a link to `target`; the PATH folders before home/bin."""
+    os.symlink(target, folder(t, "home/bin0") / "tool")
+    return [t / "home" / "bin0"]
+
+
+def _closed_tools(t):
+    """phiward's tool folder (a place the session writes), closed: the session could open it."""
+    return _tool_link(t, _shut(t, "home/.phiward/tools") / "tool")
+
+
+def _dead_first(t):
+    """The listed name's first hit: a link into a folder the user cannot enter."""
+    os.symlink(_shut(t, "home/shut") / "tool", folder(t, "home/bin0") / "count.sh")
+    return [t / "home" / "bin0"]
+
+
+def _listed_loop(t):
+    """A listed folder through a link loop outside the places: no one can follow it."""
+    user(f"[broker]\ncommands = ['{_loop_out(t)}']\n")
+    return []
+
+
+def _dark_to_tools(t):
+    """A link through a folder that can be entered but not listed, on to phiward's tool folder,
+    not made yet: once launch makes it, the session writes where the link leads."""
+    dark = folder(t, "home/dark")
+    os.symlink(t / "home" / ".phiward" / "tools" / "x", dark / "l")
+    dark.chmod(0o311)
+    return _tool_link(t, dark / "l")
+
+
+def _dark_to_closed_project(t):
+    """A link through a folder that can be entered but not listed, on into a closed folder in
+    the project: the session could open it and put a program there."""
+    dark = folder(t, "home/dark")
+    _shut(t, "repo/shut")
+    os.symlink(t / "repo" / "shut" / "bin", dark / "l")
+    dark.chmod(0o311)
+    return _tool_link(t, dark / "l")
+
+
+def _dotdot_closed(t):
+    """A PATH entry through phiward's closed tool folder, then `..` out of it, to nothing."""
+    _shut(t, "home/.phiward/tools")
+    return [t / "home" / ".phiward" / "tools" / "sub" / ".." / ".." / ".." / "nobin"]
+
+
+def _listed_shut(t):
+    """A listed folder only root can enter, outside the places: the broker finds nothing."""
+    user(f"[broker]\ncommands = ['{_shut(t, 'opt/shut')}/']\n")
+    return []
+
+
+def _file_entry(t):
+    (t / "home" / "afile").write_text("")
+    return [t / "home" / "afile"]
+
+
+# each case: the PATH folders before home/bin, given the tree; whether launch starts (a link
+# through a folder that can be entered but not listed: phiward follows it where it can open such
+# a folder, Linux; on macOS it cannot, and cannot tell)
+UNFOLLOWED = {
+    "a link into a folder the user cannot enter":
+        (lambda t: _tool_link(t, _shut(t, "home/shut") / "tool"), True),
+    "a link loop": (lambda t: _tool_link(t, "tool"), True),
+    "a PATH folder the user cannot enter": (lambda t: [_shut(t, "home/shut")], True),
+    "a link into phiward's closed tool folder": (_closed_tools, False),
+    "a PATH folder that is a link loop": (lambda t: [_tool_link(t, "tool")[0] / "tool"], True),
+    "a link through a folder that can be entered but not listed":
+        (lambda t: _tool_link(t, _shut(t, "home/dark", 0o311) / "tool"), sys.platform != "darwin"),
+    "a PATH folder that can be entered but not listed": (lambda t: [_shut(t, "home/dark", 0o311)],
+                                                          False),
+    "a PATH folder that is a link to nothing":
+        (lambda t: [_tool_link(t, t / "home" / "gone")[0] / "tool"], True),
+    "a PATH entry that is a file": (_file_entry, True),
+    "a listed name whose first hit cannot be followed": (_dead_first, True),
+    "a listed folder through a link loop": (_listed_loop, True),
+    "a listed folder the user cannot enter": (_listed_shut, True),
+    "a link through a folder that can be entered but not listed into a place not made yet":
+        (_dark_to_tools, False),
+    "a PATH entry with `..` after phiward's closed tool folder": (_dotdot_closed, False),
+    "a link through a folder that can be entered but not listed into a closed place in it":
+        (_dark_to_closed_project, False),
+    "a PATH folder that gives another error (EIO)": (lambda t: [_shut(t, "home/shut")], False)}
+
+
+@pytest.mark.parametrize("case", sorted(UNFOLLOWED))
+def test_a_path_entry_the_broker_cannot_follow(tree, monkeypatch, case):
+    """A link in a folder of the broker's PATH, or such a folder, whose way phiward cannot
+    follow: when the kernel cannot follow it either, the broker (the same user) never runs what
+    is there, and launch starts; when the way stops at a place the session writes, the session
+    could open it, and launch refuses; when the kernel follows it but phiward cannot look, it
+    refuses and names the link."""
+    if os.geteuid() == 0:
+        pytest.skip("root enters every folder")
+    from phiward import broker
+    _script(tree / "home" / "bin").chmod(0o755)
+    make, starts = UNFOLLOWED[case]
+    if starts and CONFINE_WHY is not None:  # a start needs the sandbox; a refusal comes first
+        pytest.skip(f"no confinement: {CONFINE_WHY}")
+    first = make(tree)
+    path = ":".join(str(d) for d in first + [tree / "home" / "bin"])
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": path})
+    if "[broker]" not in Path(os.environ["PHIWARD_CONFIG"]).read_text():
+        user("[broker]\ncommands = ['count.sh']\n")
+    if "EIO" in case:  # a folder of an NFS home that does not answer: no skip, it cannot tell
+        real_stat, eio = os.stat, os.path.join(first[0], ".")
+        monkeypatch.setattr(os, "stat", lambda p, *a, **k: (
+            (_ for _ in ()).throw(OSError(errno.EIO, "I/O error", p)) if p == eio
+            else real_stat(p, *a, **k)))
+    try:
+        if starts:
+            close(build(tree))
+            return
+        with pytest.raises(wholetool.LaunchError) as exc:
+            build(tree)
+        msg = str(exc.value)
+        link = str(tree / "home" / "bin0" / "tool")
+        if "not made yet" in case or "closed place" in case:  # where phiward follows it (Linux) it names the place
+            heads = (wholetool.PATH_LINK, wholetool.PATH_LINK_LOOK)
+            assert any(msg.startswith(h.split("{}")[0] + link) for h in heads), msg
+        elif "`..`" in case:
+            assert msg.startswith(str(first[0])) and "phiward's tool folder" in msg, msg
+        elif "tool folder" in case:
+            assert msg.startswith(wholetool.PATH_LINK.split("{}")[0] + link), msg
+            assert "phiward's tool folder" in msg, msg
+        elif "PATH folder" in case:  # the message names that folder and a step for a PATH folder
+            assert msg.startswith(wholetool.PATH_LOOK.split("{}")[0] + str(first[0])), msg
+            assert wholetool.PATH_STEPS["shell"][1] in msg, msg
+        else:
+            assert msg.startswith(wholetool.PATH_LINK_LOOK.split("{}")[0] + link), msg
+    finally:
+        for d in ("home/shut", "home/.phiward/tools", "home/dark", "opt/shut", "repo/shut"):
+            if (tree / d).exists():
+                (tree / d).chmod(0o755)
+
+
+def test_writing_the_service_again_records_this_shells_path(tree, monkeypatch):
+    """The step for a folder of the login service's PATH: `phiward broker --service --write`
+    from a shell without that folder. What it writes records this shell's PATH, as the service
+    file is read back."""
+    a, b = folder(tree, "home/a"), folder(tree, "home/b")
+    f = Path(service.service_file())
+    f.parent.mkdir(parents=True, exist_ok=True)
+    for p in (f"{a}:/usr/bin", f"{b}:/usr/bin"):
+        monkeypatch.setenv("PATH", p)
+        f.write_text(service.render("/opt/phiward/bin/phiward"))
+        assert service.recorded_path() == ":".join(service._safe_path_entries(p))
+    assert service.recorded_path().startswith(str(b))
+
+
+@needs_confine
+def test_what_launch_lets_start_the_broker_runs_unchanged(tree, monkeypatch):
+    """A link to a large folder early in a listed folder, then a helper in a subfolder that
+    leads into the project: launch starts (it counts as the broker does), and the operator
+    cannot approve the listed folder."""
+    from phiward import broker, pin
+    monkeypatch.setattr(broker, "FOLDER_LIMIT", 5)
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": "/usr/bin:/bin"})
+    tools = folder(tree, "opt/tools")
+    _script(tools, "run.sh")
+    for i in range(7):
+        _script(tree / "opt" / "big", f"s{i}.sh")
+    folder(tree, "opt/tools/aa")
+    os.symlink(_script(tree / "repo", "h.sh"), tools / "aa" / "h.sh")
+    os.symlink(tree / "opt" / "big", tools / "zz")
+    user(f"[broker]\ncommands = ['{tools}/']\n")
+    close(build(tree))
+    cfg = config.load(str(tree / "repo"))
+    pin.write_pins(cfg)  # what the operator approves: the folder past the limit never is
+    # only the folder past the limit is recorded, and it stays unapproved: no file of a part
+    # inventory (run.sh, the helper) is approved
+    assert pin.program_record(cfg, "/usr/bin:/bin") == [f"too-many  {tools / 'zz'}"]
+    assert pin.unapproved(cfg, path="/usr/bin:/bin") == [str(tools / "zz")]
+
+
+def _gpfs(t):
+    """A home reached through a link (`/home -> /gpfs`): the folder is listed by that name."""
+    _script(t / "gpfs" / "u" / "bin")
+    os.symlink(t / "gpfs" / "u", t / "lhome")
+    return f"{t / 'lhome' / 'bin'}/", ""
+
+
+def _conda(t):
+    """A conda environment's `python`: a link to `python3.11` beside it, found on PATH."""
+    b = folder(t, "home/miniconda3/envs/a/bin")
+    _script(b, "python3.11").chmod(0o755)
+    os.symlink("python3.11", b / "python")
+    return "python", str(b)
+
+
+TYPICAL = {
+    "a program in /usr/bin": lambda t: ("env", "/usr/bin:/bin"),
+    "a conda environment's python": _conda,
+    "a script in ~/bin": lambda t: (str(_script(t / "home" / "bin")), ""),
+    "a folder in a home reached through a link": _gpfs}
+
+
+@needs_confine
+@pytest.mark.parametrize("case", sorted(TYPICAL))
+def test_a_typical_gateway_program_does_not_stop_the_start(tree, case, monkeypatch):
+    """Programs kept apart from the places the session writes start as before: the check
+    refuses only what the session could change."""
+    from phiward import broker
+    entry, path = TYPICAL[case](tree)
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": path or "/usr/bin"})
+    monkeypatch.setattr(wholetool, "_darwin_user_dir", lambda key: str(folder(tree, "T")))
+    user(f"[broker]\ncommands = ['{entry}']\n")
+    close(build(tree))
+
+
+@needs_confine
+def test_a_repo_lists_script_does_not_stop_the_start(tree):
+    """A `.phiward.toml` list only narrows: what runs is the user list's path (or, with none,
+    any program anyway), so a script it names may be the agent's to change."""
+    _script(tree / "repo" / "bin")
+    (tree / "repo" / ".phiward.toml").write_text(
+        f"[broker]\ncommands = ['{tree / 'repo' / 'bin' / 'count.sh'}']\n")
+    close(build(tree))
 
 
 def _spool_link_into_phiward(tree):

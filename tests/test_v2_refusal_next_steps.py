@@ -268,17 +268,20 @@ def test_doctor_says_grep_and_glob_need_a_subfolder_above_a_root():
     assert "Grep and Glob" not in doctor.relation_line(paths.INSIDE)
 
 
-def test_doctor_warns_about_a_listed_program_not_on_the_brokers_path(tree):
+def test_doctor_warns_about_a_listed_program_not_on_the_brokers_path(tree, monkeypatch):
     (tree / "home" / "phiward.toml").write_text(
         (tree / "home" / "phiward.toml").read_text()
         + '[broker]\ncommands = ["sh", "fake-tool-not-here"]\n')
     cfg = config.load(str(tree / "repo"))
-    out = _text(doctor.broker_path_lines(cfg, {"path": "/usr/bin:/bin"}))
+    from phiward import broker
+    monkeypatch.setattr(broker, "broker_path", lambda: ("/usr/bin:/bin", "here"))
+    out = _text(doctor.broker_path_lines(cfg))
     assert "WARNING" in out and "fake-tool-not-here" in out and "conda activate" in out, out
     assert "`sh`" not in out, out
     # a program the user does not use (setup's @genomics lists several): the step is to remove it
     assert "removes the ones they do not use from [broker] commands" in out, out
-    assert doctor.broker_path_lines(cfg, {}) == []
+    monkeypatch.setattr(broker, "broker_path", lambda: ("/usr/bin:/bin", "shell"))
+    assert doctor.broker_path_lines(cfg) == []  # no broker runs here: nothing to warn about
 
 
 # --- P6: refusals that named no step, and quiet failures ----------------------------------------

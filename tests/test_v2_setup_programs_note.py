@@ -219,7 +219,7 @@ def test_the_running_brokers_path_decides(mac, monkeypatch):
     b = _bin(mac, ["wc"])
     other = _bin(mac, ["ls"], name="other")
     monkeypatch.setenv("PATH", str(other))  # this terminal has ls; the broker that runs has wc
-    monkeypatch.setattr(broker, "read_status", lambda spool=None: {"path": str(b)})
+    monkeypatch.setattr(broker, "_serving", lambda spool: ("here", {"path_written": str(b)}))
     text, path = _dialogue(mac, _real_data(mac))
     assert _commands(path) == [["wc"]], text
 

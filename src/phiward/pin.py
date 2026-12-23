@@ -9,8 +9,10 @@ to the user config (a guard file: the agent cannot write it). Every later load u
 pinned by every node and the folders it finds, so a planted file can add protection but never
 remove a pinned folder. `doctor` warns when the two differ.
 
-It also approves the programs of `[broker] commands`: it lists each one with its path and a mark
-(new, changed, not installed, a link that never runs, cannot be read), and after a yes records
+It also approves the programs of the user config's `[broker] commands` (a project's list only
+narrows what runs, so it is not approved), as the broker finds them (`broker.resolve`): it
+lists each one with its path and a mark (new, changed, not installed, a link that never runs,
+cannot be read), and after a yes records
 the content of each. The broker runs only programs whose content is approved, and refuses every
 request while one differs. Approval is per node (`node_name`: on macOS the computer's local
 host name, elsewhere the host name): each node writes only its own file, so login nodes that
@@ -36,7 +38,7 @@ USAGE = ("Approve the programs of [broker] commands as this node finds them now 
          "runs only approved ones), and pin the folders phiward found that hold copies of\n"
          "protected data; then restart the broker. Run it in your own terminal on each node\n"
          "that runs a broker, after you change a listed program or add a script to your\n"
-         "scripts folder.\nusage: phiward pin\n\n"
+         "scripts folder. Only your user config's list is approved.\nusage: phiward pin\n\n"
          "Options:\n  -h, --help   show this help\n")
 
 
@@ -223,6 +225,17 @@ def pinnable(cfg: config.Config) -> List[str]:
     return [d for d in (cfg.found_derived or cfg.derived_roots) if d != cfg.cache_dir]
 
 
+def project_list_note(cfg: config.Config) -> str:
+    """A NOTE when the project's `.phiward.toml` lists programs: what runs comes from the user
+    list (a project's list only narrows it), so only the user list is approved; else ""."""
+    if not any(lst is not cfg.user_commands for lst in cfg.command_lists):
+        return ""
+    return ("NOTE: this project's .phiward.toml lists programs for [broker] commands. They are "
+            "not approved here: a project's list only narrows what runs. To run one, put it in "
+            "[broker] commands of your user config, then run `phiward pin` and restart the "
+            "broker.\n")
+
+
 def legacy_pins(env: Optional[dict] = None) -> List[str]:
     """The folders the pinned.toml from before pins (pin never writes it: drop one by hand)."""
     return _derived(_parse(pins_path(env), follow=True)[1])
@@ -234,15 +247,19 @@ def read_pins(env: Optional[dict] = None) -> List[str]:
     return pins_view(env)[0]
 
 
-def program_record(cfg: config.Config, path: Optional[str] = None) -> List[str]:
+def program_record(cfg: config.Config, path: Optional[str] = None,
+                   files: Optional[Sequence[str]] = None) -> List[str]:
     """The programs `[broker] commands` allows, as the broker finds them now, each as
     "sha256  path" (content, not just the name): what the operator approves with `pin`. `path`:
-    the PATH to find bare names on (the broker passes its own); else the running broker's."""
+    the PATH to find bare names on (the broker passes its own); else `broker.broker_path`.
+    `files`: the programs already found (the broker's own scan)."""
     import hashlib
     from phiward import broker
     out: List[str] = []
-    for prog in broker.listed_programs(cfg, broker.program_path() if path is None else path):
-        if prog.startswith(("too-many:", "missing:", "linked:")):
+    if files is None:
+        files = broker.listed_programs(cfg, broker.broker_path()[0] if path is None else path)
+    for prog in files:
+        if prog.startswith(("too-many:", "missing:", "linked:", "unreadable:")):
             out.append(f"{prog.split(':', 1)[0]}  {prog.split(':', 1)[1]}")
             continue
         try:
@@ -332,13 +349,13 @@ def read_approved(env: Optional[dict] = None) -> List[str]:
 
 
 def unapproved(cfg: config.Config, env: Optional[dict] = None,
-               path: Optional[str] = None) -> List[str]:
+               path: Optional[str] = None, files: Optional[Sequence[str]] = None) -> List[str]:
     """The listed programs that differ from what the operator approved (empty without a list).
     A program too large to check, or one that cannot be read, is never approved."""
     if not cfg.command_lists:
         return []
     have = set(read_approved(env))
-    return [r.split("  ", 1)[1] for r in program_record(cfg, path)
+    return [r.split("  ", 1)[1] for r in program_record(cfg, path, files)
             if r not in have or r.startswith(("too-many  ", "unreadable  ", "linked  "))]
 
 
@@ -654,6 +671,7 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     for w in fin.readline().split():
         if w.isdigit() and 1 <= int(w) <= len(items):
             drop.append(items[int(w) - 1])
+    fout.write(project_list_note(cfg))
     progs = program_record(cfg)  # one scan: what is shown is what is approved
     if progs:
         lines = describe(cfg, records=progs)

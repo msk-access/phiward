@@ -767,8 +767,15 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   which can read a record and print it in a form masking does not catch (base64, digits spelled
   out). With `[broker] commands` set to your own programs, the agent can only run those on protected
   data. You approve them as they are (`phiward pin`); the broker runs none whose content differs,
-  and stops when one changes while it runs. Approval covers each listed file, and every file in a
-  listed folder and its subfolders (up to 2000 files); it does not cover other files a listed
+  and refuses requests when one changes while it runs. It finds them once, at its start, and
+  compares each, at each request, by the path it found; the file is then opened again to run
+  it, so a change made exactly between that check and the start would not be seen (a later
+  step runs the checked file itself). So keep your scripts where no session writes. `launch`
+  refuses to start when a place the session writes holds or is inside one, or holds a link on
+  its way or a folder of the broker's `PATH`; in Mode A, `install` puts them in the
+  sandbox's `denyWrite` and the hook refuses file tools that write them (run `install` again
+  after you change the list). Approval covers each listed file, and every file in a
+  listed folder and its subfolders, links to folders there too (up to 2000 files); it does not cover other files a listed
   program loads from elsewhere (a library, a helper script in another folder). Keep a script's
   helpers in its listed folder. A listed program that runs other code it is given (an interpreter, a
   shell, `git`, `find`, `make` and the like) undoes the list; `doctor` warns about them. The list
