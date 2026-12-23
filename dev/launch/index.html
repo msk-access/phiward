@@ -703,6 +703,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-commondir-changes-in-git" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What commondir changes in git
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#more-folders-to-write" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1463,6 +1474,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-commondir-changes-in-git" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What commondir changes in git
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#more-folders-to-write" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1724,7 +1746,7 @@ So, before the tool starts, <code>launch</code> reads the project for subject an
 <tr>
 <td>Files that run later</td>
 <td></td>
-<td>write, at any depth in the project and in each <code>[launch] write_to</code> folder, the <code>.claude</code>, <code>.vscode</code>, <code>.idea</code>, <code>.cursor</code>, <code>.gemini</code> and <code>.codex</code> folders (each as a whole), <code>.mcp.json</code>, <code>.gitmodules</code>, <code>.ripgreprc</code>, <code>.Rprofile</code> or <code>.Renviron</code>, or what a link inside them leads to; or git control files (hooks, config). On Linux <code>launch</code> makes <code>.claude</code>, <code>.vscode</code> and <code>.idea</code> in the project if there are none and <code>.mcp.json</code> as a <code>{}</code> placeholder. In each git folder it finds at the start it also makes a missing <code>commondir</code> (holding <code>.</code>, git's own folder), <code>config.worktree</code> (empty) and <code>hooks</code> (an empty folder), so a session cannot plant them for a <code>git status</code> you run during the session (on a file system that refuses an unnamed file or a hard link, <code>commondir</code> is not made). They stay in <code>.git</code> after the session and change nothing for git, except that <code>git rev-parse --git-common-dir</code> and <code>--git-path</code> print absolute paths. Before going back to an older phiward, remove each <code>commondir</code> that holds only <code>.</code> (launch's, or Claude Code's env scrub's). While one is there, an older phiward does not hide the main <code>.git</code> of a protected submodule or old worktree. Removing it changes nothing for git. Not covered: a nested repository the session makes and stages into the index; git can still run what its config names. The others, and one of these made in a subfolder during the session, can be made there, and the report at the end names them. So can an entry under <code>.git/worktrees</code> when that folder is missing at the start; your own git in the project runs nothing from it, only git run in that worktree's folder does. In a <code>[launch] write_to</code> folder launch makes nothing; one missing at the start can be made there, and the report at the end names it. A wrapped MCP server (<code>--entry</code>) has the same profile, and cannot write the project's <code>.git</code> folders at all (on macOS also a new <code>.git</code>)</td>
+<td>write, at any depth in the project and in each <code>[launch] write_to</code> folder, the <code>.claude</code>, <code>.vscode</code>, <code>.idea</code>, <code>.cursor</code>, <code>.gemini</code> and <code>.codex</code> folders (each as a whole), <code>.mcp.json</code>, <code>.gitmodules</code>, <code>.ripgreprc</code>, <code>.Rprofile</code> or <code>.Renviron</code>, or what a link inside them leads to; or git control files (hooks, config). On Linux <code>launch</code> makes <code>.claude</code>, <code>.vscode</code> and <code>.idea</code> in the project if there are none and <code>.mcp.json</code> as a <code>{}</code> placeholder. In each git folder it finds at the start it also makes a missing <code>commondir</code> (holding <code>.</code>, git's own folder), <code>config.worktree</code> (empty) and <code>hooks</code> (an empty folder), so a session cannot plant them for a <code>git status</code> you run during the session (on a file system that refuses an unnamed file or a hard link, <code>commondir</code> is not made). They stay in <code>.git</code> after the session. In some repositories <code>commondir</code> would change what git does: there <code>launch</code> does not start, and says where to start instead (<a href="#what-commondir-changes-in-git">below</a>). Do not remove them while a session runs: that session could then plant its own. You need not remove them before going back to an older phiward: in a submodule's git folder, <code>launch</code> pads <code>commondir</code> with newlines, so that an older phiward takes it as missing and still hides the main <code>.git</code>. Two cases need a step, with no session running. (1) A <code>commondir</code> in the git folder of a submodule or worktree (under <code>modules</code> or <code>worktrees</code> in the main git folder) that holds only <code>.</code> and one newline or none was not made there by <code>launch</code> (<code>git submodule absorbgitdirs</code> can move one there); an older phiward then does not hide the main <code>.git</code>, so remove that file. (2) The <code>doctor</code> of 0.2.0b1 warns about <code>.git/commondir</code> and says to remove the file and the folder it names. That folder is your <code>.git</code>: never remove it. Remove only the file, or ignore the warning. Not covered: a nested repository the session makes and stages into the index; git can still run what its config names. The others, and one of these made in a subfolder during the session, can be made there, and the report at the end names them. So can an entry under <code>.git/worktrees</code> when that folder is missing at the start; your own git in the project runs nothing from it, only git run in that worktree's folder does. In a <code>[launch] write_to</code> folder launch makes nothing; one missing at the start can be made there, and the report at the end names it. A wrapped MCP server (<code>--entry</code>) has the same profile, and cannot write the project's <code>.git</code> folders at all (on macOS also a new <code>.git</code>)</td>
 </tr>
 <tr>
 <td>Processes</td>
@@ -1743,6 +1765,34 @@ So, before the tool starts, <code>launch</code> reads the project for subject an
 </tr>
 </tbody>
 </table>
+<h2 id="what-commondir-changes-in-git">What <code>commondir</code> changes in git<a class="headerlink" href="#what-commondir-changes-in-git" title="Permanent link">&para;</a></h2>
+<p>On Linux, <code>launch</code> leaves a <code>commondir</code> in each git folder of the project. git then takes that folder
+as a linked worktree's. <code>launch</code> does not start where that matters, and names a place where it does
+(<a href="../refusals/#phiward-launch-mode-b">refusals.md</a>); <code>phiward doctor</code> says so before:</p>
+<ul>
+<li>the config sets <code>core.bare = true</code>, or a <code>core.worktree</code> that names another folder: git can ignore
+  it, and a commit could record the wrong files (git 2.20 or newer honours it where
+  <code>extensions.worktreeConfig</code> is on; <code>launch</code> refuses there too, and
+  <a href="../refusals/#phiward-launch-mode-b">refusals.md</a> says how to move the setting);</li>
+<li>the refs are in the reftable format: git cannot commit;</li>
+<li>phiward cannot be certain what git reads in the config, mostly a file edited by hand. <code>launch</code>
+  reads it itself and runs no git; the message names the line and the step.</li>
+</ul>
+<p>It also refuses these where the file system takes no <code>commondir</code> (some network shares).</p>
+<p>About 110 git commands were run with and without it (git 2.47; those for submodules also with git
+2.56), in ordinary and shallow repositories, with a submodule and with linked worktrees. These
+differences were found, and <code>launch</code> starts all the same:</p>
+<ul>
+<li><code>git rev-parse --git-common-dir</code> and <code>--git-path</code> print absolute paths;</li>
+<li><code>git count-objects -v</code> warns that the folders of <code>.git</code> are garbage: they are not, so do not remove
+  them;</li>
+<li>git that is told to use a git folder whose config sets <code>core.worktree</code> (each submodule's does)
+  from another folder (<code>git --git-dir=.git/modules/sub status</code>), or that runs inside that folder,
+  does not find its files: run git in the repository's own folder;</li>
+<li>in a project folder entered through a link, <code>git reflog expire --all</code> keeps the reflogs of the
+  branches, and <code>git log -g --all</code> lists those of <code>HEAD</code> twice. To clear all reflogs, use the folder's
+  real path.</li>
+</ul>
 <h2 id="more-folders-to-write">More folders to write<a class="headerlink" href="#more-folders-to-write" title="Permanent link">&para;</a></h2>
 <p>A project may need to write a sibling repository, a shared output folder or a scratch area.
 List those folders in your user config (a repo's <code>.phiward.toml</code> cannot):</p>

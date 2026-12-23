@@ -1447,6 +1447,49 @@ when that is outside the project), then start again.</p>
 <p><strong>A settings file or folder that is a link</strong> (<code>.claude</code> or <code>.vscode</code> linked to a dotfiles
 repository). A session's writes would reach a file a later plain run reads. The message ends:
 in the project is a link; replace it with a real file or folder</p>
+<p><strong>A repository where launch's <code>commondir</code> would change what git does</strong> (Linux). Launch keeps a
+read-only <code>commondir</code> in each git folder of the project, so a session cannot plant one that your own
+git would follow (<a href="../launch/#what-commondir-changes-in-git">launch.md</a>). In some repositories git
+then works otherwise, so launch does not start there. The message begins: launch keeps a read-only
+<code>commondir</code> in each git folder. It names the setting and where to start:</p>
+<ul>
+<li><code>core.bare</code> is on (a <code>.bare</code> folder behind a <code>.git</code> file, or a bare <code>.git</code>, with worktrees): start
+  in a clone of that repository, or in a linked worktree of it (a session there can read with git,
+  but not commit): its main git folder is outside the project, so you commit in your own terminal.</li>
+<li><code>core.worktree</code> names another folder: start in a clone of that repository.</li>
+<li>The refs are in the reftable format: start in a clone made with <code>git clone --ref-format=files</code>. Or
+  convert the repository once with git's own <code>git refs migrate --ref-format=files</code> (git 2.48 or newer,
+  no linked worktrees).</li>
+</ul>
+<p>With <code>extensions.worktreeConfig</code> on, git 2.20 or newer honours <code>core.bare</code> and <code>core.worktree</code> also
+with a <code>commondir</code> there. Launch does not know which git you use, so it refuses all the same. Move the
+setting, as git's own documentation says, and launch starts. Run the two commands in the
+folder where launch refused, with the git folder the message names (the part before <code>/config</code>) in
+place of <code>GITDIR</code>. Do not leave <code>--git-dir</code> out: git could then change another repository. For
+<code>core.bare</code>:</p>
+<div class="highlight"><pre><span></span><code>git --git-dir=GITDIR config --worktree core.bare true
+git --git-dir=GITDIR config --unset core.bare
+</code></pre></div>
+<p>For <code>core.worktree</code>, with the path the config has now in place of <code>PATH</code>:</p>
+<div class="highlight"><pre><span></span><code>git --git-dir=GITDIR config --worktree core.worktree PATH
+git --git-dir=GITDIR config --unset core.worktree
+</code></pre></div>
+<p><code>git sparse-checkout</code> of a recent git has done this already.</p>
+<p>Launch and <code>phiward doctor</code> read each <code>config</code> file themselves and start no git. Where phiward is not
+certain that every git reads the file as it does, launch refuses. The message begins: launch cannot
+be certain what git reads in. It names the file, the cause and the step, then start again:</p>
+<ul>
+<li>a line in a form phiward does not read: one git refuses too (the mark of a merge conflict, a broken
+  section header), or one of the three settings below with a tab inside its value, or a space before a
+  <code>\</code> that carries the value on to the next line. The step: repair or remove it, or write it as a plain name = value line.</li>
+<li><code>core.bare</code> is something else than <code>true</code>, <code>false</code>, <code>yes</code>, <code>no</code>, <code>on</code>, <code>off</code>, <code>1</code> or <code>0</code>: write true
+  or false. (git takes other numbers too.)</li>
+<li><code>core.worktree</code> or <code>extensions.refStorage</code> has no value: give it one, or remove that line.</li>
+<li>the <code>config</code> is no file phiward can read (a folder, a pipe, no permission), or larger than 4 MiB; repair it.</li>
+</ul>
+<p>Where <code>extensions.refStorage</code> names something else than <code>files</code> or reftable, the message begins:
+launch cannot be certain what git does with the refs of. The step is the one for reftable.</p>
+<p>What <code>git init</code>, <code>git clone</code>, <code>git submodule</code> and <code>git sparse-checkout</code> write is read.</p>
 <p><strong>A place the session writes that holds a gateway program.</strong> Launch refuses to start when the
 project, a <code>[launch] write_to</code> folder, the spool, the macOS per-user temp folder or phiward's tool
 folder holds, or is inside, a script or folder that <code>[broker] commands</code> of your user config names
