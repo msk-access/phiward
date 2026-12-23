@@ -670,6 +670,12 @@ REPOS = {
                           "git config extensions.worktreeConfig true", ".", "core.bare"),
     "bare-is-off-as-git-may-say-it": ("git init -q . && printf '[core]\nbare = OFF\n' > "
                                       ".git/config", ".", ""),
+    "bare-is-on-as-git-may-say-it": ("git init -q . && printf '[core]\\nbare = yes\\n' > "
+                                     ".git/config", ".", "core.bare"),
+    "byte-order-mark": ("git init -q . && printf '\\357\\273\\277[core]\\nbare = no\\n' > "
+                        ".git/config", ".", ""),
+    "alias-over-two-lines": ("git init -q . && printf '[alias]\\n\\tlg = log \\\\\\n\\t\\t--graph\\n' "
+                             ">> .git/config", ".", ""),
     "bare-is-a-number": ("git init -q . && git config core.bare 2", ".", "core.bare is not"),
     "bare-is-no-boolean": ("git init -q . && git config core.bare maybe", ".", "core.bare is not"),
     "work-tree-has-no-value": ("git init -q . && printf '[core]\nworktree\n' > .git/config", ".",
@@ -677,18 +683,24 @@ REPOS = {
     "work-tree-elsewhere": ("mkdir ct && echo x > ct/f && git init -q . && "
                             "git config core.worktree ../ct && git add -A && git commit -q -m a",
                             ".", "core.worktree"),
+    "work-tree-through-a-link": ("git init -q . && mkdir -p deep/x && ln -s deep/x ln && "
+                                 "git config core.worktree ../ln/..", ".", "core.worktree"),
     ".bare": (_BARE.format(".bare") + " && echo 'gitdir: ./.bare' > .git", ".", "core.bare"),
     "bare-.git": (_BARE.format(".git"), ".", "core.bare"),
     "last-one-wins-true": ("git init -q . && printf '[core]\\nbare = false\\n[CORE] Bare\\n' "
                            "> .git/config", ".", "core.bare"),
     "reftable-has-no-value": ("git init -q . && printf '[extensions]\nrefStorage\n' > .git/config",
                               ".", "extensions.refStorage has no value"),
+    "refs-in-files-elsewhere": ("git init -q . && printf '[extensions]\\nrefStorage = files:///x\\n' "
+                                "> .git/config", ".", "not plain `files`"),
     "reftable-made-by-git": ("git init -q --ref-format=reftable .", ".", "reftable"),
     "reftable": ("git init -q . && printf '[extensions]\\nrefStorage = reftable\\n' "
                  ">> .git/config", ".", "reftable"),
     "commondir-is-there": ("git init -q . && git config core.worktree /nowhere && "
                            "printf . > .git/commondir", ".", "core.worktree"),
     "config-is-gone": ("git init -q . && rm .git/config", ".", ""),
+    "config-is-a-dangling-link": ("git init -q . && ln -sf nowhere .git/config", ".",
+                                  "no file phiward can read"),
     "config-git-cannot-read": ("git init -q . && printf '[core' > .git/config", ".", "line 1 "),
 }
 
@@ -758,38 +770,58 @@ PIECES = ["[core]\n", "[CORE]\n", "[core] ", '[remote "a b"]\n', '[remote "x\\"y
           'v = "" a\n', 'v = a""  "" \n', 'v = "tr  " \n', "v = tr  \t\n", "v = a  b ; c\n", "v = a\tb\n",
           'v = "a\tb"\n', "v = \\t a\\n\n", "v =\n", 'x = "un\n', "x = a\\q\n", 'k = \\"q\\"\n',
           'a = !f() { echo "x"; }; f\n', "# note [core]\n", "; bare = true \\\n", "\n", "  \t", "\r",
-          "1x = 2\n", "x_y = 2\n", "v = \udcff\u00e9\n", "\udcff = 1\n", "\0", "v = a\x0bb\n", "\ufeff", "x"]
+          "1x = 2\n", "x_y = 2\n", "v = \udcff\u00e9\n", "\udcff = 1\n", "\0", "v = a\0b\n",
+          "v = a\x0bb\n", "v = a\x0cb\n", "v = a\r \n", 'v = "a\rb"\n', "v = a\\bb\n", "\ufeff", "x"]
 
 
 @needs_git
 def test_the_reader_of_a_git_config_never_differs_from_git(tree):
-    """It may refuse what git reads, never read it otherwise; a file git refuses is refused."""
+    """It may refuse what git reads, never read it otherwise; a file git refuses is refused. It
+    is as strict only for the settings it is asked for: of the others it finds where they end."""
     import random
     from phiward import wholetool
     rnd, path = random.Random(204), tree / "config"
     files = PIECES + ["[core]\n" + p for p in PIECES] + [
         ("[core]\n" if rnd.random() < 0.8 else "") + "".join(rnd.choices(PIECES, k=rnd.randint(2, 6)))
         for _ in range(300)]
-    read = 0
+    read = {True: 0, False: 0}
     for text in files:
         raw = text.encode("utf-8", "surrogateescape")
         path.write_bytes(raw)
         r = subprocess.run(["git", "config", "--file", str(path), "--null", "--list"], cwd="/",
                            capture_output=True, env=dict(os.environ, GIT_CONFIG_NOSYSTEM="1"))
-        pairs = [x.partition("\n") for x in os.fsdecode(r.stdout).split("\0") if x]
-        ours, line = wholetool.git_config_values(raw)
-        if line:
-            assert ours == {} and line <= text.count("\n") + 1, (text, line)
-            continue
-        read += 1
-        assert r.returncode == 0 and ours == {k: v if sep else None for k, sep, v in pairs}, text
-    assert read > 100, read
+        pairs = [x.partition("\n") for x in r.stdout.decode("latin-1").split("\0") if x]
+        gits = {k: v if sep else None for k, sep, v in pairs}
+        for every in (True, False):
+            keys = set(gits) if every else {"core.worktree"}
+            ours, line = wholetool.git_config_values(raw, keys)
+            if line:
+                assert ours == {} and line <= text.count("\n") + 1, (text, line)
+                continue
+            read[every] += 1
+            assert r.returncode == 0 and ours == {k: gits[k] for k in keys & set(gits)}, text
+    assert read[False] > read[True] > 100, read
+
+
+@pytest.mark.parametrize("how", ["locale", "short-reads"])
+def test_the_config_is_read_as_bytes_and_to_its_end(tree, monkeypatch, how):
+    """In a GBK or Shift-JIS locale a backslash byte can be half of a character, not for git; a
+    network file system may give less than was asked for."""
+    gd = _git_folder(tree / "repo" / ".git")
+    (gd / "config").write_bytes(b"[a]\n\tb = \x95\\\\\n[core]\n\tbare = true\n")
+    real = os.read
+    if how == "locale":
+        monkeypatch.setattr(os, "fsdecode", lambda b: b if isinstance(b, str) else
+                            b.decode("gbk", "surrogateescape"))
+    else:
+        monkeypatch.setattr(os, "read", lambda fd, n: real(fd, min(n, 7)))
+    assert "core.bare" in _effect(tree / "repo")
 
 
 @pytest.mark.parametrize("kind,cause", [
     ("fifo", "no file phiward can read"), ("folder", "no file phiward can read"),
     ("no-permission", "no file phiward can read"), ("too-large", "no file phiward can read"),
-    ("tab-in-a-value", "line 3 "), ("not-a-config", "line 2 ")])
+    ("tab-in-a-value", "line 3 "), ("not-a-config", "line 2 "), ("not-a-config", "remove it")])
 def test_a_config_launch_cannot_be_certain_of_refuses_with_the_place(tree, kind, cause):
     """Never a guess, and never a wait: the message names the file, the cause and the step."""
     gd = _git_folder(tree / "repo" / ".git")

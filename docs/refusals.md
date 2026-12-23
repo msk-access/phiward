@@ -65,11 +65,19 @@ then works otherwise, so launch does not start there. The message begins: launch
 
 With `extensions.worktreeConfig` on, git 2.20 or newer honours `core.bare` and `core.worktree` also
 with a `commondir` there. Launch does not know which git you use, so it refuses all the same. Move the
-setting, as git's own documentation says, and launch starts. For `core.bare`:
+setting, as git's own documentation says, and launch starts. Run the two commands in the folder where
+launch refused, never in a linked worktree (there they would break the repository). For `core.bare`:
 
 ```
 git config --worktree core.bare true
 git config --unset core.bare
+```
+
+For `core.worktree`, with the path the config has now in place of `PATH`:
+
+```
+git config --worktree core.worktree PATH
+git config --unset core.worktree
 ```
 
 `git sparse-checkout` of a recent git has done this already.
@@ -78,12 +86,16 @@ Launch and `phiward doctor` read each `config` file themselves and start no git.
 certain that every git reads the file as it does, launch refuses. The message begins: launch cannot
 be certain what git reads in. It names the file, the cause and the step, then start again:
 
-- a line in a form phiward does not read, such as a line git refuses too, a tab inside a value outside
-  quotes, or a space before a `\` at the end of a line: write it as a plain name = value line.
+- a line in a form phiward does not read: one git refuses too (the mark of a merge conflict, a broken
+  section header), or one of the three settings below with a tab inside its value, or a space before a
+  `\` that carries the value on to the next line. The step: repair or remove it, or write it as a plain name = value line.
 - `core.bare` is something else than `true`, `false`, `yes`, `no`, `on`, `off`, `1` or `0`: write true
   or false. (git takes other numbers too.)
 - `core.worktree` or `extensions.refStorage` has no value: give it one, or remove that line.
 - the `config` is no file phiward can read (a folder, a pipe, no permission), or larger than 4 MiB; repair it.
+
+Where `extensions.refStorage` names something else than `files` or reftable, the message begins:
+launch cannot be certain what git does with the refs of. The step is the one for reftable.
 
 What `git init`, `git clone`, `git submodule` and `git sparse-checkout` write is read.
 

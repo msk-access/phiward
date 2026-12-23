@@ -25,6 +25,7 @@ MESSAGES = {
     "launch, its commondir, core.worktree": wholetool.COMMONDIR_TREE_STEP,
     "launch, its commondir, reftable": wholetool.COMMONDIR_REFTABLE_STEP,
     "launch, its commondir, an uncertain config": wholetool.COMMONDIR_UNREAD.split("{}")[0],
+    "launch, its commondir, other refs": wholetool.COMMONDIR_REFS.split(" {}")[0],
     "launch, its commondir, a line": wholetool.COMMONDIR_LINE.split("; ")[1],
     "launch, its commondir, a boolean": wholetool.COMMONDIR_BOOL.split("; ")[1],
     "launch, its commondir, no value": wholetool.COMMONDIR_NO_VALUE.split("; ")[1],

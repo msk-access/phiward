@@ -42,7 +42,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Collection, Dict, List, Optional, Sequence, Set, Tuple
 
 from phiward import (carryover, claude_settings, config, confine, install, netproxy, pathid,
                      pathmatch, safeio)
@@ -1193,9 +1193,12 @@ COMMONDIR_TREE_STEP = "start in a clone of that repository"
 COMMONDIR_REFTABLE_STEP = "start in a clone made with `git clone --ref-format=files`"
 COMMONDIR_UNREAD = "launch cannot be certain what git reads in {}/config: {}, then start again"
 COMMONDIR_NO_FILE = "it is no file phiward can read, or larger than 4 MiB; repair it"
-COMMONDIR_LINE = "line {} is in a form phiward does not read; write it as a plain `name = value` line"
+COMMONDIR_LINE = ("line {} is in a form phiward does not read; repair or remove it, or write it as a "
+                  "plain `name = value` line")
 COMMONDIR_NO_VALUE = "{} has no value; give it one, or remove that line"
 COMMONDIR_BOOL = "{} is not a plain boolean; write `true` or `false`"
+COMMONDIR_REFS = ("launch cannot be certain what git does with the refs of {}: extensions.refStorage in "
+                  "its config is not plain `files`; " + COMMONDIR_REFTABLE_STEP)
 GIT_CONFIG_LIMIT = 4 * 1024 * 1024  # a repository with thousands of branches has about 1 MiB
 
 
@@ -1218,7 +1221,7 @@ def commondir_effect(project: str, gits: Sequence[Tuple[str, str]]) -> str:
         raw = _read_regular(path, GIT_CONFIG_LIMIT)
         if raw is None:
             return COMMONDIR_UNREAD.format(rel, COMMONDIR_NO_FILE)
-        got, line = git_config_values(raw)
+        got, line = git_config_values(raw, ("core.bare", "core.worktree", "extensions.refstorage"))
         if line:
             return COMMONDIR_UNREAD.format(rel, COMMONDIR_LINE.format(line))
         is_bare = got.get("core.bare", "false")
@@ -1230,12 +1233,16 @@ def commondir_effect(project: str, gits: Sequence[Tuple[str, str]]) -> str:
         if tree is None or refs is None:
             return COMMONDIR_UNREAD.format(rel, COMMONDIR_NO_VALUE.format(
                 "core.worktree" if tree is None else "extensions.refStorage"))
-        if refs.lower() != "files":
+        if refs != "files" and not refs.startswith("reftable"):
+            return COMMONDIR_REFS.format(rel)
+        # a path is bytes to git; the values are latin-1 (git_config_values)
+        own = os.path.realpath(os.path.dirname(os.fsencode(entry)))
+        if refs != "files":
             key, does, step = ("extensions.refStorage", COMMONDIR_REFTABLE, COMMONDIR_REFTABLE_STEP)
         elif bare:
             key, does, step = "core.bare", COMMONDIR_IGNORES, COMMONDIR_BARE_STEP
-        elif "core.worktree" in got and os.path.realpath(os.path.join(gd, tree)) != \
-                os.path.realpath(os.path.dirname(entry)):
+        elif "core.worktree" in got and own != \
+                os.path.realpath(os.path.join(os.fsencode(gd), tree.encode("latin-1"))):
             key, does, step = "core.worktree", COMMONDIR_IGNORES, COMMONDIR_TREE_STEP
         else:
             continue
@@ -1252,15 +1259,17 @@ _GIT_KEY = re.compile(r"([A-Za-z][A-Za-z0-9-]*)[ \t]*")
 _GIT_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", '"': '"', "\\": "\\"}
 
 
-def git_config_values(raw: bytes) -> Tuple[Dict[str, Optional[str]], int]:
-    """({key: its last value}, 0) of one git config file, as `git config --file F --list` reads it:
-    section and name in lower case, the subsection as written, None for a name with no `=`. Or
-    ({}, the line) where phiward is not certain that every git reads it so: what git refuses, and
-    a few forms it takes but that differ between its versions or need more rules (a tab inside a
-    value outside quotes, a space before a line that goes on, a lone carriage return)."""
+def git_config_values(raw: bytes, keys: Collection[str]) -> Tuple[Dict[str, Optional[str]], int]:
+    """({key: its last value}, 0) for those of `keys` that one git config file sets, as
+    `git config --file F --list` reads it: section and name in lower case, the subsection as
+    written, None for a name with no `=`. git reads bytes, so each byte is one character here
+    (latin-1), whatever the locale. Or ({}, the line) where phiward is not certain that every git
+    reads it so: what git refuses, and in a value of `keys` a few forms it takes but that differ
+    between its versions or need more rules (a tab outside quotes, a space before a line that goes
+    on, a lone carriage return)."""
     if raw.startswith(b"\xef\xbb\xbf"):  # git skips a byte-order mark
         raw = raw[3:]
-    text = os.fsdecode(raw).replace("\r\n", "\n")
+    text = raw.decode("latin-1").replace("\r\n", "\n")
     out: Dict[str, Optional[str]] = {}
     section, i = "", 0
 
@@ -1285,23 +1294,25 @@ def git_config_values(raw: bytes) -> Tuple[Dict[str, Optional[str]], int]:
             m = _GIT_KEY.match(text, i)
             if not m or not section:
                 return stop(i)
-            i = m.end()
+            key, i = section + m[1].lower(), m.end()
             value: Optional[str] = None
             if text[i:i + 1] == "=":
                 start = i
-                value, i = _git_value(text, i + 1)
-                if value is None:
+                value, i, certain = _git_value(text, i + 1)
+                if value is None or (key in keys and not certain):
                     return stop(start)
             elif text[i:i + 1] not in ("", "\n"):
                 return stop(i)
-            out[section + m[1].lower()] = value
+            if key in keys:
+                out[key] = value
     return out, 0
 
 
-def _git_value(text: str, i: int) -> Tuple[Optional[str], int]:
-    """The value that starts at `i`, after the `=`, and where its line ends; None where phiward is
-    not certain of it (git_config_values)."""
+def _git_value(text: str, i: int) -> Tuple[Optional[str], int, bool]:
+    """The value that starts at `i`, after the `=`, or None where git refuses it; where its line
+    ends; and whether phiward is certain of the value (git_config_values)."""
     value: List[str] = []
+    certain = True
     spaces, quoted = "", False  # `spaces`: outside quotes, kept only if more follows
     while i < len(text) and (quoted or text[i] != "\n"):
         c = text[i]
@@ -1310,22 +1321,25 @@ def _git_value(text: str, i: int) -> Tuple[Optional[str], int]:
             spaces += c if value else ""
             continue
         if not quoted and c in "#;":
-            return "".join(value), _line_end(text, i)
-        if c in "\n\r\v\f" or "\t" in spaces:
-            return None, i
+            return "".join(value), _line_end(text, i), certain
+        if c == "\n":
+            return None, i, False
+        if c == "\r" or "\t" in spaces:
+            certain = False
         if c == "\\":
             c = text[i:i + 1]
             i += 1
-            if c == "\n" and not spaces:
+            if c == "\n":
+                certain = certain and not spaces
                 continue
             if c not in _GIT_ESCAPES:
-                return None, i
+                return None, i, False
             c = _GIT_ESCAPES[c]
         elif c == '"':
             quoted, c = not quoted, ""
         value += [x for x in (spaces, c) if x]
         spaces = ""
-    return (None if quoted else "".join(value)), i
+    return (None if quoted else "".join(value)), i, certain
 
 
 def _line_end(text: str, i: int) -> int:
@@ -2485,7 +2499,12 @@ def _read_regular(path: str, cap: int, whole: bool = True) -> Optional[bytes]:
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None
-        data = os.read(fd, cap + 1)
+        data = b""
+        while len(data) <= cap:  # one read may give less (a network file system)
+            more = os.read(fd, cap + 1 - len(data))
+            if not more:
+                break
+            data += more
     except OSError:
         return None
     finally:
