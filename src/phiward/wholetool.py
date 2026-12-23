@@ -1185,194 +1185,152 @@ def _placeholders(project: str, gits: Sequence[Tuple[str, str]] = ()) -> List[st
 # the setting, the git folder and what git would do; then where to start
 COMMONDIR_WHY = ("launch keeps a read-only `commondir` in each git folder, and with it git {2} "
                  "({0} is set in {1}/config)")
-COMMONDIR_IGNORES = "ignores {}, so a commit could record the wrong files"
+COMMONDIR_IGNORES = "can ignore {}, so a commit could record the wrong files"
 COMMONDIR_REFTABLE = "cannot commit to refs in the reftable format"
 COMMONDIR_BARE_STEP = ("start in a clone of that repository, or in a linked worktree of it (a "
                        "session there can read with git, but not commit)")
 COMMONDIR_TREE_STEP = "start in a clone of that repository"
 COMMONDIR_REFTABLE_STEP = "start in a clone made with `git clone --ref-format=files`"
-COMMONDIR_NO_GIT = "launch reads {}/config with git, but {}, then start again"
-COMMONDIR_GIT_STEP = "put a git that no session can write first on PATH"
-COMMONDIR_SETTINGS_STEP = "repair the settings of Claude Code"
-COMMONDIR_SETTINGS = ("the settings of Claude Code {}, so it cannot tell which programs a session "
-                      "can change; " + COMMONDIR_SETTINGS_STEP)
-GIT_SECONDS = 20  # for one `git config` on one file
-SCRIPT_LINE = 127  # of a script's first line, what every kernel reads (Linux before 5.1: no more)
-COMMONDIR_UNREAD = ("launch reads {}/config with git, but git fails there ({}); repair what it names, "
-                    "or put another git first on PATH, then start again")
+COMMONDIR_UNREAD = "launch cannot be certain what git reads in {}/config: {}, then start again"
+COMMONDIR_NO_FILE = "it is no file phiward can read, or larger than 4 MiB; repair it"
+COMMONDIR_LINE = "line {} is in a form phiward does not read; write it as a plain `name = value` line"
+COMMONDIR_NO_VALUE = "{} has no value; give it one, or remove that line"
+COMMONDIR_BOOL = "{} is not a plain boolean; write `true` or `false`"
+GIT_CONFIG_LIMIT = 4 * 1024 * 1024  # a repository with thousands of branches has about 1 MiB
 
 
-def commondir_effect(project: str, gits: Sequence[Tuple[str, str]], env: Dict[str, str],
-                     listed: Sequence[str] = ()) -> str:
+def commondir_effect(project: str, gits: Sequence[Tuple[str, str]]) -> str:
     """Why launch does not start: in a git folder of the project (`gits`, from `git_dirs_in`) its
-    `commondir` would change what git does, with the step; or "". With `commondir` there, git
-    ignores `core.bare` and `core.worktree` of the folder's `config` (from 2.20, not where
-    `extensions.worktreeConfig` is on), and cannot commit to reftable refs. A `core.worktree` that
-    leads to the folder of the `.git` entry (a submodule) is what git uses anyway. A linked
-    worktree's folder has no `config`. `listed`: the `[launch] write_to` folders."""
-    git = ""
+    `commondir` would change what git does, or phiward cannot be certain that it does not, with the
+    step; or "". With `commondir` there, git ignores `core.bare` and `core.worktree` of the folder's
+    `config` (not from 2.20 with `extensions.worktreeConfig` on: phiward runs no git, so it does not
+    know the version), and cannot commit to reftable refs. A `core.worktree` that leads to the
+    folder of the `.git` entry (a submodule) is what git uses anyway. A linked worktree's folder
+    has no `config`. No include is followed: git does not either to open a repository."""
     for gd, entry in gits:
         if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd):
             continue
         # escaped: a session can name a folder, and must not write a line of its own here
         rel = carryover._esc(os.path.relpath(gd, project))
-        if not git:
-            git, env, why = _git_program(project, listed, env)
-            if why:
-                return COMMONDIR_NO_GIT.format(rel, why)
         path = os.path.join(gd, "config")
-        got, why = _git_settings(git, path, env)
-        bare = ext = False
-        if not why:
-            bare, why = _git_bool(git, path, "core.bare", got, env)
-        if not why:
-            ext, why = _git_bool(git, path, "extensions.worktreeconfig", got, env)
-        if why:
-            return COMMONDIR_UNREAD.format(rel, why)
-        tree = got.get("core.worktree")
-        if got.get("extensions.refstorage", "files").lower() != "files":
+        if not os.path.lexists(path):
+            continue
+        raw = _read_regular(path, GIT_CONFIG_LIMIT)
+        if raw is None:
+            return COMMONDIR_UNREAD.format(rel, COMMONDIR_NO_FILE)
+        got, line = git_config_values(raw)
+        if line:
+            return COMMONDIR_UNREAD.format(rel, COMMONDIR_LINE.format(line))
+        is_bare = got.get("core.bare", "false")
+        bare = _GIT_BOOLEANS.get(is_bare and is_bare.lower())
+        if bare is None:
+            return COMMONDIR_UNREAD.format(rel, COMMONDIR_BOOL.format("core.bare"))
+        tree = got.get("core.worktree", "")
+        refs = got.get("extensions.refstorage", "files")
+        if tree is None or refs is None:
+            return COMMONDIR_UNREAD.format(rel, COMMONDIR_NO_VALUE.format(
+                "core.worktree" if tree is None else "extensions.refStorage"))
+        if refs.lower() != "files":
             key, does, step = ("extensions.refStorage", COMMONDIR_REFTABLE, COMMONDIR_REFTABLE_STEP)
         elif bare:
             key, does, step = "core.bare", COMMONDIR_IGNORES, COMMONDIR_BARE_STEP
-        elif tree is not None and os.path.realpath(os.path.join(gd, tree)) != \
+        elif "core.worktree" in got and os.path.realpath(os.path.join(gd, tree)) != \
                 os.path.realpath(os.path.dirname(entry)):
             key, does, step = "core.worktree", COMMONDIR_IGNORES, COMMONDIR_TREE_STEP
         else:
             continue
-        if does == COMMONDIR_IGNORES and ext:
-            version, why = _git_version(git, env)
-            if why:
-                return COMMONDIR_UNREAD.format(rel, why)
-            if version >= (2, 20):
-                continue  # git honours both settings then, also with `commondir` there
         return COMMONDIR_WHY.format(key, rel, does.format(key)) + "; " + step
     return ""
 
 
-def _git_program(project: str, listed: Sequence[str],
-                 env: Dict[str, str]) -> Tuple[str, Dict[str, str], str]:
-    """The git on PATH and the environment for it, or why it is not run: it runs outside the
-    sandbox, so not one that a session can change (it, a folder or link on its way, or what runs
-    it when it is a script), of launch or of Claude Code's own sandbox; and it loads no library
-    from a place a session can change (`loader_env`)."""
-    found = shutil.which("git", path=env.get("PATH") or os.defpath)
-    if not found:
-        return "", env, f"git is not on PATH; {COMMONDIR_GIT_STEP}"
-    writes = [os.path.realpath(p) for p in [config.spool_dir(env)] + list(listed)]
-    try:
-        # agent_writable passes over a file that phiward cannot read
-        for _level, path, _data in claude_settings.levels(project, _real_home(env)):
-            why = _past_our_limits(path)
-            if why:
-                return "", env, COMMONDIR_SETTINGS.format(
-                    f"cannot be read ({carryover._esc(path)} {why})")
-        writes += claude_settings.agent_writable(project, _real_home(env))
-        if b"\0" in b"".join(os.fsencode(w) for w in writes):  # Python 3.9 takes one silently
-            raise ValueError("a NUL")
-    except (ValueError, RecursionError) as exc:
-        return "", env, COMMONDIR_SETTINGS.format("name a folder that is no path, or nest too deep "
-                                                  f"({type(exc).__name__})")
-    if claude_settings._agent_can_change(found, writes):
-        return "", env, ("a session can change the one first on PATH (`command -v git` names it); "
-                         + COMMONDIR_GIT_STEP)
-    if not _script_is_safe(found, env, writes):
-        return "", env, ("the one first on PATH (`command -v git` names it) is a script, and a "
-                         "session can change the program that runs it, or phiward cannot tell; "
-                         + COMMONDIR_GIT_STEP)
-    return found, claude_settings.loader_env(env, writes), ""
+# git's booleans that need no arithmetic (it takes other numbers too: 2, 0x0, 1k); None: a name
+# alone on its line
+_GIT_BOOLEANS = {None: True, "true": True, "yes": True, "on": True, "1": True,
+                 "false": False, "no": False, "off": False, "0": False, "": False}
+_GIT_SECTION = re.compile(r'\[([A-Za-z0-9.-]+)(?:[ \t]+"((?:[^"\\\n]|\\[^\n])*)")?\]')
+_GIT_KEY = re.compile(r"([A-Za-z][A-Za-z0-9-]*)[ \t]*")
+_GIT_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", '"': '"', "\\": "\\"}
 
 
-def _script_is_safe(git: str, env: Dict[str, str], writes: List[str]) -> bool:
-    """Whether what the kernel starts for `git` is nothing a session can change: git itself, or
-    for a script the program its first line names, and the one `env` then finds on PATH. False
-    too where phiward cannot tell: a first line it cannot read whole, a program that is no
-    absolute path, not there or a script itself, `env` with more than a name, and an argument
-    that is no option or holds a path (a file to run)."""
-    head = _read_regular(git, SCRIPT_LINE, whole=False)
-    if head is None or not head.startswith(b"#!"):
-        return head is not None
-    line, end, _rest = head[2:].partition(b"\n")
-    words = os.fsdecode(line.strip(b" \t")).replace("\t", " ").split(" ", 1)
-    run, arg = words[0], words[1].strip(" ") if len(words) > 1 else ""
+def git_config_values(raw: bytes) -> Tuple[Dict[str, Optional[str]], int]:
+    """({key: its last value}, 0) of one git config file, as `git config --file F --list` reads it:
+    section and name in lower case, the subsection as written, None for a name with no `=`. Or
+    ({}, the line) where phiward is not certain that every git reads it so: what git refuses, and
+    a few forms it takes but that differ between its versions or need more rules (a tab inside a
+    value outside quotes, a space before a line that goes on, a lone carriage return)."""
+    if raw.startswith(b"\xef\xbb\xbf"):  # git skips a byte-order mark
+        raw = raw[3:]
+    text = os.fsdecode(raw).replace("\r\n", "\n")
+    out: Dict[str, Optional[str]] = {}
+    section, i = "", 0
 
-    def judged(p: str) -> bool:
-        if not p.startswith("/") or not os.access(p, os.X_OK) or \
-                claude_settings._agent_can_change(p, writes):
-            return False
-        start = _read_regular(p, 2, whole=False)
-        return start is not None and start != b"#!"
+    def stop(at: int) -> Tuple[Dict[str, Optional[str]], int]:
+        return {}, text.count("\n", 0, at) + 1
 
-    if not end or "\0" in run + arg or not judged(run):
-        return False
-    if os.path.basename(run) == "env":
-        return not re.search(r"^-|[=\s]", arg) and \
-            judged(shutil.which(arg, path=env.get("PATH") or os.defpath) or "")
-    return not arg or (arg.startswith("-") and "/" not in arg)
-
-
-def _past_our_limits(path: str) -> str:
-    """Why phiward does not judge a settings file that Claude Code may read; or "", also for a
-    file that Claude Code skips too (no valid JSON): that one lets the agent write nowhere. The
-    nesting is counted in the text: Python's own limit differs from one reader to the next."""
-    try:
-        if os.stat(path).st_size > claude_settings.JSON_LIMIT:
-            return "is too large"
-        text = safeio.read_text(path, claude_settings.JSON_LIMIT, follow=True)
-    except (OSError, ValueError):
-        return ""
-    return (f"nests more than {carryover.MAX_NESTING} levels deep"
-            if carryover._too_deep(text.encode()) else "")
-
-
-def _run_git(git: str, args: Sequence[str], env: Dict[str, str]) -> Tuple[bytes, str]:
-    """git's output, or why there is none, in its own words. It runs from `/`, so it reads no
-    repository, and without the `GIT_*` variables and the user's and the system's config: a fault
-    there says nothing about the project (a git before 2.32 knows no GIT_CONFIG_GLOBAL)."""
-    own = {k: v for k, v in env.items() if not k.startswith("GIT_")}
-    own.update(HOME=os.devnull, XDG_CONFIG_HOME=os.devnull, GIT_CONFIG_NOSYSTEM="1", LC_ALL="C")
-    try:
-        r = subprocess.run([git] + list(args), stdin=subprocess.DEVNULL, capture_output=True,
-                           timeout=GIT_SECONDS, cwd="/", env=own)
-    except subprocess.TimeoutExpired:
-        return b"", f"no answer in {GIT_SECONDS} s"
-    except OSError as exc:
-        return b"", exc.strerror or type(exc).__name__
-    if r.returncode == 0:
-        return r.stdout, ""
-    said = " ".join(os.fsdecode(r.stderr).split())  # all of it: a loader's line may come first
-    return b"", carryover._esc(said)[:300] or f"exit {r.returncode}"
+    if "\0" in text:
+        return stop(text.index("\0"))
+    while i < len(text):
+        if text[i] in " \t\n":
+            i += 1
+        elif text[i] in "#;":
+            i = _line_end(text, i)
+        elif text[i] == "[":
+            m = _GIT_SECTION.match(text, i)
+            if not m:
+                return stop(i)
+            section, i = m[1].lower() + ".", m.end()
+            if m[2] is not None:
+                section += re.sub(r"\\(.)", r"\1", m[2]) + "."
+        else:
+            m = _GIT_KEY.match(text, i)
+            if not m or not section:
+                return stop(i)
+            i = m.end()
+            value: Optional[str] = None
+            if text[i:i + 1] == "=":
+                start = i
+                value, i = _git_value(text, i + 1)
+                if value is None:
+                    return stop(start)
+            elif text[i:i + 1] not in ("", "\n"):
+                return stop(i)
+            out[section + m[1].lower()] = value
+    return out, 0
 
 
-def _git_settings(git: str, path: str, env: Dict[str, str]) -> Tuple[Dict[str, str], str]:
-    """The settings of one git config file as git reads them to open a repository: the last value
-    wins, no include is followed (`--file`), a key without a value is "true"; or why they cannot
-    be read."""
-    if not os.path.lexists(path):
-        return {}, ""
-    out, why = _run_git(git, ["config", "--file", path, "--null", "--list"], env)
-    if why:
-        return {}, why
-    pairs = [x.partition("\n") for x in os.fsdecode(out).split("\0") if x]
-    return {k: v if sep else "true" for k, sep, v in pairs}, ""
+def _git_value(text: str, i: int) -> Tuple[Optional[str], int]:
+    """The value that starts at `i`, after the `=`, and where its line ends; None where phiward is
+    not certain of it (git_config_values)."""
+    value: List[str] = []
+    spaces, quoted = "", False  # `spaces`: outside quotes, kept only if more follows
+    while i < len(text) and (quoted or text[i] != "\n"):
+        c = text[i]
+        i += 1
+        if not quoted and c in " \t":
+            spaces += c if value else ""
+            continue
+        if not quoted and c in "#;":
+            return "".join(value), _line_end(text, i)
+        if c in "\n\r\v\f" or "\t" in spaces:
+            return None, i
+        if c == "\\":
+            c = text[i:i + 1]
+            i += 1
+            if c == "\n" and not spaces:
+                continue
+            if c not in _GIT_ESCAPES:
+                return None, i
+            c = _GIT_ESCAPES[c]
+        elif c == '"':
+            quoted, c = not quoted, ""
+        value += [x for x in (spaces, c) if x]
+        spaces = ""
+    return (None if quoted else "".join(value)), i
 
 
-def _git_bool(git: str, path: str, key: str, got: Dict[str, str],
-              env: Dict[str, str]) -> Tuple[bool, str]:
-    """A setting as git reads a boolean (`2` is on, `0x0` is off), or why it is none. git is asked
-    only for a value other than the `false` that `git init` writes."""
-    if got.get(key, "false") == "false":
-        return False, ""
-    out, why = _run_git(git, ["config", "--file", path, "--bool", "--get", key], env)
-    return out.strip() == b"true", why
-
-
-def _git_version(git: str, env: Dict[str, str]) -> Tuple[Tuple[int, int], str]:
-    """git's version, or why it is not known."""
-    out, why = _run_git(git, ["--version"], env)
-    m = re.match(rb"git version (\d+)\.(\d+)", out)
-    if not m:
-        return (0, 0), why or "its version is unknown: `git --version` names none phiward can read"
-    return (int(m.group(1)), int(m.group(2))), ""
+def _line_end(text: str, i: int) -> int:
+    end = text.find("\n", i)
+    return len(text) if end < 0 else end
 
 
 def _make_at(folder: str, name: str, text: Optional[str], whole: bool = False) -> bool:
@@ -2967,7 +2925,7 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
                 child_env[k] = "/tmp"
         # a wrapped MCP server's git folders are bound read-only as a whole: nothing to make there
         gits = [] if server else git_dirs_in(project)
-        why = commondir_effect(project, gits, env, listed)
+        why = commondir_effect(project, gits)
         if why:
             raise LaunchError(why)
         made = _make_folders(project, MADE_ON_LINUX)
