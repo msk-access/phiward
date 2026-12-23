@@ -1498,6 +1498,10 @@ def launch_report(project: str, home: str, cfg: config.Config,
         except (carryover.CarryoverError, OSError) as exc:
             refused(f"--tool claude: {exc}")
     if platform.startswith("linux"):
+        # launch checks the folder and PATH first, and stops there
+        why = "" if kind or cannot else wt.commondir_effect(real, wt.git_dirs_in(real))
+        if why:
+            refused(why)
         abi = wt.landlock_abi()
         if abi >= wt.UNIX_ABI:
             out.append(f"  launch on Linux: Landlock ABI {abi}: a session reaches only the unix "

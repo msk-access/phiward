@@ -42,7 +42,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Collection, Dict, List, Optional, Sequence, Set, Tuple
 
 from phiward import (carryover, claude_settings, config, confine, install, netproxy, pathid,
                      pathmatch, safeio)
@@ -1152,23 +1152,199 @@ def _ci_rx(name: str) -> str:
     return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else _rx(c) for c in name)
 
 
+# `commondir` in a git folder that only a `.git` file names (a submodule, a worktree): git drops the
+# newlines and reads `.`. The releases up to 0.2.0b3 read at most 4096 bytes and take a longer file
+# as missing, so they still hide the main `.git` above it (with `.` alone they do not). In a `.git`
+# folder it is `.` alone: the doctor (from 0.2.0b2) accepts that, and reports the long one
+_OWN_FOLDER = "." + "\n" * 4096
+
+
 def _placeholders(project: str, gits: Sequence[Tuple[str, str]] = ()) -> List[str]:
     """D15: a missing `.mcp.json` is made as a read-only `{}` placeholder, so bubblewrap can
     cover it (the folders of the one list are bound as a whole). In each git folder found at the
-    start (`gits`, from `git_dirs_in`), a missing `commondir` (`.`: git's own folder),
-    `config.worktree` (empty) and `hooks` (an empty folder) are made too: git reads them as if
-    they were not there, and a session cannot plant them for a `git status` run outside it. Only
-    in a folder git itself would use: a `.git` file can name any folder."""
+    start (`gits`, from `git_dirs_in`), a missing `commondir` (`.`: git's own folder; _OWN_FOLDER),
+    `config.worktree` (empty) and `hooks` (an empty folder) are made too: a session cannot plant
+    them for a `git status` run outside it. Where `commondir` would change what git does, launch
+    has refused to start (commondir_effect). Only in a folder git itself would use: a `.git` file
+    can name any folder. They stay after the session: removing one on the host drops the read-only
+    mount in every other session, which could then plant it."""
     made = [".mcp.json"] if _make_at(project, ".mcp.json", "{}\n") else []
+    direct = {gd for gd, entry in gits if gd == entry}  # a `.git` folder, not only a file's gitdir
     for gd, _entry in gits:
         if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd):
             continue
         rel = os.path.relpath(gd, project)
         made += [os.path.join(rel, n) for n, text, whole in (
-                     ("commondir", ".\n", True), ("config.worktree", "", False),
-                     ("hooks", None, False))
+                     ("commondir", ".\n" if gd in direct else _OWN_FOLDER, True),
+                     ("config.worktree", "", False), ("hooks", None, False))
                  if _make_at(gd, n, text, whole)]
     return made
+
+
+# why launch does not start where its `commondir` would change what git does (commondir_effect):
+# the setting, the git folder and what git would do; then where to start
+COMMONDIR_WHY = ("launch keeps a read-only `commondir` in each git folder, and with it git {2} "
+                 "({0} is set in {1}/config)")
+COMMONDIR_IGNORES = "can ignore {}, so a commit could record the wrong files"
+COMMONDIR_REFTABLE = "cannot commit to refs in the reftable format"
+COMMONDIR_BARE_STEP = ("start in a clone of that repository, or in a linked worktree of it (a "
+                       "session there can read with git, but not commit)")
+COMMONDIR_TREE_STEP = "start in a clone of that repository"
+COMMONDIR_REFTABLE_STEP = "start in a clone made with `git clone --ref-format=files`"
+COMMONDIR_UNREAD = "launch cannot be certain what git reads in {}/config: {}, then start again"
+COMMONDIR_NO_FILE = "it is no file phiward can read, or larger than 4 MiB; repair it"
+COMMONDIR_LINE = ("line {} is in a form phiward does not read; repair or remove it, or write it as a "
+                  "plain `name = value` line")
+COMMONDIR_NO_VALUE = "{} has no value; give it one, or remove that line"
+COMMONDIR_BOOL = "{} is not a plain boolean; write `true` or `false`"
+COMMONDIR_REFS = ("launch cannot be certain what git does with the refs of {}: extensions.refStorage in "
+                  "its config is not plain `files`; " + COMMONDIR_REFTABLE_STEP)
+GIT_CONFIG_LIMIT = 4 * 1024 * 1024  # a repository with thousands of branches has about 1 MiB
+
+
+def commondir_effect(project: str, gits: Sequence[Tuple[str, str]]) -> str:
+    """Why launch does not start: in a git folder of the project (`gits`, from `git_dirs_in`) its
+    `commondir` would change what git does, or phiward cannot be certain that it does not, with the
+    step; or "". With `commondir` there, git ignores `core.bare` and `core.worktree` of the folder's
+    `config` (not from 2.20 with `extensions.worktreeConfig` on: phiward runs no git, so it does not
+    know the version), and cannot commit to reftable refs. A `core.worktree` that leads to the
+    folder of the `.git` entry (a submodule) is what git uses anyway. A linked worktree's folder
+    has no `config`. No include is followed: git does not either to open a repository."""
+    for gd, entry in gits:
+        if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd):
+            continue
+        # escaped: a session can name a folder, and must not write a line of its own here
+        rel = carryover._esc(os.path.relpath(gd, project))
+        path = os.path.join(gd, "config")
+        if not os.path.lexists(path):
+            continue
+        raw = _read_regular(path, GIT_CONFIG_LIMIT)
+        if raw is None:
+            return COMMONDIR_UNREAD.format(rel, COMMONDIR_NO_FILE)
+        got, line = git_config_values(raw, ("core.bare", "core.worktree", "extensions.refstorage"))
+        if line:
+            return COMMONDIR_UNREAD.format(rel, COMMONDIR_LINE.format(line))
+        is_bare = got.get("core.bare", "false")
+        bare = _GIT_BOOLEANS.get(is_bare and is_bare.lower())
+        if bare is None:
+            return COMMONDIR_UNREAD.format(rel, COMMONDIR_BOOL.format("core.bare"))
+        tree = got.get("core.worktree", "")
+        refs = got.get("extensions.refstorage", "files")
+        if tree is None or refs is None:
+            return COMMONDIR_UNREAD.format(rel, COMMONDIR_NO_VALUE.format(
+                "core.worktree" if tree is None else "extensions.refStorage"))
+        if refs != "files" and not refs.startswith("reftable"):
+            return COMMONDIR_REFS.format(rel)
+        # a path is bytes to git; the values are latin-1 (git_config_values)
+        own = os.path.realpath(os.path.dirname(os.fsencode(entry)))
+        if refs != "files":
+            key, does, step = ("extensions.refStorage", COMMONDIR_REFTABLE, COMMONDIR_REFTABLE_STEP)
+        elif bare:
+            key, does, step = "core.bare", COMMONDIR_IGNORES, COMMONDIR_BARE_STEP
+        elif "core.worktree" in got and own != \
+                os.path.realpath(os.path.join(os.fsencode(gd), tree.encode("latin-1"))):
+            key, does, step = "core.worktree", COMMONDIR_IGNORES, COMMONDIR_TREE_STEP
+        else:
+            continue
+        return COMMONDIR_WHY.format(key, rel, does.format(key)) + "; " + step
+    return ""
+
+
+# git's booleans that need no arithmetic (it takes other numbers too: 2, 0x0, 1k); None: a name
+# alone on its line
+_GIT_BOOLEANS = {None: True, "true": True, "yes": True, "on": True, "1": True,
+                 "false": False, "no": False, "off": False, "0": False, "": False}
+_GIT_SECTION = re.compile(r'\[([A-Za-z0-9.-]+)(?:[ \t]+"((?:[^"\\\n]|\\[^\n])*)")?\]')
+_GIT_KEY = re.compile(r"([A-Za-z][A-Za-z0-9-]*)[ \t]*")
+_GIT_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", '"': '"', "\\": "\\"}
+
+
+def git_config_values(raw: bytes, keys: Collection[str]) -> Tuple[Dict[str, Optional[str]], int]:
+    """({key: its last value}, 0) for those of `keys` that one git config file sets, as
+    `git config --file F --list` reads it: section and name in lower case, the subsection as
+    written, None for a name with no `=`. git reads bytes, so each byte is one character here
+    (latin-1), whatever the locale. Or ({}, the line) where phiward is not certain that every git
+    reads it so: what git refuses, and in a value of `keys` a few forms it takes but that differ
+    between its versions or need more rules (a tab outside quotes, a space before a line that goes
+    on, a lone carriage return)."""
+    if raw.startswith(b"\xef\xbb\xbf"):  # git skips a byte-order mark
+        raw = raw[3:]
+    text = raw.decode("latin-1").replace("\r\n", "\n")
+    out: Dict[str, Optional[str]] = {}
+    section, i = "", 0
+
+    def stop(at: int) -> Tuple[Dict[str, Optional[str]], int]:
+        return {}, text.count("\n", 0, at) + 1
+
+    if "\0" in text:
+        return stop(text.index("\0"))
+    while i < len(text):
+        if text[i] in " \t\n":
+            i += 1
+        elif text[i] in "#;":
+            i = _line_end(text, i)
+        elif text[i] == "[":
+            m = _GIT_SECTION.match(text, i)
+            if not m:
+                return stop(i)
+            section, i = m[1].lower() + ".", m.end()
+            if m[2] is not None:
+                section += re.sub(r"\\(.)", r"\1", m[2]) + "."
+        else:
+            m = _GIT_KEY.match(text, i)
+            if not m or not section:
+                return stop(i)
+            key, i = section + m[1].lower(), m.end()
+            value: Optional[str] = None
+            if text[i:i + 1] == "=":
+                start = i
+                value, i, certain = _git_value(text, i + 1)
+                if value is None or (key in keys and not certain):
+                    return stop(start)
+            elif text[i:i + 1] not in ("", "\n"):
+                return stop(i)
+            if key in keys:
+                out[key] = value
+    return out, 0
+
+
+def _git_value(text: str, i: int) -> Tuple[Optional[str], int, bool]:
+    """The value that starts at `i`, after the `=`, or None where git refuses it; where its line
+    ends; and whether phiward is certain of the value (git_config_values)."""
+    value: List[str] = []
+    certain = True
+    spaces, quoted = "", False  # `spaces`: outside quotes, kept only if more follows
+    while i < len(text) and (quoted or text[i] != "\n"):
+        c = text[i]
+        i += 1
+        if not quoted and c in " \t":
+            spaces += c if value else ""
+            continue
+        if not quoted and c in "#;":
+            return "".join(value), _line_end(text, i), certain
+        if c == "\n":
+            return None, i, False
+        if c == "\r" or "\t" in spaces:
+            certain = False
+        if c == "\\":
+            c = text[i:i + 1]
+            i += 1
+            if c == "\n":
+                certain = certain and not spaces
+                continue
+            if c not in _GIT_ESCAPES:
+                return None, i, False
+            c = _GIT_ESCAPES[c]
+        elif c == '"':
+            quoted, c = not quoted, ""
+        value += [x for x in (spaces, c) if x]
+        spaces = ""
+    return (None if quoted else "".join(value)), i, certain
+
+
+def _line_end(text: str, i: int) -> int:
+    end = text.find("\n", i)
+    return len(text) if end < 0 else end
 
 
 def _make_at(folder: str, name: str, text: Optional[str], whole: bool = False) -> bool:
@@ -2323,7 +2499,12 @@ def _read_regular(path: str, cap: int, whole: bool = True) -> Optional[bytes]:
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None
-        data = os.read(fd, cap + 1)
+        data = b""
+        while len(data) <= cap:  # one read may give less (a network file system)
+            more = os.read(fd, cap + 1 - len(data))
+            if not more:
+                break
+            data += more
     except OSError:
         return None
     finally:
@@ -2761,15 +2942,19 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         for k in ("TMPDIR", "TMUX_TMPDIR", "CLAUDE_CODE_TMPDIR"):
             if k in child_env:
                 child_env[k] = "/tmp"
+        # a wrapped MCP server's git folders are bound read-only as a whole: nothing to make there
+        gits = [] if server else git_dirs_in(project)
+        why = commondir_effect(project, gits)
+        if why:
+            raise LaunchError(why)
         made = _make_folders(project, MADE_ON_LINUX)
         if made:
             sys.stderr.write("phiward launch: made empty, read-only folders in the project: "
                              f"{', '.join(made)}\n")
-        # a wrapped MCP server's git folders are bound read-only as a whole: nothing to make
-        made = _placeholders(project, [] if server else git_dirs_in(project))
+        made = _placeholders(project, gits)
         if made:
             sys.stderr.write("phiward launch: made read-only placeholders in the project: "
-                             f"{', '.join(made)}\n")
+                             f"{carryover._esc(', '.join(made))}\n")
         # unix sockets: Landlock where the kernel can tell the session's own from those
         # outside (ABI 9); below it, Claude Code's own sandbox blocks them for Bash, and a tool
         # without one cannot make any

@@ -543,13 +543,24 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - On Linux, `launch` makes a missing `commondir` (holding `.`), `config.worktree` (empty) and
   `hooks` (an empty folder) in each git folder it finds at the start, and binds them read-only.
   Before, a session could plant them, and a `git status` you ran in another terminal during the
-  session ran what they named; the report at the end of the session named them only afterwards.
-  They stay in `.git` and change nothing for git, except that `git rev-parse --git-common-dir`
-  and `--git-path` print absolute paths. Not covered: a nested repository the session makes and
-  stages into the index (docs/launch.md). Before going back to an older phiward, remove each
-  `commondir` that holds only `.` (launch's, or Claude Code's env scrub's). While one is there,
-  an older phiward does not hide the main `.git` of a protected submodule or old worktree.
-  Removing it changes nothing for git.
+  session ran what they named; the report at the end of the session named them only afterwards. They
+  stay in `.git`. With `commondir` there, git ignores `core.bare` and `core.worktree`, and cannot
+  commit to refs in the reftable format. So `launch` does not start in a repository that sets
+  `core.bare = true`, a `core.worktree` that names another folder, or reftable refs, and names a
+  place where it does: a clone, or a linked worktree (which cannot commit); `doctor` says so too
+  (docs/refusals.md). A submodule and a linked worktree start as before. `launch` and
+  `doctor` read the config of each git folder themselves and run no git for it. Where phiward is not
+  certain what git reads there (mostly a file edited by hand), `launch` refuses and names the file,
+  the cause and the step. It also refuses `core.bare = true` or another `core.worktree` in a config
+  with `extensions.worktreeConfig` on, whatever the version of git (docs/refusals.md).
+  docs/launch.md lists the small changes that stay. Not covered: a nested repository the session
+  makes and stages into the index (docs/launch.md). Do not remove the placeholders while a session
+  runs. Going back to an older phiward needs no step for them: in a submodule's git folder,
+  `commondir` is padded with newlines, so an older phiward takes it as missing and still hides the
+  main `.git`. Two exceptions (docs/launch.md): a `commondir` in the git folder of a submodule or
+  worktree that holds only `.` and at most one newline, which `launch` did not make there, and
+  the `doctor` of 0.2.0b1, which warns about `.git/commondir` and says to remove the folder it
+  names. That folder is your `.git`: never remove it.
 - `PHIWARD_SPOOL` is checked as a place the session writes. `launch` does not start, and
   `install` refuses, when it is a link, the home folder or a folder above it, another
   dot-folder of the home folder, `~/Library` or a `PATH` folder. They also refuse when it is

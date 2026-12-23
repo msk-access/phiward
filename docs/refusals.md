@@ -49,6 +49,58 @@ when that is outside the project), then start again.
 repository). A session's writes would reach a file a later plain run reads. The message ends:
 in the project is a link; replace it with a real file or folder
 
+**A repository where launch's `commondir` would change what git does** (Linux). Launch keeps a
+read-only `commondir` in each git folder of the project, so a session cannot plant one that your own
+git would follow ([launch.md](launch.md#what-commondir-changes-in-git)). In some repositories git
+then works otherwise, so launch does not start there. The message begins: launch keeps a read-only
+`commondir` in each git folder. It names the setting and where to start:
+
+- `core.bare` is on (a `.bare` folder behind a `.git` file, or a bare `.git`, with worktrees): start
+  in a clone of that repository, or in a linked worktree of it (a session there can read with git,
+  but not commit): its main git folder is outside the project, so you commit in your own terminal.
+- `core.worktree` names another folder: start in a clone of that repository.
+- The refs are in the reftable format: start in a clone made with `git clone --ref-format=files`. Or
+  convert the repository once with git's own `git refs migrate --ref-format=files` (git 2.48 or newer,
+  no linked worktrees).
+
+With `extensions.worktreeConfig` on, git 2.20 or newer honours `core.bare` and `core.worktree` also
+with a `commondir` there. Launch does not know which git you use, so it refuses all the same. Move the
+setting, as git's own documentation says, and launch starts. Run the two commands in the
+folder where launch refused, with the git folder the message names (the part before `/config`) in
+place of `GITDIR`. Do not leave `--git-dir` out: git could then change another repository. For
+`core.bare`:
+
+```
+git --git-dir=GITDIR config --worktree core.bare true
+git --git-dir=GITDIR config --unset core.bare
+```
+
+For `core.worktree`, with the path the config has now in place of `PATH`:
+
+```
+git --git-dir=GITDIR config --worktree core.worktree PATH
+git --git-dir=GITDIR config --unset core.worktree
+```
+
+`git sparse-checkout` of a recent git has done this already.
+
+Launch and `phiward doctor` read each `config` file themselves and start no git. Where phiward is not
+certain that every git reads the file as it does, launch refuses. The message begins: launch cannot
+be certain what git reads in. It names the file, the cause and the step, then start again:
+
+- a line in a form phiward does not read: one git refuses too (the mark of a merge conflict, a broken
+  section header), or one of the three settings below with a tab inside its value, or a space before a
+  `\` that carries the value on to the next line. The step: repair or remove it, or write it as a plain name = value line.
+- `core.bare` is something else than `true`, `false`, `yes`, `no`, `on`, `off`, `1` or `0`: write true
+  or false. (git takes other numbers too.)
+- `core.worktree` or `extensions.refStorage` has no value: give it one, or remove that line.
+- the `config` is no file phiward can read (a folder, a pipe, no permission), or larger than 4 MiB; repair it.
+
+Where `extensions.refStorage` names something else than `files` or reftable, the message begins:
+launch cannot be certain what git does with the refs of. The step is the one for reftable.
+
+What `git init`, `git clone`, `git submodule` and `git sparse-checkout` write is read.
+
 **A place the session writes that holds a gateway program.** Launch refuses to start when the
 project, a `[launch] write_to` folder, the spool, the macOS per-user temp folder or phiward's tool
 folder holds, or is inside, a script or folder that `[broker] commands` of your user config names
