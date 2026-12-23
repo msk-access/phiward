@@ -65,19 +65,21 @@ then works otherwise, so launch does not start there. The message begins: launch
 
 With `extensions.worktreeConfig` on, git 2.20 or newer honours `core.bare` and `core.worktree` also
 with a `commondir` there. Launch does not know which git you use, so it refuses all the same. Move the
-setting, as git's own documentation says, and launch starts. Run the two commands in the folder where
-launch refused, never in a linked worktree (there they would break the repository). For `core.bare`:
+setting, as git's own documentation says, and launch starts. Run the two commands in the
+folder where launch refused, with the git folder the message names (the part before `/config`) in
+place of `GITDIR`. Do not leave `--git-dir` out: git could then change another repository. For
+`core.bare`:
 
 ```
-git config --worktree core.bare true
-git config --unset core.bare
+git --git-dir=GITDIR config --worktree core.bare true
+git --git-dir=GITDIR config --unset core.bare
 ```
 
 For `core.worktree`, with the path the config has now in place of `PATH`:
 
 ```
-git config --worktree core.worktree PATH
-git config --unset core.worktree
+git --git-dir=GITDIR config --worktree core.worktree PATH
+git --git-dir=GITDIR config --unset core.worktree
 ```
 
 `git sparse-checkout` of a recent git has done this already.

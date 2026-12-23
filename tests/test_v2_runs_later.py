@@ -648,6 +648,8 @@ REPOS = {
     "ordinary": ("git init -q .", ".", ""),
     "submodule": ("git init -q . && git init -q up && git -C up commit -q --allow-empty -m u && "
                   "git submodule --quiet add \"$PWD/up\" sub", ".", ""),
+    "submodule-not-ascii": ("git init -q . && " + _UP + " && git submodule --quiet add \"$PWD/up\" café",
+                            ".", ""),
     "work-tree-is-its-own": ("git init -q . && git config core.worktree ..", ".", ""),
     "linked-worktree": ("git init -q . && git commit -q --allow-empty -m a && "
                         "git worktree add -q wt", ".", ""),
