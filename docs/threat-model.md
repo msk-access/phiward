@@ -1512,7 +1512,10 @@ test`), or read the change before you run it outside.
   `.claude`, `.vscode` and `.idea` if they are missing, and `.mcp.json` as a read-only `{}`
   placeholder; in each git folder found at the start, a missing `commondir` (git reads `.`),
   `config.worktree` and `hooks` too, which stay in `.git` after the session. Where that
-  `commondir` would change what git does, `launch` does not start ([launch.md](launch.md)).
+  `commondir` would change what git does, `launch` does not start ([launch.md](launch.md)). To
+  learn that, `launch` and `doctor` run the git first on your `PATH`, outside the sandbox. They do
+  not know what a session in another project could write: a git in that project's folder would run.
+  Keep project folders off your `PATH`.
   After a session, `launch` reports git control files that changed;
 - <a id="open-hpc"></a>HPC through Kerberos and mounts (the operator's setup): a session cannot read the operator's
   Kerberos ticket caches (the one `KRB5CCNAME` names, `krb5cc*` files in the shared temp

@@ -550,7 +550,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   place where it does: a clone, or a linked worktree (which cannot commit); `doctor` says so too
   (docs/refusals.md). A submodule, a linked worktree, and (with git 2.20 or newer) a repository with
   `extensions.worktreeConfig` on start as before. `launch` now runs `git config` on the config of
-  each git folder in the project, so it needs a git on PATH that no session can write.
+  each git folder in the project, so it needs a git on PATH that no session can write. A git that is
+  a script also needs an interpreter that no session can change, and git gets no entry of
+  `LD_LIBRARY_PATH`, `LD_PRELOAD` or `LD_AUDIT` that a session can change (docs/refusals.md).
   docs/launch.md lists the small changes that stay. Not covered: a nested repository the session
   makes and stages into the index (docs/launch.md). Do not remove the placeholders while a session
   runs. Going back to an older phiward needs no step for them: in a submodule's git folder,

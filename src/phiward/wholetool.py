@@ -1470,6 +1470,7 @@ COMMONDIR_SETTINGS_STEP = "repair the settings of Claude Code"
 COMMONDIR_SETTINGS = ("the settings of Claude Code {}, so it cannot tell which programs a session "
                       "can change; " + COMMONDIR_SETTINGS_STEP)
 GIT_SECONDS = 20  # for one `git config` on one file
+SCRIPT_LINE = 127  # of a script's first line, what every kernel reads (Linux before 5.1: no more)
 COMMONDIR_UNREAD = ("launch reads {}/config with git, but git fails there ({}); repair what it names, "
                     "or put another git first on PATH, then start again")
 
@@ -1489,7 +1490,7 @@ def commondir_effect(project: str, gits: Sequence[Tuple[str, str]], env: Dict[st
         # escaped: a session can name a folder, and must not write a line of its own here
         rel = carryover._esc(os.path.relpath(gd, project))
         if not git:
-            git, why = _git_program(project, listed, env)
+            git, env, why = _git_program(project, listed, env)
             if why:
                 return COMMONDIR_NO_GIT.format(rel, why)
         path = os.path.join(gd, "config")
@@ -1521,30 +1522,65 @@ def commondir_effect(project: str, gits: Sequence[Tuple[str, str]], env: Dict[st
     return ""
 
 
-def _git_program(project: str, listed: Sequence[str], env: Dict[str, str]) -> Tuple[str, str]:
-    """The git on PATH, or why it is not run: it runs outside the sandbox, so not one that a
-    session can change (it, or a folder or link on its way), of launch or of Claude Code's own
-    sandbox."""
+def _git_program(project: str, listed: Sequence[str],
+                 env: Dict[str, str]) -> Tuple[str, Dict[str, str], str]:
+    """The git on PATH and the environment for it, or why it is not run: it runs outside the
+    sandbox, so not one that a session can change (it, a folder or link on its way, or what runs
+    it when it is a script), of launch or of Claude Code's own sandbox; and it loads no library
+    from a place a session can change (`loader_env`)."""
     found = shutil.which("git", path=env.get("PATH") or os.defpath)
     if not found:
-        return "", f"git is not on PATH; {COMMONDIR_GIT_STEP}"
+        return "", env, f"git is not on PATH; {COMMONDIR_GIT_STEP}"
     writes = [os.path.realpath(p) for p in [config.spool_dir(env)] + list(listed)]
     try:
         # agent_writable passes over a file that phiward cannot read
         for _level, path, _data in claude_settings.levels(project, _real_home(env)):
             why = _past_our_limits(path)
             if why:
-                return "", COMMONDIR_SETTINGS.format(f"cannot be read ({carryover._esc(path)} {why})")
+                return "", env, COMMONDIR_SETTINGS.format(
+                    f"cannot be read ({carryover._esc(path)} {why})")
         writes += claude_settings.agent_writable(project, _real_home(env))
         if b"\0" in b"".join(os.fsencode(w) for w in writes):  # Python 3.9 takes one silently
             raise ValueError("a NUL")
     except (ValueError, RecursionError) as exc:
-        return "", COMMONDIR_SETTINGS.format("name a folder that is no path, or nest too deep "
-                                             f"({type(exc).__name__})")
+        return "", env, COMMONDIR_SETTINGS.format("name a folder that is no path, or nest too deep "
+                                                  f"({type(exc).__name__})")
     if claude_settings._agent_can_change(found, writes):
-        return "", ("a session can change the one first on PATH (`command -v git` names it); "
-                    + COMMONDIR_GIT_STEP)
-    return found, ""
+        return "", env, ("a session can change the one first on PATH (`command -v git` names it); "
+                         + COMMONDIR_GIT_STEP)
+    if not _script_is_safe(found, env, writes):
+        return "", env, ("the one first on PATH (`command -v git` names it) is a script, and a "
+                         "session can change the program that runs it, or phiward cannot tell; "
+                         + COMMONDIR_GIT_STEP)
+    return found, claude_settings.loader_env(env, writes), ""
+
+
+def _script_is_safe(git: str, env: Dict[str, str], writes: List[str]) -> bool:
+    """Whether what the kernel starts for `git` is nothing a session can change: git itself, or
+    for a script the program its first line names, and the one `env` then finds on PATH. False
+    too where phiward cannot tell: a first line it cannot read whole, a program that is no
+    absolute path, not there or a script itself, `env` with more than a name, and an argument
+    that is no option or holds a path (a file to run)."""
+    head = _read_regular(git, SCRIPT_LINE, whole=False)
+    if head is None or not head.startswith(b"#!"):
+        return head is not None
+    line, end, _rest = head[2:].partition(b"\n")
+    words = os.fsdecode(line.strip(b" \t")).replace("\t", " ").split(" ", 1)
+    run, arg = words[0], words[1].strip(" ") if len(words) > 1 else ""
+
+    def judged(p: str) -> bool:
+        if not p.startswith("/") or not os.access(p, os.X_OK) or \
+                claude_settings._agent_can_change(p, writes):
+            return False
+        start = _read_regular(p, 2, whole=False)
+        return start is not None and start != b"#!"
+
+    if not end or "\0" in run + arg or not judged(run):
+        return False
+    if os.path.basename(run) == "env":
+        return not re.search(r"^-|[=\s]", arg) and \
+            judged(shutil.which(arg, path=env.get("PATH") or os.defpath) or "")
+    return not arg or (arg.startswith("-") and "/" not in arg)
 
 
 def _past_our_limits(path: str) -> str:
@@ -1604,10 +1640,12 @@ def _git_bool(git: str, path: str, key: str, got: Dict[str, str],
 
 
 def _git_version(git: str, env: Dict[str, str]) -> Tuple[Tuple[int, int], str]:
-    """git's version, or why it does not say one; (0, 0) for one that is not a number."""
+    """git's version, or why it is not known."""
     out, why = _run_git(git, ["--version"], env)
     m = re.match(rb"git version (\d+)\.(\d+)", out)
-    return (int(m.group(1)), int(m.group(2))) if m else (0, 0), why
+    if not m:
+        return (0, 0), why or "its version is unknown: `git --version` names none phiward can read"
+    return (int(m.group(1)), int(m.group(2))), ""
 
 
 def _make_at(folder: str, name: str, text: Optional[str], whole: bool = False) -> bool:
