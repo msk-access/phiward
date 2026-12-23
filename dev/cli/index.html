@@ -1963,7 +1963,8 @@ Guide: <a href="../quickstart/#2-set-it-up">Set up</a>. Detail: <a href="../setu
 </tbody>
 </table>
 <h3 id="phiward-pin">phiward pin<a class="headerlink" href="#phiward-pin" title="Permanent link">&para;</a></h3>
-<p>Approve the programs of <code>[broker] commands</code> on this node, and record the derived protected
+<p>Approve the programs of your user config's <code>[broker] commands</code> on this node (a project's
+<code>.phiward.toml</code> list only narrows what runs, so it is not approved), and record the derived protected
 folders, in this node's own pins file (<code>pinned/&lt;node&gt;.toml</code> next to the config). Nodes that
 share your home folder each keep their own (<a href="../hpc/#claude-code-on-the-login-node">hpc.md</a>).
 A pin holds a lock while it writes, on the node's own disk (<code>/tmp/phiward-&lt;uid&gt;/</code>); when it

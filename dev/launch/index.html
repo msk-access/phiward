@@ -1607,7 +1607,13 @@ team.</p>
 <li><code>--memory</code>: turn Claude Code's auto memory on. It then lives in the session's folder, and its
   changes go to quarantine like any other instruction.</li>
 <li><code>launch</code> refuses to start in <code>/</code>, your home, a folder above or inside protected data, a dot
-  folder, <code>~/Library</code> (macOS), a folder on your <code>PATH</code>, or a phiward folder. On Linux it also
+  folder, <code>~/Library</code> (macOS), a folder on your <code>PATH</code>, or a phiward folder. It also refuses to
+  start when a place the session writes (the project, a <code>[launch] write_to</code> folder, the spool,
+  phiward's tool folder, the macOS per-user temp folder) holds or is inside a script or folder
+  that <code>[broker] commands</code> names, or holds a program the gateway runs, a link on its way, or a
+  folder of the broker's <code>PATH</code> (docs/refusals.md). When the broker that answers runs on
+  another host, launch cannot see that <code>PATH</code>: it starts with a NOTE, and you run <code>phiward
+  doctor</code> on that host, or start the broker here. On Linux it also
   refuses <code>/tmp</code> itself (as the project or the spool): the session's own <code>/tmp</code> would be the shared
   one. A folder below <code>/tmp</code> works.</li>
 <li><strong>Python environments:</strong> an activated <code>.venv</code> puts a folder of the project on your <code>PATH</code>, so
@@ -1754,6 +1760,13 @@ List those folders in your user config (a repo's <code>.phiward.toml</code> cann
     <code>PATH</code> folder (files there run later, outside launch; your home folder on <code>PATH</code> makes that
     every folder in it, and an empty, relative or <code>..</code> <code>PATH</code> entry refuses every folder);</li>
 <li>a folder that holds a phiward file (the config, its code) or is the spool;</li>
+<li>a folder that holds, or is inside, a script or folder that <code>[broker] commands</code> of the user
+    config names; or that holds a program the gateway runs from such a folder or by its name, a
+    link on its way, or a folder of the broker's <code>PATH</code> or what a link there leads to (the
+    gateway runs it on protected data); launch
+    refuses such a project, spool or temp folder too, with the step to keep your scripts apart.
+    A broker on another host gets a NOTE instead: launch cannot see its <code>PATH</code> (run <code>phiward
+    doctor</code> on that host, or start the broker here);</li>
 <li>inside Claude Code's config folder (<code>CLAUDE_CONFIG_DIR</code>; the project too), which no session
     can read;</li>
 <li>a <code>[broker] write_to</code> folder, or one that holds or is inside one, or a credential;</li>
