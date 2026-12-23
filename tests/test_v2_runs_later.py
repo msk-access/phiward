@@ -734,6 +734,10 @@ def test_a_git_before_2_20_ignores_the_settings_also_with_the_extension_on(tree,
     path = _git_stub(tree / "old", '[ "$1" = --version ] && echo no version >&2 && exit 1\n'
                                    f'exec {shutil.which("git")} "$@"')
     assert "(no version)" in _effect(repo, PATH=path)  # not taken for an old git
+    path = _git_stub(tree / "old", '[ "$1" = --version ] && echo git version next && exit\n'
+                                   f'exec {shutil.which("git")} "$@"')
+    why = _effect(repo, PATH=path)
+    assert "version is unknown" in why and "core.bare" not in why, why
 
 
 @needs_git
@@ -763,6 +767,60 @@ def test_a_git_a_session_can_write_is_never_run(tree, monkeypatch, where):
         (tree / "x" / "git").symlink_to(repo / "tool")
     why = _effect(repo, listed, **env)
     assert not mark.exists() and "PATH" in why, why
+
+
+@needs_git
+@pytest.mark.parametrize("line,runs", [
+    ("{repo}/tool", False), ("/usr/bin/env tool", False), ("/usr/bin/env -S sh", False),
+    ("/usr/bin/env A=1 sh", False), ("/usr/bin/env", False), ("/usr/bin/env nothing-here", False),
+    ("{x}/script", False), ("/bin/sh {repo}/tool", False), ("bin/sh", False),
+    ("/nothing/here", False), ("/bin/sh" + " " * 200, False),
+    ("/usr/bin/env sh", True), (" /bin/sh -e ", True)],
+    ids=["in-the-project", "env-finds-it-there", "env-option", "env-assignment", "env-alone",
+         "env-finds-none", "itself-a-script", "a-file-to-run", "relative", "missing", "too-long",
+         "env", "option"])
+def test_a_script_git_runs_only_by_a_program_no_session_can_change(tree, monkeypatch, line, runs):
+    """The kernel starts the program its first line names, outside the sandbox: that one is judged
+    as git is. What phiward cannot tell is refused."""
+    monkeypatch.setattr("phiward.claude_settings._temp_roots", list)
+    repo, _names = _repo(tree, "ordinary")
+    mark, real = tree / "ran", shutil.which("git")
+    path = _git_stub(tree / "x", f'touch {mark}\nexec {real} "$@"')
+    for p in (repo / "tool", tree / "x" / "script"):
+        p.write_text(f'#!/bin/sh\ntouch {mark}\nshift\nexec {real} "$@"\n')
+        p.chmod(0o755)
+    (tree / "x" / "tool").symlink_to(repo / "tool")
+    git = tree / "x" / "git"
+    git.write_text(git.read_text().replace("/bin/sh", line.format(repo=repo, x=tree / "x"), 1))
+    why = _effect(repo, PATH=path)
+    assert mark.exists() == runs, why
+    assert why == "" if runs else ("script" in why and "first on PATH" in why), why
+
+
+@needs_git
+@pytest.mark.parametrize("var,given,kept", [
+    ("LD_LIBRARY_PATH", "{repo}/lib", "unset"),
+    ("LD_LIBRARY_PATH", "{mod}/b:{repo}/lib;{mod}/a", "{mod}/b:{mod}/a"),
+    ("LD_LIBRARY_PATH", "{mod}/a:", "{mod}/a"),
+    ("LD_LIBRARY_PATH", "lib:{mod}/$LIB:{mod}/loop:{mod}/into:{mod}/a", "{mod}/a"),
+    ("LD_PRELOAD", "libFAKE.so {repo}/x.so:{mod}/a/y.so", "libFAKE.so:{mod}/a/y.so"),
+    ("LD_AUDIT", "{repo}/x.so", "unset")],
+    ids=["only-the-project", "order", "empty", "not-judged", "preload", "audit"])
+def test_git_loads_no_library_a_session_can_change(tree, monkeypatch, var, given, kept):
+    """Such an entry of the loader's variables is left out for this git, which then still answers;
+    a folder no session can write (a site module's) stays."""
+    monkeypatch.setattr("phiward.claude_settings._temp_roots", list)
+    repo, _names = _repo(tree, "ordinary")
+    (repo / "lib").mkdir()
+    (repo / "lib" / "libc.so.6").write_bytes(b"FAKE")  # on Linux, nothing starts with this one
+    mod = tree / "mod"
+    (mod / "a").mkdir(parents=True)
+    (mod / "loop").symlink_to(mod / "loop")
+    (mod / "into").symlink_to(repo / "lib")
+    path = _git_stub(tree / "x", f'echo "${{{var}-unset}}" > {tree / "seen"}\n'
+                                 f'exec {shutil.which("git")} "$@"')
+    assert _effect(repo, **{"PATH": path, var: given.format(repo=repo, mod=mod)}) == ""
+    assert (tree / "seen").read_text() == kept.format(mod=mod) + "\n"
 
 
 @needs_git
