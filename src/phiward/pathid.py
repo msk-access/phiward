@@ -414,6 +414,13 @@ def homes(env=None) -> List[str]:
     return [home(env)] + ([acct] if acct else [])
 
 
+def sandbox_placeholder(st: os.stat_result) -> bool:
+    """Whether `st` (an lstat) is the empty, read-only file Claude Code's sandbox puts at a
+    missing deny path on Linux while a command runs, and can leave behind."""
+    return (stat.S_ISREG(st.st_mode) and st.st_size == 0 and st.st_nlink == 1
+            and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o444)
+
+
 class RelativeConfigDir(ValueError):
     """$CLAUDE_CONFIG_DIR is set to a relative path, or one with a `..` part: which folder
     Claude Code reads is unknown."""

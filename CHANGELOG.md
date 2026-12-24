@@ -244,6 +244,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   and doctor said `project scan: skipped (not a project folder)`: in a typical Python project
   in Mode A, nothing warned of subject IDs outside the protected roots. `phiward launch` still
   refuses to start there.
+- With a job's own `HOME` on Linux, `phiward run` in a Claude Code session no longer refuses because
+  the account's home folder has no `~/.phiward`: Claude Code's sandbox puts an empty file there
+  while a command runs, and phiward took it for a record it could not read.
 - When a job's own `HOME` cannot add its folder to the record in your account's home folder,
   `install` no longer gives the step meant for a Claude Code session (set `HOME` to your
   account's home folder, or use `phiward launch`); the hook still gives it.
