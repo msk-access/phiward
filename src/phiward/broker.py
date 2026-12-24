@@ -33,7 +33,8 @@ and an older phiward's at the top of the cache, are left: doctor names them.
 
 Files: the client writes `req-<id>.json` (through a temporary name and a rename); the broker
 claims it by renaming it to `job-<id>.json`, writes the sanitized output to `out-<id>.log`, then
-`done-<id>.json` ({"exit": N}). A client that leaves without a done file (Ctrl-C, or no sign of
+`done-<id>.json` ({"v": 1, "exit": N}; a broker of 0.2.0b3 or older writes no `v`, and the client
+then names the restart when the command failed). A client that leaves without a done file (Ctrl-C, or no sign of
 life from the broker) writes `cancel-<id>`: a request cancelled while it waits never starts, and
 a running one is stopped. A client killed by another signal writes none. Every spool file is
 published whole: written in full under a temporary name, then renamed. A done file that cannot be
@@ -200,6 +201,13 @@ OTHER_SPOOL = ("{name} refused: the broker runs with the spool {other}, and this
                "(`phiward broker`, or its login service).\n")
 
 
+CONFIG_RESTART = ("Restart the broker: `(cd ~ && phiward broker --service --write)`, or stop "
+                  "and start `phiward broker`")
+OLD_BROKER = ("{name}: the broker that answered is from an older phiward: after an upgrade it runs "
+              "the old code until it restarts, and commands can fail. The operator does this in a "
+              "terminal outside the agent. " + CONFIG_RESTART + ".\n")
+
+
 def _no_broker(name: str, spool: str) -> str:
     """Why a request was not taken: no broker, or one that runs on another spool (an older
     phiward's, before the spool moved out of ~/.phiward)."""
@@ -325,6 +333,10 @@ def _follow_plain(name: str, spool: str, req: str, outp: str, done: str,
                     if body.get("lost") is True:
                         out.write(f"{name} stopped: the broker ended before the command finished, "
                                   "and a new one started; the command may still run\n")
+                    # an older broker's own failures: 3 for `run` (another code is the
+                    # command's, whose output stays as it is), any for `copy`
+                    if "v" not in body and (code == 3 or (code and name == "copy")):
+                        out.write(OLD_BROKER.format(name=name))
                     return code
                 return 3
             except (ValueError, AttributeError, UnicodeDecodeError):
@@ -724,6 +736,33 @@ def config_print(path: Optional[str] = None, found: Optional[List[str]] = None) 
     return h.hexdigest()
 
 
+def code_print() -> str:
+    """A fingerprint of phiward's own code as it is on disk: the name and content of each `.py`
+    file of the package; "" when one cannot be read or none is there. The broker takes it at its
+    start: it imports some files only when a request needs them, so after an upgrade it would run
+    a mix of old and new code. Content only: the same release installed again changes nothing."""
+    import hashlib
+    h = hashlib.sha256()
+    top = os.path.dirname(os.path.abspath(__file__))
+    errors: List[OSError] = []
+    count = 0
+    for folder, dirs, names in os.walk(top, onerror=errors.append):
+        dirs.sort()
+        for n in sorted(names):
+            if not n.endswith(".py"):
+                continue
+            p = os.path.join(folder, n)
+            try:
+                with open(p, "rb") as fh:
+                    data = fh.read()
+            except OSError:
+                return ""
+            h.update(os.path.relpath(p, top).encode("utf-8", "surrogateescape") + b"\0")
+            h.update(hashlib.sha256(data).digest())
+            count += 1
+    return h.hexdigest() if count and not errors else ""
+
+
 def restart_hint() -> str:
     if sys.platform == "darwin":
         return ("`launchctl kickstart -k gui/$(id -u)/org.phiward.broker` for the login service, "
@@ -748,6 +787,7 @@ GATEWAY_REFUSED = ("refused: the gateway cannot run on this host: %s. Reach this
 class Broker:
     def __init__(self, spool: Spool, log: TextIO, max_jobs: int = 4):
         self.spool, self.log = spool, log
+        self.code_print = code_print()  # first: what this process runs, as near as it can be
         # the PATH it searches, taken once: every command gets it, and the listed programs are
         # found on it once (`resolve`); a program or folder added later needs a restart
         self.path = command_env().get("PATH", "")
@@ -977,7 +1017,7 @@ class Broker:
 
     def write_done(self, rid: str, reply: Dict[str, Any]) -> Optional[OSError]:
         try:
-            self.spool.write_new(f"done-{rid}.json", json.dumps(reply).encode())
+            self.spool.write_new(f"done-{rid}.json", json.dumps(dict(reply, v=1)).encode())
         except OSError as exc:
             return exc
         return None
@@ -1100,6 +1140,16 @@ class Broker:
             except OSError as exc:  # it may be cancelled: the command is stopped
                 unknown[:] = unknown or [exc]
                 return True
+        # before anything this process has not imported yet; unknown is never "the same"
+        if not self.code_print or code_print() != self.code_print:
+            self.say(f"request {rid[:8]} refused: phiward's installed code changed since the "
+                     "broker started, or cannot be read")
+            out.write("refused: phiward's own code changed since the broker started (an upgrade "
+                      "does this), or cannot be read. The operator does this in a terminal "
+                      f"outside the agent. {CONFIG_RESTART}. If phiward was removed, install it "
+                      "again first.\n")
+            self.note("refuse", "code_changed")
+            return 3
         if self.unapproved:
             self.say(f"request {rid[:8]} refused: {len(self.unapproved)} listed program(s) "
                      "not approved")
@@ -1339,8 +1389,6 @@ def config_state(status: Dict[str, Any], where: str) -> str:
         return "unknown"
 
 
-CONFIG_RESTART = ("Restart the broker: `(cd ~ && phiward broker --service --write)`, or stop "
-                  "and start `phiward broker`")
 CONFIG_PROBLEM = {
     "changed": "the phiward config changed since the running broker started (the config, the "
                "pins, a names or pack file, or a listed program): it refuses every request "

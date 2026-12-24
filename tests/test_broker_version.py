@@ -1,11 +1,17 @@
 """The broker's version in its status file (pre-release P7): after an upgrade, a broker that
 still runs keeps the old code. Doctor and `doctor --headless` say so when the running broker's
 version differs from doctor's own, or is missing (an older broker writes none). This process
-stands in for the running broker: it writes the status file and the spool's heartbeat."""
+stands in for the running broker: it writes the status file and the spool's heartbeat.
+A gateway command says the same step: a broker whose installed code changed refuses each
+request, and the client names the step when a broker from before that check answers."""
 
+import io
 import json
 import os
+import shutil
 import socket
+import threading
+import time
 
 import pytest
 
@@ -102,3 +108,99 @@ def test_headless_is_silent_on_the_same_version(tree):
     _stand_in_broker(__version__)
     probs = doctor.headless_problems(str(tree / "repo"), str(tree / "home"))
     assert not [p for p in probs if "version" in p], probs
+
+
+# ---- the gateway command's own step -------------------------------------------------------------
+
+def _upgrade(pkg, how):
+    if how == "changed":
+        (pkg / "copying.py").write_text("NEW = 1\n")
+    elif how == "added":
+        (pkg / "guards" / "fake_new.py").write_text("NEW = 1\n")
+    elif how == "gone":
+        shutil.rmtree(pkg)
+    elif how == "same content":  # the same release installed again
+        text = (pkg / "copying.py").read_bytes()
+        (pkg / "copying.py").unlink()
+        (pkg / "copying.py").write_bytes(text)
+        (pkg / "__pycache__").mkdir(exist_ok=True)
+        (pkg / "__pycache__" / "copying.fake.pyc").write_bytes(b"x")
+
+
+@pytest.mark.parametrize("cmd", ["run", "copy"])
+@pytest.mark.parametrize("how,refused", [("changed", True), ("added", True), ("gone", True),
+                                         ("gone before the start", True),
+                                         ("same content", False)])
+def test_a_broker_whose_code_changed_refuses_with_the_step(tree, tmp_path, monkeypatch, how,
+                                                           refused, cmd):
+    """The files of the package this broker started from (a copy here) change while it runs: no
+    command starts in a mix of old and new code. What cannot be read never counts as the same."""
+    from phiward import confine, copying, run
+    pkg = tmp_path / "site" / "phiward"
+    shutil.copytree(os.path.dirname(broker.__file__), pkg,
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(broker, "__file__", str(pkg / "broker.py"))
+    monkeypatch.setattr(confine, "landlock_problem", lambda: "")
+    ran = []
+    for mod in (run, copying):
+        monkeypatch.setattr(mod, "execute", lambda *a, **k: ran.append(1) or 0)
+    if how == "gone before the start":
+        shutil.rmtree(pkg)
+    spool = broker.Spool(str(tmp_path / "spool"))
+    b = broker.Broker(spool, io.StringIO())
+    _upgrade(pkg, how)
+    rid = "ab" * 16
+    with open(os.path.join(spool.path, f"req-{rid}.json"), "w", encoding="utf-8") as fh:
+        json.dump({"v": 1, "cmd": cmd, "args": ["--", "true"], "cwd": str(tree / "repo"),
+                   "env": {}}, fh)
+    b.claim(rid, f"req-{rid}.json")
+    b.run_job(*b.jobs.get(timeout=5))
+    with open(os.path.join(spool.path, f"out-{rid}.log"), encoding="utf-8") as fh:
+        text = fh.read()
+    with open(os.path.join(spool.path, f"done-{rid}.json"), encoding="utf-8") as fh:
+        code = json.load(fh)["exit"]
+    if refused:
+        assert ran == [] and code == 3, text
+        assert text.startswith("refused: ") and RESTART in text, text
+        assert "stop and start `phiward broker`" in text, text
+        assert str(tmp_path) not in text, text
+    else:
+        assert ran == [1] and code == 0 and text == "", text
+
+
+@pytest.mark.parametrize("name,reply,step", [
+    ("run", {"exit": 3}, True), ("copy", {"exit": 3}, True), ("copy", {"exit": 1}, True),
+    ("run", {"exit": 1}, False),  # the command's own code (`grep -c`, no match): only its output
+    ("run", {"exit": 0}, False), ("copy", {"exit": 0}, False),
+    ("run", {"v": 1, "exit": 3}, False), ("copy", {"v": 1, "exit": 1}, False)])
+def test_the_client_names_the_step_when_an_older_broker_answers(tree, monkeypatch, name, reply,
+                                                                step):
+    """A broker of 0.2.0b3 or older writes a done file with no `v`: after an upgrade its
+    commands fail with `run failed (AttributeError)` and nothing else. The exit code stays."""
+    spool = tree / "spool"
+    spool.mkdir(mode=0o700)
+    monkeypatch.setenv("PHIWARD_SPOOL", str(spool))
+    (spool / "broker.alive").touch()
+
+    def answer():
+        for _ in range(500):
+            reqs = list(spool.glob("req-*.json"))
+            if reqs:
+                rid = reqs[0].name[4:-5]
+                (spool / f"out-{rid}.log").write_text(f"{name} failed (AttributeError)\n")
+                (spool / "tmp").write_text(json.dumps(reply))
+                os.rename(spool / "tmp", spool / f"done-{rid}.json")
+                return
+            time.sleep(0.01)
+    t = threading.Thread(target=answer)
+    t.start()
+    out = io.StringIO()
+    code = broker.client(name, ["--", "true"], out)
+    t.join()
+    first, *rest = out.getvalue().splitlines()
+    assert code == reply["exit"] and first == f"{name} failed (AttributeError)"
+    if step:
+        assert len(rest) == 1 and rest[0].startswith(f"{name}: "), rest
+        assert RESTART in rest[0] and "stop and start `phiward broker`" in rest[0], rest
+    else:
+        assert rest == []

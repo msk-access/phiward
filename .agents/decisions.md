@@ -6,6 +6,13 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 ## Decided
 
+- **`install` keeps the first backup** (2026-12-23). `settings.json.phiward.bak` is the user's file
+  from before phiward. A file that holds phiward entries is never written over it, and an older,
+  different backup of the user's moves to the next free `.phiward.bak.N`. There is no removal
+  command: the docs say to put the backup back and add later changes again.
+- **A broker whose code changed refuses** (2026-12-23). It compares the content of phiward's own
+  files with what it found at its start, not the version: two builds can have the same version. It
+  does not end or restart itself: new code takes effect only when the operator restarts it.
 - **`launch` reads the trusted copy and never writes it** (2026-12-22). Its own entries go into
   the session's config folder only. Settings it cannot use stop the start, and `add` and `accept`
   refuse them: "cannot read" is never taken as "empty". A `settings.json` changed on

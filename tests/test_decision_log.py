@@ -382,7 +382,7 @@ def test_each_gateway_request_gets_one_entry(tree, monkeypatch, case, want):
     assert got == want
     if case.startswith("cancel-unknown"):
         out = (tree / "out.log").read_text()
-        assert spool.done == {"exit": 3} and ran == ([1] if case.endswith("while") else []), out
+        assert spool.done == {"v": 1, "exit": 3} and ran == ([1] if case.endswith("while") else []), out
         assert "cancel marker cannot be looked up (Input/output error)" in out, out
         assert "restarts the broker" in out and spool.path not in out, out
 

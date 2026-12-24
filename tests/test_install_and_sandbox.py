@@ -84,6 +84,77 @@ def test_install_write_merges_and_keeps_a_backup(tree):
     assert "already has" in again.stdout
 
 
+# what 0.2.0b3 wrote into settings.json (cut to one entry of each kind)
+B3 = {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [
+          {"type": "command", "command": "/x/site-packages/phiward/data/clean-exec.sh",
+           "args": ["/x/bin/python", "-I", "-m", "phiward", "hook", "claude"]}]}]},
+      "sandbox": {"enabled": True, "filesystem": {"denyRead": ["~/.phiward/backups"],
+                                                  "allowWrite": ["~/.phiward-spool"]}},
+      "permissions": {"deny": ["Edit(~/.phiward/launched/**)"]}}
+MINE = {"model": "FAKE-mine", "permissions": {"deny": ["Read(~/FAKE-private/**)"]}}
+# the user's own words about phiward, before the first install: no wiring
+MINE_PLUGIN = {"model": "FAKE-mine", "enabledPlugins": {"phiward@phiward": True},
+               "permissions": {"allow": ["Bash(phiward run *)"]}}
+EARLIER = {"model": "FAKE-earlier"}
+FROM_BEFORE = "the file from before phiward"
+KEPT = "kept the existing backup"
+
+
+@pytest.mark.parametrize("now,bak,want,line", [
+    # the first install; a plugin or an allow rule that names phiward is the user's
+    (MINE, None, MINE, FROM_BEFORE),
+    (MINE_PLUGIN, None, MINE_PLUGIN, FROM_BEFORE),
+    # a backup left from an earlier removal: the present file is the newer original, and the
+    # older one moves aside (the present one may be a wiring removed in part)
+    (MINE, EARLIER, MINE, "the older backup is now settings.json.phiward.bak.2"),
+    (MINE, "{not json", MINE, "the older backup is now settings.json.phiward.bak.2"),
+    (MINE, MINE, MINE, FROM_BEFORE + ")"),
+    (MINE, B3, MINE, FROM_BEFORE + ")"),
+    # an upgrade: the first backup stays, also when only part of the wiring is left
+    (dict(MINE, **B3), EARLIER, EARLIER, KEPT),
+    (dict(MINE, hooks=B3["hooks"]), EARLIER, EARLIER, KEPT),
+    (dict(MINE, sandbox=B3["sandbox"]), EARLIER, EARLIER, KEPT),
+    (dict(MINE, permissions=B3["permissions"]), EARLIER, EARLIER, KEPT),
+    # 0.2.0b3 wrote over the first backup at its second install: never called the original
+    (dict(MINE, **B3), B3, B3, "not the file from before phiward"),
+    (dict(MINE, **B3), "{not json", "{not json", "cannot be read"),
+    # no backup, a file that is wired already
+    (dict(MINE, **B3), None, None, "no backup: "),
+    # no settings file
+    (None, None, None, ""),
+    (None, EARLIER, EARLIER, KEPT),
+])
+def test_the_backup_is_the_file_from_before_phiward(tree, now, bak, want, line):
+    from conftest import default_place_env
+    s = user_settings(tree)
+    s.parent.mkdir(parents=True)
+    b = s.parent / "settings.json.phiward.bak"
+    texts = [x if x is None or isinstance(x, str) else json.dumps(x) for x in (now, bak, want)]
+    for p, text in zip((s, b), texts):
+        if text is not None:
+            p.write_text(text)
+    (s.parent / "settings.json.phiward.bak.1").write_text("FAKE-oldest")  # never written over
+    env = default_place_env(tree)
+    for i in range(2):  # and after a second install that has something to write
+        r = ag(["install", "claude", "--write", "--yes"], tree / "repo", env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (b.read_text() if b.exists() else None) == texts[2]
+        wrote = [ln for ln in r.stdout.splitlines() if ln.startswith(f"install: wrote {s}")]
+        assert len(wrote) == 1, r.stdout
+        if i == 0:
+            assert line in wrote[0], wrote
+            assert line or wrote[0].endswith("settings.json"), wrote
+        elif want in (MINE, MINE_PLUGIN, EARLIER):
+            assert KEPT in wrote[0], wrote
+        assert (s.parent / "settings.json.phiward.bak.1").read_text() == "FAKE-oldest"
+        aside = s.parent / "settings.json.phiward.bak.2"
+        assert (aside.read_text() if aside.exists() else None) == (
+            texts[1] if ".bak.2" in line else None)
+        after = json.loads(s.read_text())
+        after["sandbox"]["enabled"] = False
+        s.write_text(json.dumps(after))
+
+
 def test_install_refuses_a_settings_file_that_is_not_json(tree):
     s = user_settings(tree)
     s.parent.mkdir(parents=True)

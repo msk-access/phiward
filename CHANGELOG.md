@@ -213,6 +213,20 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- After an upgrade, a broker that still runs the old code refuses each request and names the step
+  (`(cd ~ && phiward broker --service --write)`, or stop and start `phiward broker`). It takes a
+  fingerprint of phiward's code when it starts. A broker of 0.2.0b3 or older cannot do this: when
+  one answers and the command fails, `phiward run` and `phiward copy` add the step. Before, the
+  user saw only `run failed (AttributeError)`. The decision log has the rule `code_changed`.
+- A git hook that finds no phiward (after `uv tool uninstall phiward`, say) still refuses, and now
+  says that phiward is not installed and how to install it again or remove the hook. It no longer
+  tries `python3 -m phiward`, which could import a package planted in the repository. Run
+  `phiward git-hook install` in each repository to replace the hooks an older phiward wrote.
+- `phiward install claude --write` keeps the first backup: `settings.json.phiward.bak` is your file
+  from before phiward, and a later install does not write over it. An older, different backup moves
+  to `.phiward.bak.1` (or the next free number). The printed line says what was kept. 0.2.0b3 wrote
+  over the backup at each install.
+- The Linux requirements name `rsync`: `phiward copy` needs it to copy a folder.
 - The project scan (the session note, `doctor`, `doctor --headless`) runs while an activated
   `.venv`, or another folder of the project, is on `PATH`, while `PATH` holds an empty,
   relative or `..` entry, and while the project holds a phiward file or folder (such as

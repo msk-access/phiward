@@ -96,7 +96,10 @@ def _owe(b, spool, how):
 
 def _reply(spool):
     with open(os.path.join(spool.path, f"done-{RID}.json")) as fh:
-        return json.load(fh)
+        reply = json.load(fh)
+    if reply != {"exit": 0}:  # written by the test itself, as another broker's
+        assert reply.pop("v") == 1  # the client's sign that no older broker answered
+    return reply
 
 
 @root_ignores_modes

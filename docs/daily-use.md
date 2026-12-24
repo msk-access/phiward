@@ -423,9 +423,9 @@ What the check does not see: [threat-model.md](threat-model.md#known-prompt-scan
 ### Messages from `run` and `copy`
 
 Messages start with `run` or `copy` (the table shows `run`; `copy` says the same), and the real
-text goes on with more detail. Five come from the broker itself and start with `refused:`
-(busy; cannot use this request; the config changed; programs not approved; the masking check
-failed); all five exit with 3. An exit of 3 with no output at all means the broker refused the request before it could write
+text goes on with more detail. Six come from the broker itself and start with `refused:`
+(busy; cannot use this request; the config changed; phiward's code changed; programs not approved;
+the masking check failed); all six exit with 3. An exit of 3 with no output at all means the broker refused the request before it could write
 anything: the broker's log has the reason.
 
 | Message | Meaning | What to do |
@@ -450,6 +450,8 @@ anything: the broker's log has the reason.
 | `refused: the gateway cannot run on this host: ...` | This Linux host has no usable Landlock ABI 2, so the gateway cannot run here ([refusals.md](refusals.md)). | From a machine that can run the gateway: `phiward run --remote HOST -- CMD`. |
 | `refused: the masking check failed when the broker started` | A value of `[sanitize] examples` is not fully masked by the operator's rules, or a made-up path below a root came out unmasked or is not refused by the hook, or the `[network] limit` self-test failed. | The operator runs `phiward doctor`, which names the entry or the root by number, fixes the config and restarts the broker. |
 | `refused: the phiward config changed since the broker started` | The config, the approved programs or a names file changed while the broker ran. `phiward doctor` warns about it too. | The operator reads the change and restarts the broker. |
+| `refused: phiward's own code changed since the broker started ...` | phiward was upgraded (or its files cannot be read) while the broker ran. | The operator restarts the broker: `(cd ~ && phiward broker --service --write)`, or stops and starts `phiward broker`. |
+| `run: the broker that answered is from an older phiward ...`, after a message such as `run failed (AttributeError)` | phiward was upgraded, and a broker of 0.2.0b3 or older still runs. The failure can come from that. | The same: the operator restarts the broker. Then run the command again. |
 | `run refused: the ssh config now sends HOST to another account than when the broker started` | ssh reaches another host name or user for the alias than at the broker's start: `[copy] ssh_config` or a file it includes changed. | The operator checks the change and restarts the broker. |
 | `run refused: ssh could not say which account it reaches for HOST ...` | `ssh -G` with `[copy] ssh_config` failed or took over 10 s, at the broker's start or now (a bad line, or a `Match exec` that runs long). | The operator fixes the ssh config or a file it includes, and restarts the broker. |
 | `run refused: there is no system ssh (...) to say which account HOST reaches ...` | The broker's host has no ssh in `/usr/bin`, `/bin`, `/usr/sbin` or `/sbin` (phiward uses no other). | The operator installs the OpenSSH client and restarts the broker. |
