@@ -97,8 +97,8 @@ The user also starts phiward in a terminal (`phiward launch -- claude`, `phiward
 `phiward setup`). Those command lines are the user's own words after `<python> <launcher>`.
 
 Rarer forms, not in the list: a local copy without rsync runs `/bin/cp -R -n -- SOURCE...
-DEST`; a dry run runs `/usr/bin/true`; a git hook without `phiward` on `PATH` runs `python3 -m
-phiward git-hook NAME`; `phiward run --remote` runs `/usr/bin/sandbox-exec -f <profile>
+DEST`; a dry run runs `/usr/bin/true`; a git hook that 0.2.0b3 or older wrote, without `phiward`
+on `PATH`, runs `python3 -m phiward git-hook NAME`; `phiward run --remote` runs `/usr/bin/sandbox-exec -f <profile>
 /usr/bin/ssh ... HOST -- WORDS` (the C3 or C8 ssh words; without the shared connection, with
 `-o StdinNull=no` after `-T` on OpenSSH 8.7 and later), where WORDS are the agent's own, quoted for the remote shell.
 

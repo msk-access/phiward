@@ -96,7 +96,9 @@ def _owe(b, spool, how):
 
 def _reply(spool):
     with open(os.path.join(spool.path, f"done-{RID}.json")) as fh:
-        return json.load(fh)
+        reply = json.load(fh)
+    assert reply.pop("v") == 1  # the client's sign that no older broker answered
+    return reply
 
 
 @root_ignores_modes
@@ -202,7 +204,7 @@ def test_a_done_file_that_cannot_be_looked_up_is_not_taken_for_missing(tree, spo
     found) may hold its answer: the broker leaves it as it is, and its log says why and what to
     do. Once the lookup works again, the next start finds the answer and leaves it too."""
     for name, text in ((f"job-{RID}.json", ""), (f"out-{RID}.log", ""),
-                       (f"done-{RID}.json", json.dumps({"exit": 0}))):
+                       (f"done-{RID}.json", json.dumps({"v": 1, "exit": 0}))):
         with open(os.path.join(spool.path, name), "w") as fh:
             fh.write(text)
     real = os.stat

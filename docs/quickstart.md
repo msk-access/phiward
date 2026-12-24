@@ -28,7 +28,8 @@ people. The stronger **Mode B**
 ## 1. Install phiward
 
 **On Linux, first** install bubblewrap and socat (phiward's kernel profile and Claude Code's
-sandbox need them), with your package manager, for example `sudo apt install bubblewrap socat`.
+sandbox need them) and rsync (`phiward copy` needs it to copy a folder on this machine), with
+your package manager, for example `sudo apt install bubblewrap socat rsync`.
 Without admin rights, see [hpc.md](hpc.md#claude-code-on-the-login-node). On Ubuntu 24.04,
 AppArmor can block bubblewrap: see [setup.md](setup.md#1-requirements).
 

@@ -262,6 +262,7 @@ def _stub_broker():
         found = exists  # a lookup that fails is never asked for here
     b = object.__new__(broker.Broker)
     b.spool, b.log = _Spool(), io.StringIO()
+    b.code_print = broker.code_print()
     b.path = broker.command_env().get("PATH", "")
     b.programs = broker.resolve(config.load("/").user_commands, b.path)
     b.config_print = broker.config_print(b.path)

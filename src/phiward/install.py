@@ -16,7 +16,8 @@ It builds two things from the phiward config:
 
 Without `--write` it prints them. With `--write` it merges them into the settings file, shows the
 diff, and writes only after the operator says yes (on a terminal), or with `--yes` (the agent tool
-asks the operator before it runs that command). It keeps a backup. It adds entries and turns on
+asks the operator before it runs that command). It keeps the file from before phiward as a backup
+(`_keep_original`). It adds entries and turns on
 what the guard needs; the only thing it removes is its own old gateway entries in
 `excludedCommands` (older versions wrote them), because any entry there now means the shell is not confined.
 """
@@ -1264,18 +1265,78 @@ def _write_shown(target: str, want: Dict[str, Any], before_text: str) -> int:
     return 3 if after is None else _put(target, before_text, _text(after))
 
 
+# what only phiward's wiring holds, in any release's form: a hook that runs phiward, and its own
+# folders in the sandbox's lists and the deny rules
+_OWN_HOOK = re.compile(r"(?:phiward|agent-guards) (?:hook|session-note|prompt-scan) claude")
+_OWN_PLACE = re.compile(r"/\.(?:phiward|phiward-spool|agent-guards)(?:[/)]|$)")
+
+
+def _holds_wiring(data: Dict[str, Any]) -> bool:
+    """Whether a settings object holds any part of phiward's wiring. An allow rule or a plugin
+    that names phiward is the user's own, and does not count."""
+    def items(x: Any) -> List[Any]:
+        return x if isinstance(x, list) else []
+
+    def part(x: Any, key: str) -> Any:
+        return x.get(key) if isinstance(x, dict) else None
+    hooks, fs = data.get("hooks"), part(data.get("sandbox"), "filesystem")
+    places = [p for v in (fs.values() if isinstance(fs, dict) else []) for p in items(v)]
+    places += items(part(data.get("permissions"), "deny"))
+    return any(isinstance(h, dict) and _OWN_HOOK.search(_entry_text(h))
+               for groups in (hooks.values() if isinstance(hooks, dict) else [])
+               for g in items(groups) for h in items(part(g, "hooks"))) or \
+        any(isinstance(p, str) and _OWN_PLACE.search(p) for p in places)
+
+
+def _keep_original(target: str, before_text: str) -> str:
+    """Keep the user's settings from before phiward in `<target>.phiward.bak`: `before_text`
+    when it holds no phiward entries, never a file phiward already wrote. An older backup that
+    may be the user's too moves to `.phiward.bak.1` (or the next free number). What to say."""
+    from phiward import safeio
+    bak = target + ".phiward.bak"
+    name = os.path.basename(bak)
+    there = os.path.lexists(bak)
+    text, wired = "", None  # None: cannot be read as settings
+    if there:
+        try:
+            text = safeio.read_text(bak)
+            data = json.loads(text)
+            wired = _holds_wiring(data) if isinstance(data, dict) else None
+        except (safeio.UnsafeFile, OSError, ValueError, RecursionError):
+            pass
+    if before_text and not _holds_wiring(json.loads(before_text) if before_text.strip() else {}):
+        moved = ""
+        if there and not wired and text != before_text:
+            n = 1
+            while os.path.lexists(f"{bak}.{n}"):
+                n += 1
+            os.rename(bak, f"{bak}.{n}")
+            moved = f"; the older backup is now {name}.{n}"
+        safeio.write_new(bak, before_text, mode=0o600)
+        return f" (backup: {name}, the file from before phiward{moved})"
+    if not there:
+        return " (no backup: the file already held phiward entries)" if before_text else ""
+    if wired is None:
+        return f" (the existing backup, {name}, was left as it is; it cannot be read as settings)"
+    if wired:
+        return (f" (the existing backup, {name}, was left as it is; it holds phiward entries, so "
+                "it is not the file from before phiward)")
+    return f" (kept the existing backup, {name}, which holds no phiward entries)"
+
+
 def _put(target: str, before_text: str, after_text: str) -> int:
     """Write `after_text` to `target`, only while it still holds `before_text`, the text it was
-    read with (else CHANGED: another program's edit since is kept); `before_text` to its backup
-    when there was a file."""
+    read with (else CHANGED: another program's edit since is kept); the user's file from before
+    phiward stays as its backup (`_keep_original`)."""
     from phiward import safeio
     os.makedirs(os.path.dirname(target), exist_ok=True)
     try:
         seen = before_text.encode("utf-8") if before_text else safeio.snapshot(target)
-        if seen:  # read as empty or missing: still so, else another program wrote it
-            if not before_text or safeio.snapshot(target) != seen:  # a stale read keeps
-                raise safeio.Changed(f"{target} changed since it was read")  # the old backup
-            safeio.write_new(target + ".phiward.bak", before_text, mode=0o600)
+        # read as empty or missing: still so, else another program wrote it; a stale read
+        # leaves the backup as it is
+        if seen and (not before_text or safeio.snapshot(target) != seen):
+            raise safeio.Changed(f"{target} changed since it was read")
+        said = _keep_original(target, before_text)
         # a private file stays private: its own bits, never more than 0644
         mode = stat.S_IMODE(os.lstat(target).st_mode) & 0o644 if seen is not None else 0o644
         safeio.replace_checked(target, seen, after_text, mode=mode)
@@ -1286,7 +1347,7 @@ def _put(target: str, before_text: str, after_text: str) -> int:
     except OSError as exc:
         print(f"install refused: {target} cannot be written ({exc})", file=sys.stderr)
         return 3
-    print(f"install: wrote {target}" + (" (backup: .phiward.bak)" if before_text else ""))
+    print(f"install: wrote {target}{said}")
     return 0
 
 
@@ -1395,7 +1456,8 @@ Options:
                and permissions.denyInsteadOfPrompting (2.1.319 or newer: a call that would
                wait on a prompt is refused). Defence in depth around the project
   --write      merge the wiring into the settings file, show the difference, and write it
-               after a yes on a terminal. A backup is kept as .phiward.bak.
+               after a yes on a terminal. The file from before phiward is kept as
+               .phiward.bak; a later install does not replace it with a wired file.
   --yes        with --write: write without the question
   --json       print the user wiring as one JSON object and change nothing: for an Agent SDK
                app (its `settings` option) or `claude -p --settings FILE`, so the session is

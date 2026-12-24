@@ -190,12 +190,26 @@ def _hooks_dir(top: str) -> str:
     return os.path.normpath(got if os.path.isabs(got) else os.path.join(top, got))
 
 
+# what a hook says when it finds no phiward (fixed words, no path: a model may read them)
+NOT_INSTALLED = (
+    "phiward: refused: phiward is not installed, or not on the PATH of the program that runs git, "
+    "so this git hook cannot check anything.",
+    "To keep the check, the human must install it again (docs/setup.md of phiward), or start that "
+    "program from a terminal where `phiward --version` works.",
+    "If phiward was removed for good, only the human should delete its hooks: the files pre-commit "
+    "and pre-push that say `%s`, in the folder that `git rev-parse --git-path hooks` prints."
+    % MARKER)
+
+
 def _script(name: str) -> str:
+    # `phiward` by name only: a `python3 -m phiward` could import a package planted in the
+    # repository
     return ("#!/bin/sh\n%s\n"
             "if command -v phiward >/dev/null 2>&1; then\n"
             "  exec phiward git-hook %s \"$@\"\n"
             "fi\n"
-            "exec python3 -m phiward git-hook %s \"$@\"\n" % (MARKER, name, name))
+            "cat >&2 <<'END'\n%s\nEND\n"
+            "exit 1\n" % (MARKER, name, "\n".join(NOT_INSTALLED)))
 
 
 def install(cwd: str, force: bool) -> int:

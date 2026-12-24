@@ -33,7 +33,8 @@ python3 -m phiward doctor
 - Never run `setup`, `install`, `pin`, `carryover` or `broker --service` against your real
   home. Never run the real `claude` in an experiment.
 - `python3 -m phiward broker` in this terminal is a scratch broker. A second terminal, with the
-  same `SCRATCH` and the same exports, can then send it `python3 -m phiward run -- CMD`. Do not
+  same `SCRATCH` and the same exports, can then send it `python3 -m phiward run -- CMD`. Restart
+  it after each edit of the source: it refuses once its code changed. Do not
   type a bare `phiward` here: that is your installed release, not the checkout. `launch` refuses
   a checkout unless `PHIWARD_DEV=1` is set.
 
