@@ -15,7 +15,18 @@ The plan can change. What is built is in the CHANGELOG. What is not protected is
 4. Keep it small: take a mechanism away before you add one. Use the Python standard library only.
    When a check cannot decide, refuse.
 
-## Next: 0.2.0, trust and evidence
+## Now: 0.2.0, trust and evidence
+
+0.2.0 is the first stable release. It is done when:
+
+1. the normal path works end to end on macOS, Linux and a cluster: install, setup, daily sessions,
+   copies, an upgrade and removal;
+2. no known problem in a normal setup shows protected data to the agent, loses work without a
+   message, or stops a start without a next step;
+3. the docs say what the code does;
+4. the [release checks](releasing.md#each-release) pass, with the real Claude Code.
+
+What it brings:
 
 - **Easy to adopt:**
   - setup and `phiward doctor` say first what this machine can run (Mode A, socat, the
@@ -23,44 +34,38 @@ The plan can change. What is built is in the CHANGELOG. What is not protected is
   - setup keeps only the programs it finds, and offers to make the folders of `uv`, `claude`
     and phiward writable by you alone;
   - with the plugin and no config, a session says to type `/phiward:setup`;
-  - `phiward doctor --json`, so an agent can read the state and the next step (the
-    configuration report below uses the same format);
+  - `phiward doctor --json`, so an agent can read the state and the next step;
   - doctor warns when the plugin and the package have different versions.
-- **A full review of the threat model.** Before 0.2.0, the threat model is reviewed end to end, and
-  each limit is stated with what you can do about it. It gets a table of what holds on each path the
-  agent has (file tools, the shell, `launch`, the gateway, the broker, MCP servers, web fetches and
-  prompts). Each promise is stated as an outcome, such as "a protected value never appears in a
-  model request", not as a rule for one tool.
-- **A local decision log, on by default.** It records each refusal and each gateway run: the date,
-  the layer, the decision and the rule. It never records a path or a value, and the agent cannot reach
-  it. If the log cannot be written, no decision changes.
-- **A configuration report.** `phiward doctor` writes a report that a machine can read, for an IRB or
-  a security review. It lists the version, the mode, the layers that are on, the packs, the pinned
-  programs, the network limit and the limits that apply.
+- **A reviewed threat model.** Each limit is stated with what you can do about it, and
+  [one table](threat-model.md#for-reviewers-the-summary) says what holds on each path the agent has.
+- **[A local decision log](decision-log.md), on by default.** It records each refusal and each
+  gateway run, never a path or a value, and the agent cannot reach it.
+- **A configuration report** for an IRB or a security review: `phiward doctor --json`
+  ([cli.md](cli.md)).
 - **Check results with each release.** The release notes say which sandbox checks passed, and on
   which platform.
-- **Verify a release.** A docs step shows how to check a release's PyPI attestation, and the docs
-  state what is not signed.
-- **Pages for reviewers:**
-  - a page for IRB and compliance reviewers;
-  - a note on what phiward is not (a BAA, an IRB approval or a data use agreement), and why you still
-    need it when you have one;
-  - a page on the usual rules HPC centres set for AI agents;
-  - a page for your first week.
-- **Tokens in the environment kept from the sandboxed shell,** where Claude Code supports it.
-- **The last typical refusals,** each with a clear next step:
+- **[Check a release](setup.md#check-the-release-optional)** by its PyPI attestation, and what is not
+  signed.
+- **Pages for reviewers and new users:** [IRB and compliance](reviewers.md), what phiward is not
+  ([agreements](why.md#agreements-baa-irb-and-dua)), [your HPC centre's rules](hpc-rules.md) and
+  [your first week](first-week.md).
+- **The last typical refusals,** each with a clear next step ([refusals.md](refusals.md)):
   - a write to a file that runs later gets a one-line answer;
   - "don't ask again" under launch: the limit is stated, with the step to keep an answer
     yourself (keeping it for you is planned for 0.3);
-  - a linked file that phiward should allow (from a dotfile manager, for example) works, or is
-    refused with a step.
-- **Small fixes to stated limits:**
-  - the hook-only gaps that have small fixes;
-  - `MODULEPATH` and `PYTHONPATH` under launch;
-  - a warning for Claude Code versions that do not protect project settings themselves.
-- **Real machines:** the full check on a recent Linux kernel; Mode A on RHEL 8 clusters, with the
-  result in the release notes; and the macOS check in a virtual machine, with the account's own
-  home folder.
+  - a linked settings file or folder works, or is refused with a step.
+
+## Next: 0.2.1, small fixes
+
+These were planned for 0.2.0. None is needed for a normal setup:
+
+- tokens in the environment kept from the sandboxed shell, where Claude Code supports it;
+- the [gaps of the hook alone](threat-model.md#gaps-of-the-hook-alone) that have small fixes;
+- `MODULEPATH` and `PYTHONPATH` under `launch`: today a
+  [stated limit](threat-model.md#open-launch-write-to);
+- a warning for Claude Code versions that do not protect project settings themselves;
+- the full check on a real Linux machine with a recent kernel. Until then,
+  [the status page](status.md) says that it has passed only in Docker.
 
 ## Then: 0.3, research workflows
 

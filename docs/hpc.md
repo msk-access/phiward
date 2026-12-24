@@ -357,8 +357,8 @@ a line looks cut or changed, or ssh names a file that is not ASCII (it escapes t
 
 You can also run Claude Code on the HPC login node itself, as one user without admin rights.
 Its sandbox then confines the shell there (Mode A), with phiward's hook. The gateway works there
-only on a kernel with Landlock (see below). Check first that your site allows interactive tools on
-its login nodes.
+only on a kernel with Landlock (see below). **Check first that your centre allows it:** many allow
+agents only on compute nodes, inside a job ([your centre's rules](hpc-rules.md)).
 
 | Your node (`uname -r`, `bwrap --version`) | The hook and Claude Code's sandbox (Mode A) | The gateway (`phiward run`, `copy`) |
 |---|---|---|
@@ -595,7 +595,8 @@ It refuses a wrong code, and a bundle that holds anything but regular files and 
   (Claude Code asks you before it runs a command, unless you allowed it). This is your habit, not
   a phiward feature: phiward itself never asks at run time; your config decides.
 - Keep `[remote] commands` short. Prefer commands that print counts and states, with small counts hidden ([Small counts](daily-use.md#small-counts)).
-- The HPC side's own rules (partitions, job names, where clinical data may be read) still apply.
+- The HPC side's own rules (partitions, job names, where clinical data may be read, where an agent
+  may run) still apply: [your centre's rules](hpc-rules.md).
 - The release check's remote probes (`REMOTE`, `REMOTE_DIR`) use an ssh config of their own that
   can only join the shared connection you start for them (no key, no ticket). Give a new, empty
   folder: the check writes only under it, and deletes nothing. Remove it yourself afterwards.

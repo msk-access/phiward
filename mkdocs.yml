@@ -57,6 +57,7 @@ nav:
       - Daily use: daily-use.md
       - "Refusals and the way around": refusals.md
       - HPC: hpc.md
+      - "Your HPC centre's rules": hpc-rules.md
       - Plugins: plugins.md
       - Agents with nobody watching: unattended.md
       - "Mode B: phiward launch": launch.md

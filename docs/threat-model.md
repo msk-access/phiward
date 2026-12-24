@@ -28,6 +28,9 @@ This page says what is protected, against whom, and where the limits are.
   use are stated as limits below.
 - **Masking hides names and identifiers, not other content.** Gateway commands should print counts
   and summaries, not records, and hide small counts ([Small counts](daily-use.md#small-counts)).
+- **The promise, as an outcome:** the content of a protected folder, or of a credential file on the
+  hidden list, does not reach a model request, except by the limit its row names. The rows are the
+  paths an agent has.
 - **What stops what.** The kernel is the strongest guard:
 
 | What the agent tries | Mode A stops it with | Mode B stops it with | The main limit |
@@ -36,7 +39,10 @@ This page says what is protected, against whom, and where the limits are.
 | A file tool (Read, Grep, Glob, Edit) reads them | the hook and Claude Code's permission rules, not the kernel | the kernel | a spelling that both miss ([Mode A](#mode-a-a-claude-code-session)) |
 | An MCP server or a hook of the tool reads them | nothing, unless the server is wrapped in `phiward launch --` | the kernel | not wrapped, they run with your rights ([gaps of the hook alone](#gaps-of-the-hook-alone)) |
 | A gateway command prints protected data | masking of names and identifiers | the same | other content, and a command written to leak ([the gateway](#the-gateway-a-controlled-opening)) |
-| It sends out what it can read | nothing by default; `[network] limit` for shell commands only | its proxy: public addresses only, not this machine's services; with `[network] limit`, only the listed hosts | each host that can be reached is itself a way out |
+| It asks the broker for more: a write place, the network, a host, a program | the broker: only what your user config grants | the same | what a grant you gave carries away ([grants](#grants-and-the-safe-setting)) |
+| You type or paste an identifier or a protected path into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a file name typed alone, an image, the IDE's selection and other tools pass ([the prompt scan](#known-prompt-scan)) |
+| Claude Code sends project files at the start (`CLAUDE.md`, file names) that hold an identifier | nothing: the session note and `doctor` warn | the project scan refuses to start | what the scan does not read ([the project scan](#known-project-scan)) |
+| It sends out what it can read (a shell command, WebFetch, an MCP server) | nothing by default; `[network] limit` for shell commands only | its proxy: public addresses only, not this machine's services; with `[network] limit`, only the listed hosts | each host that can be reached is itself a way out |
 | It uses credentials that are not files (the Keychain, tokens in the environment) | nothing: a file list does not hide them | Linux: the kernel keyrings are blocked; macOS: the Keychain stays reachable. Only a short list of environment variables is passed | [Mode A](#mode-a-a-claude-code-session), [Mode B](#mode-b-phiward-launch) |
 
 - **What was tested**, on made-up data:
@@ -52,7 +58,7 @@ This page says what is protected, against whom, and where the limits are.
 | The maintainer's sandbox check with the real Claude Code (`scripts/sandbox-check/linux.sh`) | Linux, in Docker | passed, since 2026-11-22 |
 | The same check (`scripts/sandbox-check/check.sh`) | macOS | every line passed except Mode B's wrapped MCP server, which cannot start in the check's own home folder; with the account's own home folder, in a macOS virtual machine, it started and could not read the protected file (2026-11-25) |
 | The same check, Mode A only | Linux: a RHEL 8 compute node (kernel 4.18, bubblewrap 0.4.0, x86_64) | with 0.2.0b2, every Mode A line passed: the protected file hidden, writes to phiward's folder and the settings refused, a session with permission prompts off refused, new unix sockets refused; the gateway refused (no Landlock), as documented (2026-11-25). Since 0.2.0b3, `install` refuses that bubblewrap (it cannot hide a socket) |
-| The full test suite (over 1,000 tests) | macOS; Linux (bubblewrap) | passes |
+| The full test suite (over 7,000 tests) | macOS; Linux (bubblewrap) | passes |
 
 - **Not tested:**
   - the full check, the gateway included, on a real Linux machine with Landlock (it has passed

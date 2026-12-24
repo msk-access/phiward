@@ -4,35 +4,42 @@ Updated at each milestone, not each session. Details are in the pull requests an
 
 ## Goal
 
-v0.2.0 stable, "trust and evidence" ([docs/roadmap.md](docs/roadmap.md)). v0.2.0b3, the third
-beta, "easy to adopt", is on PyPI since 2026-12-01 (v0.2.0b2 since 2026-11-25, v0.2.0b1 since
-2026-11-18).
+v0.2.0 stable, "trust and evidence" ([docs/roadmap.md](docs/roadmap.md), with the four points that
+say when it is done). There is no fourth beta: 0.2.0 is the first release for people who do not
+test it. On PyPI today: v0.2.0b3 (2026-12-01).
 
-## Just finished (on `develop`, 2026-11-26 to 2026-12-01)
+## Just finished (on `develop`, 2026-12-02 to 2026-12-24)
 
-- 0.2.0b3 (#110 to #116): `doctor --json`, a warning when the plugin and the package are
-  different releases, the plugin's note when nothing is set up, setup keeps the programs it
-  finds, and fixes to the project scan, the sandbox's refused programs and `doctor --json`.
-  Upgrade steps and the full list: [CHANGELOG.md](CHANGELOG.md).
-- The release checks for 0.2.0b3: the quick start on Linux and macOS, the sandbox check with
-  the real Claude Code on Linux (every line passed) and macOS (every line except Mode B's
-  wrapped MCP server, as in 0.2.0b2). On RHEL 8 with bubblewrap 0.4.0, `install` refused, as
-  intended: [docs/release-notes/v0.2.0b3.md](docs/release-notes/v0.2.0b3.md).
-- After the release: two timing tests now count work instead of seconds (#118). The sandbox
-  check may take bwrap from `SBX_TOOLS`, so it can run with the bubblewrap of `~/claude-env`
-  (#119).
+- Setup: five fixed steps, the wiring shown before it is written, `~/claude-env` placed with one
+  rename, an offline bundle, and a one-line installer (`install.sh`, not in a release yet).
+- Evidence: the decision log, `doctor --json` as the configuration report, pages for reviewers and
+  for the first week.
+- Mode A: every Claude Code profile's token file is hidden, and Claude Code's `PATH` is judged as a
+  whole.
+- `launch`: `[network] limit` holds for its proxy, trusted settings are read and never written,
+  git control files stay read-only through links, and a start says when an earlier session's
+  changes were lost.
+- The broker, copies and pins: each broker owns its own files, a pulled file gets its name only once
+  it is whole, and each node has its own pins file.
+- Upgrades and removal: an old broker names the restart step, the first settings backup is kept, and
+  a git hook that finds no phiward says what to do.
+- A walk of the normal path as a new user, with made-up data: Linux (a container), macOS (a virtual
+  machine) and a RHEL 8 cluster (a stand-in for Claude Code). What it found is fixed.
+
+The full list: [CHANGELOG.md](CHANGELOG.md), "Unreleased".
 
 ## Next
 
-1. The sandbox check on a RHEL 8 node with `SBX_TOOLS=$HOME/claude-env/sandbox-bin`, run by the
-   maintainer ([docs/hpc.md](docs/hpc.md)).
-2. Follow-ups from the 0.2.0b3 review that touch fail-closed behaviour, then the small ones.
-3. Installs that work without extra steps, and an offline bundle.
-4. Not measured yet: a home folder on NFS, an x86_64 cluster node, the bubblewrap of RHEL 9.0
-   to 9.6.
-5. A review of the threat model before 0.2.0 stable.
+1. The walk on the cluster once more, with the final build.
+2. The release checks ([docs/releasing.md](docs/releasing.md)), then the release.
+3. 0.2.1: the small fixes the roadmap lists.
+
+The list of fixes for 0.2.0 is closed. Only a failed release check adds to it.
 
 ## Waiting on the maintainer
 
-- The go-ahead for each publishing step, and the RHEL 8 run above.
+- The sandbox check with the real Claude Code: macOS, Linux in Docker (once more with
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`), and RHEL 8 with `SBX_TOOLS=$HOME/claude-env/sandbox-bin`
+  ([docs/hpc.md](docs/hpc.md)).
+- The go-ahead for each publishing step.
 - A CI path for docs-only changes (a `.github/workflows` change: asked first).

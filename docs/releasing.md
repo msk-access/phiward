@@ -48,6 +48,8 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
      (`phiward==`), the plugin tags (`#v`), the `/blob/v.../` links, the GitHub install
      (`phiward@v` in setup.md), the marketplace `"ref"` (plugins.md), the status lines (README
      and docs/index.md), and the release notes link (docs/index.md) and nav entry (mkdocs.yml).
+   - In docs/setup.md, "Check the release": the file name `phiward-X-py3-none-any.whl` (two
+     lines). The workflow does not check it.
    - The installer: `PHIWARD_VERSION` in `install.sh` and the URL in its comment, and each URL
      `/phiward/vX.Y.Z/install.sh` in the docs. A test fails when they name another version. The
      first release that holds `install.sh` adds its lines to the docs
@@ -249,7 +251,10 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    HOME="$(mktemp -d)" sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh)"
    ```
 
-   It passes when it shows the plan and asks `Go on? [y/N]`. Do not go by the exit status: when
+   Run the attestation check of [setup.md](setup.md#check-the-release-optional) for the new
+   version too: it must print `OK`.
+
+   The installer passes when it shows the plan and asks `Go on? [y/N]`. Do not go by the exit status: when
    the download fails, curl prints an error, `sh` gets an empty script, and the line exits 0.
 
 7. Make the GitHub release from the tag, with the release notes, and attach `install.sh` from the

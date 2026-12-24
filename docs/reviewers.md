@@ -68,6 +68,9 @@ From the threat model's summary ("What stops what"):
 | A file tool (Read, Grep, Glob, Edit) reads it | the hook and Claude Code's permission rules, not the kernel | the kernel | a spelling that both miss |
 | An MCP server or a hook of the tool reads it | nothing, unless the server is wrapped in `phiward launch --` | the kernel | not wrapped, they run with the user's rights |
 | A gateway command prints protected data | masking of names and identifiers | the same | other content, and a command written to leak |
+| It asks the broker for more than the user config grants | the broker refuses | the same | what a grant carries away |
+| The user types or pastes an identifier into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a file name typed alone, an image and other tools pass |
+| Project files with an identifier are sent at the start | nothing: a warning | the project scan refuses to start | what the scan does not read |
 | It sends out what it can read | nothing by default; `[network] limit` for shell commands only | a proxy: public addresses only | each host that can be reached is itself a way out |
 | It uses credentials that are not files (the Keychain, tokens in the environment) | nothing | Linux: the kernel keyrings are blocked; macOS: the Keychain stays reachable | see the threat model |
 
@@ -126,6 +129,7 @@ From [status.md](status.md#not-tested-yet), among others:
 | What is protected, against whom, every known limit | [threat-model.md](threat-model.md), its [summary](threat-model.md#for-reviewers-the-summary) first |
 | The checks run for a release, and their results | each release's notes, "Tested, on made-up data" ([v0.2.0b3](release-notes/v0.2.0b3.md#tested-on-made-up-data)) |
 | What each mode confines | [modes.md](modes.md) |
+| That a release on PyPI came from this repository, and what is not signed | [setup.md](setup.md#check-the-release-optional) |
 | Every process phiward starts on a Mac | [for IT and security teams](endpoint-security.md) |
 | What phiward refused on a machine: each refusal with its time, layer and rule, never a path or a value | [the decision log](decision-log.md), and Claude Code's own export |
 | The tests themselves | the repository's `tests/` folder, run on macOS and Linux. They never run the real Claude Code |
