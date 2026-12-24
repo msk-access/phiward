@@ -32,6 +32,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import tarfile
 import tempfile
 import time
 import urllib.request
@@ -41,9 +42,12 @@ from phiward import claude_settings, config, machine, pathid, safeio, selfcheck
 
 MICROMAMBA_VERSION = "2.10.0-0"
 MICROMAMBA_SHA256 = "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd"
-MICROMAMBA_URL = ("https://github.com/mamba-org/micromamba-releases/releases/download/"
-                  f"{MICROMAMBA_VERSION}/micromamba-linux-64")
 _CF = "https://conda.anaconda.org/conda-forge/"
+# conda-forge's package, not the GitHub release: a release's file can be replaced under the same
+# name (2.10.0-0's was, on 2026-12-18), and its sha256 is then no longer the pinned one
+MICROMAMBA_URL = f"{_CF}linux-64/micromamba-{MICROMAMBA_VERSION}.tar.bz2"
+MICROMAMBA_PKG_SHA256 = "9a97976244929bbae28fb1fae504e74a3e7e6d1932870e3a03321f01b7fbd07b"
+MICROMAMBA_MEMBER = "bin/micromamba"  # the one file taken from the package: MICROMAMBA_SHA256
 # (url, md5 that micromamba checks, sha256 that phiward checks): bubblewrap 0.13.1, socat
 # 1.8.1.3 and what they need, resolved for linux-64 on 2026-11-30
 PACKAGES = (
@@ -75,7 +79,7 @@ PASS_VARS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy", "HTTP_PROXY",
              "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")
 CREATE_TIMEOUT = 1800
 # the download of micromamba: the socket timeout of each read, the whole download's deadline and
-# the most it reads (the file is about 19 MB)
+# the most it reads or unpacks (the package is about 7 MB, micromamba in it 19 MB)
 FETCH_TIMEOUT = 30
 FETCH_DEADLINE = 600
 FETCH_CAP = 64 << 20
@@ -486,9 +490,11 @@ def _empty_folder(path: str) -> bool:
 
 def fetch_step(home: str) -> str:
     return ("run these in your own terminal, then `phiward setup` again (setup checks that it "
-            f"is micromamba {MICROMAMBA_VERSION}, sha256 {MICROMAMBA_SHA256}):\n"
+            f"is micromamba {MICROMAMBA_VERSION}, sha256 {MICROMAMBA_SHA256}; tar needs the "
+            "`bzip2` program):\n"
             "  (umask 077 && mkdir -p ~/.phiward/tools)\n"
-            f"  curl -fsSL -o ~/.phiward/tools/micromamba {MICROMAMBA_URL}\n"
+            f"  curl -fsSL {MICROMAMBA_URL} | tar -xjf - -C ~/.phiward/tools "
+            f"--strip-components=1 {MICROMAMBA_MEMBER}\n"
             "  chmod 700 ~/.phiward/tools/micromamba")
 
 
@@ -606,18 +612,38 @@ def _urlopen(url: str, timeout: float):
     return urllib.request.urlopen(url, timeout=timeout)  # noqa: S310 - a fixed https URL
 
 
+def _take_member(pkg: str, out: str) -> str:
+    """Copy the regular file MICROMAMBA_MEMBER of the package `pkg` to `out`, a new file; nothing
+    else in the package is written. "" when done, else why not."""
+    with tarfile.open(pkg, "r:bz2") as tf:
+        m = next((m for m in tf if m.name == MICROMAMBA_MEMBER), None)
+        src = tf.extractfile(m) if m is not None and m.isreg() else None
+        if m is None or src is None:
+            return f"the package holds no file {MICROMAMBA_MEMBER}"
+        if m.size > FETCH_CAP:
+            return f"{MICROMAMBA_MEMBER} in the package is larger than {FETCH_CAP >> 20} MB"
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with src, os.fdopen(fd, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    return ""
+
+
 def fetch(home: str, opener=None) -> Optional[Result]:
     """Download the pinned micromamba to `~/.phiward/tools/micromamba` (setup, after the
     operator's yes to the fix): None when it is there now, else the refusal with the manual
-    steps. The file is new in a fresh work folder (O_EXCL|O_NOFOLLOW), read with a socket
-    timeout, a deadline and a size cap, checked against the pinned sha256, and only then made
-    runnable and moved into place by a rename. A link, or a file that is not the operator's,
-    at the target or as the tools folder is refused. The hash is the control: a redirect to
-    GitHub's file host is normal."""
+    steps. The conda-forge package is a new file in a fresh work folder (O_EXCL|O_NOFOLLOW),
+    read with a socket timeout, a deadline and a size cap. Only when it has its pinned sha256 is
+    the one file taken from it; only when that has its own pinned sha256 is it made runnable and
+    moved into place by a rename. A link, or a file that is not the operator's, at the target or
+    as the tools folder is refused. The hashes are the control: a redirect is normal."""
     def no(why: str) -> Result:
         return Result(False, f"setup could not download micromamba ({why}); nothing was run. "
                              "Next: " + fetch_step(home) + "\nNo internet on this node: "
                              + BUNDLE_STEP)
+    try:
+        import bz2  # noqa: F401 - tarfile needs it for the package; some Python builds lack it
+    except ImportError:
+        return no("this Python has no bz2 module, which unpacks it")
     target = tool_path(home)
     tools = os.path.dirname(target)
     try:
@@ -648,8 +674,8 @@ def fetch(home: str, opener=None) -> Optional[Result]:
     work = ""
     try:
         work = tempfile.mkdtemp(dir=parent)
-        part = os.path.join(work, "micromamba")
-        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        pkg = os.path.join(work, "micromamba.tar.bz2")
+        fd = os.open(pkg, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         h = hashlib.sha256()
         size = 0
         end = time.monotonic() + FETCH_DEADLINE
@@ -676,14 +702,21 @@ def fetch(home: str, opener=None) -> Optional[Result]:
                 return no(f"no answer within the {FETCH_TIMEOUT} s timeout")
             except Exception as exc:  # noqa: BLE001 - the network, TLS, HTTP: all refuse
                 return no(f"{type(exc).__name__}: {exc}")
-        if h.hexdigest() != MICROMAMBA_SHA256 or _sha256(part) != MICROMAMBA_SHA256:
+        if h.hexdigest() != MICROMAMBA_PKG_SHA256 or _sha256(pkg) != MICROMAMBA_PKG_SHA256:
+            return no(f"the package is not micromamba {MICROMAMBA_VERSION} that phiward pins "
+                      "(its sha256 differs)")
+        part = os.path.join(work, "micromamba")
+        why = _take_member(pkg, part)
+        if why:
+            return no(why)
+        if _sha256(part) != MICROMAMBA_SHA256:
             return no(f"the file is not micromamba {MICROMAMBA_VERSION} that phiward pins "
                       "(its sha256 differs)")
         os.chmod(part, 0o700)
         if foreign():  # it appeared while the download ran
             return no(foreign())
         os.rename(part, target)
-    except OSError as exc:
+    except (OSError, EOFError, tarfile.TarError) as exc:
         return no(f"{type(exc).__name__}: {exc}")
     finally:
         if work:

@@ -167,6 +167,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - While it makes `~/claude-env`, setup shows a line with the time it takes.
 - setup downloads the pinned micromamba itself, under the same "Fix it now?" yes (checked by its
   sha256 before it runs; a 30 s timeout, a 64 MB cap). Before, it printed three commands to run.
+  It comes from conda-forge's package, not from the GitHub release: that release's file was
+  replaced on 2026-12-18, so the commands 0.2.0b3 prints end with a file setup refuses.
 - When you stop setup (Ctrl-C), it lists every write it made so far (the PATH line included).
   The docs no longer say that nothing is written until the end.
 - The install line is `(umask 022; uv tool install ...)`: on a cluster with umask 002, the new
