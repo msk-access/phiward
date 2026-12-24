@@ -1447,6 +1447,71 @@ when that is outside the project), then start again.</p>
 <p><strong>A settings file or folder that is a link</strong> (<code>.claude</code> or <code>.vscode</code> linked to a dotfiles
 repository). A session's writes would reach a file a later plain run reads. The message ends:
 in the project is a link; replace it with a real file or folder</p>
+<p><strong>A git folder that a session could reach another way.</strong> Launch keeps git's control files
+(hooks, config and the others) read-only. It refuses to start where it cannot, and gives a
+command with the real paths filled in. Run it in your own terminal, then start launch again.
+Doctor says the same before the start.</p>
+<ul>
+<li>A <code>.git</code> that is a link (to <code>store.git</code>, say). The message ends:
+  is a link, which a session could replace; make it a <code>.git</code> file that names the git folder</li>
+</ul>
+<p>The command replaces the link with a <code>.git</code> file, git's own pointer to a git folder. Git
+  uses the same folder as before.
+- A <code>.git</code> file that names its git folder through a link in the project. The message ends:
+  a link in a place the session writes; write the real path in it
+- A <code>.git</code> file that names a folder in the project that is not a git folder (or none). The
+  message ends:
+  which is not a git folder, in a place the session writes; remove the .git file, or make it
+  name the git folder
+- A folder above a control entry that is a link (a linked <code>.git/objects</code>: git reads
+  <code>objects/info/alternates</code> in it, a list of other object stores), and on Linux a
+  control entry that is itself a link (<code>.git/hooks -&gt; ../githooks</code>, shared lab hooks). The
+  message ends:
+  is a link, which a session could replace; replace it with a copy of what it leads to</p>
+<p>The command is <code>cp -a TARGET .git/hooks.new &amp;&amp; rm .git/hooks &amp;&amp; mv .git/hooks.new
+  .git/hooks</code>. For a second working folder of a repository, use <code>git worktree add</code> instead of
+  linked git folders.
+- A link in a hooks folder that leads through another link in the project. The message ends:
+  a link in a place the session writes, which a session could replace; point it at the real
+  path
+- A hook with a second name (a hard link, <code>ln scripts/pre-commit .git/hooks/pre-commit</code>). A
+  change to the other name would change the hook. The message ends:
+  has a second name (a hard link), and a change made through that name would change the hook;
+  make it a file of its own</p>
+<p>git's <code>.sample</code> hooks do not count: git never runs them.</p>
+<p>Launch follows the links in each git folder's control files, its submodules' included (those
+in <code>.git/modules</code>, also <code>a/b</code> and a submodule in a submodule). It walks <code>hooks</code>, <code>info</code> and the
+others as a whole, up to 50,000 entries in one tree and 200,000 in all. Past that, the message
+ends "has more entries than launch walks for links"; a hooks folder that large is a link to the
+wrong folder, or files that belong elsewhere. A submodule's object, LFS or annex store is never
+walked. To find the submodules' git folders, launch looks through the folders in <code>.git/modules</code>
+that are not git folders, up to 50,000 entries. A folder there without a <code>HEAD</code> (a damaged
+submodule's git folder) is looked through too, and the git folders found there count. Past
+the limit the message names the folder, the highest one that holds no healthy submodule found,
+and says:
+  move it out of the git folder and out of the work tree</p>
+<p>The command moves it next to the work tree that holds the git folder (the project folder,
+  for the project's own). If every such folder also holds a healthy
+  submodule (or <code>.git/modules</code> holds that many submodules itself), the message asks you to move
+  the files that do not belong there yourself. Launch stops looking where the limit is
+  reached, so a healthy submodule deeper in that folder may not have been found yet: look
+  inside the folder before you run the command. A folder there that launch cannot read is
+  skipped: git cannot read it either.</p>
+<p>A hook that is a plain link into the project (<code>.git/hooks/pre-commit -&gt;
+../../scripts/pre-commit</code>) is not refused: where it leads is read-only in the session. The
+folders on the way to it (<code>scripts</code>), and a git folder a <code>.git</code> file names, cannot be renamed,
+removed or swapped in the session either; the same holds for where a link in <code>.claude</code> or an
+editor folder leads (<code>.claude/skills -&gt; ../shared/skills</code>: <code>shared</code>), and on macOS for the
+project and each <code>[launch] write_to</code> folder itself. Files inside them can be made, changed and
+removed as usual. In the session, <code>git mv scripts tools</code> ends <code>fatal: renaming 'scripts' failed:
+Device or resource busy</code> (Linux) or <code>Operation not permitted</code> (macOS), and <code>git rm -r scripts</code>
+ends <code>fatal: git rm: 'scripts/pre-commit':</code> with the same reason and changes nothing. On Linux
+each such folder is a mount of its own, so <code>git mv run.sh scripts/run.sh</code> (a file into or out of
+it) ends <code>Invalid cross-device link</code>; plain <code>mv</code> copies instead and works. Make such a change in
+your own terminal, outside the session, then start launch again.</p>
+<p>A <code>.git</code> file of a worktree whose git folder was pruned names a folder that is no longer there,
+so it gets the "which is not a git folder" message. Its command removes the <code>.git</code> file; the
+worktree's folder is then an ordinary folder, to keep or remove.</p>
 <p><strong>A repository where launch's <code>commondir</code> would change what git does</strong> (Linux). Launch keeps a
 read-only <code>commondir</code> in each git folder of the project, so a session cannot plant one that your own
 git would follow (<a href="../launch/#what-commondir-changes-in-git">launch.md</a>). In some repositories git
