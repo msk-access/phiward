@@ -1160,8 +1160,8 @@ again.
 phiward was called agent-guards before 0.2.0b1.
 
 1. Uninstall agent-guards first (`uv tool uninstall agent-guards`, or
-   `pipx uninstall agent-guards`): phiward also installs an `agent-guards` command, so the
-   installer refuses while the old one is there. Then install phiward (step 2).
+   `pipx uninstall agent-guards`), so that no old copy stays on your PATH. Then install phiward
+   (step 2).
 2. Move your config: `mv ~/.config/agent-guards ~/.config/phiward`. In each repository, rename
    `.agent-guards.toml` to `.phiward.toml`. Until you do, phiward refuses, because the old files
    may protect paths.
@@ -1169,7 +1169,8 @@ phiward was called agent-guards before 0.2.0b1.
    old hook entries.
 4. Delete `~/.agent-guards` (sessions cannot read it).
 
-The command `agent-guards` stays as an alias of `phiward`.
+The command `agent-guards` is gone since 0.2.0 (the betas still installed it). In your own scripts
+and aliases, write `phiward`.
 
 ## Remove phiward
 

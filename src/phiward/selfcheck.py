@@ -1442,13 +1442,13 @@ def _record_path() -> str:
     return ""
 
 
-LAUNCHERS = ("phiward", "agent-guards")
+LAUNCHER = "phiward"
 
 
 def launcher_scripts(record: Optional[str] = None,
                      package_dir: Optional[str] = None) -> Optional[frozenset]:
-    """The console scripts (`phiward`, `agent-guards`) that the install record of the running
-    package lists, as real paths: the launcher Claude Code must start for a wrapped MCP server.
+    """The console script (`phiward`) that the install record of the running package lists, as a
+    real path: the launcher Claude Code must start for a wrapped MCP server.
     None when there is no such record: a source checkout, an editable install (its record lists
     no package files), or a record of another copy than the running one."""
     record = _record_path() if record is None else record
@@ -1483,7 +1483,7 @@ def _launcher_scripts(record: str, package_dir: str) -> Optional[frozenset]:
                 continue
             if row[0].startswith(PACKAGE + "/"):
                 package_files = True
-            elif os.path.basename(row[0]) in LAUNCHERS:
+            elif os.path.basename(row[0]) == LAUNCHER:
                 path = os.path.normpath(os.path.join(site, row[0]))
                 if os.path.isfile(path):
                     scripts.add(os.path.realpath(path))

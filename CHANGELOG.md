@@ -219,6 +219,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `docs/endpoint-security.md`) has more `--exclude` arguments. Update the C2 matcher when you
   upgrade, or local copies are blocked.
 
+### Removed
+
+- The command `agent-guards`, the name before 0.2.0b1, which the betas installed as an alias of
+  `phiward`. Write `phiward` in your own scripts and aliases. No beta wrote the old name into your
+  settings. An MCP server entry that starts `agent-guards launch` no longer counts as wrapped: run
+  `phiward mcp wrap NAME`.
+
 ### Fixed
 
 - After an upgrade, a broker that still runs the old code refuses each request and names the step

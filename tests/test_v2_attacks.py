@@ -31,8 +31,7 @@ def _plant(folder):
 @pytest.fixture()
 def t(tree, monkeypatch, launchers):
     _record, _pkg, exe = installed_site(tree)
-    real = {os.path.realpath(exe), os.path.realpath(os.path.join(os.path.dirname(exe),
-                                                                 "agent-guards"))}
+    real = {os.path.realpath(exe)}
     monkeypatch.setattr(selfcheck, "launcher_scripts",
                         lambda record=None, package_dir=None: frozenset(real))
     monkeypatch.setenv("PATH", "/usr/bin:/bin")

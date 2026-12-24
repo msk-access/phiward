@@ -40,8 +40,6 @@ Issues = "https://github.com/msk-access/phiward/issues"
 
 [project.scripts]
 phiward = "phiward.cli:main"
-# the name before v0.2.0b1, kept as an alias
-agent-guards = "phiward.cli:main"
 
 [tool.setuptools.dynamic]
 version = {attr = "phiward.__version__"}

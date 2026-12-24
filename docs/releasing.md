@@ -58,7 +58,7 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
      `git grep -n -F OLD -- ':!CHANGELOG.md' ':!docs/release-notes' ':!tests'`. Lines about an
      older release stay (for example launch.md's "the one v0.2.0b1's `install` wrote", the
      first release's tag line in step 4 below, and the agent-guards rename in setup.md,
-     config.py, names.py and pyproject.toml).
+     config.py and names.py).
 
    The workflow refuses a tag when an install line (`phiward==`), a `/blob/v.../` link, a
    plugin tag (`#v`), a GitHub install (`phiward@v`), a marketplace `"ref"` or a status line in

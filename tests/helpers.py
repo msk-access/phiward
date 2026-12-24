@@ -173,7 +173,7 @@ def launcher_by_path(monkeypatch, module, exe):
     monkeypatch.setattr(module, "PHIWARD", str(exe), raising=False)  # for entries made in a test
 
 
-def installed_site(tree, scripts=("phiward", "agent-guards"), package=True):
+def installed_site(tree, scripts=("phiward",), package=True):
     """A made-up installed phiward: site-packages/phiward, its record (with package files, unless
     `package` is false: an editable install), and its bin/ scripts. (record, package, launcher)"""
     site = tree / "inst" / "lib" / "python3" / "site-packages"
