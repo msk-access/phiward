@@ -918,7 +918,7 @@ def test_phiwards_own_exec_form_hook_is_its_own_where_a_session_can_write_the_pa
         tree, monkeypatch):
     # install --user writes {"command": .../clean-exec.sh, "args": [python, -I, ...]}: doctor
     # must know it by the whole entry, not the command alone, also when the package sits where
-    # a session can write (a home folder under the temp folder, as quickstart-check/mac.sh makes)
+    # a session can write (a home folder under the temp folder)
     from phiward import claude_settings, config, doctor, install
     repo, home = tree / "repo", tree / "home"
     _settings(home / ".claude" / "settings.json", install.wiring(config.load(str(repo))))
