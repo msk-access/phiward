@@ -630,9 +630,11 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
 - <a id="known-leftover-processes"></a>**A gateway command's leftover processes (macOS).** A request ends when its command ends, and the
   broker ends the command's process group; a stop of the broker ends every running request and
   removes its scratch folder. A process that leaves the group (`setsid`, a daemon) keeps running on
-  macOS until it exits, in the gateway profile: it can read protected data, but has no network, no
-  write place (its scratch is removed) and no way to send output back. On Linux the PID namespace
-  ends it with the request. A stop of the broker waits 5 s at most for a command that is still
+  macOS until it exits, in the gateway profile: it can read protected data, and it keeps what its
+  request was granted: the network with `--net`, and each write place (a single `write_to` folder
+  inside a root is granted by default). Without a grant it has no network, no write place (its
+  scratch is removed) and no way to send output back. On Linux the PID namespace ends it with the
+  request. A stop of the broker waits 5 s at most for a command that is still
   starting; on macOS one whose start takes longer (a hung file system) is not followed.
 
 - <a id="known-pseudonymized-tables"></a>**Pseudonymized tables (`phiward pseudonymize`).** The codes replace only the columns you name;
@@ -813,7 +815,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   bit per call. The placeholder note at the end is counted from the lines shown, so it tells the
   agent nothing those lines do not: it counts placeholders shown (a program can print one), not
   substitutions, nothing past the cap, and only kinds, so an identifier partly masked by a number
-  rule (`P-<NUM>-T01-IM6`) is flagged only when no identifier placeholder appears in the output.
+  rule (`P-<NUM>-T01-IM6`) is flagged only when 20 or more lines are shown and none of them holds an
+  identifier placeholder.
 - <a id="known-without-kernel-confinement"></a>**Without kernel confinement**, the hook checks command text only and can miss a spelling. A line
   that changes how bash finds commands or folders (`PATH`, `CDPATH`, `HOME`, `BASH_ENV`, `hash`,
   `shopt`, `alias`, set by any means) is unresolved there (deny by default).
@@ -870,7 +873,7 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     [How the hook trusts a wrapped MCP server](#how-the-hook-trusts-a-wrapped-mcp-server).
   - **The exempt commands** trust what the shell makes of the bare name `phiward`: the PATH (keep
     folders the agent can write off it) and what the shell runs before a command. No file tool, and
-    no sandboxed command (`install`'s `denyWrite`), may write the bash and zsh startup files,
+    no sandboxed command (`install`'s `denyWrite`), may write the bash, zsh and tcsh startup files,
     `~/.bashrc.d`, the files `$BASH_ENV` and `$ENV` name, Claude Code's shell snapshots, or its
     `session-env` folder, so no `phiward` function or alias can be planted there (the sandbox part
     measured on Linux; macOS not measured). The sandbox list
@@ -978,8 +981,9 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   git also uses a folder laid out as a repository under another name (a bare repository, or the
   folder a `.git` file names), which gateway code can make or write. So do not run git, open an
   editor or start Claude Code in a write place or a folder below one. A local copy refuses a source
-  that is, holds or is inside one of them (also through a link), and a destination with one in
-  its path; a pull skips them. Use write places that are not project folders. A `write_to` entry
+  that is, holds or is inside one of them (also through a link; the `.claude` above a Claude Code
+  worktree, `.claude/worktrees/NAME`, does not count), and a destination with one in its path; a
+  pull skips them. Use write places that are not project folders. A `write_to` entry
   that holds a `.claude` folder is skipped (at every load; `doctor` counts it).
 - <a id="known-remote-copies"></a>**Remote copies** run the system `ssh` through your shared connection (pushes and pulls are tar
   streams; [hpc.md](hpc.md)); local copies run the system `mkdir`, then `rsync` or `cp`. A pull
@@ -1084,7 +1088,9 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   `~/.claude` (or `$CLAUDE_CONFIG_DIR`), `~/.claude.json` and the credentials file, even under an
   `allowWrite` that covers them. The docs give no exact list and no version for it. phiward refuses
   the settings that the docs say remove this protection (`filesystem.disabled`,
-  `allowNestedUserNamespaces`), and adds nothing of its own there. On Linux a `denyWrite` path that
+  `allowNestedUserNamespaces`). `install --user` also denies the shell writes to the `settings.json`,
+  `.claude.json`, login files, `shell-snapshots` and `session-env` of each profile phiward knows. For
+  the rest of the folder phiward adds nothing. On Linux a `denyWrite` path that
   does not exist yet becomes a read-only placeholder file, which could block a plugin install.
 - <a id="known-scripts-settings-name"></a>**Scripts that Claude Code settings name** (a hook's command, `statusLine`, `apiKeyHelper`) run
   with your full rights. Keep them under a `hooks/` folder of `~/.claude` or of the project's
@@ -1103,9 +1109,9 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
 - <a id="known-spool-folder"></a>**The spool folder** is writable by the agent: it can fill it or move it, which stops the gateway
   (the broker stops when its folder is moved). It cannot make the broker write outside the folder or
   run a command through a shell.
-- <a id="known-broker-status-file"></a>**The broker's status file** only adds protection to the agent's side. On Linux, if it does not
-  exist when an agent shell starts, that shell can create it in its way; the agent's own config
-  still applies, and `doctor` reports a mismatch.
+- <a id="known-broker-status-file"></a>**The brokers' status files** (`~/.phiward/status/`) only add protection to the agent's side.
+  Claude Code's sandbox denies the shell all of `~/.phiward`. A shell that no kernel confines could
+  write one; the agent's own config still applies, and `doctor` reports a mismatch.
 - <a id="known-gateway-not-container"></a>**The gateway is not a container.** It sees the whole file system read-only, the roots included;
   it writes only to the places listed above.
 - <a id="known-macos-profile-default"></a>**The macOS profiles allow what no rule names.** The
@@ -1171,8 +1177,9 @@ verified** or **from reading the code** means it was not shown by a probe.
    reading the code).
 
 **The trusted side (broker, hook, doctor, install, git hooks)**
-10. <a id="gap-10"></a>**The base Python** that phiward runs on is not a guard folder (with uv, Homebrew, pyenv or
-    conda it is user-writable) (confirmed).
+10. <a id="gap-10"></a>**The base Python** that phiward runs on is guarded as phiward's own files are, but with uv,
+    Homebrew, pyenv or conda your account may write it: with the hook alone, a shell command whose
+    text the hook does not understand can still change it (from reading the code).
 11. <a id="gap-11"></a>**`doctor`'s self-test runs `true` found on PATH** without a restriction (confirmed).
 12. <a id="gap-12"></a>**`install --project --write`** writes its backup and temporary file through links that may be
     planted in the project (confirmed).
@@ -1185,8 +1192,9 @@ verified** or **from reading the code** means it was not shown by a probe.
     them (each link on the way included), an entry it cannot look at, a second name, a `lib/`
     the agent can change, a library in `lib/` or `lib64/` (or a link there that leads out of
     the prefix) another account may change, the same in a folder the program names (below), or
-    a prefix another account may write refuses every Bash call; a
-    prefix a group may write is a warning (until a later release decides it). Only the
+    a prefix another account may write refuses every Bash call. So does a prefix a group may
+    write, unless `[shell] group_writable_ok` lists that group and folder (then it is a `doctor`
+    warning). Only the
     system's own bin folders (`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`) are not judged further.
     The hook also judges each settings `env.PATH`, and `LD_LIBRARY_PATH`, `LD_PRELOAD` and
     `LD_AUDIT` from Claude Code's start (read from `/proc`, not measured) and from settings `env`. What it

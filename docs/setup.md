@@ -54,8 +54,8 @@ Later: [change the setup](#change-the-setup),
   Code's PATH, not only those before bwrap: start Claude Code with no project folder on PATH
   ([refusals.md](refusals.md)). The same goes for `LD_LIBRARY_PATH`, `LD_PRELOAD` and
   `LD_AUDIT`. A `bwrap`
-  of your own must sit in a folder only you can write; a folder a group may write gets a
-  `doctor` warning with the `chmod` step.
+  of your own must sit in a folder only you can write: the hook refuses every Bash call when a group
+  may write it too, and names the `chmod` step ([the other choice](configuration.md#shell)).
 
 Without a working confinement backend, the broker refuses to run anything. It fails closed.
 
