@@ -1504,11 +1504,16 @@ removed or swapped in the session either; the same holds for where a link in <co
 editor folder leads (<code>.claude/skills -&gt; ../shared/skills</code>: <code>shared</code>), and on macOS for the
 project and each <code>[launch] write_to</code> folder itself. Files inside them can be made, changed and
 removed as usual. In the session, <code>git mv scripts tools</code> ends <code>fatal: renaming 'scripts' failed:
-Device or resource busy</code> (Linux) or <code>Operation not permitted</code> (macOS), and <code>git rm -r scripts</code>
-ends <code>fatal: git rm: 'scripts/pre-commit':</code> with the same reason and changes nothing. On Linux
-each such folder is a mount of its own, so <code>git mv run.sh scripts/run.sh</code> (a file into or out of
-it) ends <code>Invalid cross-device link</code>; plain <code>mv</code> copies instead and works. Make such a change in
-your own terminal, outside the session, then start launch again.</p>
+Device or resource busy</code> (Linux) or <code>Operation not permitted</code> (macOS).</p>
+<p><code>git rm -r scripts</code> depends on the order of the names. When the kept file comes first, it ends
+<code>fatal: git rm: 'scripts/pre-commit':</code> with the same reason and changes nothing. Otherwise git
+shows no error: it deletes the other files, leaves the kept file on disk, and stages all of them as
+deleted. To undo that, run <code>git reset -- scripts</code>, then <code>git restore scripts</code>. This puts back the
+last commit's version of each file in <code>scripts</code>: if you made or changed one there since, copy it
+somewhere else first.</p>
+<p>On Linux each such folder is a mount of its own, so <code>git mv run.sh scripts/run.sh</code> (a file into
+or out of it) ends <code>Invalid cross-device link</code>; plain <code>mv</code> copies instead and works. Make such
+a change in your own terminal, outside the session, then start launch again.</p>
 <p>A <code>.git</code> file of a worktree whose git folder was pruned names a folder that is no longer there,
 so it gets the "which is not a git folder" message. Its command removes the <code>.git</code> file; the
 worktree's folder is then an ordinary folder, to keep or remove.</p>

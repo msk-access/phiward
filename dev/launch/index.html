@@ -1977,12 +1977,15 @@ phiward<span class="w"> </span>carryover<span class="w"> </span>status<span clas
   Items you do not name stay in quarantine. <code>add ~/.claude.json</code> takes only its MCP servers,
   trust and allowed-tools keys, never the login or the history; an MCP server's <code>env</code> and
   header values there are readable by the agent.</p>
+<p>When <code>launch</code> is killed, or the disk is full, while it ends a session, those changes and the
+  transcripts can be lost. The next start then names the session in a NOTE, once.</p>
 <p><code>launch</code> adds its own hooks to the session's copy of <code>settings.json</code> and never writes the
   trusted copy. <code>add</code> and <code>accept</code> refuse a <code>settings.json</code> that launch cannot use, and a start
   refuses one that is there already (<a href="../refusals/">refusals.md</a>).
 - <strong>The project report.</strong> It lists every file the session changed that is read as instructions
   for models (<code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>.claude/</code>), every file that runs later (git control
-  files of any repository, hooks, build files, <code>.pth</code>, scripts, executables) and every settings
+  files of any repository, hooks, the to-do list of a paused rebase, build files, <code>.pth</code>,
+  scripts, executables) and every settings
   file. Other changed files are named when there are 10 or fewer, and otherwise only counted;
   code under <code>.venv</code> or <code>node_modules</code> is in that count. In a very large project it says so, and
   past its limit checks only the first three kinds (dot folders such as <code>.claude</code> first); past
@@ -2082,6 +2085,12 @@ when in doubt, reinstall: the step names the command for the tool that installed
   record their settings: <code>git switch</code> still prints "set up to track" but does not); run them in
   your own terminal. A repository the session makes is not
   read-only, but its control files are listed in the exit report as files that run later.</li>
+<li><strong>A paused <code>git rebase</code> or <code>cherry-pick</code> can run commands when you continue it.</strong> A session can
+  rebase, so git's state files stay writable. When the exit report names
+  <code>rebase-merge/git-rebase-todo</code>, <code>rebase-merge/strategy</code> or <code>sequencer/opts</code> as new or changed,
+  read that file before you run <code>git rebase --continue</code> or <code>git cherry-pick --continue</code>. An
+  <code>exec</code> line you did not write, or a strategy you do not know: run <code>git rebase --abort</code> (or
+  <code>git cherry-pick --abort</code>).</li>
 <li><strong>Linux: Claude Code's own sandbox runs inside launch.</strong> phiward turns it off only on macOS.
   On Linux its bubblewrap starts inside phiward's, and where the host refuses a user namespace
   inside bubblewrap, Claude Code's Bash tool fails (visibly: the command is refused, nothing

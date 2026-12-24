@@ -3192,8 +3192,11 @@ wrapped server alike, the <code>.claude</code>, <code>.vscode</code>, <code>.ide
 folders as a whole, <code>.mcp.json</code>, <code>.gitmodules</code>, <code>.ripgreprc</code>, <code>.Rprofile</code> and <code>.Renviron</code>, at
 any depth (on Linux, those that exist at start; it makes <code>.claude</code>, <code>.vscode</code> and <code>.idea</code> if
 there are none), and what a link inside them leads to (it refuses to start where it cannot
-tell). So R's <code>renv::init()</code>, which writes <code>.Rprofile</code>, runs once outside <code>launch</code>. On Linux it
-also reports git control files a session changed. The same rules hold in each <code>[launch]
+tell). So R's <code>renv::init()</code>, which writes <code>.Rprofile</code>, runs once outside <code>launch</code>. The exit report
+names git control files a session changed, on both systems; on Linux it also compares their
+content. It names the files git runs commands from when a paused rebase or cherry-pick goes on
+(<code>rebase-merge/git-rebase-todo</code>, <code>rebase-merge/strategy</code>, <code>sequencer/opts</code>). These stay writable,
+so that a session can rebase: read them before you continue. The same rules hold in each <code>[launch]
 write_to</code> folder (<a href="#open-launch-write-to">below</a>). But the class cannot be closed by a list. <strong>The rule:</strong> treat everything in the project as written by the agent.
 Run project commands inside <code>launch</code> (<code>phiward launch -- git status</code>, <code>phiward launch -- make
 test</code>), or read the change before you run it outside.</p>
@@ -3389,8 +3392,8 @@ run later" or to the macOS process model:</p>
 </tr>
 <tr>
 <td><a id="l6"></a>L6</td>
-<td>Carry-over (stateless): each session runs in a config folder built from a trusted copy that no session can read or write, and thrown away after it. Nothing in the tool folder is shared between sessions but this project's transcripts (<a href="#open-transcripts">open-transcripts</a>): no login, no caches. On macOS two things outside it still are: the Keychain (Claude Code keeps its login there, so a session may add or change login items, including the one your plain <code>claude</code> uses) and the per-user temp folder, which your own tools also use. Instruction files a session changes, and the MCP and permission keys of <code>.claude.json</code>, go to quarantine; only what you accept (<code>phiward carryover accept</code>) or add yourself (<code>phiward carryover add PATH</code>) is trusted. A session cannot read another session's folder. Everything phiward keeps for this may be deleted at any time; you lose only what it costs to rebuild (<a href="../launch/">launch.md</a>). Login: a fresh folder means a new login each time, unless you set <code>CLAUDE_CODE_OAUTH_TOKEN</code> (from <code>claude setup-token</code>) or <code>ANTHROPIC_API_KEY</code>, which the agent can read. Project memory (<code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code>, <code>.claude/rules/</code> in the project) is reported, not put back.</td>
-<td>Read the quarantine and the project report before you accept or run anything.</td>
+<td>Carry-over (stateless): each session runs in a config folder built from a trusted copy that no session can read or write, and thrown away after it. Nothing in the tool folder is shared between sessions but this project's transcripts (<a href="#open-transcripts">open-transcripts</a>): no login, no caches. On macOS two things outside it still are: the Keychain (Claude Code keeps its login there, so a session may add or change login items, including the one your plain <code>claude</code> uses) and the per-user temp folder, which your own tools also use. Instruction files a session changes, and the MCP and permission keys of <code>.claude.json</code>, go to quarantine; only what you accept (<code>phiward carryover accept</code>) or add yourself (<code>phiward carryover add PATH</code>) is trusted. A session cannot read another session's folder. Everything phiward keeps for this may be deleted at any time; you lose only what it costs to rebuild, and the changes of a session that did not finish (<a href="../launch/">launch.md</a>). Login: a fresh folder means a new login each time, unless you set <code>CLAUDE_CODE_OAUTH_TOKEN</code> (from <code>claude setup-token</code>) or <code>ANTHROPIC_API_KEY</code>, which the agent can read. Project memory (<code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code>, <code>.claude/rules/</code> in the project) is reported, not put back.</td>
+<td>Read the quarantine and the project report before you accept or run anything. A launcher that is killed, or finds the disk full, while it ends a session can lose that session's changes and transcripts; the next start names the session once.</td>
 </tr>
 <tr>
 <td><a id="l7"></a>L7</td>
