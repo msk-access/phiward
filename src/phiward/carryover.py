@@ -918,8 +918,8 @@ class Store:
         if kind != "ok" or m is None:
             m = self._resign()
             if kind == "missing" and m["paths"]:
-                msgs.append("phiward launch: the carry-over record was missing; it was made "
-                            "again from the trusted copy")
+                msgs.append("phiward launch: the carry-over record was missing; the trusted "
+                            "copy is used as it is")
             return m, msgs
         bad = []
         for rel, sig in list(m["paths"].items()):
@@ -1974,7 +1974,7 @@ def _rank(rel: str, entry: Optional[tuple] = None, project: str = "") -> int:
     if rel.startswith(".git/") or "/.git/" in rel or name == ".git":
         return 1  # git control files run code (hooks, fsmonitor) or point git elsewhere; a `.git`
         # file (`gitdir: ...`) points git at a folder the session chose
-    if ("/" + rel).endswith(tuple("/" + g for g in GIT_RUNS_LATER)):
+    if ("/" + rel).casefold().endswith(tuple("/" + g for g in GIT_RUNS_LATER)):
         return 1  # in a git folder of another name
     if project and (name in ("config", "HEAD", "packed-refs", "commondir") or
                     rel.startswith("hooks/") or "/hooks/" in rel):

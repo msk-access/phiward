@@ -353,6 +353,15 @@ def test_c11_git_state_that_names_commands_is_reported_as_running_later(tree, gd
             fh.write("more\n")
 
 
+def test_c11_git_state_is_reported_in_another_spelling(tree):
+    """A macOS disk takes git's own name for it."""
+    top = tree / "repo"
+    before = carryover.project_state(str(top))
+    f = put(top / ".bare" / "Rebase-Merge" / "Git-Rebase-Todo", "pick 0\n")
+    changes = carryover.project_changes(before, carryover.project_state(str(top)), str(top))
+    assert (os.path.relpath(f, top), "new") in changes.groups[1], changes
+
+
 @needs_confine
 def test_c11_a_paused_rebase_can_go_on_and_its_to_do_list_is_reported(tree):
     todo = tree / "repo" / ".git" / "rebase-merge" / "git-rebase-todo"
@@ -772,6 +781,8 @@ def test_a_refused_start_does_not_save_the_record_so_the_next_one_still_says_why
     with pytest.raises(carryover.CarryoverError):
         start(1)
     assert (manifest.read_bytes() if manifest.exists() else None) == before
+    refused = "\n".join(store.said)  # printed too, so it is true of a start that saved nothing
+    assert said in refused and "made again" not in refused, refused
     (tree / "pub" / "second-name.md").unlink()
     assert said in start(2)
     assert said not in start(3)  # said once: the start that works saves the record

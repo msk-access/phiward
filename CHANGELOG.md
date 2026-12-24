@@ -58,7 +58,7 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   kept. Before, nothing said so. A start that is refused now also prints what it found out about
   earlier sessions.
 - The exit report names more of git's state files as files that run later: `git-rebase-todo` and
-  `strategy` of a paused rebase, and `opts` of a paused cherry-pick or revert.
+  `strategy` of a paused rebase, and `opts` of a paused cherry-pick.
 - macOS: when two `.git` files name the same git folder, each is read-only in the session.
 - A refused start does not save the record of trusted files, so the next start still says which
   trusted file it does not use.
