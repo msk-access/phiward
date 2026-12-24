@@ -1302,7 +1302,7 @@ def _keep_original(target: str, before_text: str) -> str:
             text = safeio.read_text(bak)
             data = json.loads(text)
             wired = _holds_wiring(data) if isinstance(data, dict) else None
-        except (safeio.UnsafeFile, OSError, ValueError):
+        except (safeio.UnsafeFile, OSError, ValueError, RecursionError):
             pass
     if before_text and not _holds_wiring(json.loads(before_text) if before_text.strip() else {}):
         moved = ""

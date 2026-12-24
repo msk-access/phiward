@@ -98,6 +98,7 @@ MINE_PLUGIN = {"model": "FAKE-mine", "enabledPlugins": {"phiward@phiward": True}
 EARLIER = {"model": "FAKE-earlier"}
 FROM_BEFORE = "the file from before phiward"
 KEPT = "kept the existing backup"
+DEEP = "[" * 100000 + "]" * 100000
 
 
 @pytest.mark.parametrize("now,bak,want,line", [
@@ -118,6 +119,7 @@ KEPT = "kept the existing backup"
     # 0.2.0b3 wrote over the first backup at its second install: never called the original
     (dict(MINE, **B3), B3, B3, "not the file from before phiward"),
     (dict(MINE, **B3), "{not json", "{not json", "cannot be read"),
+    pytest.param(dict(MINE, **B3), DEEP, DEEP, "cannot be read", id="nested-too-deep"),
     # no backup, a file that is wired already
     (dict(MINE, **B3), None, None, "no backup: "),
     # no settings file

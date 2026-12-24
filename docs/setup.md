@@ -1148,7 +1148,8 @@ The command `agent-guards` stays as an alias of `phiward` during the beta.
    backup back instead: `~/.claude/settings.json.phiward.bak` is your `settings.json` from before
    phiward. Every setting you changed since then is not in it: add those again. Read the backup
    first. If it holds phiward entries (0.2.0b3 and older wrote over it at each install), or there
-   is none, remove the entries by hand.
+   is none, remove the entries by hand. If you removed phiward by hand before and installed it
+   again, look at `settings.json.phiward.bak.1` too: it can be the older original.
 3. Stop the broker. If it runs as a login service: `launchctl bootout gui/$(id -u)
    ~/Library/LaunchAgents/org.phiward.broker.plist` and remove that file (macOS), or
    `systemctl --user disable --now phiward-broker.service` and remove the unit (Linux).
