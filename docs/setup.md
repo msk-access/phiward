@@ -235,8 +235,8 @@ is "yes" and only `socat` is missing, setup asks "Add socat now?" instead: the s
 the env holds only `socat`, and your bubblewrap stays the one Claude Code runs. Both questions
 default to **Yes**: Enter downloads what is missing and makes the env. After your yes:
 
-1. It makes `~/claude-env` with bubblewrap 0.13.1 and socat 1.8.1.3 from conda-forge: up to 26 MB
-   to download (micromamba, 19 MB, when it is not there yet; the packages, about 7 MB), a minute
+1. It makes `~/claude-env` with bubblewrap 0.13.1 and socat 1.8.1.3 from conda-forge: up to 15 MB
+   to download (micromamba, 7 MB, when it is not there yet; the packages, about 7 MB), a minute
    or two (29 s on a RHEL 8 compute node with micromamba there). A line shows the time while it
    runs. Their bin folder for Claude Code is `~/claude-env/sandbox-bin`:
    it holds only `bwrap` and `socat` (only `socat` after "Add socat now?").
@@ -256,12 +256,15 @@ default to **Yes**: Enter downloads what is missing and makes the env. After you
 3. Open a new shell before you start Claude Code.
 
 It runs micromamba from `~/.phiward/tools/micromamba`. When that is missing (or is not the pinned
-one), setup downloads it under the same yes, from its GitHub release, with the standard library:
-into a new file in a fresh folder of its own, with a 30 s timeout for each read, a 10-minute
-limit on the file's data and a 64 MB cap. (A server that sends the HTTP framing a byte at a time
-can keep it waiting past that limit; Ctrl-C stops it, and the sha256 still decides.) Only when the file's sha256 is the pinned one does setup make it runnable
-and move it into place; it never writes through a link. When the download fails (no internet, a
-proxy), setup prints the three commands that fetch it (`mkdir`, `curl`, `chmod`) and the bundle's
+one), setup downloads it under the same yes, from its conda-forge package, with the standard
+library: into a new file in a fresh folder of its own, with a 30 s timeout for each read, a
+10-minute limit on the file's data and a 64 MB cap. (A server that sends the HTTP framing a byte
+at a time can keep it waiting past that limit; Ctrl-C stops it, and the sha256 still decides.)
+Only when the package's sha256 is the pinned one does setup take micromamba from it (that one
+file, nothing else), and only when that file's own sha256 is the pinned one does it make it
+runnable and move it into place; it never writes through a link. When the download fails (no
+internet, a proxy, a Python with no `bz2` module), setup prints the three commands that fetch it
+(`mkdir`, `curl` into `tar`, which needs the `bzip2` program, and `chmod`) and the bundle's
 way. phiward pins micromamba's sha256 and each package's sha256. micromamba first only downloads the packages;
 setup checks each one, and only then makes the env from them, offline, with no install
 scripts. Run setup from a shell whose `HOME` is your own home folder: otherwise it makes
