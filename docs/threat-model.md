@@ -1437,6 +1437,9 @@ so that a session can rebase: read them before you continue. The same rules hold
 write_to` folder ([below](#open-launch-write-to)). But the class cannot be closed by a list. **The rule:** treat everything in the project as written by the agent.
 Run project commands inside `launch` (`phiward launch -- git status`, `phiward launch -- make
 test`), or read the change before you run it outside.
+The exit report cannot know every file that your own tools load from the project. Read its whole
+list, not only the group "files that run later", before you run git, an editor or a build there
+outside `launch`.
 
 **Known open items in this phase:**
 - <a id="open-network"></a>the network under `launch` goes only through phiward's proxy, outside
