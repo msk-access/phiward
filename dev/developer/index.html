@@ -1479,7 +1479,8 @@ python3<span class="w"> </span>-m<span class="w"> </span>phiward<span class="w">
 <li>Never run <code>setup</code>, <code>install</code>, <code>pin</code>, <code>carryover</code> or <code>broker --service</code> against your real
   home. Never run the real <code>claude</code> in an experiment.</li>
 <li><code>python3 -m phiward broker</code> in this terminal is a scratch broker. A second terminal, with the
-  same <code>SCRATCH</code> and the same exports, can then send it <code>python3 -m phiward run -- CMD</code>. Do not
+  same <code>SCRATCH</code> and the same exports, can then send it <code>python3 -m phiward run -- CMD</code>. Restart
+  it after each edit of the source: it refuses once its code changed. Do not
   type a bare <code>phiward</code> here: that is your installed release, not the checkout. <code>launch</code> refuses
   a checkout unless <code>PHIWARD_DEV=1</code> is set.</li>
 </ul>

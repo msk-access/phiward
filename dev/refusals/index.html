@@ -1830,6 +1830,10 @@ A program you do not use (setup's <code>@genomics</code> lists several): remove 
 the listed programs (one changed, or one added to a listed folder or earlier on the broker's
 PATH). Check the change, run <code>phiward pin</code>, and restart the broker. <code>phiward doctor</code> warns when the running broker's config
 is not the current one, and says when it cannot tell (an older broker).</p>
+<p><strong>phiward's code changed.</strong> The broker refuses requests once phiward's installed files are not the
+ones it started with (an upgrade does this), or cannot be read. Restart it:
+<code>(cd ~ &amp;&amp; phiward broker --service --write)</code>, or stop and start <code>phiward broker</code>. If phiward was
+removed, or the broker still refuses after the restart, install phiward again first.</p>
 <p><strong>A copy out of a root.</strong> A copy may not take protected data out of the protected folders:
 the destination is not inside a protected path of the user config; results leave a root only as <code>phiward run</code> output (counts and summaries)</p>
 <p><strong>A write place and PATH.</strong> A <code>[broker] write_to</code> folder, a <code>[launch] write_to</code> folder and a

@@ -1556,7 +1556,8 @@ people. The stronger <strong>Mode B</strong>
 (<code>phiward launch</code>) is for the terminal only; see <a href="../modes/">modes.md</a> when you need it.</p>
 <h2 id="1-install-phiward">1. Install phiward<a class="headerlink" href="#1-install-phiward" title="Permanent link">&para;</a></h2>
 <p><strong>On Linux, first</strong> install bubblewrap and socat (phiward's kernel profile and Claude Code's
-sandbox need them), with your package manager, for example <code>sudo apt install bubblewrap socat</code>.
+sandbox need them) and rsync (<code>phiward copy</code> needs it to copy a folder on this machine), with
+your package manager, for example <code>sudo apt install bubblewrap socat rsync</code>.
 Without admin rights, see <a href="../hpc/#claude-code-on-the-login-node">hpc.md</a>. On Ubuntu 24.04,
 AppArmor can block bubblewrap: see <a href="../setup/#1-requirements">setup.md</a>.</p>
 <p><strong>On an HPC node with RHEL 8</strong> (<code>uname -r</code> starts with <code>4.18</code>), the gateway cannot run: that

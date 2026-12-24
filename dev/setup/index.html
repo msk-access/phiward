@@ -2088,6 +2088,8 @@ exists (<a href="#the-guided-first-run">below</a>).</p>
     without it can still be reached from a machine that can run the gateway (a Mac, or Linux
     with the system's bubblewrap and Landlock ABI 2; often your laptop):
     <code>phiward run --remote HOST -- CMD</code>;</li>
+<li><code>rsync</code>, to copy a folder with <code>phiward copy</code> on this machine (without it, only single
+    files can be copied);</li>
 <li>Landlock ABI 2 or newer in the kernel (Linux 5.19 or newer, with Landlock turned on). The
     gateway uses it as a second layer for its writes and refuses to run without it;</li>
 <li>for <code>phiward launch --tool claude</code> before Linux 7.1: <code>socat</code>, and Claude Code's native
@@ -2127,9 +2129,16 @@ pipx, add <code>--force</code>: <code>(umask 022; pipx install --force phiward==
 package that is installed already).
 <code>(umask 022; uv tool upgrade phiward)</code> upgrades only within the version the install named
 (uv keeps that constraint), so after the pinned install above it changes nothing; it is for an
-install without a pin. Then wire the agent tool again
-(<a href="#4-wire-the-agent-tool">Wire the agent tool</a>) and restart the broker
-(<a href="#5-start-the-broker">Start the broker</a>).</p>
+install without a pin. After the new release is installed:</p>
+<ol>
+<li>Wire the agent tool again: <code>(cd ~ &amp;&amp; phiward install claude --user --write)</code>
+   (<a href="#4-wire-the-agent-tool">Wire the agent tool</a>).</li>
+<li>Restart the broker: <code>(cd ~ &amp;&amp; phiward broker --service --write)</code>, or stop <code>phiward broker</code> and
+   start it again (<a href="#5-start-the-broker">Start the broker</a>). Until then, <code>phiward run</code> and
+   <code>phiward copy</code> can fail or are refused.</li>
+<li>In each repository that has phiward's git hooks, run <code>phiward git-hook install</code> again, so the
+   hooks get the new text (<a href="#git-hooks">Git hooks</a>).</li>
+</ol>
 <p>Name the version: a beta is not chosen without it. The same release from its GitHub tag, without
 PyPI: <code>(umask 022; uv tool install git+https://github.com/msk-access/phiward@v0.2.0b3)</code>. Pin a version or a tag;
 do not install a branch. Use <code>uv tool</code> or <code>pipx</code>: they give phiward a Python folder of its own.
@@ -2656,7 +2665,11 @@ long one: it lists every protected path and credential twice, as sandbox entries
 permission rules). It writes nothing. Then merge it:</p>
 <div class="highlight"><pre><span></span><code><span class="o">(</span><span class="nb">cd</span><span class="w"> </span>~<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>phiward<span class="w"> </span>install<span class="w"> </span>claude<span class="w"> </span>--user<span class="w"> </span>--write<span class="o">)</span>
 </code></pre></div>
-<p>It shows a diff and asks for your yes. It keeps a backup (<code>settings.json.phiward.bak</code>).
+<p>It shows a diff and asks for your yes. It keeps your file from before phiward as a backup
+(<code>settings.json.phiward.bak</code>). A later install does not replace that backup with a file that
+holds phiward entries. When you install again after you removed phiward, the file you have then
+becomes the backup, and a different older one moves to <code>settings.json.phiward.bak.1</code> (or the next
+free number). The line <code>install: wrote ...</code> says which of these happened.
 <code>--project</code> writes the project's <code>.claude/settings.json</code> with only what is the same for every
 contributor (it can be committed) and puts the personal part into <code>.claude/settings.local.json</code>
 (do not commit it).</p>
@@ -2932,7 +2945,10 @@ prints the commands that remove it. Its log is in <code>~/Library/Logs/phiward</
 <a href="../decision-log/">decision log</a> is there too. <code>phiward doctor</code> shows whether the broker
 is running. The gateway is then available whenever
 you are logged in; every request is still checked against your config.</p>
-<p><strong>After an upgrade, restart the broker.</strong> A broker that still runs keeps the old code. Its
+<p><strong>After an upgrade, restart the broker.</strong> A broker that still runs keeps the old code. From the
+release after 0.2.0b3, it refuses each request once phiward's installed code changed, and names
+this step. A broker of 0.2.0b3 or older does not see the change, and its commands can fail
+(<code>run failed (AttributeError)</code>); the new client then adds the step to the output. The broker's
 status file names its phiward version. <code>doctor</code> warns when that differs from its own, or is
 missing (a broker older than this change writes none, and a status it cannot read counts as
 missing), and <code>doctor --headless</code> gives it as a reason it
@@ -3025,6 +3041,9 @@ hook that is not its own, unless you add <code>--force</code>).</p>
 <li><code>pre-push</code> refuses a push to a protected branch. It does nothing until you list branches in
   <code>[git] protected_branches</code> (by hand; <code>setup</code> does not ask).</li>
 </ul>
+<p>The hooks run <code>phiward</code> from the <code>PATH</code>. When it is not there (phiward was uninstalled, say), they
+refuse the commit or the push, and say how to install phiward again or remove the hooks. Hooks
+that an older phiward wrote do not say this: run <code>phiward git-hook install</code> again to replace them.</p>
 <p>They print only sanitized names, line numbers and placeholder words. A human can bypass them with
 <code>--no-verify</code>; an agent must not.</p>
 <h2 id="change-the-setup">Change the setup<a class="headerlink" href="#change-the-setup" title="Permanent link">&para;</a></h2>
@@ -3060,12 +3079,24 @@ again.</p>
 <ol>
 <li>Unwrap your MCP servers first: a wrapped entry names phiward's launcher, so it fails to start
    once phiward is gone. <code>phiward mcp list</code> names them; <code>phiward mcp unwrap NAME</code> for each.</li>
-<li>Remove the phiward entries from the agent tool's settings (the backup from <code>install</code> has
-   the old file), and the <code>alias claude='claude --settings ...'</code> line if you added one.</li>
+<li>Remove the phiward entries from the agent tool's settings, and the
+   <code>alias claude='claude --settings ...'</code> line if you added one. For Claude Code you can put the
+   backup back instead: <code>~/.claude/settings.json.phiward.bak</code> is your <code>settings.json</code> from before
+   phiward. Every setting you changed since then is not in it: add those again. Read the backup
+   first. If it holds phiward entries (0.2.0b3 and older wrote over it at each install), or there
+   is none, remove the entries by hand. If you removed phiward by hand before and installed it
+   again, look at <code>settings.json.phiward.bak.1</code> too: it can be the older original.
+   Do this for each Claude Code config folder that you use: <code>~/.claude</code>, the one that
+   <code>CLAUDE_CONFIG_DIR</code> names, and any other. <code>install</code> also wrote to each one it had recorded, and
+   the backup, if there is one, is beside each <code>settings.json</code>. A hook left in one refuses every
+   tool call there once phiward is gone.</li>
 <li>Stop the broker. If it runs as a login service: <code>launchctl bootout gui/$(id -u)
    ~/Library/LaunchAgents/org.phiward.broker.plist</code> and remove that file (macOS), or
    <code>systemctl --user disable --now phiward-broker.service</code> and remove the unit (Linux).</li>
-<li>In each project where you ran <code>phiward init</code>: remove the git hooks from <code>.git/hooks</code>, the
+<li>In each project where you ran <code>phiward init</code> or <code>phiward git-hook install</code>: remove the git
+   hooks (<code>pre-commit</code> and <code>pre-push</code> in the folder that <code>git rev-parse --git-path hooks</code> prints;
+   while they are there without phiward, they refuse every commit and push). Delete only a file
+   that holds the line <code># phiward managed hook</code>: another one is your own. Remove also the
    phiward section of <code>AGENTS.md</code>, and the phiward entries of <code>.claude/settings.json</code> and
    <code>.claude/settings.local.json</code>.</li>
 <li>Uninstall: <code>uv tool uninstall phiward</code> (or <code>pipx uninstall phiward</code>), and the plugin if you

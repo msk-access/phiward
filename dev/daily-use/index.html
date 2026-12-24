@@ -2004,9 +2004,9 @@ could not run (a config or pack file it cannot use): every prompt is refused unt
 What the check does not see: <a href="../threat-model/#known-prompt-scan">threat-model.md</a>.</p>
 <h3 id="messages-from-run-and-copy">Messages from <code>run</code> and <code>copy</code><a class="headerlink" href="#messages-from-run-and-copy" title="Permanent link">&para;</a></h3>
 <p>Messages start with <code>run</code> or <code>copy</code> (the table shows <code>run</code>; <code>copy</code> says the same), and the real
-text goes on with more detail. Five come from the broker itself and start with <code>refused:</code>
-(busy; cannot use this request; the config changed; programs not approved; the masking check
-failed); all five exit with 3. An exit of 3 with no output at all means the broker refused the request before it could write
+text goes on with more detail. Six come from the broker itself and start with <code>refused:</code>
+(busy; cannot use this request; the config changed; phiward's code changed; programs not approved;
+the masking check failed); all six exit with 3. An exit of 3 with no output at all means the broker refused the request before it could write
 anything: the broker's log has the reason.</p>
 <table>
 <thead>
@@ -2116,6 +2116,16 @@ anything: the broker's log has the reason.</p>
 <td><code>refused: the phiward config changed since the broker started</code></td>
 <td>The config, the approved programs or a names file changed while the broker ran. <code>phiward doctor</code> warns about it too.</td>
 <td>The operator reads the change and restarts the broker.</td>
+</tr>
+<tr>
+<td><code>refused: phiward's own code changed since the broker started ...</code></td>
+<td>phiward was upgraded (or its files cannot be read) while the broker ran.</td>
+<td>The operator restarts the broker: <code>(cd ~ &amp;&amp; phiward broker --service --write)</code>, or stops and starts <code>phiward broker</code>. If phiward was removed, or the broker still refuses after the restart, they install phiward again first.</td>
+</tr>
+<tr>
+<td><code>run: the broker that answered is from an older phiward ...</code>, after a message such as <code>run failed (AttributeError)</code></td>
+<td>phiward was upgraded, and a broker of 0.2.0b3 or older still runs. The failure can come from that.</td>
+<td>The same: the operator restarts the broker. Then run the command again.</td>
 </tr>
 <tr>
 <td><code>run refused: the ssh config now sends HOST to another account than when the broker started</code></td>

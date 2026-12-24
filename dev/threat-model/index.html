@@ -2961,7 +2961,8 @@ verified</strong> or <strong>from reading the code</strong> means it was not sho
 12. <a id="gap-12"></a><strong><code>install --project --write</code></strong> writes its backup and temporary file through links that may be
     planted in the project (confirmed).
 13. <a id="gap-13"></a><strong>The git hook's fallback</strong> (<code>python3 -m phiward</code>) can import a planted package from the
-    repository (confirmed).
+    repository (confirmed). Only hooks that 0.2.0b3 or older wrote have it: <code>phiward git-hook
+    install</code> replaces them with hooks that run <code>phiward</code> from the <code>PATH</code> only.
 14. <a id="gap-14"></a><strong>Programs and their settings</strong>: on Linux, Claude Code's own sandbox runs the first <code>bwrap</code> and
     <code>socat</code> on its PATH, found again for each command (confirmed; phiward's own sandbox runs only
     the system one). The hook now judges them: a PATH folder the agent can change on the way to
