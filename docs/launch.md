@@ -392,12 +392,16 @@ What this breaks:
   trust and allowed-tools keys, never the login or the history; an MCP server's `env` and
   header values there are readable by the agent.
 
+  When `launch` is killed, or the disk is full, while it ends a session, those changes and the
+  transcripts can be lost. The next start then names the session in a NOTE, once.
+
   `launch` adds its own hooks to the session's copy of `settings.json` and never writes the
   trusted copy. `add` and `accept` refuse a `settings.json` that launch cannot use, and a start
   refuses one that is there already ([refusals.md](refusals.md)).
 - **The project report.** It lists every file the session changed that is read as instructions
   for models (`CLAUDE.md`, `AGENTS.md`, `.claude/`), every file that runs later (git control
-  files of any repository, hooks, build files, `.pth`, scripts, executables) and every settings
+  files of any repository, hooks, the to-do list of a paused rebase, build files, `.pth`,
+  scripts, executables) and every settings
   file. Other changed files are named when there are 10 or fewer, and otherwise only counted;
   code under `.venv` or `node_modules` is in that count. In a very large project it says so, and
   past its limit checks only the first three kinds (dot folders such as `.claude` first); past
@@ -507,6 +511,12 @@ when in doubt, reinstall: the step names the command for the tool that installed
   record their settings: `git switch` still prints "set up to track" but does not); run them in
   your own terminal. A repository the session makes is not
   read-only, but its control files are listed in the exit report as files that run later.
+- **A paused `git rebase` or `cherry-pick` can run commands when you continue it.** A session can
+  rebase, so git's state files stay writable. When the exit report names
+  `rebase-merge/git-rebase-todo`, `rebase-merge/strategy` or `sequencer/opts` as new or changed,
+  read that file before you run `git rebase --continue` or `git cherry-pick --continue`. An
+  `exec` line you did not write, or a strategy you do not know: run `git rebase --abort` (or
+  `git cherry-pick --abort`).
 - **Linux: Claude Code's own sandbox runs inside launch.** phiward turns it off only on macOS.
   On Linux its bubblewrap starts inside phiward's, and where the host refuses a user namespace
   inside bubblewrap, Claude Code's Bash tool fails (visibly: the command is refused, nothing

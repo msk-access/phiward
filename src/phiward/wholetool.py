@@ -143,7 +143,8 @@ When the session ends:
   -c, never read by phiward ([launch] keep_transcripts in the user config turns it off).
 - Changes to the tool's instructions and settings go to quarantine. Read and keep them with
   `phiward carryover show` and `phiward carryover accept ID`.
-- Every file the session changed in the project is reported.
+- Every file the session changed in the project is reported, also the to-do list of a paused git
+  rebase: read it before you continue the rebase.
 - No process is ended by phiward.
 
 phiward checks its own installed files before it starts the tool. Set PHIWARD_DEV=1 to start
@@ -825,10 +826,10 @@ def seatbelt_tool_profile(cfg: config.Config, places: Sequence[str], project: st
     later: List[str] = []
     gits, git_linked = git_folders(tops, places, _real_home(env), server, "darwin")
     for gd, entry in gits:
-        rule = f'(regex #"^{_rx(gd)}/({ctl})(/.*)?$")'
-        if rule not in ro:
-            ro.append(rule)
-            ro.append(f"(literal {s(entry)})")  # the .git entry itself: no rename or replacement
+        # and the .git entry itself: no rename or replacement (two can name one git folder)
+        for rule in (f'(regex #"^{_rx(gd)}/({ctl})(/.*)?$")', f"(literal {s(entry)})"):
+            if rule not in ro:
+                ro.append(rule)
     for top in tops:
         # what other tools run later from the folder, read-only as a whole at any depth, made
         # before the session or not (so none can be made, or made a link); and where the links
@@ -3129,11 +3130,13 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
     run = os.path.join(folder, carryover.RUNS, time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(4))
     store = store if store is not None else carryover.Store(adapter.name, _real_home(env))
     try:
-        for line in store.start(folder, run, memory, adapter.turn_own_sandbox_off,
-                                transcripts if cfg.launch_keep_transcripts else ""):
-            sys.stderr.write(line + "\n")
+        store.start(folder, run, memory, adapter.turn_own_sandbox_off,
+                    transcripts if cfg.launch_keep_transcripts else "")
     except (carryover.CarryoverError, OSError, RecursionError) as exc:
         raise LaunchError(f"carry-over: {exc}")
+    finally:  # a refused start too: it may have finished an earlier session
+        for line in store.said:
+            sys.stderr.write(line + "\n")
     if listed:
         # the record of the write set, in runs/ (no session writes there): a session that does
         # not finish is named with its folders at the next start (carryover._clean_runs)
@@ -3547,9 +3550,10 @@ def _run_tool(cmd: List[str], child_env: Dict[str, str], fds: List[int], project
             # not a run folder a later session reads
             try:
                 run.carryover = store.end(folder)
-            except Exception as exc:  # the session stays open: the next start tries again
+            except Exception as exc:  # the record stays: the next start reads it
                 run.carryover = [f"phiward launch: carry-over did not finish ({exc}); the next "
-                                 "launch tries again before the tool starts"]
+                                 "launch finishes it, or says that this session's changes to "
+                                 "instructions and settings may not all have been kept"]
             lines: List[str] = []
             for top, b in zip(tops, before):
                 changes = carryover.project_changes(b, carryover.project_state(top), top)

@@ -4,6 +4,7 @@ between sessions; what a session changes in its instructions goes to quarantine,
 operator to accept. Every check asks the one question that matters: what does the next session
 see?"""
 
+import errno
 import json
 import os
 import subprocess
@@ -192,6 +193,87 @@ def test_c8_an_unfinished_session_is_finished_at_the_next_start(tree):
     assert not (b / "runs" / "two" / "config" / "CLAUDE.md").exists() and not run1.exists()
 
 
+def _stopped_at_its_end(tree, monkeypatch, name):
+    """A session whose launcher ended after the run folder went to trash/, before the compare."""
+    store = carryover.Store("claude", str(tree / "home"))
+    run = base(tree) / "runs" / name
+    store.start(str(base(tree)), str(run))
+    (run / "config" / "CLAUDE.md").write_text("planted\n")
+
+    def stop(*_a):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    with monkeypatch.context() as m:
+        m.setattr(store, "_compare", stop)
+        with pytest.raises(OSError):
+            store.end(str(base(tree)))
+    assert not run.exists() and (store_dir(tree) / "sessions" / f"{name}.json").exists()
+
+
+def _start(tree, name):
+    store = carryover.Store("claude", str(tree / "home"))
+    return store, store.start(str(base(tree)), str(base(tree) / "runs" / name))
+
+
+def test_c8_changes_lost_at_the_end_of_a_session_are_named_once(tree, monkeypatch):
+    for name in ("one", "two"):
+        _stopped_at_its_end(tree, monkeypatch, name)
+        if name == "one":  # "two" starts next, so it is the start that names "one"
+            _s, msgs = _start(tree, "between")
+            assert [m for m in msgs if "(one)" in m and "carryover show --tool claude" in m], msgs
+    sessions = store_dir(tree) / "sessions"
+    (sessions / "folder.json").mkdir()  # no record: left alone, and no start is refused for it
+    (sessions / ".x.json.0a.tmp").write_text("")
+    _s, msgs = _start(tree, "three")
+    assert len([m for m in msgs if "(two)" in m]) == 1 and "(one)" not in "".join(msgs), msgs
+    assert not (sessions / "two.json").exists()
+    assert (sessions / "folder.json").is_dir() and (sessions / ".x.json.0a.tmp").exists()
+    _s, msgs = _start(tree, "four")
+    assert "may not all have been kept" not in "".join(msgs), msgs
+
+
+def test_c8_a_session_that_runs_or_is_ending_is_not_named_as_lost(tree, monkeypatch):
+    """Another launcher starts while one session runs, and while one is being ended: after the
+    move to trash/, and after its record is gone."""
+    live, _ = _start(tree, "live")
+    ending, _ = _start(tree, "ending")
+    seen = []
+
+    def meanwhile(real, name):
+        def f(*a):
+            seen.append(_start(tree, name)[1])
+            assert (store_dir(tree) / "sessions" / "live.json").exists()
+            return real(*a)
+        return f
+    monkeypatch.setattr(ending, "_compare", meanwhile(ending._compare, "x1"))
+    monkeypatch.setattr(ending, "_keep_transcripts", meanwhile(ending._keep_transcripts, "x2"))
+    (base(tree) / "runs" / "ending" / "config" / "CLAUDE.md").write_text("mine\n")
+    out = ending.end(str(base(tree)))
+    assert any("CLAUDE.md" in m for m in out), out
+    seen.append(_start(tree, "x3")[1])
+    assert len(seen) == 3 and "may not all have been kept" not in str(seen), seen
+    (base(tree) / "runs" / "live" / "config" / "CLAUDE.md").write_text("mine\n")
+    assert any("CLAUDE.md" in m for m in live.end(str(base(tree)))), "the live session's change"
+
+
+@needs_confine
+def test_c8_a_refused_start_still_says_what_an_earlier_session_lost(tree):
+    """The session's record cannot be used, so its changes are lost, and the start that finds this
+    is refused later: it says both, as no later start can."""
+    store, _ = _start(tree, "one")
+    os.close(store._run_fd)
+    (store_dir(tree) / "sessions" / "one.json").write_text("cut short")
+    pre = ("import errno\nfrom phiward import carryover\n"
+           "def full(*a, **k):\n    raise OSError(errno.ENOSPC, 'No space left on device')\n"
+           "carryover.Store._build = full\n")
+    r = subprocess.run([PY, "-c", pre + "import sys\nfrom phiward.cli import main\n"
+                        "sys.exit(main(sys.argv[1:]))", "launch", "--tool", "claude", "--",
+                        tool_py(tree), "-c", "print('RAN')"],
+                       cwd=str(tree / "repo"), capture_output=True, text=True, env=env(),
+                       timeout=120, stdin=subprocess.DEVNULL)
+    assert r.returncode == 126 and "RAN" not in r.stdout, r.stdout + r.stderr
+    assert "not enough disk space" in r.stderr and "one.json) cannot be used" in r.stderr, r.stderr
+
+
 @needs_confine
 def test_c9_two_sessions_run_side_by_side(tree):
     # the first session waits (on its stdin) until the second one has started and ended
@@ -246,6 +328,40 @@ def test_c11_project_changes_are_reported_instructions_first(tree):
     assert "instructions for models" in err and "sub/CLAUDE.md" in err, err
     assert err.index("sub/CLAUDE.md") < err.index(".husky/pre-commit"), err
     assert "a.py" in err, err
+
+
+@pytest.mark.parametrize("gd", [".git", ".git/worktrees/w", ".git/modules/a/b", ".bare",
+                                ".bare/worktrees/w", ""])
+@pytest.mark.parametrize("rel", ["rebase-merge/git-rebase-todo", "rebase-merge/strategy",
+                                 "sequencer/opts"])
+def test_c11_git_state_that_names_commands_is_reported_as_running_later(tree, gd, rel):
+    """What git runs from when the user continues a paused rebase or cherry-pick, in each kind of
+    git folder ("": a listed folder that is one itself): made, then changed."""
+    top = tree / "repo"
+    f = top / gd / rel
+    before = carryover.project_state(str(top))
+    f.parent.mkdir(parents=True)
+    f.write_text("pick 0\n")
+    for i in range(15):
+        (top / f"n{i}.txt").write_text("x")
+    for how in ("new", "changed"):
+        after = carryover.project_state(str(top))
+        changes = carryover.project_changes(before, after, str(top))
+        assert (os.path.relpath(f, top), how) in changes.groups[1], changes
+        before = after
+        with open(f, "a") as fh:
+            fh.write("more\n")
+
+
+@needs_confine
+def test_c11_a_paused_rebase_can_go_on_and_its_to_do_list_is_reported(tree):
+    todo = tree / "repo" / ".git" / "rebase-merge" / "git-rebase-todo"
+    todo.parent.mkdir(parents=True)
+    todo.write_text("pick 0\n")
+    _, _, err = launch(tree, f"open({str(todo)!r}, 'a').write('pick 1\\n')", tool="generic")
+    assert todo.read_text() == "pick 0\npick 1\n", err
+    later = err.split("files that run later", 1)[-1]
+    assert ".git/rebase-merge/git-rebase-todo (changed)" in later, err
 
 
 @needs_confine

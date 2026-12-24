@@ -53,6 +53,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `.claude.json` itself was changed on disk, they refuse until you move it away. Before, they
   took its keys as trusted, or replaced it when it could not be read.
 - When the record of a session cannot be read, `launch` says why and what was not kept.
+- When `launch` was killed, or the disk was full, while it ended a session, the next start names that
+  session: its changes to instructions and settings, and its transcripts, may not all have been
+  kept. Before, nothing said so. A start that is refused now also prints what it found out about
+  earlier sessions.
+- The exit report names more of git's state files as files that run later: `git-rebase-todo` and
+  `strategy` of a paused rebase, and `opts` of a paused cherry-pick or revert.
+- macOS: when two `.git` files name the same git folder, each is read-only in the session.
 - A refused start does not save the record of trusted files, so the next start still says which
   trusted file it does not use.
 - `doctor`, `install` and `mcp` name the line and column of a Claude Code JSON file they cannot

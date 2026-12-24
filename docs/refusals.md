@@ -111,11 +111,16 @@ removed or swapped in the session either; the same holds for where a link in `.c
 editor folder leads (`.claude/skills -> ../shared/skills`: `shared`), and on macOS for the
 project and each `[launch] write_to` folder itself. Files inside them can be made, changed and
 removed as usual. In the session, `git mv scripts tools` ends `fatal: renaming 'scripts' failed:
-Device or resource busy` (Linux) or `Operation not permitted` (macOS), and `git rm -r scripts`
-ends `fatal: git rm: 'scripts/pre-commit':` with the same reason and changes nothing. On Linux
-each such folder is a mount of its own, so `git mv run.sh scripts/run.sh` (a file into or out of
-it) ends `Invalid cross-device link`; plain `mv` copies instead and works. Make such a change in
-your own terminal, outside the session, then start launch again.
+Device or resource busy` (Linux) or `Operation not permitted` (macOS).
+
+`git rm -r scripts` depends on the order of the names. When the kept file comes first, it ends
+`fatal: git rm: 'scripts/pre-commit':` with the same reason and changes nothing. Otherwise git
+shows no error: it deletes the other files, leaves the kept file on disk, and stages all of them as
+deleted. To undo that, run `git reset -q -- scripts`, then `git restore scripts`.
+
+On Linux each such folder is a mount of its own, so `git mv run.sh scripts/run.sh` (a file into
+or out of it) ends `Invalid cross-device link`; plain `mv` copies instead and works. Make such
+a change in your own terminal, outside the session, then start launch again.
 
 A `.git` file of a worktree whose git folder was pruned names a folder that is no longer there,
 so it gets the "which is not a git folder" message. Its command removes the `.git` file; the

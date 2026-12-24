@@ -965,6 +965,21 @@ def test_the_profile_writes_a_listed_folder_and_keeps_its_later_files_read_only(
     assert f'(regex #"^{wholetool._rx(str(s / "inner" / ".git"))}/(config|' in prof, prof
 
 
+def test_each_git_file_of_one_git_folder_has_its_own_rule(tree):
+    repo = tree / "repo"
+    gd = repo / "store.git"
+    (gd / "objects").mkdir(parents=True)
+    (gd / "refs").mkdir()
+    (gd / "HEAD").write_text("ref: refs/heads/main\n")
+    prof_of = []
+    for d in ("a", "b"):
+        (repo / d).mkdir()
+        (repo / d / ".git").write_text("gitdir: ../store.git\n")
+        prof_of.append(f'(literal "{repo / d / ".git"}")')
+    prof = _profile(tree)
+    assert all(rule in prof for rule in prof_of), prof
+
+
 @needs_confine
 def test_a_wrapped_server_gets_no_listed_folder(tree):
     s = folder(tree)
