@@ -1150,12 +1150,18 @@ The command `agent-guards` stays as an alias of `phiward` during the beta.
    first. If it holds phiward entries (0.2.0b3 and older wrote over it at each install), or there
    is none, remove the entries by hand. If you removed phiward by hand before and installed it
    again, look at `settings.json.phiward.bak.1` too: it can be the older original.
+   Do this for each Claude Code config folder that you use: `~/.claude`, the one that
+   `CLAUDE_CONFIG_DIR` names, and any other. `install` also wrote to each one it had recorded, and
+   the backup, if there is one, is beside each `settings.json`. A hook left in one refuses every
+   tool call there once phiward is gone.
 3. Stop the broker. If it runs as a login service: `launchctl bootout gui/$(id -u)
    ~/Library/LaunchAgents/org.phiward.broker.plist` and remove that file (macOS), or
    `systemctl --user disable --now phiward-broker.service` and remove the unit (Linux).
 4. In each project where you ran `phiward init` or `phiward git-hook install`: remove the git
    hooks (`pre-commit` and `pre-push` in the folder that `git rev-parse --git-path hooks` prints;
-   while they are there without phiward, they refuse every commit and push), the phiward section of `AGENTS.md`, and the phiward entries of `.claude/settings.json` and
+   while they are there without phiward, they refuse every commit and push). Delete only a file
+   that holds the line `# phiward managed hook`: another one is your own. Remove also the
+   phiward section of `AGENTS.md`, and the phiward entries of `.claude/settings.json` and
    `.claude/settings.local.json`.
 5. Uninstall: `uv tool uninstall phiward` (or `pipx uninstall phiward`), and the plugin if you
    added it (`/plugin uninstall phiward`).

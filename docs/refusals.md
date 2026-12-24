@@ -424,7 +424,8 @@ is not the current one, and says when it cannot tell (an older broker).
 
 **phiward's code changed.** The broker refuses requests once phiward's installed files are not the
 ones it started with (an upgrade does this), or cannot be read. Restart it:
-`(cd ~ && phiward broker --service --write)`, or stop and start `phiward broker`.
+`(cd ~ && phiward broker --service --write)`, or stop and start `phiward broker`. If phiward was
+removed, or the broker still refuses after the restart, install phiward again first.
 
 **A copy out of a root.** A copy may not take protected data out of the protected folders:
 the destination is not inside a protected path of the user config; results leave a root only as `phiward run` output (counts and summaries)
