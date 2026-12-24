@@ -1946,8 +1946,10 @@ def project_state(project: str, limit: int = 200_000, scan_limit: int = 2_000_00
                     else:
                         stack.append(r)
                 else:
+                    # GIT_RUNS_LATER are files, and the folder above one can be a link: never walked
                     stack += [f"{r}/{c}" for c in GIT_CONTROL_REPORT
-                              if os.path.isdir(os.path.join(project, r, c)) and
+                              if c not in GIT_RUNS_LATER and
+                              os.path.isdir(os.path.join(project, r, c)) and
                               not os.path.islink(os.path.join(project, r, c))]
                     for c in GIT_CONTROL_REPORT:
                         q = os.path.join(project, r, c)

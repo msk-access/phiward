@@ -3135,8 +3135,11 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
     except (carryover.CarryoverError, OSError, RecursionError) as exc:
         raise LaunchError(f"carry-over: {exc}")
     finally:  # a refused start too: it may have finished an earlier session
-        for line in store.said:
-            sys.stderr.write(line + "\n")
+        try:
+            for line in store.said:
+                sys.stderr.write(line + "\n")
+        except (OSError, ValueError):  # the terminal is gone: the report still has them
+            pass
     if listed:
         # the record of the write set, in runs/ (no session writes there): a session that does
         # not finish is named with its folders at the next start (carryover._clean_runs)
@@ -3453,6 +3456,7 @@ def _launch(tool: str, memory: bool, rest: List[str], env: Dict[str, str], run: 
         cmd, child_env, fds, project, ready, proxy = build(rest, os.getcwd(), env, adapter,
                                                            memory, store, server, info)
     except (LaunchError, confine.ConfineError, OSError, RecursionError) as exc:
+        run.notes += info.get("notes", []) + store.said  # printed by `build`
         run.say(f"phiward launch: {exc}; nothing runs")
         if store.run:  # only a session this launcher built: closed, it never ran
             try:
@@ -3462,7 +3466,7 @@ def _launch(tool: str, memory: bool, rest: List[str], env: Dict[str, str], run: 
                 pass
         return 127 if isinstance(exc, ToolNotFound) else 126
     run.write_to = list(info.get("write_to", []))
-    run.notes += info.get("notes", [])
+    run.notes += info.get("notes", []) + store.said
     if store.run:
         run.record = (folder, store.run)  # moved away by `_end`, after the final report
     try:

@@ -116,7 +116,9 @@ Device or resource busy` (Linux) or `Operation not permitted` (macOS).
 `git rm -r scripts` depends on the order of the names. When the kept file comes first, it ends
 `fatal: git rm: 'scripts/pre-commit':` with the same reason and changes nothing. Otherwise git
 shows no error: it deletes the other files, leaves the kept file on disk, and stages all of them as
-deleted. To undo that, run `git reset -- scripts`, then `git restore scripts`.
+deleted. To undo that, run `git reset -- scripts`, then `git restore scripts`. This puts back the
+last commit's version of each file in `scripts`: if you made or changed one there since, copy it
+somewhere else first.
 
 On Linux each such folder is a mount of its own, so `git mv run.sh scripts/run.sh` (a file into
 or out of it) ends `Invalid cross-device link`; plain `mv` copies instead and works. Make such

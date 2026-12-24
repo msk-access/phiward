@@ -256,22 +256,36 @@ def test_c8_a_session_that_runs_or_is_ending_is_not_named_as_lost(tree, monkeypa
 
 
 @needs_confine
-def test_c8_a_refused_start_still_says_what_an_earlier_session_lost(tree):
-    """The session's record cannot be used, so its changes are lost, and the start that finds this
-    is refused later: it says both, as no later start can."""
+@pytest.mark.parametrize("case", ["starts", "refused", "refused, no terminal"])
+def test_c8_a_start_says_what_an_earlier_session_lost_also_when_it_is_refused(tree, case):
+    """The session's record cannot be used, so its changes are lost. The start that finds this says
+    it, on the terminal and in the report, also when it is refused later: no later start can."""
     store, _ = _start(tree, "one")
     os.close(store._run_fd)
     (store_dir(tree) / "sessions" / "one.json").write_text("cut short")
     pre = ("import errno\nfrom phiward import carryover\n"
            "def full(*a, **k):\n    raise OSError(errno.ENOSPC, 'No space left on device')\n"
-           "carryover.Store._build = full\n")
+           "carryover.Store._build = full\n") if case != "starts" else ""
+    report = tree / "home" / "report.json"
+    out, end = os.pipe()
+    if case == "refused, no terminal":
+        os.close(out)
     r = subprocess.run([PY, "-c", pre + "import sys\nfrom phiward.cli import main\n"
-                        "sys.exit(main(sys.argv[1:]))", "launch", "--tool", "claude", "--",
-                        tool_py(tree), "-c", "print('RAN')"],
-                       cwd=str(tree / "repo"), capture_output=True, text=True, env=env(),
-                       timeout=120, stdin=subprocess.DEVNULL)
-    assert r.returncode == 126 and "RAN" not in r.stdout, r.stdout + r.stderr
-    assert "not enough disk space" in r.stderr and "one.json) cannot be used" in r.stderr, r.stderr
+                        "sys.exit(main(sys.argv[1:]))", "launch", "--tool", "claude", "--report",
+                        str(report), "--", tool_py(tree), "-c", "print('RAN')"],
+                       cwd=str(tree / "repo"), stdout=subprocess.PIPE, stderr=end, text=True,
+                       env=env(), timeout=120, stdin=subprocess.DEVNULL)
+    os.close(end)
+    data = json.loads(report.read_text())
+    said = ["\n".join(data["notes"])]
+    if case != "refused, no terminal":
+        with os.fdopen(out) as fh:
+            said.append(fh.read())
+    assert ("RAN" in r.stdout) == (case == "starts"), said
+    assert data["exit"] == (0 if case == "starts" else 126), data
+    for text in said:
+        assert text.count("one.json) cannot be used") == 1, text
+        assert ("not enough disk space" in text) == (case != "starts"), text
 
 
 @needs_confine
@@ -362,6 +376,20 @@ def test_c11_git_state_is_reported_in_another_spelling(tree):
     f = put(top / ".bare" / "Rebase-Merge" / "Git-Rebase-Todo", "pick 0\n")
     changes = carryover.project_changes(before, carryover.project_state(str(top)), str(top))
     assert (os.path.relpath(f, top), "new") in changes.groups[1], changes
+
+
+def test_c11_a_link_in_a_git_folder_is_not_followed_to_a_folder_elsewhere(tree):
+    """The to-do list through a link is reported (git reads it there); a folder is not listed."""
+    top, away = tree / "repo", tree / "pub" / "away"
+    (top / ".git").mkdir(exist_ok=True)
+    put(away / "git-rebase-todo", "pick 0\n")
+    put(away / "strategy" / "FAKE-PT-0001.txt", "x")
+    before = carryover.project_state(str(top))
+    os.symlink(away, top / ".git" / "rebase-merge")
+    after = carryover.project_state(str(top))
+    assert not [k for k in after if k.startswith(".git/rebase-merge/strategy")], after
+    changes = carryover.project_changes(before, after, str(top))
+    assert (".git/rebase-merge/git-rebase-todo", "new") in changes.groups[1], changes
 
 
 def test_c11_a_file_with_such_a_name_outside_a_git_folder_is_an_ordinary_one(tree):
