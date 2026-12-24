@@ -222,8 +222,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 ### Removed
 
 - The command `agent-guards`, the name before 0.2.0b1, which the betas installed as an alias of
-  `phiward`. Write `phiward` in your own scripts and aliases. No beta wrote the old name into your
-  settings. An MCP server entry that starts `agent-guards launch` no longer counts as wrapped: run
+  `phiward`. Write `phiward` in your own scripts and aliases. No beta wrote the old command into
+  your settings (a deny rule for the folder `~/.agent-guards` stays). An MCP server entry that starts `agent-guards launch` no longer counts as wrapped: run
   `phiward mcp wrap NAME`.
 
 ### Fixed

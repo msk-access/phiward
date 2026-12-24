@@ -1159,15 +1159,21 @@ again.
 
 phiward was called agent-guards before 0.2.0b1.
 
+**End every Claude Code session first, and start none before step 5 passes.** After step 1 the
+old hook's program is gone, so nothing guards a session until step 3 is done.
+
 1. Uninstall agent-guards first (`uv tool uninstall agent-guards`, or
    `pipx uninstall agent-guards`), so that no old copy stays on your PATH. Then install phiward
    (step 2).
 2. Move your config: `mv ~/.config/agent-guards ~/.config/phiward`. In each repository, rename
-   `.agent-guards.toml` to `.phiward.toml`. Until you do, phiward refuses, because the old files
-   may protect paths.
+   `.agent-guards.toml` to `.phiward.toml`. Until you do, phiward's own commands refuse, because
+   the old files may protect paths.
 3. Wire Claude Code again: `(cd ~ && phiward install claude --user --write)`. This replaces the
    old hook entries.
 4. Delete `~/.agent-guards` (sessions cannot read it).
+5. In each project, run `phiward mcp list` and wrap again each server it names
+   (`phiward mcp wrap NAME`): an entry that starts `agent-guards` no longer runs. Then run
+   `phiward doctor` and fix each WARNING.
 
 The command `agent-guards` is gone since 0.2.0 (the betas still installed it). In your own scripts
 and aliases, write `phiward`.
