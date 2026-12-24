@@ -49,6 +49,78 @@ when that is outside the project), then start again.
 repository). A session's writes would reach a file a later plain run reads. The message ends:
 in the project is a link; replace it with a real file or folder
 
+**A git folder that a session could reach another way.** Launch keeps git's control files
+(hooks, config and the others) read-only. It refuses to start where it cannot, and gives a
+command with the real paths filled in. Run it in your own terminal, then start launch again.
+Doctor says the same before the start.
+
+- A `.git` that is a link (to `store.git`, say). The message ends:
+  is a link, which a session could replace; make it a `.git` file that names the git folder
+
+  The command replaces the link with a `.git` file, git's own pointer to a git folder. Git
+  uses the same folder as before.
+- A `.git` file that names its git folder through a link in the project. The message ends:
+  a link in a place the session writes; write the real path in it
+- A `.git` file that names a folder in the project that is not a git folder (or none). The
+  message ends:
+  which is not a git folder, in a place the session writes; remove the .git file, or make it
+  name the git folder
+- A folder above a control entry that is a link (a linked `.git/objects`: git reads
+  `objects/info/alternates` in it, a list of other object stores), and on Linux a
+  control entry that is itself a link (`.git/hooks -> ../githooks`, shared lab hooks). The
+  message ends:
+  is a link, which a session could replace; replace it with a copy of what it leads to
+
+  The command is `cp -a TARGET .git/hooks.new && rm .git/hooks && mv .git/hooks.new
+  .git/hooks`. For a second working folder of a repository, use `git worktree add` instead of
+  linked git folders.
+- A link in a hooks folder that leads through another link in the project. The message ends:
+  a link in a place the session writes, which a session could replace; point it at the real
+  path
+- A hook with a second name (a hard link, `ln scripts/pre-commit .git/hooks/pre-commit`). A
+  change to the other name would change the hook. The message ends:
+  has a second name (a hard link), and a change made through that name would change the hook;
+  make it a file of its own
+
+  git's `.sample` hooks do not count: git never runs them.
+
+Launch follows the links in each git folder's control files, its submodules' included (those
+in `.git/modules`, also `a/b` and a submodule in a submodule). It walks `hooks`, `info` and the
+others as a whole, up to 50,000 entries in one tree and 200,000 in all. Past that, the message
+ends "has more entries than launch walks for links"; a hooks folder that large is a link to the
+wrong folder, or files that belong elsewhere. A submodule's object, LFS or annex store is never
+walked. To find the submodules' git folders, launch looks through the folders in `.git/modules`
+that are not git folders, up to 50,000 entries. A folder there without a `HEAD` (a damaged
+submodule's git folder) is looked through too, and the git folders found there count. Past
+the limit the message names the folder, the highest one that holds no healthy submodule found,
+and says:
+  move it out of the git folder and out of the work tree
+
+  The command moves it next to the work tree that holds the git folder (the project folder,
+  for the project's own). If every such folder also holds a healthy
+  submodule (or `.git/modules` holds that many submodules itself), the message asks you to move
+  the files that do not belong there yourself. Launch stops looking where the limit is
+  reached, so a healthy submodule deeper in that folder may not have been found yet: look
+  inside the folder before you run the command. A folder there that launch cannot read is
+  skipped: git cannot read it either.
+
+A hook that is a plain link into the project (`.git/hooks/pre-commit ->
+../../scripts/pre-commit`) is not refused: where it leads is read-only in the session. The
+folders on the way to it (`scripts`), and a git folder a `.git` file names, cannot be renamed,
+removed or swapped in the session either; the same holds for where a link in `.claude` or an
+editor folder leads (`.claude/skills -> ../shared/skills`: `shared`), and on macOS for the
+project and each `[launch] write_to` folder itself. Files inside them can be made, changed and
+removed as usual. In the session, `git mv scripts tools` ends `fatal: renaming 'scripts' failed:
+Device or resource busy` (Linux) or `Operation not permitted` (macOS), and `git rm -r scripts`
+ends `fatal: git rm: 'scripts/pre-commit':` with the same reason and changes nothing. On Linux
+each such folder is a mount of its own, so `git mv run.sh scripts/run.sh` (a file into or out of
+it) ends `Invalid cross-device link`; plain `mv` copies instead and works. Make such a change in
+your own terminal, outside the session, then start launch again.
+
+A `.git` file of a worktree whose git folder was pruned names a folder that is no longer there,
+so it gets the "which is not a git folder" message. Its command removes the `.git` file; the
+worktree's folder is then an ordinary folder, to keep or remove.
+
 **A repository where launch's `commondir` would change what git does** (Linux). Launch keeps a
 read-only `commondir` in each git folder of the project, so a session cannot plant one that your own
 git would follow ([launch.md](launch.md#what-commondir-changes-in-git)). In some repositories git

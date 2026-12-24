@@ -1468,6 +1468,12 @@ def launch_report(project: str, home: str, cfg: config.Config,
         out.append(f"  NOTE: {wt.gateway_note(cfg)}")
     for m in missing:
         out.append(f"  NOTE: {wt.WRITE_TO_MISSING.format(m)}.")
+    # the git folders: launch's own check of their links and second names, and its step
+    try:
+        wt.git_folders([real] + list(listed), wt.write_places(real, env, extra=listed),
+                       wt._real_home(env), platform=platform)
+    except wt.LaunchError as exc:
+        refused(str(exc))
     if cfg.launch_write_to:
         out.append(f"  launch writes also: {len(listed)} folder(s) ([launch] write_to)"
                    + (f" (skipped: {len(missing)} that do not exist)" if missing else ""))

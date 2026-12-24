@@ -34,6 +34,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import struct
@@ -42,7 +43,8 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Collection, Dict, List, Optional, Sequence, Set, Tuple
+from typing import (Any, Callable, Collection, Dict, Iterator, List, Optional, Sequence, Set,
+                    Tuple)
 
 from phiward import (carryover, claude_settings, config, confine, install, netproxy, pathid,
                      pathmatch, safeio)
@@ -290,6 +292,28 @@ PROJECT_STEP = "this folder cannot be the project ({}); start the tool in a proj
 PROTECTED_STEP = ("this folder is inside or above a protected path; start the tool in a project "
                   "folder")
 LINK_STEP = "{} in the project is a link; replace it with a real file or folder"
+# a git folder whose control files a session could reach another way: the start is refused
+GIT_DOT_LINK = ("{} is a link, which a session could replace; make it a `.git` file that names "
+                "the git folder: {}")
+GIT_ENTRY_LINK = ("{} is a link, which a session could replace; replace it with a copy of what "
+                  "it leads to: {}")
+GIT_DIR_LINK = ("the .git file {} names its git folder through {}, a link in a place the "
+                "session writes; write the real path in it: {}")
+GIT_DIR_NONE = ("the .git file {} names {}, which is not a git folder, in a place the session "
+                "writes; remove the .git file, or make it name the git folder: {}")
+GIT_LINK_CHAIN = ("{} leads through {}, a link in a place the session writes, which a session "
+                  "could replace; point it at the real path: {}")
+LINK_MISSING = ("a link in the project leads to {}, which does not exist, so it cannot be made "
+                "read-only; make it or replace the link")
+GIT_MODULES_WIDE = ("{} holds more than {} entries that are not git folders (one without a HEAD, "
+                    "such as a damaged submodule's, is one), which launch looks through to find "
+                    "the git folders below a git folder; {}")
+GIT_REPORT_WIDE = ("phiward launch: WARNING: the report did not look at all of the git control "
+                   "files of {} (more than {} entries); check them before you run git outside "
+                   "launch")
+GIT_MODULES_MOVE = "move it out of the git folder and out of the work tree: {}"
+GIT_HOOK_NAMES = ("{} has a second name (a hard link), and a change made through that name "
+                  "would change the hook; make it a file of its own: {}")
 # a program of the user's `[broker] commands` in a place the session writes: the gateway runs it
 # on protected data, so a session that changed it would run its own code there
 SERVICE_UNREAD = ("phiward cannot read the PATH in the broker's login service file {}, so it "
@@ -799,12 +823,13 @@ def seatbelt_tool_profile(cfg: config.Config, places: Sequence[str], project: st
     # with `.claude`)
     trees = "|".join(_rx(t) for t in SKIP_TREES if t.split("/")[0] not in RUNS_LATER_DIRS)
     later: List[str] = []
+    gits, git_linked = git_folders(tops, places, _real_home(env), server, "darwin")
+    for gd, entry in gits:
+        rule = f'(regex #"^{_rx(gd)}/({ctl})(/.*)?$")'
+        if rule not in ro:
+            ro.append(rule)
+            ro.append(f"(literal {s(entry)})")  # the .git entry itself: no rename or replacement
     for top in tops:
-        for gd, entry in git_dirs_in(top):
-            rule = f'(regex #"^{_rx(gd)}/({ctl})(/.*)?$")'
-            if rule not in ro:
-                ro.append(rule)
-                ro.append(f"(literal {s(entry)})")  # the .git entry itself: no rename or replacement
         # what other tools run later from the folder, read-only as a whole at any depth, made
         # before the session or not (so none can be made, or made a link); and where the links
         # among and inside them lead, when that is a place the session writes
@@ -813,7 +838,12 @@ def seatbelt_tool_profile(cfg: config.Config, places: Sequence[str], project: st
         ro.append(f'(require-all (regex #"^{_rx(top)}/(.*/)?({files})$") {inside})')
         later += [e for e in runs_later_in(top) if e not in later]
     linked = runs_later_links(later, places, _real_home(env))
+    linked += [t for t in git_linked if t not in linked]
     ro += [f"(subpath {s(t)})" for t in confine._spellings(linked)]
+    # the folders on the way to them, and the project and write_to folders themselves: not moved
+    # aside, removed or swapped for others (what is inside them is written as before)
+    ro += [f"(literal {s(a)})" for a in confine._spellings(
+        tops + pinned_folders(linked, gits, places))]
     if server:
         # a wrapped MCP server (`--entry`) runs inside a Mode A session that is not confined:
         # every git folder of the project is read-only as a whole too, made before the server
@@ -1010,12 +1040,16 @@ def tool_seccomp_program(machine: Optional[str] = None, deny_unix: bool = False)
     return b"".join(struct.pack("<HBBI", *i) for i in prog)
 
 
-def git_dirs_in(project: str, limit: int = 50000) -> List[Tuple[str, str]]:
+def git_dirs_in(project: str, limit: int = 50000, within: Optional[Sequence[str]] = None,
+                links: Optional[List[str]] = None) -> List[Tuple[str, str]]:
     """Every git folder in the project at launch: (the folder that holds the control files, the
     `.git` entry), for the top `.git`, nested repositories and the `.git` files of submodules and
-    worktrees (their gitdir when it is inside the project). Links are never followed; the walk
-    is bounded. Repositories made during the session are not covered (docs/threat-model.md:
-    files that run later)."""
+    worktrees. A `.git` file's gitdir is taken where it really leads, as git takes it, when that
+    is a folder inside one of `within` (default: the project); otherwise the `.git` file stands
+    for itself. A `.git` that is a link is not listed; `links`, when given, gets it. Links are
+    never followed; the walk is bounded. Repositories made during the session are not covered
+    (docs/threat-model.md: files that run later)."""
+    within = [project] if within is None else within
     out: List[Tuple[str, str]] = []
     seen = 0
     stack = [project]
@@ -1029,18 +1063,211 @@ def git_dirs_in(project: str, limit: int = 50000) -> List[Tuple[str, str]]:
         for e in it:
             seen += 1
             if e.name == ".git":
-                if e.is_dir(follow_symlinks=False):
+                if e.is_symlink():
+                    if links is not None:
+                        links.append(e.path)
+                elif e.is_dir(follow_symlinks=False):
                     out.append((e.path, e.path))
                 elif e.is_file(follow_symlinks=False):
                     gd = _gitdir_of(e.path)
-                    real = gd and _no_link_on_path(gd) and _inside(gd, project) and os.path.isdir(gd)
-                    # a gitdir with a link on its path is never used: it is agent-written;
-                    # the .git file itself is still covered
-                    out.append((gd if real else e.path, e.path))
+                    real = os.path.realpath(gd) if gd else ""
+                    use = real and os.path.isdir(real) and any(_inside(real, w) for w in within)
+                    out.append((real if use else e.path, e.path))
                 continue
             if e.is_dir(follow_symlinks=False) and e.name not in skip:
                 stack.append(e.path)
     return out
+
+
+def _q(p: str) -> str:
+    return shlex.quote(p)
+
+
+def git_link_problem(gits: Sequence[Tuple[str, str]], links: Sequence[str],
+                     places: Sequence[str], whole: bool = False,
+                     platform: str = sys.platform) -> str:
+    """Why launch cannot keep the git folders `gits` (git_dirs_in) as they are, with the step,
+    or "": a `.git` that is a link (`links`); a `.git` file whose gitdir is named through a link
+    inside a place the session writes; a link at or above a GIT_CONTROL entry inside a git
+    folder (Linux: a bind follows the link, and the git folder that holds it stays writable, so
+    the link could be replaced; macOS keeps the entries by name, but not a folder above one);
+    and a hook that has a second name (a hard link): a write to that name changes the hook.
+    `whole`: the git folders are read-only as a whole (a wrapped MCP server), so only the `.git`
+    link, the gitdir's way and the second names count."""
+    for link in links:
+        real = os.path.realpath(link)
+        if not os.path.isdir(real):
+            return GIT_DOT_LINK.format(link, f"`rm {_q(link)}`")
+        return GIT_DOT_LINK.format(
+            link, f"`rm {_q(link)} && printf 'gitdir: %s\\n' {_q(real)} > {_q(link)}`")
+    for gd, entry in gits:
+        spelled = _gitdir_of(entry) if os.path.isfile(entry) else ""
+        if spelled:
+            try:
+                w = claude_settings._agent_can_change(spelled, list(places), links_only=True)
+            except OSError:
+                w = spelled
+            real = os.path.realpath(spelled)
+            if w:
+                return GIT_DIR_LINK.format(
+                    entry, w, f"`printf 'gitdir: %s\\n' {_q(real)} > {_q(entry)}`")
+            if any(_inside(real, p) for p in places) and not config._looks_like_git_dir(real):
+                return GIT_DIR_NONE.format(entry, real, f"`rm {_q(entry)}`")
+        if not os.path.isdir(gd):
+            continue
+        for c in ([] if whole else GIT_CONTROL):
+            parts = c.split("/")
+            q = gd
+            for i, part in enumerate(parts):
+                q = os.path.join(q, part)
+                if not os.path.islink(q):
+                    if not os.path.isdir(q):
+                        break
+                    continue
+                if platform == "darwin" and i == len(parts) - 1:
+                    break  # macOS: the entry itself is kept by name; where it leads is followed
+                real = os.path.realpath(q)
+                new = _q(q + ".new")
+                step = f"`cp -a {_q(real)} {new} && rm {_q(q)} && mv {new} {_q(q)}`" \
+                    if os.path.exists(real) else f"`rm {_q(q)}`"
+                return GIT_ENTRY_LINK.format(q, step)
+        hooks = os.path.join(gd, "hooks")
+        try:
+            names = sorted(os.listdir(hooks))
+        except OSError:
+            names = []
+        for n in names:
+            if n.endswith(".sample"):  # git never runs these
+                continue
+            f = os.path.join(hooks, n)
+            try:
+                st = os.stat(f)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+                return GIT_HOOK_NAMES.format(
+                    f, f"`cp -p {_q(f)} {_q(f)}.new && mv {_q(f)}.new {_q(f)}`")
+    return ""
+
+
+def git_folders(tops: Sequence[str], places: Sequence[str], home: str, whole: bool = False,
+                platform: str = sys.platform) -> Tuple[List[Tuple[str, str]], List[str]]:
+    """git_dirs_in of each of `tops`, with gitdirs in any of `places`, and where the links in
+    their control entries lead in a write place (runs_later_links); LaunchError with the step
+    where git_link_problem or that walk finds a problem (launch and doctor both say it)."""
+    gits: List[Tuple[str, str]] = []
+    links: List[str] = []
+    for top in tops:
+        gits += [g for g in git_dirs_in(top, within=places, links=links) if g not in gits]
+    entries, nested = git_entries(gits)
+    # below `modules` and `worktrees`, an entry itself is kept with the folder that holds it (a
+    # Linux bind, a macOS rule by name), as macOS keeps every entry: a link above one counts
+    why = git_link_problem(gits, links, places, whole, platform) or \
+        git_link_problem([(g, g) for g in nested], [], places, whole, "darwin")
+    if why:
+        raise LaunchError(why)
+    linked = runs_later_links(entries, places, home, True)
+    for t in linked if platform.startswith("linux") else []:  # a bind needs the file
+        if not os.path.lexists(t):
+            raise LaunchError(LINK_MISSING.format(t))
+    return gits, linked
+
+
+def git_entries(gits: Sequence[Tuple[str, str]]) -> Tuple[List[str], List[str]]:
+    """The GIT_CONTROL entries that exist of each git folder, and of each git folder below its
+    `modules` (a submodule's, also `a/b` and one in a submodule) and `worktrees`: where their
+    links lead is made read-only too (runs_later_links); and those git folders found below.
+    LaunchError where git_walk stops at its limit, with the folder and the step."""
+    out: List[str] = []
+    nested: List[str] = []
+    for kind, gd, path in git_walk(gits):
+        if kind == "git" and (gd, path) not in gits:
+            nested.append(gd)
+        elif kind == "entry":
+            out.append(path)
+        elif kind == "link":
+            out.append(path)  # a link below `modules` or `worktrees`: followed as an entry
+        elif kind == "wide":
+            raise LaunchError(path)
+    return out, nested
+
+
+def git_walk(gits: Sequence[Tuple[str, str]]) -> Iterator[Tuple[str, str, str]]:
+    """The one walk of git control files, for launch (git_entries) and the end report
+    (_git_snapshot). For each git folder of `gits` and each git folder found below its
+    `modules` and `worktrees`: ("git", gd, entry), then ("entry", gd, q) for each GIT_CONTROL
+    entry that exists (`modules` and `worktrees` only when they are links). Below `modules`
+    and `worktrees`, only folders that are not git folders are looked through (a submodule's
+    object, LFS or annex store is never entered): ("looked", gd, p) for each of their entries,
+    ("link", gd, p) for a link among them. Past TREE_WALK such entries in one `modules`:
+    ("wide", gd, the message) and that `modules` is not looked through further."""
+    todo = [(gd, entry) for gd, entry in gits if os.path.isdir(gd)]
+    done: Set[str] = set()
+    while todo:
+        gd, entry = todo.pop(0)
+        if gd in done:
+            continue
+        done.add(gd)
+        yield "git", gd, entry
+        for c in GIT_CONTROL:
+            q = os.path.join(gd, c)
+            if os.path.lexists(q) and (c not in ("modules", "worktrees") or os.path.islink(q)):
+                yield "entry", gd, q
+        for c in ("modules", "worktrees"):
+            base = os.path.join(gd, c)
+            look = [base]
+            holds_git: Set[str] = set()  # folders on the way to a git folder found below
+            seen = 0
+            while look:
+                here = look.pop(0)
+                try:
+                    found = [] if os.path.islink(here) else sorted(os.scandir(here),
+                                                                    key=lambda e: e.name)
+                except OSError:  # none, or one git cannot read either
+                    found = []
+                gitty = [e for e in found if not e.is_symlink() and e.is_dir() and (
+                    c == "worktrees" or config._looks_like_git_dir(e.path))]
+                if gitty:  # marked before the count, so the name in a refusal holds none
+                    a = here
+                    while a != base and a not in holds_git:
+                        holds_git.add(a)
+                        a = os.path.dirname(a)
+                for e in gitty + [e for e in found if e not in gitty]:
+                    seen += 1  # git folders count too: what launch walks stays bounded
+                    if seen > claude_settings.TREE_WALK:
+                        yield "wide", gd, _modules_wide(base, here, holds_git, entry, gits)
+                        look = []
+                        break
+                    if e in gitty:
+                        todo.append((e.path, entry))
+                        continue
+                    if e.is_symlink():
+                        yield "link", gd, e.path
+                        continue
+                    yield "looked", gd, e.path
+                    if e.is_dir():
+                        look.append(e.path)
+
+
+def _modules_wide(base: str, here: str, holds_git: Set[str], entry: str,
+                  gits: Sequence[Tuple[str, str]]) -> str:
+    """GIT_MODULES_WIDE for the folder below `base` that holds `here`, the highest one that
+    holds no git folder found (so its step moves no submodule), with a step that moves it next
+    to the outermost work tree of `gits` that holds `entry`'s, out of it; where every such
+    folder holds one (or `here` is `base`), the step is to move the files out by hand."""
+    name = ""
+    a = here
+    while a != base and a not in holds_git:
+        name, a = a, os.path.dirname(a)
+    if not name:
+        return GIT_MODULES_WIDE.format(here, claude_settings.TREE_WALK,
+                                       "move the files that do not belong there out of it")
+    trees = sorted((os.path.dirname(e) for _gd, e in gits
+                    if _inside(os.path.dirname(entry), os.path.dirname(e))),
+                   key=len) or [os.path.dirname(entry)]
+    away = os.path.join(os.path.dirname(trees[0]), os.path.basename(name) + ".from-git-modules")
+    return GIT_MODULES_WIDE.format(name, claude_settings.TREE_WALK, GIT_MODULES_MOVE.format(
+        f"`mv {_q(name)} {_q(away)}`"))
 
 
 def _gitdir_of(dot_git: str) -> str:
@@ -1054,7 +1281,8 @@ def _gitdir_of(dot_git: str) -> str:
         return ""
     if not line.startswith("gitdir:"):
         return ""
-    return os.path.normpath(os.path.join(os.path.dirname(dot_git), line[7:].strip()))
+    # as written: `..` after a link is taken where the link leads, as git and the kernel take it
+    return os.path.join(os.path.dirname(dot_git), line[7:].strip())
 
 
 # trees of installed or built code, which runs anyway and is not what an editor or agent tool
@@ -1107,16 +1335,20 @@ def runs_later_in(project: str, limit: Optional[int] = None) -> List[str]:
     return out
 
 
-def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str) -> List[str]:
+def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str,
+                     chains: bool = False) -> List[str]:
     """Where the links among and inside `entries` (runs_later_in) really lead, for those that
     lead into a place the session writes: each is made read-only too, so a write through
     `.claude/skills -> ../shared/skills` or to `shared/skills` itself fails. A target outside
     every write place is read-only already. The walk is claude_settings' link walk (each linked
-    tree in turn, bounded by TREE_WALK and LINK_WALK). Raises LaunchError where it cannot decide:
-    a walk past its bound, a target too wide to be code (`/`, the home folder), or one that holds
-    a write place (the project itself)."""
+    tree in turn, bounded by TREE_WALK and LINK_WALK; SKIP_TREES not walked).
+    Raises LaunchError where it cannot decide: a walk past its bound, a target too wide to be
+    code (`/`, the home folder), or one that holds a write place (the project itself).
+    `chains` (the git entries): also where a link is named through another link that lies in a
+    write place, which a session could replace."""
     starts: List[Tuple[str, Optional[int], str]] = []
     out: List[str] = []
+    met: List[str] = []
 
     def judge(real: str, via: str) -> None:
         if any(_inside(real, p) for p in places):
@@ -1127,6 +1359,7 @@ def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str) -
                               "it cannot be made read-only; replace the link")
     for e in entries:
         if os.path.islink(e):
+            met.append(e)
             real = os.path.realpath(e)
             if os.path.isdir(real):
                 starts.append((real, None, e))
@@ -1134,7 +1367,8 @@ def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str) -
                 judge(real, e)  # a file, or nothing yet
         elif os.path.isdir(e):
             starts.append((os.path.realpath(e), None, ""))
-    roots, notes = claude_settings._code_walk(starts, home, SKIP_TREES)
+    roots, notes = claude_settings._code_walk(starts, home, SKIP_TREES,
+                                              links=met if chains else None)
     for why, real, via in notes:
         what = {"wide": "leads to a folder too wide to make read-only"}.get(
             why, f"has more entries than launch walks for links ({claude_settings.TREE_WALK} "
@@ -1143,7 +1377,47 @@ def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str) -
     for real, via in roots:
         if via:
             judge(real, via)
+    for via in met if chains else []:
+        try:
+            w = claude_settings._agent_can_change(
+                os.path.join(os.path.dirname(via), os.readlink(via)), list(places),
+                links_only=True)
+        except OSError:
+            w = via
+        if w:
+            raise LaunchError(GIT_LINK_CHAIN.format(
+                via, w, f"`ln -sfn {_q(os.path.realpath(via))} {_q(via)}`"))
     return out
+
+
+def _way(t: str, places: Sequence[str]) -> List[str]:
+    """The folders between each write place that holds `t` and `t`, outer first (neither the
+    place nor `t`)."""
+    out: List[str] = []
+    for p in places:
+        if t != p and _inside(t, p):
+            rel = os.path.relpath(os.path.dirname(t), p)
+            cur = p
+            for part in [] if rel == "." else rel.split(os.sep):
+                cur = os.path.join(cur, part)
+                if cur not in out:
+                    out.append(cur)
+    return out
+
+
+def pinned_folders(linked: Sequence[str], gits: Sequence[Tuple[str, str]],
+                   places: Sequence[str]) -> List[str]:
+    """The folders a session must not move aside, remove or swap for others, outer first: those
+    between a write place and where a link that runs later leads (`linked`), and each git folder
+    a `.git` file names (git_folders) with the folders on its way. Linux binds each over itself;
+    macOS denies writes to the folder itself (and to the project and `[launch] write_to`
+    folders, which Linux binds as places). A wrapped server's are the same."""
+    named = [gd for gd, entry in gits if gd != entry]
+    out: List[str] = []
+    for t in list(linked) + named:
+        out += [a for a in _way(t, places) if a not in out]
+    out += [gd for gd in named if gd not in out]
+    return sorted(out, key=lambda q: q.count(os.sep))
 
 
 def _ci_rx(name: str) -> str:
@@ -1786,17 +2060,20 @@ def bwrap_tool_args(cfg: config.Config, places: Sequence[str], project: str,
                          "entries masked; a protected entry made or replaced in them during the "
                          "session is not hidden\n")
     tops = [project] + ([] if server else [t for t in listed if t != project])
-    gits: List[Tuple[str, str]] = []
+    gits, git_linked = git_folders(tops, places, _real_home(env), server, "linux")
     later: List[str] = []
     for top in tops:
-        gits += [g for g in git_dirs_in(top) if g not in gits]
         later += [e for e in runs_later_in(top) if e not in later]
     linked = runs_later_links(later, places, _real_home(env))
+    linked += [t for t in git_linked if t not in linked]
     guards = confine._spellings(config.guard_files(env))
     # a descriptor for every bind except the view's (those are named, below): the places, the
     # tool's /tmp, what runs later and where its links lead, the git control files and the
     # guard files
-    _raise_fd_limit(len(places) + 3 + len(gits) * (len(GIT_CONTROL) + 1) +
+    # a folder on the way from a write place to where a git control link leads, and a git folder
+    # a `.git` file names, with the folders on its way: bound over themselves (below)
+    pinned = pinned_folders(linked, gits, places)
+    _raise_fd_limit(len(places) + 3 + len(gits) * (len(GIT_CONTROL) + 1) + len(pinned) +
                     len(later) + len(linked) + len(guards) + 64)
 
     def bind(path: str, ro: bool, dest: Optional[str] = None) -> None:
@@ -1856,13 +2133,17 @@ def bwrap_tool_args(cfg: config.Config, places: Sequence[str], project: str,
     # files that run code later, by descriptor, read-only: what other tools run later, as a whole
     # (top and nested, as they are at the start; one that is a link is not bound, where it leads
     # is), and the git control files (a wrapped MCP server: the whole git folder)
+    # the pinned folders, each over itself, outer first: a session cannot move one aside and make
+    # another of that name (a mount point cannot be renamed)
+    for a in sorted(pinned, key=lambda q: q.count("/")):
+        if os.path.isdir(a) and _no_link_on_path(a):
+            bind(a, False)
     for q in later:
         if _no_link_on_path(q):
             bind(q, True)
     for t in linked:
         if not os.path.lexists(t):
-            raise LaunchError(f"a link in the project leads to {t}, which does not exist, so "
-                              "it cannot be made read-only; make it or replace the link")
+            raise LaunchError(LINK_MISSING.format(t))
         bind(t, True)
     for gd, entry in gits:
         if _no_link_on_path(entry):
@@ -2281,38 +2562,60 @@ except OSError as e:
 
 
 
-def _git_snapshot(project: str, limit: int = 20000) -> Dict[str, str]:
-    """The git control files of every git folder in the project: content hashes, with links
-    recorded and never followed, only below folders with no link on their path, at most
-    `limit` entries."""
+def _git_snapshot(project: str, within: Sequence[str],
+                  notes: List[str]) -> Dict[str, str]:
+    """The git control files of every git folder in the project, and of one its `.git` file
+    names in `within` (a `[launch] write_to` folder, where launch makes no placeholders), as
+    git_walk finds them, never an object, LFS or annex store: content hashes, with links
+    recorded and never followed, only below folders with no link on their path. At most
+    TREE_WALK entries for each git folder; where one stops there, `notes` says so."""
     out: Dict[str, str] = {}
-    for gd, entry in git_dirs_in(project):
-        for q in [entry] + [os.path.join(gd, c) for c in GIT_CONTROL]:
-            if len(out) >= limit or not os.path.lexists(q):
-                continue
-            if not _no_link_on_path(os.path.dirname(q)):
-                out[q] = "link on the path"
-                continue
-            if os.path.islink(q):
-                out[q] = "link:" + os.readlink(q)
-                continue
-            if os.path.isdir(q) and q != entry:
-                for dirpath, dirs, files in os.walk(q, followlinks=False):
-                    for n in dirs + files:
-                        if len(out) >= limit:
-                            break
-                        x = os.path.join(dirpath, n)
-                        out[x] = _digest(x)
-            elif os.path.isfile(q):
-                out[q] = _digest(q)
+    gits = git_dirs_in(project, within=within)
+    count: Dict[str, int] = {}
+
+    def put(gd: str, q: str, value: str) -> bool:
+        count[gd] = count.get(gd, 0) + 1
+        if count[gd] > claude_settings.TREE_WALK:
+            note = GIT_REPORT_WIDE.format(gd, claude_settings.TREE_WALK)
+            if note not in notes:
+                notes.append(note)
+            return False
+        out[q] = value
+        return True
+
+    # each `.git` file or link, also one whose gitdir is outside `within`, missing or not a
+    # gitdir line, and a second name of a git folder (git_walk takes each git folder once)
+    for gd, entry in gits:
+        if os.path.islink(entry) or not os.path.isdir(entry):
+            put(gd, entry, _digest(entry))
+    folders: List[Tuple[str, str]] = []
+    for kind, gd, q in git_walk(gits):
+        if kind == "wide":
+            note = GIT_REPORT_WIDE.format(gd, claude_settings.TREE_WALK)
+            if note not in notes:
+                notes.append(note)
+        elif kind == "git":
+            continue
+        elif not _no_link_on_path(os.path.dirname(q)):
+            put(gd, q, "link on the path")
+        elif kind != "entry" or os.path.islink(q) or not os.path.isdir(q):
+            put(gd, q, _digest(q))
+        else:
+            folders.append((gd, q))
+    for gd, q in folders:  # after every single entry, so a full folder cannot hide one
+        if put(gd, q, "dir"):
+            for dirpath, dirs, files in os.walk(q, followlinks=False):
+                if not all(put(gd, os.path.join(dirpath, n),
+                               _digest(os.path.join(dirpath, n))) for n in dirs + files):
+                    break
     return out
 
 
-def _git_snapshots(tops: Sequence[str]) -> Dict[str, str]:
+def _git_snapshots(tops: Sequence[str], notes: List[str]) -> Dict[str, str]:
     """`_git_snapshot` of the project and each `[launch] write_to` folder, as one."""
     out: Dict[str, str] = {}
     for top in tops:
-        out.update(_git_snapshot(top))
+        out.update(_git_snapshot(top, tops, notes))
     return out
 
 
@@ -3198,7 +3501,8 @@ def _run_tool(cmd: List[str], child_env: Dict[str, str], fds: List[int], project
     import signal
     tops = [project] + [t for t in listed if t != project]
     linux = sys.platform.startswith("linux")
-    git_before = _git_snapshots(tops) if linux else {}
+    git_notes: List[str] = []
+    git_before = _git_snapshots(tops, git_notes) if linux else {}
     before = [carryover.project_state(t) for t in tops]
     try:
         ready()  # last, so the host has the least time to change what was checked
@@ -3260,10 +3564,10 @@ def _run_tool(cmd: List[str], child_env: Dict[str, str], fds: List[int], project
                 lines += carryover.project_report(changes, top)
             for line in run.carryover + lines:
                 run.say(line)
-        git_after = _git_snapshots(tops) if linux else {}
+        git_after = _git_snapshots(tops, git_notes) if linux else {}
         run.git = sorted(k for k in set(git_before) | set(git_after)
                          if git_before.get(k) != git_after.get(k))
-        for line in _git_lines(run.git) + WALK_NOTES:
+        for line in _git_lines(run.git) + git_notes + WALK_NOTES:
             run.say(line)
         # sandbox-exec fails at the start; a session that ends with an error later gets no hint
         if code and quick and cmd[:2] == [confine.SANDBOX_EXEC, "-f"]:

@@ -144,11 +144,45 @@ def test_the_launch_section_reuses_the_version_doctor_read(tree, native, monkeyp
     _launch(tree, PATH=native, version=None)
 
 
-def test_doctor_warns_about_a_linked_settings_folder(tree):
+@pytest.mark.parametrize("case", ["settings", "git-hooks-linux", "git-hooks-darwin",
+                                  "git-hook-chain", "git-hook-missing-linux",
+                                  "git-hook-missing-darwin"])
+def test_doctor_warns_about_a_linked_settings_or_git_folder(tree, case):
+    """A linked settings folder; a git `hooks` folder that is a link, which launch refuses on
+    Linux only (macOS keeps the link itself by name); a hook that leads through a link in the
+    project, which launch refuses on both; a hook link to a file that does not exist in the
+    project, which launch refuses on Linux only (a bind needs the file)."""
     (tree / "dotfiles").mkdir()
-    os.symlink(tree / "dotfiles", tree / "repo" / ".vscode")
-    out = _text(_launch(tree))
-    assert "WARNING" in out and ".vscode in the project is a link" in out, out
+    if case == "settings":
+        os.symlink(tree / "dotfiles", tree / "repo" / ".vscode")
+        out = _text(_launch(tree))
+        assert "WARNING" in out and ".vscode in the project is a link" in out, out
+        return
+    gd = tree / "repo" / ".git"
+    (gd / "objects").mkdir(parents=True)
+    (gd / "HEAD").write_text("ref: refs/heads/main\n")
+    if case == "git-hook-chain":
+        (tree / "repo" / "scripts").mkdir()
+        (tree / "repo" / "scripts" / "pre-commit").write_text("#!/bin/sh\n")
+        os.symlink("scripts", tree / "repo" / "l")
+        (gd / "hooks").mkdir()
+        os.symlink("../../l/pre-commit", gd / "hooks" / "pre-commit")
+        out = _text(_launch(tree))
+        assert f"{tree / 'repo' / 'l'}, a link in a place the session writes" in out, out
+        assert "ln -sfn" in out, out
+        return
+    platform = case.rsplit("-", 1)[1]
+    if case.startswith("git-hook-missing"):
+        (gd / "hooks").mkdir()
+        os.symlink("../../scripts/nothere", gd / "hooks" / "pre-commit")
+        out = _text(_launch(tree, platform=platform))
+        assert ("which does not exist" in out) == (platform == "linux"), out
+        return
+    os.symlink(tree / "dotfiles", gd / "hooks")
+    out = _text(_launch(tree, platform=platform))
+    linux = platform == "linux"
+    assert (f"{gd / 'hooks'} is a link" in out) == linux, out
+    assert ("cp -a" in out) == linux, out
 
 
 def test_doctor_warns_when_the_folder_is_inside_a_protected_path(tree):
