@@ -14,7 +14,7 @@ requires-python = ">=3.9"
 dependencies = []
 keywords = ["phi", "hipaa", "ai-agents", "claude-code", "sandbox", "data-protection", "hpc"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Developers",
@@ -40,7 +40,7 @@ Issues = "https://github.com/msk-access/phiward/issues"
 
 [project.scripts]
 phiward = "phiward.cli:main"
-# the name before v0.2.0b1, an alias for the beta
+# the name before v0.2.0b1, kept as an alias
 agent-guards = "phiward.cli:main"
 
 [tool.setuptools.dynamic]

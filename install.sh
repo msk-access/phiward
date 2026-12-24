@@ -1,7 +1,7 @@
 #!/bin/sh
 # phiward's one-line installer. In a terminal (bash, zsh or sh):
 #
-#   sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0b3/install.sh)"
+#   sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"
 #
 # It downloads uv's release archive, checks it against the sha256 pinned below, installs
 # phiward with that uv, and starts `phiward setup`. It shows what it will do and asks once
@@ -9,7 +9,7 @@
 # runs anything, inside braces: a download cut short runs nothing, and with `curl ... | sh` the
 # shell exits after main instead of reading more commands. docs/releasing.md bumps the versions.
 
-PHIWARD_VERSION=0.2.0b3
+PHIWARD_VERSION=0.2.0
 UV_VERSION=0.13.12
 
 # sha256 of uv's release archive per platform (from the release's .sha256 files).

@@ -1,6 +1,6 @@
 # Status
 
-phiward is a beta. This page lists what has been tested, on made-up data, and what has not been
+This page lists what has been tested, on made-up data, and what has not been
 tested yet. It lists only results that passed. Each line names its source; the threat model's
 [summary](threat-model.md#for-reviewers-the-summary) has the detail. Read the
 [threat model](threat-model.md) before you rely on phiward for real data.

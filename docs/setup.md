@@ -66,7 +66,7 @@ Install a release from PyPI with `uv` (to get `uv` itself:
 `curl -LsSf https://astral.sh/uv/install.sh | sh`, or `brew install uv`):
 
 ```bash
-(umask 022; uv tool install --python-preference only-managed phiward==0.2.0b3)
+(umask 022; uv tool install --python-preference only-managed phiward==0.2.0)
 ```
 
 The `umask 022` keeps the new folders writable by you alone, also where your umask is 002 (common
@@ -75,7 +75,7 @@ on a cluster): phiward's self-check refuses a folder a group may write.
 Or with `pipx`:
 
 ```bash
-(umask 022; pipx install phiward==0.2.0b3)
+(umask 022; pipx install phiward==0.2.0)
 ```
 
 To move to a new release, install it again by its version, with the same `umask 022`. With
@@ -93,8 +93,8 @@ install without a pin. After the new release is installed:
 3. In each repository that has phiward's git hooks, run `phiward git-hook install` again, so the
    hooks get the new text ([Git hooks](#git-hooks)).
 
-Name the version: a beta is not chosen without it. The same release from its GitHub tag, without
-PyPI: `(umask 022; uv tool install git+https://github.com/msk-access/phiward@v0.2.0b3)`. Pin a version or a tag;
+The same release from its GitHub tag, without
+PyPI: `(umask 022; uv tool install git+https://github.com/msk-access/phiward@v0.2.0)`. Pin a version or a tag;
 do not install a branch. Use `uv tool` or `pipx`: they give phiward a Python folder of its own.
 phiward protects the folder of the Python that runs it (the agent may not write there, or it could
 change what the broker runs), so an install into a shared environment (a conda base, a project's
@@ -114,10 +114,10 @@ PyPI keeps a signed statement, an attestation, for each file of a release: which
 GitHub workflow published it. This command checks the statement and the file's hash:
 
 ```bash
-uvx pypi-attestations verify pypi --repository https://github.com/msk-access/phiward pypi:phiward-0.2.0b3-py3-none-any.whl
+uvx pypi-attestations verify pypi --repository https://github.com/msk-access/phiward pypi:phiward-0.2.0-py3-none-any.whl
 ```
 
-It prints `OK: phiward-0.2.0b3-py3-none-any.whl`. When the file came from another repository it
+It prints `OK: phiward-0.2.0-py3-none-any.whl`. When the file came from another repository it
 prints `Verification failed` and the repository's name: do not install that release, and
 [report it](https://github.com/msk-access/phiward/security).
 
@@ -1004,8 +1004,8 @@ prints the commands that remove it. Its log is in `~/Library/Logs/phiward` (macO
 is running. The gateway is then available whenever
 you are logged in; every request is still checked against your config.
 
-**After an upgrade, restart the broker.** A broker that still runs keeps the old code. From the
-release after 0.2.0b3, it refuses each request once phiward's installed code changed, and names
+**After an upgrade, restart the broker.** A broker that still runs keeps the old code. Since
+0.2.0, it refuses each request once phiward's installed code changed, and names
 this step. A broker of 0.2.0b3 or older does not see the change, and its commands can fail
 (`run failed (AttributeError)`); the new client then adds the step to the output. The broker's
 status file names its phiward version. `doctor` warns when that differs from its own, or is
@@ -1169,7 +1169,7 @@ phiward was called agent-guards before 0.2.0b1.
    old hook entries.
 4. Delete `~/.agent-guards` (sessions cannot read it).
 
-The command `agent-guards` stays as an alias of `phiward` during the beta.
+The command `agent-guards` stays as an alias of `phiward`.
 
 ## Remove phiward
 

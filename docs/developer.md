@@ -202,9 +202,9 @@ flowchart TD
 - Which test files cover which feature: [tests/README.md][tests].
 - Ideas that were turned down already: [decisions.md][decisions].
 
-[contributing]: https://github.com/msk-access/phiward/blob/v0.2.0b3/CONTRIBUTING.md
-[agents]: https://github.com/msk-access/phiward/blob/v0.2.0b3/AGENTS.md
-[rounds]: https://github.com/msk-access/phiward/blob/v0.2.0b3/.agents/rules/review-rounds.md
-[arch]: https://github.com/msk-access/phiward/blob/v0.2.0b3/.agents/rules/architecture.md
-[tests]: https://github.com/msk-access/phiward/blob/v0.2.0b3/tests/README.md
-[decisions]: https://github.com/msk-access/phiward/blob/v0.2.0b3/.agents/decisions.md
+[contributing]: https://github.com/msk-access/phiward/blob/v0.2.0/CONTRIBUTING.md
+[agents]: https://github.com/msk-access/phiward/blob/v0.2.0/AGENTS.md
+[rounds]: https://github.com/msk-access/phiward/blob/v0.2.0/.agents/rules/review-rounds.md
+[arch]: https://github.com/msk-access/phiward/blob/v0.2.0/.agents/rules/architecture.md
+[tests]: https://github.com/msk-access/phiward/blob/v0.2.0/tests/README.md
+[decisions]: https://github.com/msk-access/phiward/blob/v0.2.0/.agents/decisions.md

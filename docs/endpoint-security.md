@@ -135,7 +135,7 @@ A path with a space in it shows as more than one word, so `[^ ]+` does not match
 there if your users have such paths.
 
 These command lines can change from one release to the next: compare your matchers with this
-list when you upgrade. From the release after 0.2.0b3, a local copy's rsync (C2) has more
+list when you upgrade. Since 0.2.0, a local copy's rsync (C2) has more
 `--exclude` arguments: update the C2 matcher when you upgrade, or local copies are blocked.
 
 <!-- argv-shapes: tests/test_docs_endpoint_security.py and tests/test_macos_processes.py read this block -->

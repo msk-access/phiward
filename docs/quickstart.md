@@ -8,8 +8,8 @@
 
 | Step | Where | What you type | You see |
 |---|---|---|---|
-| 1. Install | Terminal | `(umask 022; uv tool install ... phiward==0.2.0b3)` | `phiward --version` prints the version |
-| 2. Set up | Terminal (or the plugin) | `cd ~ && phiward setup` | its questions, then the config it wrote |
+| 1. Install | Terminal | `sh -c "$(curl -fsSL .../install.sh)"` | what it will do, one question, then step 2 starts |
+| 2. Set up | Terminal (or the plugin) | `cd ~ && phiward setup` (the installer starts it) | its questions, then the config it wrote |
 | 3. Check | the project folder | `phiward init`, then `phiward doctor` | no `PROBLEM` or `WARNING` line |
 
 phiward keeps protected data (for example patient data) and your credentials out of what an AI
@@ -39,14 +39,34 @@ cluster with `phiward run --remote` ([hpc.md](hpc.md#remote-run)), or run
 Claude Code on the node with the hook and its sandbox only, no gateway
 ([hpc.md](hpc.md#claude-code-on-the-login-node)).
 
-In Terminal:
+In Terminal, one line installs phiward and starts its setup (step 2, "By hand"):
+
+```bash
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"
+```
+
+It shows what it will do and asks once; nothing is written before your yes. It downloads `uv`,
+a Python installer that needs no admin rights, and checks it against the sha256 the script
+pins. uv then installs phiward with a Python of its own. When `~/.local/bin` is not on your
+`PATH` (macOS), `uv tool update-shell` adds it: then open a new Terminal (`exec $SHELL -l`)
+before you type `phiward` yourself. When setup does not finish (you said no to its write, for
+one), the installer says that phiward is installed, keeps setup's exit status, and setup's last
+lines name the next step. In tcsh, run the line through bash:
+
+```bash
+bash -c 'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"'
+```
+
+To read the script before it runs, see [hpc.md](hpc.md#install-on-the-node).
+
+**Or step by step**, in Terminal:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 ```bash
-(umask 022; uv tool install --python-preference only-managed phiward==0.2.0b3)
+(umask 022; uv tool install --python-preference only-managed phiward==0.2.0)
 ```
 
 ```bash
@@ -84,7 +104,7 @@ Choose one way. Both do the same steps.
 In a Claude Code session, type these two commands:
 
 ```
-/plugin marketplace add msk-access/phiward#v0.2.0b3
+/plugin marketplace add msk-access/phiward#v0.2.0
 ```
 
 ```

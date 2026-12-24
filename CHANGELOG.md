@@ -3,7 +3,7 @@
 All notable changes to phiward. Dates are UTC. Versions follow semantic versioning; until
 1.0, a minor version may change behaviour.
 
-## [Unreleased]
+## [0.2.0] - unreleased
 
 ### Added
 
@@ -19,13 +19,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   config reaches two or more hosts. An older phiward refuses the `HOST:/path` form.
 
 - A one-line installer, `install.sh`, served from each release tag:
-  `sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX/install.sh)"`.
+  `sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"`.
   It shows what it will do and asks once. It downloads uv's release archive and refuses it unless
   its sha256 is the one the script pins, installs phiward with that uv and a Python of its own
   (umask 022), puts uv's bin folder on PATH when it is not (`uv tool update-shell`), and starts
   `phiward setup`. A download cut short runs nothing. tcsh: run the line through `bash -c`. The
-  docs give the line from the first release that holds `install.sh`; until then they keep the
-  three commands (docs/releasing.md).
+  quick start gives this line first, and keeps the step-by-step commands.
 - A decision log, `decisions.jsonl` in the broker's log folder (`~/Library/Logs/phiward` on
   macOS, `~/.local/state/phiward` on Linux), which no session can read. It has one JSON line for
   each refusal of the hook, the prompt scan, the broker and the launch proxy, and each gateway

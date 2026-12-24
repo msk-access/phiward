@@ -16,7 +16,7 @@ the agent's tools from reading protected folders. The agent works on protected d
 a **gateway** (`phiward run`, `phiward copy`): a **broker** runs the command outside the agent
 and masks names and identifiers in the output.
 
-It runs on the researcher's own machine, as the researcher. It is a beta ([status](status.md)). Its hook is
+It runs on the researcher's own machine, as the researcher. What has been tested is on the [status page](status.md). Its hook is
 for Claude Code only. Another tool can run under `phiward launch` (Mode B,
 [setup.md](setup.md#other-tools)); that is not tested.
 
@@ -129,7 +129,7 @@ From [status.md](status.md#not-tested-yet), among others:
 |---|---|
 | What passed and what is not tested, by platform, with each source | [status.md](status.md) |
 | What is protected, against whom, every known limit | [threat-model.md](threat-model.md), its [summary](threat-model.md#for-reviewers-the-summary) first |
-| The checks run for a release, and their results | each release's notes, "Tested, on made-up data" ([v0.2.0b3](release-notes/v0.2.0b3.md#tested-on-made-up-data)) |
+| The checks run for a release, and their results | each release's notes, "Tested, on made-up data" ([v0.2.0](release-notes/v0.2.0.md#tested-on-made-up-data)) |
 | What each mode confines | [modes.md](modes.md) |
 | That a release on PyPI came from this repository, and what is not signed | [setup.md](setup.md#check-the-release-optional) |
 | Every process phiward starts on a Mac | [for IT and security teams](endpoint-security.md) |
