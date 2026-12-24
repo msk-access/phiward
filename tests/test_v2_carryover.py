@@ -339,6 +339,7 @@ def test_c11_git_state_that_names_commands_is_reported_as_running_later(tree, gd
     git folder ("": a listed folder that is one itself): made, then changed."""
     top = tree / "repo"
     f = top / gd / rel
+    put(top / gd / "HEAD", "ref: refs/heads/main\n")  # each git folder has one
     before = carryover.project_state(str(top))
     f.parent.mkdir(parents=True)
     f.write_text("pick 0\n")
@@ -356,10 +357,20 @@ def test_c11_git_state_that_names_commands_is_reported_as_running_later(tree, gd
 def test_c11_git_state_is_reported_in_another_spelling(tree):
     """A macOS disk takes git's own name for it."""
     top = tree / "repo"
+    put(top / ".bare" / "HEAD", "ref: refs/heads/main\n")
     before = carryover.project_state(str(top))
     f = put(top / ".bare" / "Rebase-Merge" / "Git-Rebase-Todo", "pick 0\n")
     changes = carryover.project_changes(before, carryover.project_state(str(top)), str(top))
     assert (os.path.relpath(f, top), "new") in changes.groups[1], changes
+
+
+def test_c11_a_file_with_such_a_name_outside_a_git_folder_is_an_ordinary_one(tree):
+    top = tree / "repo"
+    before = carryover.project_state(str(top))
+    put(top / "src" / "sequencer" / "opts", "x\n")
+    put(top / "docs" / "rebase-merge" / "strategy", "x\n")
+    changes = carryover.project_changes(before, carryover.project_state(str(top)), str(top))
+    assert changes.groups[1] == [] and len(changes.groups[3]) == 2, changes
 
 
 @needs_confine
@@ -786,6 +797,18 @@ def test_a_refused_start_does_not_save_the_record_so_the_next_one_still_says_why
     (tree / "pub" / "second-name.md").unlink()
     assert said in start(2)
     assert said not in start(3)  # said once: the start that works saves the record
+
+
+def test_a_refused_start_does_not_say_that_a_session_starts(tree):
+    """The kept transcripts cannot be read, then the session's record cannot be written."""
+    store, key = carryover.Store("claude", str(tree / "home")), "0" * 16
+    put(Path(store.transcripts_dir()) / key, "not a folder")
+    (Path(store.sessions) / "FAKE-1.json").mkdir(parents=True)
+    base(tree).mkdir(parents=True)
+    with pytest.raises(OSError):
+        store.start(str(base(tree)), str(base(tree) / "runs" / "FAKE-1"), transcripts=key)
+    said = "\n".join(store.said)
+    assert "kept transcripts cannot be read" in said and "session starts" not in said, said
 
 
 def test_accept_names_a_trusted_file_that_is_gone_also_when_a_later_step_fails(tree):

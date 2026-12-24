@@ -1078,7 +1078,7 @@ class Store:
             if os.path.lexists(dst):
                 _remove(dst)
             return [f"phiward launch: NOTE: this project's kept transcripts cannot be read "
-                    f"({_esc(str(exc))}); this session starts with no history"]
+                    f"({_esc(str(exc))}); they are not used"]
         return []
 
     def _keep_transcripts(self, t: str, rec: dict) -> List[str]:
@@ -1974,8 +1974,10 @@ def _rank(rel: str, entry: Optional[tuple] = None, project: str = "") -> int:
     if rel.startswith(".git/") or "/.git/" in rel or name == ".git":
         return 1  # git control files run code (hooks, fsmonitor) or point git elsewhere; a `.git`
         # file (`gitdir: ...`) points git at a folder the session chose
-    if ("/" + rel).casefold().endswith(tuple("/" + g for g in GIT_RUNS_LATER)):
-        return 1  # in a git folder of another name
+    for g in GIT_RUNS_LATER:
+        if ("/" + rel).casefold().endswith("/" + g) and os.path.lexists(
+                os.path.join(project, rel[:-len(g)], "HEAD")):
+            return 1  # in a git folder of another name: each one has a HEAD
     if project and (name in ("config", "HEAD", "packed-refs", "commondir") or
                     rel.startswith("hooks/") or "/hooks/" in rel):
         if rel.startswith("hooks/"):
