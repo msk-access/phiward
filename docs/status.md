@@ -37,7 +37,9 @@ From the threat model, "Not tested":
 - a protected folder on a mounted HPC volume;
 - `[network] limit` in a live Claude Code session (the settings it writes are tested; Claude
   Code enforces them);
-- other agent tools than Claude Code.
+- other agent tools than Claude Code;
+- the real Claude Code under `launch` with its network through phiward's proxy (the test suite
+  checks the proxy with made-up servers).
 
 From other pages:
 

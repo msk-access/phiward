@@ -31,15 +31,16 @@ What it brings:
 - **Easy to adopt:**
   - setup and `phiward doctor` say first what this machine can run (Mode A, socat, the
     gateway, Mode B), and give one step for each part that cannot;
-  - setup keeps only the programs it finds, and offers to make the folders of `uv`, `claude`
-    and phiward writable by you alone;
+  - setup keeps only the programs it finds, and makes the folders of `claude` and phiward in your
+    home folder writable by you alone, and says so;
   - with the plugin and no config, a session says to type `/phiward:setup`;
   - `phiward doctor --json`, so an agent can read the state and the next step;
   - doctor warns when the plugin and the package have different versions.
 - **A reviewed threat model.** Each limit is stated with what you can do about it, and
   [one table](threat-model.md#for-reviewers-the-summary) says what holds on each path the agent has.
-- **[A local decision log](decision-log.md), on by default.** It records each refusal and each
-  gateway run, never a path or a value, and the agent cannot reach it.
+- **[A local decision log](decision-log.md), on by default.** It records phiward's
+  refusals and each gateway run ([what is not in it](decision-log.md#what-is-not-in-it)), never a
+  path or a value, and the agent cannot reach it.
 - **A configuration report** for an IRB or a security review: `phiward doctor --json`
   ([cli.md](cli.md)).
 - **Check results with each release.** The release notes say which sandbox checks passed, and on
@@ -60,7 +61,7 @@ What it brings:
 These were planned for 0.2.0. None is needed for a normal setup:
 
 - tokens in the environment kept from the sandboxed shell, where Claude Code supports it;
-- the [gaps of the hook alone](threat-model.md#gaps-of-the-hook-alone) that have small fixes;
+- the open [gaps of the hook alone](threat-model.md#gaps-of-the-hook-alone) that have small fixes;
 - `MODULEPATH` and `PYTHONPATH` under `launch`: today a
   [stated limit](threat-model.md#open-launch-write-to);
 - a warning for Claude Code versions that do not protect project settings themselves;

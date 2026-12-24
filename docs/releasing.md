@@ -48,6 +48,9 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
      (`phiward==`), the plugin tags (`#v`), the `/blob/v.../` links, the GitHub install
      (`phiward@v` in setup.md), the marketplace `"ref"` (plugins.md), the status lines (README
      and docs/index.md), and the release notes link (docs/index.md) and nav entry (mkdocs.yml).
+   - For the first stable release, grep for `beta` too: README.md, docs/index.md, docs/setup.md,
+     docs/status.md, docs/reviewers.md, `pyproject.toml` (the classifier, and the alias
+     `agent-guards`, which was promised for the beta only: keep it or remove it).
    - In docs/setup.md, "Check the release": the file name `phiward-X-py3-none-any.whl` (two
      lines). The workflow does not check it.
    - The installer: `PHIWARD_VERSION` in `install.sh` and the URL in its comment, and each URL
