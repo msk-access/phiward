@@ -543,6 +543,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../hpc-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your HPC centre's rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../plugins/" class="md-nav__link">
         
   
@@ -705,6 +733,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="2. Install">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#check-the-release-optional" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check the release (optional)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1687,6 +1732,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="2. Install">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#check-the-release-optional" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check the release (optional)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2110,8 +2172,9 @@ exists (<a href="#the-guided-first-run">below</a>).</p>
   Code's PATH, not only those before bwrap: start Claude Code with no project folder on PATH
   (<a href="../refusals/">refusals.md</a>). The same goes for <code>LD_LIBRARY_PATH</code>, <code>LD_PRELOAD</code> and
   <code>LD_AUDIT</code>. A <code>bwrap</code>
-  of your own must sit in a folder only you can write; a folder a group may write gets a
-  <code>doctor</code> warning with the <code>chmod</code> step.</li>
+  of your own must sit in a folder only you can write: when a group may write it
+  too, the hook refuses every Bash call except gateway calls, <code>doctor</code> and <code>check</code>, and names the
+  <code>chmod</code> step (<a href="../configuration/#shell">the other choice</a>, and what <code>best_effort</code> changes).</li>
 </ul>
 <p>Without a working confinement backend, the broker refuses to run anything. It fails closed.</p>
 <h2 id="2-install">2. Install<a class="headerlink" href="#2-install" title="Permanent link">&para;</a></h2>
@@ -2151,6 +2214,44 @@ install whose path holds the version (phiward in a Homebrew Python's own site fo
 <code>wrap</code> again after each upgrade. Check the install:</p>
 <div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>--help
 </code></pre></div>
+<h3 id="check-the-release-optional">Check the release (optional)<a class="headerlink" href="#check-the-release-optional" title="Permanent link">&para;</a></h3>
+<p>PyPI keeps a signed statement, an attestation, for each file of a release: which repository's
+GitHub workflow published it. This command checks the statement and the file's hash:</p>
+<div class="highlight"><pre><span></span><code>uvx<span class="w"> </span>pypi-attestations<span class="w"> </span>verify<span class="w"> </span>pypi<span class="w"> </span>--repository<span class="w"> </span>https://github.com/msk-access/phiward<span class="w"> </span>pypi:phiward-0.2.0b3-py3-none-any.whl
+</code></pre></div>
+<p>It prints <code>OK: phiward-0.2.0b3-py3-none-any.whl</code>. When the file came from another repository it
+prints <code>Verification failed</code> and the repository's name: do not install that release, and
+<a href="https://github.com/msk-access/phiward/security">report it</a>.</p>
+<ul>
+<li><strong>What it shows:</strong> the file on PyPI is the one this repository's workflow published.</li>
+<li><strong>What it does not show:</strong> that the code is safe, or that the copy already on your machine is that
+  file. <code>uv</code> and <code>pipx</code> do not check attestations when they install.</li>
+</ul>
+<p><strong>What is not signed:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>How you can check it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>the Claude Code plugin (Claude Code takes it from GitHub, at the tag you name)</td>
+<td>read it: <code>plugin/</code> in the repository, at that tag</td>
+</tr>
+<tr>
+<td>git tags and GitHub releases</td>
+<td>they are not signed; compare the tag's commit on GitHub</td>
+</tr>
+<tr>
+<td>the installed code on your machine</td>
+<td><code>phiward doctor</code> compares it with phiward's install record, which another program running as you could change too</td>
+</tr>
+</tbody>
+</table>
+<p>The programs setup downloads (micromamba, and through it bubblewrap and socat) are not signed by
+phiward either: it refuses each one whose sha256 is not the one it pins.</p>
 <h2 id="3-the-user-config-phiward-setup">3. The user config: <code>phiward setup</code><a class="headerlink" href="#3-the-user-config-phiward-setup" title="Permanent link">&para;</a></h2>
 <p><code>setup</code> first asks how you will use phiward:</p>
 <ol>

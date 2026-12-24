@@ -541,6 +541,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../hpc-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your HPC centre's rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../plugins/" class="md-nav__link">
         
   
@@ -1563,8 +1591,9 @@ use agreement. See <a href="../why/#agreements-baa-irb-and-dua">Agreements: BAA,
 <ul>
 <li><strong>Leaves:</strong> what the agent tool sends to its model provider: the prompts, the files and output
   the agent reads, and the masked output of gateway commands.</li>
-<li><strong>Protected data in the project folder</strong> is sent in Mode A; the session note warns. Under
-  <code>phiward launch</code>, the project scan refuses it at the start.</li>
+<li><strong>Protected data in the project folder</strong> is sent in Mode A; the session note warns when it
+  finds a subject ID your rules know. Under <code>phiward launch</code>, the project scan refuses to start when
+  it finds one. Neither finds other protected data.</li>
 <li><strong>Kept out:</strong> protected files, credentials and unmasked gateway output.</li>
 <li><strong>The network stays open to public hosts, in both modes, by default.</strong> phiward does not stop
   the agent from sending what it can read. It stops the agent from reading protected data. In
@@ -1641,6 +1670,24 @@ use agreement. See <a href="../why/#agreements-baa-irb-and-dua">Agreements: BAA,
 <td>other content, and a command written to leak</td>
 </tr>
 <tr>
+<td>It asks the broker for more than the user config grants</td>
+<td>the broker refuses</td>
+<td>the same</td>
+<td>what a grant carries away; with no program list, any program runs, with masked output</td>
+</tr>
+<tr>
+<td>The user types or pastes an identifier the rules in the user config know into a prompt</td>
+<td>the prompt scan refuses the prompt</td>
+<td>the same</td>
+<td>a tripwire: a file name typed alone, an image and other tools pass</td>
+</tr>
+<tr>
+<td>Project files with a subject ID the rules know are sent at the start</td>
+<td>nothing: a warning</td>
+<td>the project scan refuses to start</td>
+<td>what the scan does not read; with no rule for subject IDs there is no scan</td>
+</tr>
+<tr>
 <td>It sends out what it can read</td>
 <td>nothing by default; <code>[network] limit</code> for shell commands only</td>
 <td>a proxy: public addresses only</td>
@@ -1690,6 +1737,7 @@ use agreement. See <a href="../why/#agreements-baa-irb-and-dua">Agreements: BAA,
 <li>the full check, the gateway included, on a real Linux machine with Landlock;</li>
 <li>a protected folder on a mounted HPC volume;</li>
 <li><code>[network] limit</code> in a live Claude Code session;</li>
+<li>the real Claude Code under <code>launch</code> with its network through phiward's proxy;</li>
 <li>other agent tools than Claude Code;</li>
 <li>Claude Code's real sandbox, in the test suite: the suite never runs the real <code>claude</code>. The
   release check does, and the operator runs it;</li>
@@ -1721,6 +1769,10 @@ use agreement. See <a href="../why/#agreements-baa-irb-and-dua">Agreements: BAA,
 <tr>
 <td>What each mode confines</td>
 <td><a href="../modes/">modes.md</a></td>
+</tr>
+<tr>
+<td>That a release on PyPI came from this repository, and what is not signed</td>
+<td><a href="../setup/#check-the-release-optional">setup.md</a></td>
 </tr>
 <tr>
 <td>Every process phiward starts on a Mac</td>

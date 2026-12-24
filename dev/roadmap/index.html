@@ -393,10 +393,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#next-020-trust-and-evidence" class="md-nav__link">
+  <a href="#now-020-trust-and-evidence" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Next: 0.2.0, trust and evidence
+        Now: 0.2.0, trust and evidence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next-021-small-fixes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Next: 0.2.1, small fixes
       
     </span>
   </a>
@@ -612,6 +623,34 @@
     
   
     HPC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hpc-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your HPC centre's rules
   
 
     
@@ -1351,10 +1390,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#next-020-trust-and-evidence" class="md-nav__link">
+  <a href="#now-020-trust-and-evidence" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Next: 0.2.0, trust and evidence
+        Now: 0.2.0, trust and evidence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#next-021-small-fixes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Next: 0.2.1, small fixes
       
     </span>
   </a>
@@ -1417,52 +1467,56 @@ the agent useful for real research work.</p>
 <li>Keep it small: take a mechanism away before you add one. Use the Python standard library only.
    When a check cannot decide, refuse.</li>
 </ol>
-<h2 id="next-020-trust-and-evidence">Next: 0.2.0, trust and evidence<a class="headerlink" href="#next-020-trust-and-evidence" title="Permanent link">&para;</a></h2>
+<h2 id="now-020-trust-and-evidence">Now: 0.2.0, trust and evidence<a class="headerlink" href="#now-020-trust-and-evidence" title="Permanent link">&para;</a></h2>
+<p>0.2.0 is the first stable release. It is done when:</p>
+<ol>
+<li>the normal path works end to end on macOS, Linux and a cluster: install, setup, daily sessions,
+   copies, an upgrade and removal;</li>
+<li>no known problem in a normal setup shows protected data to the agent, loses work without a
+   message, or stops a start without a next step;</li>
+<li>the docs say what the code does;</li>
+<li>the <a href="../releasing/#each-release">release checks</a> pass, with the real Claude Code.</li>
+</ol>
+<p>What it brings:</p>
 <ul>
 <li><strong>Easy to adopt:</strong></li>
 <li>setup and <code>phiward doctor</code> say first what this machine can run (Mode A, socat, the
     gateway, Mode B), and give one step for each part that cannot;</li>
-<li>setup keeps only the programs it finds, and offers to make the folders of <code>uv</code>, <code>claude</code>
-    and phiward writable by you alone;</li>
+<li>setup keeps only the programs it finds, and makes the folders of <code>claude</code> and phiward in your
+    home folder writable by you alone, and says so (phiward's own only when it wires Claude Code);</li>
 <li>with the plugin and no config, a session says to type <code>/phiward:setup</code>;</li>
-<li><code>phiward doctor --json</code>, so an agent can read the state and the next step (the
-    configuration report below uses the same format);</li>
+<li><code>phiward doctor --json</code>, so an agent can read the state and the next step;</li>
 <li>doctor warns when the plugin and the package have different versions.</li>
-<li><strong>A full review of the threat model.</strong> Before 0.2.0, the threat model is reviewed end to end, and
-  each limit is stated with what you can do about it. It gets a table of what holds on each path the
-  agent has (file tools, the shell, <code>launch</code>, the gateway, the broker, MCP servers, web fetches and
-  prompts). Each promise is stated as an outcome, such as "a protected value never appears in a
-  model request", not as a rule for one tool.</li>
-<li><strong>A local decision log, on by default.</strong> It records each refusal and each gateway run: the date,
-  the layer, the decision and the rule. It never records a path or a value, and the agent cannot reach
-  it. If the log cannot be written, no decision changes.</li>
-<li><strong>A configuration report.</strong> <code>phiward doctor</code> writes a report that a machine can read, for an IRB or
-  a security review. It lists the version, the mode, the layers that are on, the packs, the pinned
-  programs, the network limit and the limits that apply.</li>
+<li><strong>A reviewed threat model.</strong> Each limit is stated with what you can do about it, and
+  <a href="../threat-model/#for-reviewers-the-summary">one table</a> says what holds on each path the agent has.</li>
+<li><strong><a href="../decision-log/">A local decision log</a>, on by default.</strong> It records phiward's
+  refusals and each gateway run (<a href="../decision-log/#what-is-not-in-it">what is not in it</a>), never a
+  path or a value, and the agent cannot reach it.</li>
+<li><strong>A configuration report</strong> for an IRB or a security review: <code>phiward doctor --json</code>
+  (<a href="../cli/">cli.md</a>).</li>
 <li><strong>Check results with each release.</strong> The release notes say which sandbox checks passed, and on
   which platform.</li>
-<li><strong>Verify a release.</strong> A docs step shows how to check a release's PyPI attestation, and the docs
-  state what is not signed.</li>
-<li><strong>Pages for reviewers:</strong></li>
-<li>a page for IRB and compliance reviewers;</li>
-<li>a note on what phiward is not (a BAA, an IRB approval or a data use agreement), and why you still
-    need it when you have one;</li>
-<li>a page on the usual rules HPC centres set for AI agents;</li>
-<li>a page for your first week.</li>
-<li><strong>Tokens in the environment kept from the sandboxed shell,</strong> where Claude Code supports it.</li>
-<li><strong>The last typical refusals,</strong> each with a clear next step:</li>
+<li><strong><a href="../setup/#check-the-release-optional">Check a release</a></strong> by its PyPI attestation, and what is not
+  signed.</li>
+<li><strong>Pages for reviewers and new users:</strong> <a href="../reviewers/">IRB and compliance</a>, what phiward is not
+  (<a href="../why/#agreements-baa-irb-and-dua">agreements</a>), <a href="../hpc-rules/">your HPC centre's rules</a> and
+  <a href="../first-week/">your first week</a>.</li>
+<li><strong>The last typical refusals,</strong> each with a clear next step (<a href="../refusals/">refusals.md</a>):</li>
 <li>a write to a file that runs later gets a one-line answer;</li>
 <li>"don't ask again" under launch: the limit is stated, with the step to keep an answer
     yourself (keeping it for you is planned for 0.3);</li>
-<li>a linked file that phiward should allow (from a dotfile manager, for example) works, or is
-    refused with a step.</li>
-<li><strong>Small fixes to stated limits:</strong></li>
-<li>the hook-only gaps that have small fixes;</li>
-<li><code>MODULEPATH</code> and <code>PYTHONPATH</code> under launch;</li>
-<li>a warning for Claude Code versions that do not protect project settings themselves.</li>
-<li><strong>Real machines:</strong> the full check on a recent Linux kernel; Mode A on RHEL 8 clusters, with the
-  result in the release notes; and the macOS check in a virtual machine, with the account's own
-  home folder.</li>
+<li>a linked settings file or folder works, or is refused with a step.</li>
+</ul>
+<h2 id="next-021-small-fixes">Next: 0.2.1, small fixes<a class="headerlink" href="#next-021-small-fixes" title="Permanent link">&para;</a></h2>
+<p>These were planned for 0.2.0. None is needed for a normal setup:</p>
+<ul>
+<li>tokens in the environment kept from the sandboxed shell, where Claude Code supports it;</li>
+<li>the open <a href="../threat-model/#gaps-of-the-hook-alone">gaps of the hook alone</a> that have small fixes;</li>
+<li><code>MODULEPATH</code> and <code>PYTHONPATH</code> under <code>launch</code>: today a
+  <a href="../threat-model/#open-launch-write-to">stated limit</a>;</li>
+<li>a warning for Claude Code versions that do not protect project settings themselves;</li>
+<li>the full check on a real Linux machine with a recent kernel. Until then,
+  <a href="../status/">the status page</a> says that it has passed only in Docker.</li>
 </ul>
 <h2 id="then-03-research-workflows">Then: 0.3, research workflows<a class="headerlink" href="#then-03-research-workflows" title="Permanent link">&para;</a></h2>
 <ul>

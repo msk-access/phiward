@@ -541,6 +541,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../hpc-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your HPC centre's rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../plugins/" class="md-nav__link">
         
   
@@ -2058,7 +2086,8 @@ the session starts can still listen on any address (see the threat model).</p>
 platform binaries. The Python is the one the user installed, signed by whoever built it (the
 python.org installer's is signed with its Developer ID). <code>git</code> is Apple's, or the one the user
 installed (Homebrew, for example). phiward itself is not signed code: it is Python
-source that the Python reads.</p>
+source that the Python reads. Its releases on PyPI carry an attestation you can check
+(<a href="../setup/#check-the-release-optional">setup.md</a>).</p>
 <h2 id="what-the-agent-runs-is-not-phiwards">What the agent runs is not phiward's<a class="headerlink" href="#what-the-agent-runs-is-not-phiwards" title="Permanent link">&para;</a></h2>
 <p>The agent chooses the commands it runs through the gateway (G1) and inside a launched session
 (L1). Their command lines are the agent's own, and they may use any shape: an agent may run

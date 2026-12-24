@@ -16,7 +16,7 @@
         <link rel="prev" href="../refusals/">
       
       
-        <link rel="next" href="../plugins/">
+        <link rel="next" href="../hpc-rules/">
       
       
         
@@ -711,6 +711,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hpc-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your HPC centre's rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1907,8 +1935,8 @@ a line looks cut or changed, or ssh names a file that is not ASCII (it escapes t
 <h2 id="claude-code-on-the-login-node">Claude Code on the login node<a class="headerlink" href="#claude-code-on-the-login-node" title="Permanent link">&para;</a></h2>
 <p>You can also run Claude Code on the HPC login node itself, as one user without admin rights.
 Its sandbox then confines the shell there (Mode A), with phiward's hook. The gateway works there
-only on a kernel with Landlock (see below). Check first that your site allows interactive tools on
-its login nodes.</p>
+only on a kernel with Landlock (see below). <strong>Check first that your centre allows it:</strong> many allow
+agents only on compute nodes, inside a job (<a href="../hpc-rules/">your centre's rules</a>).</p>
 <table>
 <thead>
 <tr>
@@ -2149,7 +2177,8 @@ It refuses a wrong code, and a bundle that holds anything but regular files and 
   (Claude Code asks you before it runs a command, unless you allowed it). This is your habit, not
   a phiward feature: phiward itself never asks at run time; your config decides.</li>
 <li>Keep <code>[remote] commands</code> short. Prefer commands that print counts and states, with small counts hidden (<a href="../daily-use/#small-counts">Small counts</a>).</li>
-<li>The HPC side's own rules (partitions, job names, where clinical data may be read) still apply.</li>
+<li>The HPC side's own rules (partitions, job names, where clinical data may be read, where an agent
+  may run) still apply: <a href="../hpc-rules/">your centre's rules</a>.</li>
 <li>The release check's remote probes (<code>REMOTE</code>, <code>REMOTE_DIR</code>) use an ssh config of their own that
   can only join the shared connection you start for them (no key, no ticket). Give a new, empty
   folder: the check writes only under it, and deletes nothing. Remove it yourself afterwards.</li>
@@ -2207,13 +2236,13 @@ It refuses a wrong code, and a bundle that holds anything but regular files and 
         
         
           
-          <a href="../plugins/" class="md-footer__link md-footer__link--next" aria-label="Next: Plugins">
+          <a href="../hpc-rules/" class="md-footer__link md-footer__link--next" aria-label="Next: Your HPC centre&#39;s rules">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Plugins
+                Your HPC centre's rules
               </div>
             </div>
             <div class="md-footer__button md-icon">

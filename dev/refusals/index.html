@@ -634,6 +634,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../hpc-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your HPC centre's rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../plugins/" class="md-nav__link">
         
   
@@ -1510,7 +1538,8 @@ Device or resource busy</code> (Linux) or <code>Operation not permitted</code> (
 shows no error: it deletes the other files, leaves the kept file on disk, and stages all of them as
 deleted. To undo that, run <code>git reset -- scripts</code>, then <code>git restore scripts</code>. This puts back the
 last commit's version of each file in <code>scripts</code>: if you made or changed one there since, copy it
-somewhere else first.</p>
+somewhere else first. <code>git reset -- scripts</code> also unstages what you had staged in <code>scripts</code> before:
+stage that again.</p>
 <p>On Linux each such folder is a mount of its own, so <code>git mv run.sh scripts/run.sh</code> (a file into
 or out of it) ends <code>Invalid cross-device link</code>; plain <code>mv</code> copies instead and works. Make such
 a change in your own terminal, outside the session, then start launch again.</p>

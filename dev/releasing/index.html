@@ -541,6 +541,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../hpc-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your HPC centre's rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../plugins/" class="md-nav__link">
         
   
@@ -1449,6 +1477,11 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
      (<code>phiward==</code>), the plugin tags (<code>#v</code>), the <code>/blob/v.../</code> links, the GitHub install
      (<code>phiward@v</code> in setup.md), the marketplace <code>"ref"</code> (plugins.md), the status lines (README
      and docs/index.md), and the release notes link (docs/index.md) and nav entry (mkdocs.yml).</li>
+<li>For the first stable release, grep for <code>beta</code> too: README.md, docs/index.md, docs/setup.md,
+     docs/status.md, docs/reviewers.md, SECURITY.md, <code>pyproject.toml</code> (the classifier, and the
+     alias <code>agent-guards</code>, which was promised for the beta only: keep it or remove it).</li>
+<li>In docs/setup.md, "Check the release": the file name <code>phiward-X-py3-none-any.whl</code> (two
+     lines). The workflow does not check it.</li>
 <li>The installer: <code>PHIWARD_VERSION</code> in <code>install.sh</code> and the URL in its comment, and each URL
      <code>/phiward/vX.Y.Z/install.sh</code> in the docs. A test fails when they name another version. The
      first release that holds <code>install.sh</code> adds its lines to the docs
@@ -1641,7 +1674,9 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    question to only check uv's download and sha256):</p>
 <div class="highlight"><pre><span></span><code><span class="nv">HOME</span><span class="o">=</span><span class="s2">"</span><span class="k">$(</span>mktemp<span class="w"> </span>-d<span class="k">)</span><span class="s2">"</span><span class="w"> </span>sh<span class="w"> </span>-c<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh<span class="k">)</span><span class="s2">"</span>
 </code></pre></div>
-<p>It passes when it shows the plan and asks <code>Go on? [y/N]</code>. Do not go by the exit status: when
+<p>Run the attestation check of <a href="../setup/#check-the-release-optional">setup.md</a> for the new
+   version too: it must print <code>OK</code>.</p>
+<p>The installer passes when it shows the plan and asks <code>Go on? [y/N]</code>. Do not go by the exit status: when
    the download fails, curl prints an error, <code>sh</code> gets an empty script, and the line exits 0.</p>
 <ol>
 <li>Make the GitHub release from the tag, with the release notes, and attach <code>install.sh</code> from the
