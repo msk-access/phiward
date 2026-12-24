@@ -57,7 +57,7 @@ Rules for you while you do this:
    Tell them what comes first on Linux: setup shows what works on this machine (Mode A, the
    shell sandbox; socat; the gateway; Mode B; their launchers), each "no" with its next step.
    It may then offer a fix before any question. "Fix it now?" (or "Add socat now?" when only
-   socat is missing) defaults to Yes: Enter downloads up to 26 MB (micromamba too, when it is
+   socat is missing) defaults to Yes: Enter downloads up to 15 MB (micromamba too, when it is
    not there; each file checked by its pinned sha256) and makes `~/claude-env`.
    The PATH line ("Put ~/claude-env/sandbox-bin first on PATH in your start file?")
    defaults to Yes too: Enter edits their shell's start file. When a group may write their

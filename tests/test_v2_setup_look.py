@@ -592,7 +592,8 @@ def test_a_result_with_commands_keeps_each_command_line_whole(tmp_path):
     out = io.StringIO()
     text = claude_env.tool_problem(str(tmp_path)).text
     setup_cmd._tell(setup_cmd.Ask(io.StringIO(), out), "", text)
-    want = f"curl -fsSL -o ~/.phiward/tools/micromamba {claude_env.MICROMAMBA_URL}"
+    want = (f"curl -fsSL {claude_env.MICROMAMBA_URL} | tar -xjf - -C ~/.phiward/tools "
+            "--strip-components=1 bin/micromamba")
     assert any(want in ln for ln in out.getvalue().splitlines()), out.getvalue()
     src = inspect.getsource(bundle.main)
     assert "ask.say(r.text)" not in src and "ask.say(text)" not in src

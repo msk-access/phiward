@@ -744,7 +744,7 @@ def _offer_fix(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
         return None  # (making the env failed in this run already: not offered again)
     ask.say("")
     ask.say("setup can fix this: it makes ~/claude-env with a bubblewrap that can hide a socket, "
-            "and socat, from conda-forge, no admin rights needed (up to 26 MB, a minute or two). "
+            "and socat, from conda-forge, no admin rights needed (up to 15 MB, a minute or two). "
             "Each file is checked against the sha256 phiward pins.")
     return ask.yes("Fix it now?", True) and _make_env(ask, env)
 
@@ -761,7 +761,7 @@ def _offer_socat(ask: Ask, mode_a: Any, socat: Any, env: Dict[str, str]) -> Opti
         return None
     ask.say("")
     ask.say("setup can fix this: it makes ~/claude-env with socat from conda-forge, no admin "
-            "rights needed (up to 26 MB, a minute or two; each file checked by its pinned "
+            "rights needed (up to 15 MB, a minute or two; each file checked by its pinned "
             "sha256). Your bubblewrap stays the one Claude Code runs.")
     return ask.yes("Add socat now?", True) and _make_env(ask, env, only_socat=True)
 
