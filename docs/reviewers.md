@@ -70,7 +70,7 @@ From the threat model's summary ("What stops what"):
 | An MCP server or a hook of the tool reads it | nothing, unless the server is wrapped in `phiward launch --` | the kernel | not wrapped, they run with the user's rights |
 | A gateway command prints protected data | masking of names and identifiers | the same | other content, and a command written to leak |
 | It asks the broker for more than the user config grants | the broker refuses | the same | what a grant carries away; with no program list, any program runs, with masked output |
-| The user types or pastes an identifier the rules know into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a file name typed alone, an image and other tools pass |
+| The user types or pastes an identifier the rules in the user config know into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a file name typed alone, an image and other tools pass |
 | Project files with a subject ID the rules know are sent at the start | nothing: a warning | the project scan refuses to start | what the scan does not read; with no rule for subject IDs there is no scan |
 | It sends out what it can read | nothing by default; `[network] limit` for shell commands only | a proxy: public addresses only | each host that can be reached is itself a way out |
 | It uses credentials that are not files (the Keychain, tokens in the environment) | nothing | Linux: the kernel keyrings are blocked; macOS: the Keychain stays reachable | see the threat model |

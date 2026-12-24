@@ -34,10 +34,10 @@ Examples from public pages, read on 2026-12-24. They differ, and they change: yo
 |---|---|---|
 | Where the agent runs | nothing: it runs where you start it | start it where your centre allows ([below](#where-to-run-the-agent)) |
 | Load on shared nodes | nothing: it sets no limit on processors, memory, processes or searches | tell the agent in the project's `AGENTS.md`, and run heavy work as jobs |
-| Protected data | keeps it from the agent, and masks gateway output | masking hides names and identifiers, not other content. A rule against AI tools near such data still holds with phiward ([agreements](why.md#agreements-baa-irb-and-dua)) |
+| Protected data | keeps it from the agent, and masks gateway output | masking hides names and identifiers, not other content. From a remote run, a file name printed without its path can pass too ([remote runs](hpc.md#remote-run)). A rule against AI tools near such data still holds with phiward ([agreements](why.md#agreements-baa-irb-and-dua)) |
 | Commands over ssh | in the sandbox the agent's own `ssh` fails; `phiward run --remote` runs only the programs you list | list few: `squeue` and `sacct`, not `find` or `sbatch` ([remote runs](hpc.md#remote-run)) |
 | Jobs | does not confine a job: it runs as you, outside every sandbox ([gap 16](threat-model.md#gap-16)) | read a job script before it is submitted |
-| The centre's own settings | `install claude --user` writes your user settings; the centre's managed settings stay in force | run `phiward doctor` in the project to see that both work together |
+| The centre's own settings | `phiward install claude --user --write` writes your user settings; the centre's managed settings stay in force | run `phiward doctor` in the project: it checks the settings files it can read. Ask your centre about settings it manages in another way, such as from a server ([what phiward cannot see](threat-model.md#known-excluded-commands)) |
 
 ## Where to run the agent
 
@@ -48,7 +48,8 @@ Examples from public pages, read on 2026-12-24. They differ, and they change: yo
   so they are there on each node that shares it. The broker is not: start one on the node, in the
   same job. `phiward pin` writes one file for each node name, and a job with a private `/tmp` has a
   limit there ([hpc.md](hpc.md#claude-code-on-the-login-node)).
-- **On the login node,** only where your centre allows it. What the node needs is the same
-  ([hpc.md](hpc.md#claude-code-on-the-login-node)).
+- **On the login node,** only where your centre allows it, and not where the agent can submit jobs
+  against protected data: a job runs outside every sandbox ([gap 16](threat-model.md#gap-16)).
+  What the node needs is the same ([hpc.md](hpc.md#claude-code-on-the-login-node)).
 
 Next: [HPC](hpc.md).

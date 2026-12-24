@@ -40,7 +40,7 @@ This page says what is protected, against whom, and where the limits are.
 | An MCP server or a hook of the tool reads them | nothing, unless the server is wrapped in `phiward launch --` | the kernel | not wrapped, they run with your rights ([gaps of the hook alone](#gaps-of-the-hook-alone)) |
 | A gateway command prints protected data | masking of names and identifiers | the same | other content, and a command written to leak ([the gateway](#the-gateway-a-controlled-opening)) |
 | It asks the broker for more: a write place, the network, a host, a program | the broker: only what your user config grants | the same | what a grant you gave carries away ([grants](#grants-and-the-safe-setting)); with no `[broker] commands` list, any program runs, with masked output |
-| You type or paste an identifier your rules know, or a protected path, into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a file name typed alone, an image, the IDE's selection and other tools pass ([the prompt scan](#known-prompt-scan)) |
+| You type or paste an identifier the rules in your user config know, or a protected path, into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a file name typed alone, an image, the IDE's selection and other tools pass ([the prompt scan](#known-prompt-scan)) |
 | Claude Code sends project files at the start (`CLAUDE.md`, file names) that hold a subject ID your rules know | nothing: the session note and `doctor` warn | the project scan refuses to start | what the scan does not read; with no rule for your subject IDs there is no scan ([the project scan](#known-project-scan)) |
 | It sends out what it can read (a shell command, WebFetch, an MCP server) | nothing by default; `[network] limit` for shell commands only | its proxy: public addresses only, not this machine's services; with `[network] limit`, only the listed hosts | each host that can be reached is itself a way out |
 | It uses credentials that are not files (the Keychain, tokens in the environment) | nothing: a file list does not hide them | Linux: the kernel keyrings are blocked; macOS: the Keychain stays reachable. Only a short list of environment variables is passed | [Mode A](#mode-a-a-claude-code-session), [Mode B](#mode-b-phiward-launch) |
@@ -1195,7 +1195,9 @@ still work.
     them (each link on the way included), an entry it cannot look at, a second name, a `lib/`
     the agent can change, a library in `lib/` or `lib64/` (or a link there that leads out of
     the prefix) another account may change, the same in a folder the program names (below), or
-    a prefix another account may write refuses every Bash call. So does a prefix a group may
+    a prefix another account may write refuses every Bash call, except a whole gateway call,
+    `doctor` or `check` (with `[shell] best_effort` on, the hook checks the command's text
+    instead, and that check does not see what a replaced `bwrap` runs). So does a prefix a group may
     write, unless `[shell] group_writable_ok` lists that group and folder (then it is a `doctor`
     warning). Only the
     system's own bin folders (`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`) are not judged further.
@@ -1217,7 +1219,7 @@ still work.
     one that is not there, the nearest folder that is), and a file tool may not write it. A
     file that starts as ELF but cannot be read, an empty or relative folder, `$LIB` or
     `$PLATFORM`, a folder that holds the project or the home folder, or more than 256 objects
-    refuses every Bash call (fail closed). Not judged:
+    refuses Bash calls in the same way (fail closed). Not judged:
     the rest of each lib tree, where a library may `dlopen` a module by a full path built into
     it (OpenSSL's modules, the NSS and gconv modules of a glibc in the prefix): the agent can
     change none of it (a file tool may not write there, and a lib folder its sandbox may write

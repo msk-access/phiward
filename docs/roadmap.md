@@ -32,7 +32,7 @@ What it brings:
   - setup and `phiward doctor` say first what this machine can run (Mode A, socat, the
     gateway, Mode B), and give one step for each part that cannot;
   - setup keeps only the programs it finds, and makes the folders of `claude` and phiward in your
-    home folder writable by you alone, and says so;
+    home folder writable by you alone, and says so (phiward's own only when it wires Claude Code);
   - with the plugin and no config, a session says to type `/phiward:setup`;
   - `phiward doctor --json`, so an agent can read the state and the next step;
   - doctor warns when the plugin and the package have different versions.
