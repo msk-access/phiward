@@ -861,6 +861,7 @@ class Store:
         self.run = ""
         self.lost: List[str] = []  # trusted items the last command found missing or changed
         self.begun_again = False  # .claude.json was missing, and was made with the new keys only
+        self.said: List[str] = []  # what `start` has to say, also when it raises
 
     # the record: {"version": 5, "paths": {name: sig|None}}; a session's record, in sessions/<id>:
     # {"config": path, "built": {name: sig}, "json_built": object}
@@ -917,8 +918,8 @@ class Store:
         if kind != "ok" or m is None:
             m = self._resign()
             if kind == "missing" and m["paths"]:
-                msgs.append("phiward launch: the carry-over record was missing; it was made "
-                            "again from the trusted copy")
+                msgs.append("phiward launch: the carry-over record was missing; the trusted "
+                            "copy is used as it is")
             return m, msgs
         bad = []
         for rel, sig in list(m["paths"].items()):
@@ -967,9 +968,11 @@ class Store:
         and build `<run>/config` from the trusted copy, which a start never writes. `edit` adds
         the launcher's own entries to the session's settings. `transcripts`: this project's folder of
         kept transcripts (its 16 hex name), copied in now and kept again at the end; "" keeps
-        none."""
+        none. Returns the messages; they are in `said` too, for a start that raises: what it says
+        of a session it finished, no later start can say."""
+        msgs = self.said = []
         self.check_start()  # first: a refused start has moved and changed nothing
-        msgs = _layout(base)
+        msgs += _layout(base)
         # made and locked under the lock of runs/, which every cleaner takes too, so no other
         # launcher can finish a folder between its making and its lock
         with _runs_lock(base) as rfd:
@@ -979,13 +982,13 @@ class Store:
         self.run = run
         config = os.path.join(run, "config")
         if not self.spec.enabled:
-            msgs += _clean_runs(base, run, lambda _n: [])
+            _clean_runs(base, run, lambda _n: [], msgs)
             os.makedirs(config, mode=0o700)
             return msgs
         self._prepare()
         msgs += self._move_legacy(base)
-        msgs += _clean_runs(base, run, lambda n: self._finish(base, n, "the last session did not "
-                                                                       "finish"))
+        _clean_runs(base, run, lambda n: self._finish(base, n, "the last session did not finish"),
+                    msgs)
         with self._locked():
             save = self._load()[1] != "ok"  # made again
             m, warn = self._record()
@@ -1006,13 +1009,51 @@ class Store:
                     raise CarryoverError("not enough disk space to start; see `phiward "
                                          f"carryover status --tool {self.tool}`")
                 raise
-            if save:  # only now: a refused start loses its messages, so the next one says them
+            if save:  # only now: after a refused start, the next one says it again
                 self._save(m)
             if self.spec.transcripts and TRANSCRIPT_KEY.fullmatch(transcripts):
                 rec["transcripts"] = transcripts
                 msgs += self._bring_transcripts(config, transcripts)
         _write_json(os.path.join(self.sessions, os.path.basename(run) + ".json"), rec)
+        msgs += self._lost_sessions(base)
         return msgs
+
+    def _lost_sessions(self, base: str) -> List[str]:
+        """A session's record whose run folder is gone: its launcher was stopped after the move to
+        `trash/`, or the end failed there. Named once, and the record is removed; nothing else is.
+        A session that runs, or that another launcher ends right now, is never taken for one: a
+        run folder is there before its record, and _finish moves it from `runs/` to `trash/`, then
+        unlinks the record, then removes it. So the look is in that order, and an unlink that
+        finds no record means that it was ended meanwhile. What cannot be looked at is left."""
+        lost: List[str] = []
+        try:
+            names = sorted(n[:-5] for n in os.listdir(self.sessions) if n.endswith(".json"))
+        except OSError:
+            return []
+        for name in names:
+            try:
+                os.lstat(os.path.join(base, RUNS, name))
+                continue
+            except FileNotFoundError:
+                pass
+            except OSError:
+                continue
+            try:
+                if any(t.startswith(name + "-") for t in os.listdir(os.path.join(base, TRASH))):
+                    continue
+                os.unlink(os.path.join(self.sessions, name + ".json"))
+            except OSError:
+                continue
+            lost.append(name)
+        if not lost:
+            return []
+        shown = ", ".join(_esc(n) for n in lost[:10])
+        more = f" and {len(lost) - 10} more" if len(lost) > 10 else ""
+        return [f"phiward launch: NOTE: the changes of {len(lost)} earlier session(s) may not all have "
+                f"been kept ({shown}{more}): launch was stopped or failed before it had finished with "
+                "the session, or the session's folder was removed. These are the changes to the "
+                "tool's instructions and settings, and the transcripts. What was kept of the "
+                f"instructions and settings: phiward carryover show --tool {self.tool}"]
 
     # -- kept transcripts -----------------------------------------------------------------------------
 
@@ -1037,7 +1078,7 @@ class Store:
             if os.path.lexists(dst):
                 _remove(dst)
             return [f"phiward launch: NOTE: this project's kept transcripts cannot be read "
-                    f"({_esc(str(exc))}); this session starts with no history"]
+                    f"({_esc(str(exc))}); they are not used"]
         return []
 
     def _keep_transcripts(self, t: str, rec: dict) -> List[str]:
@@ -1581,8 +1622,10 @@ class Store:
                             stack.append(e.path)
             return n, b
         rows = [
-            (os.path.join(base, RUNS), "session folders; delete when no session runs: costs nothing"),
-            (os.path.join(base, TRASH), "being removed; delete when no session runs: costs nothing"),
+            (os.path.join(base, RUNS), "session folders; delete when no session runs: "
+             "you lose only the changes of a session that did not finish"),
+            (os.path.join(base, TRASH), "being removed; delete when no session runs: "
+             "you lose only the changes of a session that did not finish"),
             (self.qroot, "quarantine; delete: you lose copies you have not read"),
             (self.trusted, "the trusted copy; delete: sessions start with no instructions or settings "
                            "of yours, and you add or accept them again"),
@@ -1760,13 +1803,14 @@ def drop_record(base: str, run: str) -> List[str]:
     return _plain_finish(base, name)
 
 
-def _clean_runs(base: str, current: str, finish) -> List[str]:
+def _clean_runs(base: str, current: str, finish, msgs: Optional[List[str]] = None) -> List[str]:
     """Every run folder but the current one whose launcher no longer holds its lock is finished
     (`finish(name)`: read, then moved to trash and removed). A locked one is a live session and
     is left alone (parallel sessions). A session's record (RECORD) stays while its run folder
     does; when the folder is finished, the record is named in a NOTE and moved away. Trash is
-    emptied; what cannot be removed stays and is reported."""
-    msgs: List[str] = []
+    emptied; what cannot be removed stays and is reported. Messages are added to `msgs` as they
+    come, so none is lost when a later folder raises."""
+    msgs = [] if msgs is None else msgs
     runs = os.path.join(base, RUNS)
     with _runs_lock(base) as rfd:
         for n in sorted(os.listdir(rfd)):
@@ -1826,18 +1870,23 @@ def _clean_runs(base: str, current: str, finish) -> List[str]:
         os.close(tfd)
     if left:
         msgs.append(f"phiward launch: {left} old session folder(s) in {_esc(trash)} could not be "
-                    "removed (a file may be locked); remove them by hand")
+                    "removed (a file may be locked); remove them by hand. They can hold changes "
+                    "of a session that did not finish")
     return msgs
 
 
 # -- the project report -----------------------------------------------------------------------------
 
 SKIP = {".git"}  # objects are not walked; its control entries are (GIT_CONTROL_REPORT)
+# what git runs from when a paused rebase or cherry-pick goes on: `exec` lines, and a merge
+# strategy, which can name a program in the project. Reported, never read-only: a session's own
+# rebase writes them
+GIT_RUNS_LATER = ("rebase-merge/git-rebase-todo", "rebase-merge/strategy", "sequencer/opts")
 # the git control entries that run code or point git elsewhere: walked inside every `.git`, so a
 # repository the session made, or changed, is reported (a new
 # .git/config with core.fsmonitor runs when the operator's prompt calls `git status`)
 GIT_CONTROL_REPORT = ("config", "HEAD", "commondir", "gitdir", "hooks", "info", "modules",
-                      "worktrees")
+                      "worktrees") + GIT_RUNS_LATER
 INSTRUCTION_NAMES = {"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".cursorrules",
                      ".windsurfrules", "copilot-instructions.md"}
 RUNS_LATER_NAMES = {"Makefile", "makefile", "GNUmakefile", "package.json", "pyproject.toml",
@@ -1897,8 +1946,10 @@ def project_state(project: str, limit: int = 200_000, scan_limit: int = 2_000_00
                     else:
                         stack.append(r)
                 else:
+                    # GIT_RUNS_LATER are files, and the folder above one can be a link: never walked
                     stack += [f"{r}/{c}" for c in GIT_CONTROL_REPORT
-                              if os.path.isdir(os.path.join(project, r, c)) and
+                              if c not in GIT_RUNS_LATER and
+                              os.path.isdir(os.path.join(project, r, c)) and
                               not os.path.islink(os.path.join(project, r, c))]
                     for c in GIT_CONTROL_REPORT:
                         q = os.path.join(project, r, c)
@@ -1925,6 +1976,10 @@ def _rank(rel: str, entry: Optional[tuple] = None, project: str = "") -> int:
     if rel.startswith(".git/") or "/.git/" in rel or name == ".git":
         return 1  # git control files run code (hooks, fsmonitor) or point git elsewhere; a `.git`
         # file (`gitdir: ...`) points git at a folder the session chose
+    for g in GIT_RUNS_LATER:
+        if ("/" + rel).casefold().endswith("/" + g) and os.path.lexists(
+                os.path.join(project, rel[:-len(g)], "HEAD")):
+            return 1  # in a git folder of another name: each one has a HEAD
     if project and (name in ("config", "HEAD", "packed-refs", "commondir") or
                     rel.startswith("hooks/") or "/hooks/" in rel):
         if rel.startswith("hooks/"):
