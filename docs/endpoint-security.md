@@ -256,7 +256,8 @@ the session starts can still listen on any address (see the threat model).
 platform binaries. The Python is the one the user installed, signed by whoever built it (the
 python.org installer's is signed with its Developer ID). `git` is Apple's, or the one the user
 installed (Homebrew, for example). phiward itself is not signed code: it is Python
-source that the Python reads.
+source that the Python reads. Its releases on PyPI carry an attestation you can check
+([setup.md](setup.md#check-the-release-optional)).
 
 ## What the agent runs is not phiward's
 

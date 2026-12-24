@@ -54,8 +54,9 @@ Later: [change the setup](#change-the-setup),
   Code's PATH, not only those before bwrap: start Claude Code with no project folder on PATH
   ([refusals.md](refusals.md)). The same goes for `LD_LIBRARY_PATH`, `LD_PRELOAD` and
   `LD_AUDIT`. A `bwrap`
-  of your own must sit in a folder only you can write; a folder a group may write gets a
-  `doctor` warning with the `chmod` step.
+  of your own must sit in a folder only you can write: when a group may write it
+  too, the hook refuses every Bash call except gateway calls, `doctor` and `check`, and names the
+  `chmod` step ([the other choice](configuration.md#shell), and what `best_effort` changes).
 
 Without a working confinement backend, the broker refuses to run anything. It fails closed.
 
@@ -106,6 +107,34 @@ install whose path holds the version (phiward in a Homebrew Python's own site fo
 ```bash
 phiward --help
 ```
+
+### Check the release (optional)
+
+PyPI keeps a signed statement, an attestation, for each file of a release: which repository's
+GitHub workflow published it. This command checks the statement and the file's hash:
+
+```bash
+uvx pypi-attestations verify pypi --repository https://github.com/msk-access/phiward pypi:phiward-0.2.0b3-py3-none-any.whl
+```
+
+It prints `OK: phiward-0.2.0b3-py3-none-any.whl`. When the file came from another repository it
+prints `Verification failed` and the repository's name: do not install that release, and
+[report it](https://github.com/msk-access/phiward/security).
+
+- **What it shows:** the file on PyPI is the one this repository's workflow published.
+- **What it does not show:** that the code is safe, or that the copy already on your machine is that
+  file. `uv` and `pipx` do not check attestations when they install.
+
+**What is not signed:**
+
+| Part | How you can check it |
+|---|---|
+| the Claude Code plugin (Claude Code takes it from GitHub, at the tag you name) | read it: `plugin/` in the repository, at that tag |
+| git tags and GitHub releases | they are not signed; compare the tag's commit on GitHub |
+| the installed code on your machine | `phiward doctor` compares it with phiward's install record, which another program running as you could change too |
+
+The programs setup downloads (micromamba, and through it bubblewrap and socat) are not signed by
+phiward either: it refuses each one whose sha256 is not the one it pins.
 
 ## 3. The user config: `phiward setup`
 
