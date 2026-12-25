@@ -1525,6 +1525,12 @@ def _signalled(tree, sig, ignore=False, then_kill_tool=False):
             assert p.poll() is None, "the launcher ended on an ignored signal"
             os.kill(child, signal.SIGKILL)
             child = 0
+        # the launcher's own end first; then the tool, which holds the same pipes and would keep
+        # them open until its sleep ends (60 s, as long as the limit here)
+        p.wait(timeout=60)
+        if child:
+            os.kill(child, signal.SIGKILL)
+            child = 0
         _out, err = p.communicate(timeout=60)
     finally:
         if p.poll() is None:
