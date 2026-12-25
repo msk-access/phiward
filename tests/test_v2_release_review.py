@@ -663,6 +663,23 @@ def test_coverage_counts_only_rules_in_the_file_systems_own_spelling(tmp_path):
             assert not claude_settings._covers([spelled], str(folder)), spelled
 
 
+def test_the_coverage_check_does_not_walk_the_disk_for_every_pair(tmp_path, monkeypatch):
+    # the hook checks every hidden path against every deny rule before a Bash command. With about
+    # 60 recorded Claude Code folders it walked the disk for each pair (500 000 walks, 23 s), and
+    # Claude Code's 10 s limit then blocked every Bash command. Each path may cost a few walks
+    from phiward import claude_settings, pathid
+    base = pathid.canon(str(tmp_path))
+    paths = [f"{base}/conf{i}/.credentials.json" for i in range(40)]
+    walks = []
+    real = pathid.walk_full
+    monkeypatch.setattr(pathid, "walk_full", lambda p: walks.append(p) or real(p))
+    assert all(claude_settings._covers(paths, p) for p in paths)
+    assert not any(claude_settings._reopened(p, paths, []) for p in paths)
+    assert not claude_settings._covers(paths, f"{base}/conf40/.credentials.json")
+    assert claude_settings._reopened(paths[3], paths, [paths[3]])
+    assert len(walks) <= 10 * len(paths), len(walks)
+
+
 def test_install_writes_sandbox_entries_in_the_canonical_spelling(tree, monkeypatch):
     real = tree / "phi"
     if not os.path.exists(str(tree / "PHI")):

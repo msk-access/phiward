@@ -588,15 +588,20 @@ def _paths(levels_, project: str, home: str, env, key: str, deny: bool) -> List[
     return out
 
 
+def _held(p: str, folder: str) -> bool:
+    """`_inside` for a `p` that is already in the file system's own spelling. The text is compared
+    first, so the disk is walked only for an entry that names `p`: the hook compares every hidden
+    path with every deny entry, and a walk for each pair took longer than a hook may."""
+    from phiward import pathid
+    return (p == folder or p.startswith(folder.rstrip("/") + "/")) and pathid.canon(folder) == folder
+
+
 def _inside(p: str, folder: str) -> bool:
     """Whether the deny entry `folder` covers `p`. "Covered" relaxes the hook, so this is
     strict: the entry counts only when it is written in the file system's own spelling (the one
     the kernel compares), and `p`, in that spelling, is it or inside it."""
     from phiward import pathid
-    if pathid.canon(folder) != folder:
-        return False
-    p = pathid.canon(p)
-    return p == folder or p.startswith(folder.rstrip("/") + "/")
+    return _held(pathid.canon(p), folder)
 
 
 def _spell(p: str) -> List[str]:
@@ -604,15 +609,18 @@ def _spell(p: str) -> List[str]:
 
 
 def _covers(deny: Sequence[str], root: str) -> bool:
-    return any(_inside(s, d) for s in _spell(root) for d in deny)
+    from phiward import pathid
+    return any(_held(c, d) for c in map(pathid.canon, _spell(root)) for d in deny)
 
 
 def _reopened(root: str, deny: Sequence[str], allow: Sequence[str]) -> bool:
     """Whether an allowRead entry re-opens part of `root`: the allow overlaps the root and is
     not wider than the narrowest deny that covers the root. A glob entry re-opens it when it can
     match the root or a path inside it."""
+    from phiward import pathid
     for s in _spell(root):
-        covering = [d for d in deny if _inside(s, d)]
+        canon = pathid.canon(s)
+        covering = [d for d in deny if _held(canon, d)]
         if not covering:
             continue
         narrowest = max(covering, key=len)
