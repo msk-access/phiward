@@ -78,7 +78,18 @@ def _denied_paths(home: str, project: bool = False) -> List[str]:
     denied = _sandbox_denied(project)
     xs = ([_home_short(os.path.normpath(x), home) if os.path.islink(x) else _sandbox_path(x, home)
            for x in denied] if project else _sandbox_paths(denied, home))
-    return [x for x in xs if not any(x.startswith(y.rstrip("/") + "/") for y in xs)]
+    return _outermost(xs, home)
+
+
+def _outermost(items: List[str], home: str) -> List[str]:
+    """`items` (denyWrite entries) without repeats and without an entry inside another one: the
+    outer one already covers it, and bubblewrap cannot make the mount point of a file that is
+    missing in a folder it made read-only (then every Bash call fails). A link stays: its own
+    name must be in the list (`claude_settings`). A wildcard entry covers no other here."""
+    items = _once(items)
+    tops = [y.rstrip("/") + "/" for y in items if "*" not in y]
+    return [x for x in items if not any(x.startswith(t) and x != t for t in tops) or os.path.islink(
+        os.path.join(home, x[2:]) if x.startswith("~/") else x)]
 
 
 def _sandbox_path(p: str, home: str) -> str:
@@ -336,11 +347,11 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                 # and all of phiward's own folder (config.sandbox_denied)
                 # and what a shell runs before a command (the hook's own list): Claude Code's
                 # sandbox leaves some of it writable in a session opened in the home folder
-                "denyWrite": _once(roots_sb + pat_write + git_write + sp(guard) + sp(secret_sb)
+                "denyWrite": _outermost(roots_sb + pat_write + git_write + sp(guard) + sp(secret_sb)
                                    + _denied_paths(home, project)
                                    + ([] if project else sp(claude_settings.shell_code_paths(home)))
                                    + ([f"./{f}" for f in claude_settings.PROJECT_FILES]
-                                      if project else [])),
+                                      if project else []), home),
                 "allowWrite": allow,
             },
         },
@@ -780,9 +791,9 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
         "hooks": {"PreToolUse": []},
         "permissions": {"deny": permission_rules(roots + hidden.for_sandbox(machine, cfg), home)},
         "sandbox": {"filesystem": {"denyRead": sp(roots) + sp(hidden.for_sandbox(machine, cfg)) + globs,
-                                   "denyWrite": _once(sp(roots) + sp(guard) + sp(hidden.for_sandbox(machine, cfg))
+                                   "denyWrite": _outermost(sp(roots) + sp(guard) + sp(hidden.for_sandbox(machine, cfg))
                                                       + _denied_paths(home)
-                                                      + sp(claude_settings.shell_code_paths(home))),
+                                                      + sp(claude_settings.shell_code_paths(home)), home),
                                    "allowWrite": allow}},
     }
 

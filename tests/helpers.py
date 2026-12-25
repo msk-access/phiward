@@ -202,6 +202,15 @@ def confinement(project, home, roots, patterns, guard=(), env=None, hidden=(), u
     return (True, "") if r is None else (False, f"{r.text}; to fix it: {r.step}")
 
 
+def write_denied(body, place):
+    """Whether a denyWrite entry of the wiring `body` is `place` or a folder above it (install
+    writes no entry inside another one), with `~/` read as the test's HOME."""
+    home = os.environ["HOME"]
+    deny = [os.path.join(home, x[2:]) if x.startswith("~/") else x
+            for x in body["sandbox"]["filesystem"]["denyWrite"]]
+    return any(place == d or place.startswith(d.rstrip("/") + "/") for d in deny)
+
+
 def write_file(p, mode=0o644, text="x = 1\n"):
     """A file at `p` (its folders made) with `text` and `mode`."""
     p.parent.mkdir(parents=True, exist_ok=True)

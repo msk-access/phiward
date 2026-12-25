@@ -228,6 +228,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Fixed
 
+- `install claude` writes no `denyWrite` entry inside another one. On Linux, a missing file named
+  inside a read-only folder (`~/.config/phiward/pinned.toml`) could stop Claude Code's sandbox, so
+  every Bash call failed ("bwrap: Can't create file ...: Read-only file system").
 - After an upgrade, a broker that still runs the old code refuses each request and names the step
   (`(cd ~ && phiward broker --service --write)`, or stop and start `phiward broker`). It takes a
   fingerprint of phiward's code when it starts. A broker of 0.2.0b3 or older cannot do this: when

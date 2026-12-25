@@ -14,7 +14,7 @@ import pytest
 
 from phiward import config
 from phiward.adapters import claude
-from helpers import confinement
+from helpers import confinement, write_denied
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 
@@ -53,6 +53,20 @@ def test_install_prints_hooks_and_sandbox_and_writes_nothing(tree, capsys, monke
     assert not user_settings(tree).exists()
 
 
+def test_no_denied_write_place_is_inside_another_one(tree):
+    # a file that is missing inside a folder the sandbox made read-only: bubblewrap cannot make
+    # its mount point, and every Bash call fails (measured on RHEL 8, Claude Code 2.1.340:
+    # "bwrap: Can't create file ~/.config/phiward/pinned.toml: Read-only file system")
+    from phiward import install
+    cfg = config.load(str(tree / "repo"))
+    for body in (install.wiring(cfg), install.wiring(cfg, project=True),
+                 install.local_wiring(cfg, str(tree / "repo"))):
+        deny = [x for x in expanded(body["sandbox"]["filesystem"]["denyWrite"]) if "*" not in x]
+        inside = [(x, y) for x in deny for y in deny if x.startswith(y.rstrip("/") + "/")
+                  and not os.path.islink(x)]
+        assert not inside, inside
+
+
 def test_install_write_needs_a_yes(tree):
     from conftest import default_place_env
     r = ag(["install", "claude", "--write"], tree / "repo", env=default_place_env(tree))  # no terminal
@@ -77,7 +91,7 @@ def test_install_write_merges_and_keeps_a_backup(tree):
     assert after["sandbox"]["enabled"] is True
     assert after["sandbox"]["excludedCommands"] == ["docker *"]  # only the old gateway entry goes
     default_cfg = str(tree / "home" / ".config" / "phiward" / "config.toml")
-    assert default_cfg in expanded(after["sandbox"]["filesystem"]["denyWrite"])
+    assert write_denied(after, default_cfg)
     assert any(h["command"] == "mine" for g in after["hooks"]["PreToolUse"] for h in g["hooks"])
     assert (s.parent / "settings.json.phiward.bak").exists()
     again = ag(["install", "claude", "--write", "--yes"], tree / "repo", env=env)
