@@ -20,7 +20,7 @@ asks the operator before it runs that command). It keeps the file from before ph
 (`_keep_original`). It adds entries and turns on
 what the guard needs. Of the lists it removes only what older versions wrote: gateway entries in
 `excludedCommands` (any entry there now means the shell is not confined), and `denyWrite` entries
-inside phiward's own folders (one for a missing file can stop Claude Code's sandbox).
+inside phiward's own places (one for a missing file can stop Claude Code's sandbox).
 """
 
 import difflib
@@ -364,10 +364,10 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                 # and what a shell runs before a command (the hook's own list): Claude Code's
                 # sandbox leaves some of it writable in a session opened in the home folder
                 "denyWrite": _outermost(roots_sb + pat_write + git_write + sp(guard) + sp(secret_sb)
-                                   + _denied_paths(home, project)
-                                   + ([] if project else sp(claude_settings.shell_code_paths(home)))
-                                   + ([f"./{f}" for f in claude_settings.PROJECT_FILES]
-                                      if project else []), home),
+                                        + _denied_paths(home, project)
+                                        + ([] if project else sp(claude_settings.shell_code_paths(home)))
+                                        + ([f"./{f}" for f in claude_settings.PROJECT_FILES]
+                                           if project else []), home),
                 "allowWrite": allow,
             },
         },
@@ -708,8 +708,8 @@ def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
     for key, values in want["sandbox"]["filesystem"].items():
         have = fs.setdefault(key, [])
         if key == "denyWrite":
-            # what an older phiward wrote inside phiward's own folders (`_outermost`): only
-            # there, so an entry of the operator's stays
+            # what an older phiward wrote inside phiward's own places (`_outermost`): only
+            # there, so an entry of the operator's elsewhere stays
             home = pathid.home()
             own = _sandbox_paths(config.guard_files() + _sandbox_denied(), home)
             old = _inside_any([v for v in have if isinstance(v, str)],
@@ -816,8 +816,8 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
         "permissions": {"deny": permission_rules(roots + hidden.for_sandbox(machine, cfg), home)},
         "sandbox": {"filesystem": {"denyRead": sp(roots) + sp(hidden.for_sandbox(machine, cfg)) + globs,
                                    "denyWrite": _outermost(sp(roots) + sp(guard) + sp(hidden.for_sandbox(machine, cfg))
-                                                      + _denied_paths(home)
-                                                      + sp(claude_settings.shell_code_paths(home)), home),
+                                                           + _denied_paths(home)
+                                                           + sp(claude_settings.shell_code_paths(home)), home),
                                    "allowWrite": allow}},
     }
 
