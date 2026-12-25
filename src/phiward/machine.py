@@ -377,7 +377,7 @@ def socat(project: str, home: str, mode_a_answer: Optional[str]) -> Optional[Row
 
 
 def _socat(project: str, home: str, mode_a_answer: Optional[str]) -> Row:
-    from phiward import claude_settings
+    from phiward import claude_settings, hidden
     managed = _managed_program("socatPath", project, home)
     if managed is not None:
         return Row(SOCAT, "unknown", *managed)
@@ -388,8 +388,9 @@ def _socat(project: str, home: str, mode_a_answer: Optional[str]) -> Row:
     if found:
         return Row(SOCAT, "yes", f"Claude Code's sandbox runs {found}", "")
     # with a system bubblewrap, setup may make no env for Mode A: socat has a step of its own
+    # (setup's socat env is for x86_64 only)
     if mode_a_answer == "no" and system_bwrap():
-        mode_a_answer = "yes"
+        mode_a_answer = "yes" if hidden.arch() == "x86_64" else ""
     step = {"yes": SOCAT_STEP, "no": SOCAT_FIX_STEP}.get(mode_a_answer or "", SOCAT_SELF_STEP)
     return Row(SOCAT, "no", NO_SOCAT, step)
 

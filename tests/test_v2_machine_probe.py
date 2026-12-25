@@ -344,10 +344,13 @@ def test_a_bubblewrap_the_managed_settings_name_is_unknown(tree, lin, sysctl, mo
     assert row.answer == "unknown" and "sandbox.bwrapPath" in row.text, row
 
 
-def test_a_missing_socat_has_its_own_step_where_the_systems_bubblewrap_runs(tree, lin, system):
+@pytest.mark.parametrize("arch, step", [("x86_64", "SOCAT_STEP"), ("aarch64", "SOCAT_SELF_STEP")])
+def test_a_missing_socat_has_its_own_step_where_the_systems_bubblewrap_runs(
+        tree, lin, system, monkeypatch, arch, step):
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", arch))  # setup's env: x86_64 only
     (lin / "bin" / "socat").unlink()
     row = machine.socat(str(tree / "repo"), str(tree / "home"), "no")
-    assert row.answer == "no" and row.step == machine.SOCAT_STEP, row
+    assert row.answer == "no" and row.step == getattr(machine, step), row
 
 
 def test_listed_sockets_are_the_settings_entries_that_are_sockets_here(tree, lin, sock):

@@ -371,8 +371,8 @@ the acceptance counted, and wires Claude Code only when Mode A is not "no". When
 fixes. When you do not confirm the write, the acceptance is dropped and nothing runs that
 bubblewrap.
 
-When ~/claude-env is declined or cannot be made (not when it is made and only the PATH line is
-declined), and the bubblewrap here cannot hide a socket
+When ~/claude-env is declined, cannot be made or would not help (Claude Code 2.1.346 or newer
+with an old system bubblewrap), but not when it is made and only the PATH line is declined, and the bubblewrap here cannot hide a socket
 (never when there is no `bwrap`), setup offers the last resort, `[shell] old_bubblewrap`
 ([configuration.md](configuration.md#shell)), default No. When the download failed on x86_64,
 it first says to run `phiward setup` on a node with internet that shares this home folder.
