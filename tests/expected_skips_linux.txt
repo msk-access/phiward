@@ -101,7 +101,8 @@ tests/test_v2_part2.py::test_an_allow_read_beside_the_matches_keeps_confinement
 tests/test_v2_part2.py::test_an_allow_read_into_a_match_breaks_confinement[{t}/runs/*/x]
 tests/test_v2_part2.py::test_an_allow_read_into_a_match_breaks_confinement[{t}/runs/r1/panel/x]
 tests/test_v2_part2.py::test_an_allow_read_into_a_match_breaks_confinement[{t}/runs/r1/panel]
-tests/test_v2_part2.py::test_the_shell_with_patterns_counts_as_confined_on_macos
+tests/test_v2_part2.py::test_the_shell_with_patterns_counts_as_confined_on_macos[phi]
+tests/test_v2_part2.py::test_the_shell_with_patterns_counts_as_confined_on_macos[runs]
 tests/test_v2_part2.py::test_without_the_pattern_entries_the_shell_is_not_confined[None]
 tests/test_v2_part2.py::test_without_the_pattern_entries_the_shell_is_not_confined[version0]
 tests/test_v2_push.py::test_dev_spelled_in_another_case_is_refused
