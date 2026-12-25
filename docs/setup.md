@@ -753,7 +753,7 @@ Notes:
   it meanwhile (while the question waits), nothing is written there; run install again. This
   covers edits made while install waits, not a write in the short moment between its last check
   and the replacement.
-- `install` only adds entries. When you remove a root from the config, remove it from
+- `install` never removes a root. When you remove a root from the config, remove it from
   `denyRead` and `denyWrite` by hand.
 - Without a terminal, `install --write` refuses unless `--yes` is given. The guided first run
   gives `--yes`, before your config exists. After that, do not give `--yes` to an agent: read
@@ -1152,7 +1152,7 @@ there and asks whether to start that list again. Or edit the file by hand and ru
 
 After you add a root, wire the agent tool again
 (`(cd ~ && phiward install claude --user --write)`), so that its sandbox lists it; `doctor` says when a root is not covered. After you
-remove a root, remove it from `denyRead` and `denyWrite` by hand (`install` only adds).
+remove a root, remove it from `denyRead` and `denyWrite` by hand (`install` never removes a root).
 
 **Restart the broker after every change.** The broker takes a fingerprint of the config, the
 pins and the names and pack files the config names when it starts, and refuses requests when

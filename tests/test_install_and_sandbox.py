@@ -53,18 +53,47 @@ def test_install_prints_hooks_and_sandbox_and_writes_nothing(tree, capsys, monke
     assert not user_settings(tree).exists()
 
 
-def test_no_denied_write_place_is_inside_another_one(tree):
+@pytest.mark.parametrize("linked", [False, True], ids=["plain-home", "linked-home"])
+def test_no_denied_write_place_is_inside_another_one(tree, monkeypatch, linked):
     # a file that is missing inside a folder the sandbox made read-only: bubblewrap cannot make
     # its mount point, and every Bash call fails (measured on RHEL 8, Claude Code 2.1.340:
     # "bwrap: Can't create file ~/.config/phiward/pinned.toml: Read-only file system")
+    from conftest import default_place_env
     from phiward import install
+    default_place_env(tree)  # the config in ~/.config/phiward, where pinned.toml is missing
+    monkeypatch.delenv("PHIWARD_CONFIG")
+    if linked:  # a home folder that is a link (clusters): the folder is written by its real path
+        os.symlink(tree / "home", tree / "home-link")
+        monkeypatch.setenv("HOME", str(tree / "home-link"))
     cfg = config.load(str(tree / "repo"))
     for body in (install.wiring(cfg), install.wiring(cfg, project=True),
                  install.local_wiring(cfg, str(tree / "repo"))):
-        deny = [x for x in expanded(body["sandbox"]["filesystem"]["denyWrite"]) if "*" not in x]
-        inside = [(x, y) for x in deny for y in deny if x.startswith(y.rstrip("/") + "/")
-                  and not os.path.islink(x)]
+        deny = [x for x in expanded(body["sandbox"]["filesystem"]["denyWrite"])
+                if "*" not in x and x.startswith("/")]
+        real = {x: os.path.realpath(x) for x in deny}
+        inside = [(x, y) for x in deny for y in deny
+                  if real[x].startswith(real[y].rstrip("/") + "/") and not os.path.islink(x)]
         assert not inside, inside
+
+
+def test_an_upgrade_drops_the_inner_places_an_older_phiward_wrote(tree, monkeypatch):
+    # settings from before the wiring left them out: kept, they would still stop every Bash call
+    from conftest import default_place_env
+    from phiward import install
+    default_place_env(tree)
+    monkeypatch.delenv("PHIWARD_CONFIG")
+    cfg = config.load(str(tree / "repo"))
+    old = ["~/.config/phiward/pinned.toml", "~/.phiward/status", "~/.phiward/FAKE-older-name"]
+    # the operator's own: outside phiward's folders, one of them inside another
+    mine = ["~/FAKE-mine", "~/FAKE-mine/sub", "~/.ssh/FAKE-key", "~/.phiward/*/FAKE"]
+    for want in (install.wiring(cfg), install.local_wiring(cfg, str(tree / "repo"))):
+        current = {"sandbox": {"filesystem": {"denyWrite": old + mine, "denyRead": old}}}
+        after = install.merge(current, want)
+        deny = after["sandbox"]["filesystem"]["denyWrite"]
+        assert not set(old) & set(deny), deny
+        assert deny[:len(mine)] == mine
+        assert set(old) <= set(after["sandbox"]["filesystem"]["denyRead"])  # only denyWrite
+        assert install.merge(after, want) == after
 
 
 def test_install_write_needs_a_yes(tree):

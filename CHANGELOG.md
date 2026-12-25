@@ -231,6 +231,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - `install claude` writes no `denyWrite` entry inside another one. On Linux, a missing file named
   inside a read-only folder (`~/.config/phiward/pinned.toml`) could stop Claude Code's sandbox, so
   every Bash call failed ("bwrap: Can't create file ...: Read-only file system").
+  Run `(cd ~ && phiward install claude --user --write)` after the upgrade: it also takes the
+  entries an older phiward wrote inside phiward's own folders out of your settings.
 - On Linux, `setup`, `install`, `doctor` and the session note check the bubblewrap that Claude
   Code really runs. Claude Code 2.1.346 and newer runs the system's one when there is one, whatever
   is first on PATH. On RHEL 8 with an old system bubblewrap, phiward called the one in

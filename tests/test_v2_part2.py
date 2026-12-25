@@ -47,9 +47,10 @@ def test_patterns_are_not_write_denied_off_macos(tree, monkeypatch):
 
 
 @macos
-def test_the_shell_with_patterns_counts_as_confined_on_macos(tree, monkeypatch):
+@pytest.mark.parametrize("place", ["runs", "phi"])  # phi: a pattern inside a protected root
+def test_the_shell_with_patterns_counts_as_confined_on_macos(tree, monkeypatch, place):
     monkeypatch.setenv("HOME", str(tree / "home"))
-    cfg = protect(tree, [f"{tree}/runs/*/panel"])
+    cfg = protect(tree, [f"{tree}/{place}/*/panel"])
     _wired(tree, cfg)
     ok, why = _confinement(tree, cfg)
     assert ok, why

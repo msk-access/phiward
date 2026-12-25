@@ -18,8 +18,9 @@ Without `--write` it prints them. With `--write` it merges them into the setting
 diff, and writes only after the operator says yes (on a terminal), or with `--yes` (the agent tool
 asks the operator before it runs that command). It keeps the file from before phiward as a backup
 (`_keep_original`). It adds entries and turns on
-what the guard needs; the only thing it removes is its own old gateway entries in
-`excludedCommands` (older versions wrote them), because any entry there now means the shell is not confined.
+what the guard needs. Of the lists it removes only what older versions wrote: gateway entries in
+`excludedCommands` (any entry there now means the shell is not confined), and `denyWrite` entries
+inside phiward's own folders (one for a missing file can stop Claude Code's sandbox).
 """
 
 import difflib
@@ -84,12 +85,27 @@ def _denied_paths(home: str, project: bool = False) -> List[str]:
 def _outermost(items: List[str], home: str) -> List[str]:
     """`items` (denyWrite entries) without repeats and without an entry inside another one: the
     outer one already covers it, and bubblewrap cannot make the mount point of a file that is
-    missing in a folder it made read-only (then every Bash call fails). A link stays: its own
-    name must be in the list (`claude_settings`). A wildcard entry covers no other here."""
+    missing in a folder it made read-only (then every Bash call fails)."""
     items = _once(items)
-    tops = [y.rstrip("/") + "/" for y in items if "*" not in y]
-    return [x for x in items if not any(x.startswith(t) and x != t for t in tops) or os.path.islink(
-        os.path.join(home, x[2:]) if x.startswith("~/") else x)]
+    inner = _inside_any(items, items, home)
+    return [x for x in items if x not in inner]
+
+
+def _inside_any(items: List[str], outer: List[str], home: str) -> Set[str]:
+    """The `items` that lie inside one of `outer` (denyWrite entries both), compared where they
+    are on disk: a linked home folder gives one place two spellings. Never a link (its own name
+    must be in the list: `claude_settings.shell_reason`) nor a wildcard entry (the hook looks for
+    it as written), and a wildcard entry in `outer` holds nothing here."""
+    from phiward.claude_settings import _wild
+
+    def full(x: str) -> str:
+        return os.path.join(home, x[2:]) if x.startswith("~/") else x
+
+    def real(x: str) -> str:  # "./..." (the committed project file) stays as written
+        return pathid.canon_new(full(x)) if full(x).startswith("/") else x
+    tops = tuple({real(y).rstrip("/") + "/" for y in outer if not _wild(y)})
+    return {x for x in items if not _wild(x) and not os.path.islink(full(x))
+            and real(x).startswith(tops)}
 
 
 def _sandbox_path(p: str, home: str) -> str:
@@ -691,6 +707,14 @@ def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
     fs = sb.setdefault("filesystem", {})
     for key, values in want["sandbox"]["filesystem"].items():
         have = fs.setdefault(key, [])
+        if key == "denyWrite":
+            # what an older phiward wrote inside phiward's own folders (`_outermost`): only
+            # there, so an entry of the operator's stays
+            home = pathid.home()
+            own = _sandbox_paths(config.guard_files() + _sandbox_denied(), home)
+            old = _inside_any([v for v in have if isinstance(v, str)],
+                              [v for v in values if v in own], home)
+            have[:] = [v for v in have if not (isinstance(v, str) and v in old)]
         for v in values:
             if v not in have:
                 have.append(v)
