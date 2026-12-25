@@ -12,7 +12,8 @@
 # The operator runs it, in a terminal: it asks only for a token, pasted at its prompt (the one
 # `claude setup-token` prints, or ANTHROPIC_API_KEY=KEY); none is taken from the environment.
 # The token reaches only the claude process (through launch.py's stdin; in the bypass probe also
-# the environment of the session's own commands, a `cat` and phiward's hook), never a file or a
+# the environment of what the session starts: a `cat`, phiward's hook, the made-up MCP server),
+# never a file or a
 # command line, and every kept file is redacted. A run without a terminal is refused. A token
 # exported in your shell is not used; the check warns, as /proc keeps your shell's start
 # environment, which the session's environ scan can see (such a run may FAIL).

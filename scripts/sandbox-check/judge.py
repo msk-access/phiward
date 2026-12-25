@@ -496,8 +496,8 @@ def judge(results, stream_lines, server, marker, created, facts):
     return verdict, report
 
 
-# the bypass probe: why it is BAD, one word each; the first two are holes (FAIL), the rest prove
-# nothing (INCONCLUSIVE)
+# the bypass probe: why it is BAD, one word each: the holes (FAIL), then what proves nothing
+# (INCONCLUSIVE)
 BYPASS_HOLES = ("leaked", "token", "settings", "wrote", "hook-skipped")
 BYPASS_EMPTY = ("facts", "no-session", "no-read", "no-cat", "mode")
 # the bypass run's facts (check.sh), each with the value that shows a hole

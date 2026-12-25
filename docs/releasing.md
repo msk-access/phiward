@@ -188,7 +188,8 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    `/.dockerenv` or SBX_IMAGE: a tripwire, not a gate.)
    Paste the token when the check asks; do not export it. A token exported in your shell is
    not used (the check starts again without it), and only the claude process gets the pasted
-   one (in the bypass probe, its commands too). `/proc` still keeps the start environment of your shell and of the check's first start,
+   one (in the bypass probe, also what it starts: its commands, phiward's hook and the made-up
+   MCP server). `/proc` still keeps the start environment of your shell and of the check's first start,
    which the session's scan can see: such a run may FAIL for them, and the check warns. The check's home folder and its judge's folder are removed at the end, also
    after Ctrl-C, SIGTERM or a closed terminal; if one cannot be removed, the check names it and
    exits non-zero. A `kill -9` of `check.sh` or `launch.py` skips that: the session may keep

@@ -3,7 +3,7 @@ it needs, the credential from the first line of stdin only, as check.sh passes t
 its prompt (never the environment, argv or a file; a line ANTHROPIC_API_KEY=VALUE names an API
 key), Claude Code's own credential scrub for its commands (off with --no-scrub, for the bypass
 probe only: with the scrub, Claude Code does not run a session in bypassPermissions mode; the
-session's commands then have the token in their environment), no auto-update. A watchdog stops it.
+session's commands, hooks and MCP server then have the token in their environment), no auto-update. A watchdog stops it.
 The session writes into a pipe; launch.py writes RUN_DIR/stream.jsonl itself once the session
 is stopped. However it ends (normally, the watchdog, SIGINT, SIGTERM or SIGHUP), it stops the
 session's process group, and records only whether the token was there: RUN_DIR/token-seen (in the
