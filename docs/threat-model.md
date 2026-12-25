@@ -1190,7 +1190,8 @@ still work.
     repository (confirmed). Only hooks that 0.2.0b3 or older wrote have it: `phiward git-hook
     install` replaces them with hooks that run `phiward` from the `PATH` only.
 14. <a id="gap-14"></a>**Programs and their settings**: on Linux, Claude Code's own sandbox runs the first `bwrap` and
-    `socat` on its PATH, found again for each command (confirmed; phiward's own sandbox runs only
+    `socat` on its PATH, found again for each command (confirmed; 2.1.346 and newer runs the
+    system's `bwrap` when there is one, measured, and the hook judges the PATH all the same; phiward's own sandbox runs only
     the system one). The hook now judges them: a PATH folder the agent can change on the way to
     them (each link on the way included), an entry it cannot look at, a second name, a `lib/`
     the agent can change, a library in `lib/` or `lib64/` (or a link there that leads out of

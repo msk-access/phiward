@@ -256,6 +256,100 @@ def test_the_probe_uses_its_own_socket_not_a_listed_one(tree, lin, sysctl, sock)
     assert sock not in run.calls[1][0]
 
 
+# --- which bubblewrap runs: Claude Code 2.1.346 and newer start the system's, whatever PATH says
+# (measured on RHEL 8 with 2.1.345, 2.1.346, 2.1.352 and 2.1.358, December 2026)
+
+@pytest.fixture
+def system(tree, lin, monkeypatch):
+    """A system bubblewrap that is not the first on PATH."""
+    p = _prog(tree / "usr" / "bin", "bwrap")
+    monkeypatch.setattr(machine, "system_bwrap", lambda: str(p))
+    return str(p)
+
+
+def _version(monkeypatch, v):
+    monkeypatch.setattr(claude_settings, "claude_version", lambda **k: v)
+
+
+@pytest.mark.parametrize("version, runs_system", [
+    ((2, 1, 345), False), ((2, 1, 346), True), ((2, 1, 358), True)])
+def test_the_probe_runs_the_bubblewrap_that_claude_code_runs(tree, lin, system, sysctl,
+                                                             monkeypatch, version, runs_system):
+    _version(monkeypatch, version)
+    run = runner(0, 1)
+    row = _mode_a(tree, run, sysctl)
+    want = system if runs_system else str(lin / "bin" / "bwrap")
+    assert {c[0][0] for c in run.calls} == {os.path.realpath(want)}
+    assert row.answer == "no"
+    assert (system in row.text) == runs_system, row
+    # ~/claude-env would not run there: the step names the ways that work
+    assert ("make ~/claude-env" in row.step) != runs_system, row
+    assert ("dnf update bubblewrap" in row.step) == runs_system, row
+    assert machine.is_no_step(row.step)
+
+
+def test_a_claude_env_that_works_today_stays_yes_and_says_what_an_update_changes(
+        tree, lin, system, sysctl, monkeypatch):
+    _version(monkeypatch, (2, 1, 345))
+    row = _mode_a(tree, runner(0, 0, 0), sysctl)
+    assert row.answer == "yes" and "2.1.346" in row.step and system in row.step, row
+
+
+@pytest.mark.parametrize("path_hides, system_hides, answer", [
+    (True, False, "unknown"), (False, True, "unknown"), (False, False, "no"), (True, True, "yes")])
+def test_with_no_version_only_two_equal_answers_count(tree, lin, system, sysctl, monkeypatch,
+                                                      path_hides, system_hides, answer):
+    # a `claude` in a folder others may write is not asked its version: a ~/claude-env that may
+    # work is not called unable (install would refuse), nor is it called fine
+    _version(monkeypatch, None)
+    ok = {os.path.realpath(lin / "bin" / "bwrap"): path_hides,
+          os.path.realpath(system): system_hides}
+
+    def run(cmd, **k):
+        return _done(0 if "/dev/null" not in cmd or ok[cmd[0]] else 1, "FAKE-err")
+    row = _mode_a(tree, run, sysctl)
+    assert row.answer == answer, row
+    if answer == "unknown":
+        assert "claude --version" in row.step, row
+    if answer == "no":
+        assert row.step == machine.NO_STEP_ARM, row
+
+
+def test_a_no_of_the_only_bubblewrap_never_offers_the_env_to_a_new_claude(tree, lin, sysctl,
+                                                                          monkeypatch):
+    # the usual new user: the system's old bubblewrap is also the first on PATH
+    monkeypatch.setattr(machine, "system_bwrap", lambda: str(lin / "bin" / "bwrap"))
+    for version, step in (((2, 1, 345), machine.NO_STEP), ((2, 1, 346), machine.NO_STEP_ARM),
+                          (None, machine.NO_STEP_ARM)):
+        _version(monkeypatch, version)
+        assert _mode_a(tree, runner(0, 1), sysctl).step == step, version
+
+
+def test_the_systems_bubblewrap_first_on_path_asks_no_version_for_a_yes(tree, lin, sysctl,
+                                                                         monkeypatch):
+    monkeypatch.setattr(machine, "system_bwrap", lambda: str(lin / "bin" / "bwrap"))
+
+    def ask(**k):
+        raise AssertionError("asked the version")
+    monkeypatch.setattr(claude_settings, "claude_version", ask)
+    assert _mode_a(tree, runner(0, 0, 0), sysctl).answer == "yes"
+
+
+def test_a_bubblewrap_the_managed_settings_name_is_unknown(tree, lin, sysctl, monkeypatch):
+    real = claude_settings.levels
+    monkeypatch.setattr(claude_settings, "levels", lambda *a, **k: [
+        ("managed", "/FAKE/managed.json", {"sandbox": {"bwrapPath": "/FAKE/bwrap"}})]
+        + list(real(*a, **k)))
+    row = _mode_a(tree, never, sysctl)
+    assert row.answer == "unknown" and "sandbox.bwrapPath" in row.text, row
+
+
+def test_a_missing_socat_has_its_own_step_where_the_systems_bubblewrap_runs(tree, lin, system):
+    (lin / "bin" / "socat").unlink()
+    row = machine.socat(str(tree / "repo"), str(tree / "home"), "no")
+    assert row.answer == "no" and row.step == machine.SOCAT_STEP, row
+
+
 def test_listed_sockets_are_the_settings_entries_that_are_sockets_here(tree, lin, sock):
     plain = tree / "home" / "FAKE-file"
     plain.write_text("x")

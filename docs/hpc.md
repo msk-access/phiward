@@ -378,14 +378,23 @@ What the node needs:
   9.0-9.6's 0.4.1 and later RHEL 9 builds are not measured; phiward checks the machine itself. The version number does not tell, so
   phiward asks the bubblewrap itself: setup's first screen, `phiward doctor` and
   `install claude --write` run the bubblewrap Claude Code runs on a socket phiward makes for
-  it. Where it cannot, install writes nothing and names `phiward setup`. Your ways, best first:
+  it. Where it cannot, install writes nothing and names `phiward setup`.
+
+  Claude Code 2.1.346 and newer runs the system's bubblewrap when there is one, whatever is first
+  on PATH (measured on RHEL 8). So where the system has an old one, way 2 helps only Claude Code
+  2.1.345 and older. An update of Claude Code can turn a "yes" into a "no": run `phiward doctor`
+  after one. setup and install read your Claude Code's version, and offer only what works with it.
+
+  Your ways, best first:
+
   1. the admins run `dnf update bubblewrap`;
-  2. `phiward setup` makes `~/claude-env` with a newer bubblewrap from conda-forge, without
+  2. for Claude Code 2.1.345 and older, or a node with no system bubblewrap: `phiward setup`
+     makes `~/claude-env` with a newer bubblewrap from conda-forge, without
      admin rights, on x86_64 only (a minute or two; it downloads the pinned micromamba itself
      when it is missing; [setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
      One `~/claude-env` serves every node that shares the home folder. A node with no
      internet gets it from a bundle ([below](#no-internet-on-the-node-the-bundle));
-  3. the last resort, when neither works (no internet, for one): setup offers `[shell]
+  3. the last resort, when neither works: setup offers `[shell]
      old_bubblewrap` in your user config ([configuration.md](configuration.md#shell)). The
      sockets then leave the sandbox's lists and the permission rules on every Linux node of
      this home (the hook still refuses a file tool that names them), and only Claude Code's
@@ -548,7 +557,8 @@ compute node (2026-11-25, with 0.2.0b2) every Mode A line passed; the gateway re
 Landlock), as documented, so the check's verdict was INCONCLUSIVE for the gateway and for
 doctor's Landlock warning. Since 0.2.0b3, `install` refuses a bubblewrap that cannot hide a
 socket, such as RHEL 8's 0.4.0, so on such a node give the check the bubblewrap of
-`~/claude-env`: SBX_TOOLS may hold `bwrap` and `socat`, and `~/claude-env/sandbox-bin` holds
+`~/claude-env`, and a Claude Code of 2.1.345 or older (a newer one runs the node's own
+bubblewrap, so `install` refuses there): SBX_TOOLS may hold `bwrap` and `socat`, and `~/claude-env/sandbox-bin` holds
 both. `install` and the sessions then find that bwrap first, as in your own shell. To run it,
 as an interactive job:
 

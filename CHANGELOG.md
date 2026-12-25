@@ -231,6 +231,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - `install claude` writes no `denyWrite` entry inside another one. On Linux, a missing file named
   inside a read-only folder (`~/.config/phiward/pinned.toml`) could stop Claude Code's sandbox, so
   every Bash call failed ("bwrap: Can't create file ...: Read-only file system").
+- On Linux, `setup`, `install`, `doctor` and the session note check the bubblewrap that Claude
+  Code really runs. Claude Code 2.1.346 and newer runs the system's one when there is one, whatever
+  is first on PATH. On RHEL 8 with an old system bubblewrap, phiward called the one in
+  `~/claude-env` fine while every Bash call failed. Now setup offers `[shell] old_bubblewrap`
+  there, and names the admins' `dnf update bubblewrap`. With Claude Code 2.1.345 or older,
+  `~/claude-env` works as before, and doctor says what an update changes.
 - After an upgrade, a broker that still runs the old code refuses each request and names the step
   (`(cd ~ && phiward broker --service --write)`, or stop and start `phiward broker`). It takes a
   fingerprint of phiward's code when it starts. A broker of 0.2.0b3 or older cannot do this: when

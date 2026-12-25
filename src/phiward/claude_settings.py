@@ -817,14 +817,21 @@ VERSION_DENY_PROMPTS = (2, 1, 319)  # permissions.denyInsteadOfPrompting
 VERSION_HOOK_ARGS = (2, 1, 295)
 
 
+# Linux: from here on its sandbox starts the system's bwrap, when there is one, whatever comes
+# first on PATH (measured; an older one takes the first on PATH). socat: the same by its changelog
+VERSION_SYSTEM_BWRAP = (2, 1, 346)
+
+
 def version_text(version: Tuple[int, int, int]) -> str:
     return ".".join(map(str, version))
 
 
-def claude_version() -> Optional[Tuple[int, int, int]]:
-    """The installed Claude Code's version (`claude --version`), or None when it cannot tell."""
+def claude_version(timeout: float = 20) -> Optional[Tuple[int, int, int]]:
+    """The installed Claude Code's version (`claude --version`), or None when it cannot tell
+    (also when it does not answer in `timeout` seconds)."""
     import re
     import shutil
+    import signal
     import subprocess
     from phiward import service
     # never a `claude` the agent could have planted: the PATH folders the broker searches, but
@@ -836,10 +843,24 @@ def claude_version() -> Optional[Tuple[int, int, int]]:
     if not exe:
         return None
     try:
-        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=20,
-                             stdin=subprocess.DEVNULL).stdout
-    except (OSError, subprocess.SubprocessError):
+        p = subprocess.Popen([exe, "--version"], stdin=subprocess.DEVNULL, text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+    except OSError:
         return None
+    out = None
+    try:
+        out = p.communicate(timeout=timeout)[0]
+    except (subprocess.SubprocessError, ValueError):
+        return None
+    finally:
+        if out is None:  # a wrapper's own child too: it would hold the pipe past the timeout
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+        p.stdout.close()
+        p.wait()
     m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", out)
     return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
 

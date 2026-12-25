@@ -1497,7 +1497,8 @@ says what to do.
 SETUP_STEP = ("run `phiward setup` in your own terminal: it offers ~/claude-env with a "
               "bubblewrap that hides a socket (a minute or two)")
 # aarch64: setup makes no ~/claude-env there (x86_64 only), and old_bubblewrap counts there (it
-# counts on x86_64 and aarch64: hidden.sockets_blocked)
+# counts on x86_64 and aarch64: hidden.sockets_blocked). Also where Claude Code runs the system's
+# bubblewrap, which ~/claude-env does not change (machine.NO_STEP_ARM)
 ARM_STEP = ("run `phiward setup` in your own terminal: it offers [shell] old_bubblewrap, the last "
             "resort. Or run the agent on your laptop and use `phiward run --remote`, or ask the "
             "admins to run `dnf update bubblewrap`")
@@ -1533,6 +1534,8 @@ def machine_check(cfg: config.Config, project: str, home: str) -> int:
         on_path = [os.path.normpath(d) for d in os.environ.get("PATH", "").split(":") if d]
         step = NEW_SHELL_STEP if (os.path.isfile(os.path.join(sb, "bwrap"))
                                   and os.path.normpath(sb) not in on_path) else _refusal_step()
+        if row.step == machine.NO_STEP_ARM:  # the bwrap in ~/claude-env would not run
+            step = ARM_STEP
         print(f"install refused: {row.text}: wired, every shell command of a Claude Code session "
               f"would fail. Next: {step}. Nothing was written.", file=sys.stderr)
         return 2

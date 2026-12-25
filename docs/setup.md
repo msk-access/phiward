@@ -48,7 +48,8 @@ Later: [change the setup](#change-the-setup),
   Code's own sandbox (Mode A) also needs bubblewrap and `socat`; `install` sets
   `failIfUnavailable`, so without them Claude Code stops at start instead of running commands
   unsandboxed. `doctor` checks both. Claude Code's sandbox runs the first `bwrap` and `socat`
-  on its PATH, found again for each command. So no folder the agent can write may come before
+  on its PATH, found again for each command (2.1.346 and newer runs the system's own first, when
+  there is one). So no folder the agent can write may come before
   them: deactivate a project's environment (`.venv`, conda) before you start Claude Code, or the
   hook refuses every Bash call. On every platform, this holds for every entry of Claude
   Code's PATH, not only those before bwrap: start Claude Code with no project folder on PATH
@@ -213,6 +214,9 @@ On Linux, setup's first screen says what works here before it asks anything:
   it can hide a socket, on a socket phiward makes for it in a private folder: the sandbox's
   lists hold the Docker and Kerberos KCM sockets. "No" means Claude Code's sandbox would fail
   each Bash command where one of them exists, and `install claude --write` refuses here.
+  Claude Code 2.1.346 and newer runs the system's `bwrap` when there is one, an older one the
+  first on PATH, so phiward reads `claude --version` where the two differ. When it cannot, and
+  the two give different answers, the row says "unknown".
   phiward never reads the version: some RHEL 8 builds that say 0.4.0 hide a socket, others do
   not.
 - **socat:** yes or no: is there a `socat` on the PATH Mode A's row reads (the `env.PATH` of
@@ -266,7 +270,10 @@ When Mode A is "no" because the bubblewrap here cannot hide a socket (bubblewrap
 before 0.4.0-3.el8_10 on RHEL 8; RHEL 9.0-9.6's 0.4.1 is not measured, and phiward checks the
 machine itself), or there is no `bwrap`, setup asks
 "Fix it now?" on x86_64. (The admins' `dnf update bubblewrap` fixes it for every user.) On
-other machines setup makes no env: on aarch64 the row's step names `[shell] old_bubblewrap`,
+other machines setup makes no env, and neither does it where Claude Code 2.1.346 or newer finds
+an old system bubblewrap: it would run that one, not the env's. There setup offers `[shell]
+old_bubblewrap` ([hpc.md](hpc.md#claude-code-on-the-login-node)), after "Add socat now?" when
+socat is missing. On aarch64 the row's step names `[shell] old_bubblewrap`,
 `phiward run --remote` and the admins' update; elsewhere only the last two. The env it makes holds socat too. When Mode A
 is "yes" and only `socat` is missing, setup asks "Add socat now?" instead: the same steps, but
 the env holds only `socat`, and your bubblewrap stays the one Claude Code runs. Both questions
@@ -422,7 +429,7 @@ row's step (the fix, or a newer bubblewrap), or run the agent on another machine
 `phiward run --remote` to reach this one. When the env is there and Mode A is still "no", the
 step is to put `~/claude-env/sandbox-bin` first on the PATH Claude Code runs with (your shell's
 start file, and `env.PATH` in Claude Code's settings if they set one), open a new shell and run
-setup again.
+setup again. (Not where Claude Code runs the system's bubblewrap: there it is the row's step.)
 Once Mode A works, run setup again. "Unknown" wires as before.
 
 ### Run setup again: only fix this machine (Linux)

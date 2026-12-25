@@ -113,7 +113,8 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
      make for it on a second volume).
    - `SBX_TOOLS` names a folder for socat, when the system has none (a cluster). It may also
      hold `bwrap`, for a node whose own bubblewrap cannot hide a socket: give it
-     `~/claude-env/sandbox-bin`, which `phiward setup` makes with both. It may hold nothing
+     `~/claude-env/sandbox-bin`, which `phiward setup` makes with both (Claude Code 2.1.346 and
+     newer runs the node's own all the same: use 2.1.345 or older there). It may hold nothing
      else, so it cannot stand in for `git` or `sh`. The check puts it on the PATH of `install`
      and of the sessions, after its own bin folders, before the system folders. So `install`
      judges and probes its bwrap as on your own machine, and the check prints the bwrap on
