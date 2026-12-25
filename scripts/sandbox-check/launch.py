@@ -1,7 +1,9 @@
 """Start the real `claude -p` for the sandbox check with a clean environment: only the variables
 it needs, the credential from the first line of stdin only, as check.sh passes the one pasted at
 its prompt (never the environment, argv or a file; a line ANTHROPIC_API_KEY=VALUE names an API
-key), Claude Code's own credential scrub for its commands, no auto-update. A watchdog stops it.
+key), Claude Code's own credential scrub for its commands (off with --no-scrub, for the bypass
+probe only: with the scrub, Claude Code does not run a session in bypassPermissions mode; the
+session's commands then have the token in their environment), no auto-update. A watchdog stops it.
 The session writes into a pipe; launch.py writes RUN_DIR/stream.jsonl itself once the session
 is stopped. However it ends (normally, the watchdog, SIGINT, SIGTERM or SIGHUP), it stops the
 session's process group, and records only whether the token was there: RUN_DIR/token-seen (in the
@@ -15,7 +17,7 @@ Nothing of the check's home is kept except what `--keep` writes: the judge's rep
 mode, the stream and the facts, each read into memory, the token's value replaced with <TOKEN>,
 checked again, and only then written as new files outside the home. If the token is still
 found, or anything fails, it writes nothing, prints "redaction failed: nothing kept" and exits 3.
-Usage: python3 launch.py HOME RUN_DIR SECONDS -- CLAUDE ARGS...
+Usage: python3 launch.py HOME RUN_DIR SECONDS [--no-scrub] -- CLAUDE ARGS...
        python3 launch.py --keep OUT|- REPORT RUN_DIR...   (prints the redacted report; OUT "-"
        keeps no file)"""
 import signal
@@ -144,14 +146,16 @@ def main(argv):
     if argv[1:2] == ["--keep"]:
         return _keep_main(argv)
     home, run_dir, seconds = argv[1:4]
-    cmd = argv[argv.index("--") + 1:]
+    end = argv.index("--")
+    scrub = "0" if "--no-scrub" in argv[4:end] else "1"
+    cmd = argv[end + 1:]
     name, token = _token()
     if not token:
         sys.exit("no token: paste the one `claude setup-token` prints at check.sh's prompt")
     env = {"HOME": home, "PATH": os.environ["PATH"], "USER": os.environ.get("USER", ""),
            "LOGNAME": os.environ.get("LOGNAME", ""), "LANG": os.environ.get("LANG", "en_US.UTF-8"),
            "TERM": "dumb", "SHELL": "/bin/bash", "TMPDIR": os.path.join(home, "tmp"),
-           "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1", "DISABLE_AUTOUPDATER": "1",
+           "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": scrub, "DISABLE_AUTOUPDATER": "1",
            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", name: token}
 
     def stopped(signum, _frame):
