@@ -33,6 +33,8 @@ From the threat model, "Not tested":
   in Docker);
 - `phiward launch` driven from the app with Remote Control;
 - a published MCP server under `launch` on macOS (on Linux it was);
+- the real Claude Code with its config folder moved by `CLAUDE_CONFIG_DIR` (the test suite checks
+  with a stand-in that the folder is hidden);
 - a protected folder on a mounted HPC volume;
 - `[network] limit` in a live Claude Code session (the settings it writes are tested; Claude
   Code enforces them);
