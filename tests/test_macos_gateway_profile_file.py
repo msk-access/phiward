@@ -386,7 +386,7 @@ def test_the_wiring_denies_reads_and_writes_of_the_profiles_folder(tree):
     w = install.wiring(cfg)
     fs = w["sandbox"]["filesystem"]
     assert any(d.endswith("/.phiward/profiles") for d in fs["denyRead"]), fs["denyRead"]
-    assert any(d.endswith("/.phiward/profiles") for d in fs["denyWrite"]), fs["denyWrite"]
+    assert helpers.write_denied(w, os.path.join(os.environ["HOME"], ".phiward", "profiles"))
     deny = w["permissions"]["deny"]
     for rule in ("Read(~/.phiward/profiles)", "Read(~/.phiward/profiles/**)",
                  "Edit(~/.phiward/profiles)", "Edit(~/.phiward/profiles/**)"):

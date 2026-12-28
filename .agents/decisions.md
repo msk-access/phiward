@@ -69,7 +69,8 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 - **`[shell] old_bubblewrap`: the last resort, user config only, no end date.** It takes the
   sockets out of the lists, only on Linux x86_64 and aarch64 (`hidden.sockets_blocked`); doctor
   lists it as ignored elsewhere. setup offers it only after `~/claude-env` was declined or
-  could not be made and only when the probe says no (never for a missing bwrap), and writes it
+  could not be made, or where it is no fix (Claude Code 2.1.346 and newer runs the system's
+  bwrap when there is one), and only when the probe says no (never for a missing bwrap), and writes it
   in the config diff before the wiring. Each session start and doctor name what it costs; on a
   node whose bubblewrap hides a socket, doctor and setup offer its removal.
 - **A group may not write the bwrap the sandbox runs, unless the user accepts it.** Group write

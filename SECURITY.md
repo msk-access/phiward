@@ -15,4 +15,4 @@ patient data. Say what you ran, what you expected and what happened.
 The known limits are stated in [docs/threat-model.md](docs/threat-model.md): a limit listed there
 is known, but a better fix is still welcome.
 
-Supported: the latest release. phiward is a beta; fixes go into the next release.
+Supported: the latest release. Fixes go into the next release.

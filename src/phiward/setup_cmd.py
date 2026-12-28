@@ -738,7 +738,7 @@ def _offer_fix(ask: Ask, row: Any, env: Dict[str, str]) -> Optional[bool]:
     offer to make ~/claude-env (claude_env), then the PATH line. None: nothing to offer; True:
     the env is ready."""
     from phiward import machine
-    if _FAILED or not _env_here() or row is None or not (
+    if _FAILED or not _env_here() or row is None or row.step == machine.NO_STEP_ARM or not (
             row.answer == "no" and (machine.is_no_step(row.step) or
                                     row.step == machine.NEEDS_STEP)):
         return None  # (making the env failed in this run already: not offered again)
@@ -754,10 +754,19 @@ def _env_here() -> bool:
     return hidden.arch() == "x86_64"
 
 
+def _system_runs(row: Any) -> bool:
+    """Whether Mode A is no because Claude Code runs the system's bubblewrap, on a machine where
+    setup can make ~/claude-env: its bubblewrap would not run, its socat would."""
+    from phiward import machine
+    return row is not None and row.step == machine.NO_STEP_ARM and _env_here()
+
+
 def _offer_socat(ask: Ask, mode_a: Any, socat: Any, env: Dict[str, str]) -> Optional[bool]:
     """When Mode A is yes and there is no socat on its PATH, offer `~/claude-env` with socat
-    only. Mode A no: `_offer_fix`'s env holds socat already. unknown: nothing to offer."""
-    if mode_a is None or socat is None or mode_a.answer != "yes" or socat.answer != "no":
+    only; also when Mode A is no and that env is no fix for it (`_system_runs`). Another no:
+    `_offer_fix`'s env holds socat already. unknown: nothing to offer."""
+    if mode_a is None or socat is None or socat.answer != "no" or not (
+            mode_a.answer == "yes" or _system_runs(mode_a)):
         return None
     ask.say("")
     ask.say("setup can fix this: it makes ~/claude-env with socat from conda-forge, no admin "
@@ -890,15 +899,15 @@ def _group_screen(ask: Ask, prefix: str, groups: Tuple[str, ...], choices: List[
 
 
 def _offer_old(ask: Ask, row: Any) -> None:
-    """After ~/claude-env was declined or could not be made, and the bubblewrap here cannot hide
-    a socket (never when there is none): `[shell] old_bubblewrap`, the last resort, where it
-    counts (`hidden.sockets_blocked`)."""
+    """After ~/claude-env was declined, could not be made or is no fix (`_system_runs`), and the
+    bubblewrap here cannot hide a socket (never when there is none): `[shell] old_bubblewrap`,
+    the last resort, where it counts (`hidden.sockets_blocked`)."""
     from phiward import hidden, machine
     if row is None or row.answer != "no" or not machine.is_no_step(row.step) or \
             not hidden.sockets_blocked():
         return
     ask.say("")
-    if _FAILED and _env_here():  # elsewhere setup makes no env at all
+    if _FAILED and _env_here() and not _system_runs(row):  # elsewhere setup makes no env at all
         ask.say("First choice: run `phiward setup` on a node with internet that shares this "
                 "home; ~/claude-env made there works here too.")
         ask.say("")
@@ -1017,7 +1026,9 @@ def _machine(ask: Ask, home: str, env: Dict[str, str],
     or failed ~/claude-env, `[shell] old_bubblewrap`; where it counts and the probe says yes,
     its removal. After an accepted group no check runs here: `_finish` checks after the write.
     Returns the last Mode A row, the gateway's and the launchers', and whether a fix ran."""
-    from phiward import claude_env, machine
+    from phiward import claude_env, install, machine
+    folder = install.claude_folder_lines()  # before anything reads `claude --version`
+    _WRITES.extend(ln for ln in folder if ln.startswith("made "))  # a chmod: the stop's list
     found = _found_path_line(env)
     row, so = _check_again(home, _FIXED[0] if found else "")
     gw, la = machine.gateway(), machine.launchers()
@@ -1026,11 +1037,8 @@ def _machine(ask: Ask, home: str, env: Dict[str, str],
         ask.say(f"Your start file {found} puts ~/claude-env/sandbox-bin first on PATH, so setup "
                 "checks with the PATH a new shell has.")
     _show_rows(ask, machine.render([row, so, gw, machine.mode_b(gw, la), la]))
-    from phiward import install
-    for ln in install.claude_folder_lines():  # before anything reads `claude --version`
+    for ln in folder:
         ask.say(ln)
-        if ln.startswith("made "):  # a chmod: the stop's list names it
-            _WRITES.append(ln)
     offered: List[str] = []
     fixed = False
     for _round in range(3):
@@ -1055,9 +1063,10 @@ def _machine(ask: Ask, home: str, env: Dict[str, str],
     if _READY and not _FIXED:  # what the wiring judges: the PATH a new shell has
         row = machine.mode_a("", home)
     data = data or {}
-    if ("env" in offered or _FAILED or not _env_here()) and not _READY and not _old_counts(data):
+    if (_system_runs(row) or ("env" in offered or _FAILED or not _env_here()) and not _READY) \
+            and not _old_counts(data):
         _offer_old(ask, row)
-    elif row is not None and row.answer == "yes" and _old_counts(data):
+    elif row is not None and row.answer == "yes" and not row.step and _old_counts(data):
         _offer_drop_old(ask, row)
     return row, gw, la, fixed
 
@@ -1822,6 +1831,8 @@ def _not_wired_step(row: Any) -> str:
     # the env is there and Mode A's step is the fix setup offers: the PATH is what is left (the
     # start file, or env.PATH in Claude Code's settings). Another step (the line is there, Mode A
     # is no for another reason): that step.
+    if _system_runs(row):
+        return row.step
     own = machine.is_no_step(row.step) or row.step == machine.NEEDS_STEP
     if _READY and (not _FIXED or own):
         return ("put ~/claude-env/sandbox-bin first on the PATH Claude Code runs with (your "

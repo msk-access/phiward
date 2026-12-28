@@ -588,15 +588,20 @@ def _paths(levels_, project: str, home: str, env, key: str, deny: bool) -> List[
     return out
 
 
+def _held(p: str, folder: str) -> bool:
+    """`_inside` for a `p` that is already in the file system's own spelling. The text is compared
+    first, so the disk is walked only for an entry that names `p`: the hook compares every hidden
+    path with every deny entry, and a walk for each pair took longer than a hook may."""
+    from phiward import pathid
+    return (p == folder or p.startswith(folder.rstrip("/") + "/")) and pathid.canon(folder) == folder
+
+
 def _inside(p: str, folder: str) -> bool:
     """Whether the deny entry `folder` covers `p`. "Covered" relaxes the hook, so this is
     strict: the entry counts only when it is written in the file system's own spelling (the one
     the kernel compares), and `p`, in that spelling, is it or inside it."""
     from phiward import pathid
-    if pathid.canon(folder) != folder:
-        return False
-    p = pathid.canon(p)
-    return p == folder or p.startswith(folder.rstrip("/") + "/")
+    return _held(pathid.canon(p), folder)
 
 
 def _spell(p: str) -> List[str]:
@@ -604,15 +609,18 @@ def _spell(p: str) -> List[str]:
 
 
 def _covers(deny: Sequence[str], root: str) -> bool:
-    return any(_inside(s, d) for s in _spell(root) for d in deny)
+    from phiward import pathid
+    return any(_held(c, d) for c in map(pathid.canon, _spell(root)) for d in deny)
 
 
 def _reopened(root: str, deny: Sequence[str], allow: Sequence[str]) -> bool:
     """Whether an allowRead entry re-opens part of `root`: the allow overlaps the root and is
     not wider than the narrowest deny that covers the root. A glob entry re-opens it when it can
     match the root or a path inside it."""
+    from phiward import pathid
     for s in _spell(root):
-        covering = [d for d in deny if _inside(s, d)]
+        canon = pathid.canon(s)
+        covering = [d for d in deny if _held(canon, d)]
         if not covering:
             continue
         narrowest = max(covering, key=len)
@@ -809,14 +817,21 @@ VERSION_DENY_PROMPTS = (2, 1, 319)  # permissions.denyInsteadOfPrompting
 VERSION_HOOK_ARGS = (2, 1, 295)
 
 
+# Linux: from here on its sandbox starts the system's bwrap, when there is one, whatever comes
+# first on PATH (measured; an older one takes the first on PATH). socat: the same by its changelog
+VERSION_SYSTEM_BWRAP = (2, 1, 346)
+
+
 def version_text(version: Tuple[int, int, int]) -> str:
     return ".".join(map(str, version))
 
 
-def claude_version() -> Optional[Tuple[int, int, int]]:
-    """The installed Claude Code's version (`claude --version`), or None when it cannot tell."""
+def claude_version(timeout: float = 20) -> Optional[Tuple[int, int, int]]:
+    """The installed Claude Code's version (`claude --version`), or None when it cannot tell
+    (also when it does not answer in `timeout` seconds)."""
     import re
     import shutil
+    import signal
     import subprocess
     from phiward import service
     # never a `claude` the agent could have planted: the PATH folders the broker searches, but
@@ -828,10 +843,24 @@ def claude_version() -> Optional[Tuple[int, int, int]]:
     if not exe:
         return None
     try:
-        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=20,
-                             stdin=subprocess.DEVNULL).stdout
-    except (OSError, subprocess.SubprocessError):
+        p = subprocess.Popen([exe, "--version"], stdin=subprocess.DEVNULL, text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+    except OSError:
         return None
+    out = None
+    try:
+        out = p.communicate(timeout=timeout)[0]
+    except (subprocess.SubprocessError, ValueError):
+        return None
+    finally:
+        if out is None:  # a wrapper's own child too: it would hold the pipe past the timeout
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+        p.stdout.close()
+        p.wait()
     m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", out)
     return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
 

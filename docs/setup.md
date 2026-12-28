@@ -48,7 +48,8 @@ Later: [change the setup](#change-the-setup),
   Code's own sandbox (Mode A) also needs bubblewrap and `socat`; `install` sets
   `failIfUnavailable`, so without them Claude Code stops at start instead of running commands
   unsandboxed. `doctor` checks both. Claude Code's sandbox runs the first `bwrap` and `socat`
-  on its PATH, found again for each command. So no folder the agent can write may come before
+  on its PATH, found again for each command (2.1.346 and newer runs the system's own first, when
+  there is one). So no folder the agent can write may come before
   them: deactivate a project's environment (`.venv`, conda) before you start Claude Code, or the
   hook refuses every Bash call. On every platform, this holds for every entry of Claude
   Code's PATH, not only those before bwrap: start Claude Code with no project folder on PATH
@@ -66,7 +67,7 @@ Install a release from PyPI with `uv` (to get `uv` itself:
 `curl -LsSf https://astral.sh/uv/install.sh | sh`, or `brew install uv`):
 
 ```bash
-(umask 022; uv tool install --python-preference only-managed phiward==0.2.0b3)
+(umask 022; uv tool install --python-preference only-managed phiward==0.2.0)
 ```
 
 The `umask 022` keeps the new folders writable by you alone, also where your umask is 002 (common
@@ -75,7 +76,7 @@ on a cluster): phiward's self-check refuses a folder a group may write.
 Or with `pipx`:
 
 ```bash
-(umask 022; pipx install phiward==0.2.0b3)
+(umask 022; pipx install phiward==0.2.0)
 ```
 
 To move to a new release, install it again by its version, with the same `umask 022`. With
@@ -93,8 +94,8 @@ install without a pin. After the new release is installed:
 3. In each repository that has phiward's git hooks, run `phiward git-hook install` again, so the
    hooks get the new text ([Git hooks](#git-hooks)).
 
-Name the version: a beta is not chosen without it. The same release from its GitHub tag, without
-PyPI: `(umask 022; uv tool install git+https://github.com/msk-access/phiward@v0.2.0b3)`. Pin a version or a tag;
+The same release from its GitHub tag, without
+PyPI: `(umask 022; uv tool install git+https://github.com/msk-access/phiward@v0.2.0)`. Pin a version or a tag;
 do not install a branch. Use `uv tool` or `pipx`: they give phiward a Python folder of its own.
 phiward protects the folder of the Python that runs it (the agent may not write there, or it could
 change what the broker runs), so an install into a shared environment (a conda base, a project's
@@ -114,10 +115,10 @@ PyPI keeps a signed statement, an attestation, for each file of a release: which
 GitHub workflow published it. This command checks the statement and the file's hash:
 
 ```bash
-uvx pypi-attestations verify pypi --repository https://github.com/msk-access/phiward pypi:phiward-0.2.0b3-py3-none-any.whl
+uvx pypi-attestations verify pypi --repository https://github.com/msk-access/phiward pypi:phiward-0.2.0-py3-none-any.whl
 ```
 
-It prints `OK: phiward-0.2.0b3-py3-none-any.whl`. When the file came from another repository it
+It prints `OK: phiward-0.2.0-py3-none-any.whl`. When the file came from another repository it
 prints `Verification failed` and the repository's name: do not install that release, and
 [report it](https://github.com/msk-access/phiward/security).
 
@@ -213,6 +214,9 @@ On Linux, setup's first screen says what works here before it asks anything:
   it can hide a socket, on a socket phiward makes for it in a private folder: the sandbox's
   lists hold the Docker and Kerberos KCM sockets. "No" means Claude Code's sandbox would fail
   each Bash command where one of them exists, and `install claude --write` refuses here.
+  Claude Code 2.1.346 and newer runs the system's `bwrap` when there is one, an older one the
+  first on PATH, so phiward reads `claude --version` where the two differ. When it cannot, and
+  the two give different answers, the row says "unknown".
   phiward never reads the version: some RHEL 8 builds that say 0.4.0 hide a socket, others do
   not.
 - **socat:** yes or no: is there a `socat` on the PATH Mode A's row reads (the `env.PATH` of
@@ -266,7 +270,10 @@ When Mode A is "no" because the bubblewrap here cannot hide a socket (bubblewrap
 before 0.4.0-3.el8_10 on RHEL 8; RHEL 9.0-9.6's 0.4.1 is not measured, and phiward checks the
 machine itself), or there is no `bwrap`, setup asks
 "Fix it now?" on x86_64. (The admins' `dnf update bubblewrap` fixes it for every user.) On
-other machines setup makes no env: on aarch64 the row's step names `[shell] old_bubblewrap`,
+other machines setup makes no env, and neither does it where Claude Code 2.1.346 or newer finds
+an old system bubblewrap: it would run that one, not the env's. There setup offers `[shell]
+old_bubblewrap` ([hpc.md](hpc.md#claude-code-on-the-login-node)), after "Add socat now?" when
+socat is missing. On aarch64 the row's step names `[shell] old_bubblewrap`,
 `phiward run --remote` and the admins' update; elsewhere only the last two. The env it makes holds socat too. When Mode A
 is "yes" and only `socat` is missing, setup asks "Add socat now?" instead: the same steps, but
 the env holds only `socat`, and your bubblewrap stays the one Claude Code runs. Both questions
@@ -364,8 +371,8 @@ the acceptance counted, and wires Claude Code only when Mode A is not "no". When
 fixes. When you do not confirm the write, the acceptance is dropped and nothing runs that
 bubblewrap.
 
-When ~/claude-env is declined or cannot be made (not when it is made and only the PATH line is
-declined), and the bubblewrap here cannot hide a socket
+When ~/claude-env is declined, cannot be made or would not help (Claude Code 2.1.346 or newer
+with an old system bubblewrap), but not when it is made and only the PATH line is declined, and the bubblewrap here cannot hide a socket
 (never when there is no `bwrap`), setup offers the last resort, `[shell] old_bubblewrap`
 ([configuration.md](configuration.md#shell)), default No. When the download failed on x86_64,
 it first says to run `phiward setup` on a node with internet that shares this home folder.
@@ -422,7 +429,7 @@ row's step (the fix, or a newer bubblewrap), or run the agent on another machine
 `phiward run --remote` to reach this one. When the env is there and Mode A is still "no", the
 step is to put `~/claude-env/sandbox-bin` first on the PATH Claude Code runs with (your shell's
 start file, and `env.PATH` in Claude Code's settings if they set one), open a new shell and run
-setup again.
+setup again. (Not where Claude Code runs the system's bubblewrap: there it is the row's step.)
 Once Mode A works, run setup again. "Unknown" wires as before.
 
 ### Run setup again: only fix this machine (Linux)
@@ -746,7 +753,7 @@ Notes:
   it meanwhile (while the question waits), nothing is written there; run install again. This
   covers edits made while install waits, not a write in the short moment between its last check
   and the replacement.
-- `install` only adds entries. When you remove a root from the config, remove it from
+- `install` never removes a root. When you remove a root from the config, remove it from
   `denyRead` and `denyWrite` by hand.
 - Without a terminal, `install --write` refuses unless `--yes` is given. The guided first run
   gives `--yes`, before your config exists. After that, do not give `--yes` to an agent: read
@@ -1004,8 +1011,8 @@ prints the commands that remove it. Its log is in `~/Library/Logs/phiward` (macO
 is running. The gateway is then available whenever
 you are logged in; every request is still checked against your config.
 
-**After an upgrade, restart the broker.** A broker that still runs keeps the old code. From the
-release after 0.2.0b3, it refuses each request once phiward's installed code changed, and names
+**After an upgrade, restart the broker.** A broker that still runs keeps the old code. Since
+0.2.0, it refuses each request once phiward's installed code changed, and names
 this step. A broker of 0.2.0b3 or older does not see the change, and its commands can fail
 (`run failed (AttributeError)`); the new client then adds the step to the output. The broker's
 status file names its phiward version. `doctor` warns when that differs from its own, or is
@@ -1145,7 +1152,7 @@ there and asks whether to start that list again. Or edit the file by hand and ru
 
 After you add a root, wire the agent tool again
 (`(cd ~ && phiward install claude --user --write)`), so that its sandbox lists it; `doctor` says when a root is not covered. After you
-remove a root, remove it from `denyRead` and `denyWrite` by hand (`install` only adds).
+remove a root, remove it from `denyRead` and `denyWrite` by hand (`install` never removes a root).
 
 **Restart the broker after every change.** The broker takes a fingerprint of the config, the
 pins and the names and pack files the config names when it starts, and refuses requests when
@@ -1159,17 +1166,24 @@ again.
 
 phiward was called agent-guards before 0.2.0b1.
 
+**End every Claude Code session first, and start none before step 5 passes.** After step 1 the
+old hook's program is gone, so nothing guards a session until step 3 is done.
+
 1. Uninstall agent-guards first (`uv tool uninstall agent-guards`, or
-   `pipx uninstall agent-guards`): phiward also installs an `agent-guards` command, so the
-   installer refuses while the old one is there. Then install phiward (step 2).
+   `pipx uninstall agent-guards`), so that no old copy stays on your PATH. Then install phiward
+   (step 2).
 2. Move your config: `mv ~/.config/agent-guards ~/.config/phiward`. In each repository, rename
-   `.agent-guards.toml` to `.phiward.toml`. Until you do, phiward refuses, because the old files
-   may protect paths.
+   `.agent-guards.toml` to `.phiward.toml`. Until you do, phiward's own commands refuse, because
+   the old files may protect paths.
 3. Wire Claude Code again: `(cd ~ && phiward install claude --user --write)`. This replaces the
    old hook entries.
 4. Delete `~/.agent-guards` (sessions cannot read it).
+5. In each project, run `phiward mcp list` and wrap again each server it names
+   (`phiward mcp wrap NAME`): an entry that starts `agent-guards` no longer runs. Then run
+   `phiward doctor` and fix each WARNING.
 
-The command `agent-guards` stays as an alias of `phiward` during the beta.
+The command `agent-guards` is gone since 0.2.0 (the betas still installed it). In your own scripts
+and aliases, write `phiward`.
 
 ## Remove phiward
 

@@ -18,8 +18,9 @@ Without `--write` it prints them. With `--write` it merges them into the setting
 diff, and writes only after the operator says yes (on a terminal), or with `--yes` (the agent tool
 asks the operator before it runs that command). It keeps the file from before phiward as a backup
 (`_keep_original`). It adds entries and turns on
-what the guard needs; the only thing it removes is its own old gateway entries in
-`excludedCommands` (older versions wrote them), because any entry there now means the shell is not confined.
+what the guard needs. Of the lists it removes only what older versions wrote: gateway entries in
+`excludedCommands` (any entry there now means the shell is not confined), and `denyWrite` entries
+inside phiward's own places (one for a missing file can stop Claude Code's sandbox).
 """
 
 import difflib
@@ -78,7 +79,33 @@ def _denied_paths(home: str, project: bool = False) -> List[str]:
     denied = _sandbox_denied(project)
     xs = ([_home_short(os.path.normpath(x), home) if os.path.islink(x) else _sandbox_path(x, home)
            for x in denied] if project else _sandbox_paths(denied, home))
-    return [x for x in xs if not any(x.startswith(y.rstrip("/") + "/") for y in xs)]
+    return _outermost(xs, home)
+
+
+def _outermost(items: List[str], home: str) -> List[str]:
+    """`items` (denyWrite entries) without repeats and without an entry inside another one: the
+    outer one already covers it, and bubblewrap cannot make the mount point of a file that is
+    missing in a folder it made read-only (then every Bash call fails)."""
+    items = _once(items)
+    inner = _inside_any(items, items, home)
+    return [x for x in items if x not in inner]
+
+
+def _inside_any(items: List[str], outer: List[str], home: str) -> Set[str]:
+    """The `items` that lie inside one of `outer` (denyWrite entries both), compared where they
+    are on disk: a linked home folder gives one place two spellings. Never a link (its own name
+    must be in the list: `claude_settings.shell_reason`) nor a wildcard entry (the hook looks for
+    it as written), and a wildcard entry in `outer` holds nothing here."""
+    from phiward.claude_settings import _wild
+
+    def full(x: str) -> str:
+        return os.path.join(home, x[2:]) if x.startswith("~/") else x
+
+    def real(x: str) -> str:  # "./..." (the committed project file) stays as written
+        return pathid.canon_new(full(x)) if full(x).startswith("/") else x
+    tops = tuple({real(y).rstrip("/") + "/" for y in outer if not _wild(y)})
+    return {x for x in items if not _wild(x) and not os.path.islink(full(x))
+            and real(x).startswith(tops)}
 
 
 def _sandbox_path(p: str, home: str) -> str:
@@ -336,11 +363,11 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                 # and all of phiward's own folder (config.sandbox_denied)
                 # and what a shell runs before a command (the hook's own list): Claude Code's
                 # sandbox leaves some of it writable in a session opened in the home folder
-                "denyWrite": _once(roots_sb + pat_write + git_write + sp(guard) + sp(secret_sb)
-                                   + _denied_paths(home, project)
-                                   + ([] if project else sp(claude_settings.shell_code_paths(home)))
-                                   + ([f"./{f}" for f in claude_settings.PROJECT_FILES]
-                                      if project else [])),
+                "denyWrite": _outermost(roots_sb + pat_write + git_write + sp(guard) + sp(secret_sb)
+                                        + _denied_paths(home, project)
+                                        + ([] if project else sp(claude_settings.shell_code_paths(home)))
+                                        + ([f"./{f}" for f in claude_settings.PROJECT_FILES]
+                                           if project else []), home),
                 "allowWrite": allow,
             },
         },
@@ -680,6 +707,14 @@ def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
     fs = sb.setdefault("filesystem", {})
     for key, values in want["sandbox"]["filesystem"].items():
         have = fs.setdefault(key, [])
+        if key == "denyWrite":
+            # what an older phiward wrote inside phiward's own places (`_outermost`): only
+            # there, so an entry of the operator's elsewhere stays
+            home = pathid.home()
+            own = _sandbox_paths(config.guard_files() + _sandbox_denied(), home)
+            old = _inside_any([v for v in have if isinstance(v, str)],
+                              [v for v in values if v in own], home)
+            have[:] = [v for v in have if not (isinstance(v, str) and v in old)]
         for v in values:
             if v not in have:
                 have.append(v)
@@ -780,9 +815,9 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
         "hooks": {"PreToolUse": []},
         "permissions": {"deny": permission_rules(roots + hidden.for_sandbox(machine, cfg), home)},
         "sandbox": {"filesystem": {"denyRead": sp(roots) + sp(hidden.for_sandbox(machine, cfg)) + globs,
-                                   "denyWrite": _once(sp(roots) + sp(guard) + sp(hidden.for_sandbox(machine, cfg))
-                                                      + _denied_paths(home)
-                                                      + sp(claude_settings.shell_code_paths(home))),
+                                   "denyWrite": _outermost(sp(roots) + sp(guard) + sp(hidden.for_sandbox(machine, cfg))
+                                                           + _denied_paths(home)
+                                                           + sp(claude_settings.shell_code_paths(home)), home),
                                    "allowWrite": allow}},
     }
 
@@ -1474,7 +1509,8 @@ XDG_CONFIG_HOME or XDG_CACHE_HOME is set.
 On Linux, --write first checks this machine: can the bubblewrap Claude Code's sandbox runs hide
 a socket? When it cannot, every shell command of a session would fail, so install writes
 nothing and names the step for this machine: on x86_64, `phiward setup` (it offers
-~/claude-env, a minute or two); on aarch64, `phiward setup` (it offers `[shell] old_bubblewrap`),
+~/claude-env, a minute or two); on aarch64, and where Claude Code 2.1.346 or newer finds an old
+system bubblewrap (it runs that one, whatever is on PATH), `phiward setup` (it offers `[shell] old_bubblewrap`),
 `phiward run --remote` from your laptop, or the admins' `dnf update bubblewrap`; elsewhere
 `phiward run --remote` or the admins' update. With `[shell] old_bubblewrap` in your user config
 (x86_64 and aarch64) it writes anyway. When the check cannot tell, it writes and
@@ -1486,7 +1522,8 @@ says what to do.
 SETUP_STEP = ("run `phiward setup` in your own terminal: it offers ~/claude-env with a "
               "bubblewrap that hides a socket (a minute or two)")
 # aarch64: setup makes no ~/claude-env there (x86_64 only), and old_bubblewrap counts there (it
-# counts on x86_64 and aarch64: hidden.sockets_blocked)
+# counts on x86_64 and aarch64: hidden.sockets_blocked). Also where Claude Code runs the system's
+# bubblewrap, which ~/claude-env does not change (machine.NO_STEP_ARM)
 ARM_STEP = ("run `phiward setup` in your own terminal: it offers [shell] old_bubblewrap, the last "
             "resort. Or run the agent on your laptop and use `phiward run --remote`, or ask the "
             "admins to run `dnf update bubblewrap`")
@@ -1522,6 +1559,8 @@ def machine_check(cfg: config.Config, project: str, home: str) -> int:
         on_path = [os.path.normpath(d) for d in os.environ.get("PATH", "").split(":") if d]
         step = NEW_SHELL_STEP if (os.path.isfile(os.path.join(sb, "bwrap"))
                                   and os.path.normpath(sb) not in on_path) else _refusal_step()
+        if row.step == machine.NO_STEP_ARM:  # the bwrap in ~/claude-env would not run
+            step = ARM_STEP
         print(f"install refused: {row.text}: wired, every shell command of a Claude Code session "
               f"would fail. Next: {step}. Nothing was written.", file=sys.stderr)
         return 2

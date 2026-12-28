@@ -720,9 +720,9 @@ def mode_report(project: str, home: str, cfg: "config.Config") -> List[str]:
                      "of this home, and only Claude Code's seccomp filter keeps a shell command "
                      "from them. Check it once: ask the agent to run `python3 -c 'import socket; "
                      "socket.socket(socket.AF_UNIX)'` in Bash; it must fail with \"Operation not "
-                     "permitted\". The way out: `dnf update bubblewrap` by the admins, or "
-                     "~/claude-env (`phiward setup`)")
-        if row is not None and row.answer == "yes":
+                     "permitted\". The way out: `dnf update bubblewrap` by the admins (or, on a "
+                     "node with no system bubblewrap, ~/claude-env: `phiward setup`)")
+        if row is not None and row.answer == "yes" and not row.step:  # a step: until an update
             lines.append("  NOTE: this node's bubblewrap hides a socket: once every node you use "
                          "with this home does, remove old_bubblewrap from [shell] in your user "
                          "config (`phiward setup` offers it)")

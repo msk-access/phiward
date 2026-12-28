@@ -193,9 +193,15 @@ def _other_account_home(env: Dict[str, str]) -> str:
 def _account_record(env: Dict[str, str]) -> str:
     """The record in the account's home folder, when `HOME` is another folder and phiward's
     folder is there (a broker, setup or install ran there; nothing reads a record that is not
-    there), else ""."""
+    there), else "". The empty file Claude Code's sandbox holds at a missing `.phiward` is no
+    folder of phiward's (`pathid.sandbox_placeholder`)."""
     acct = _other_account_home(env)
-    if not acct or not os.path.lexists(os.path.join(acct, ".phiward")):
+    if not acct:
+        return ""
+    try:
+        if pathid.sandbox_placeholder(os.lstat(os.path.join(acct, ".phiward"))):
+            return ""
+    except OSError:
         return ""
     return os.path.join(acct, RECORD)
 

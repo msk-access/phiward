@@ -17,14 +17,14 @@ from helpers import Tty, installed_site
 BARE = {"command": "npx", "args": ["-y", "some-server"]}
 
 
-def _site(tree, scripts=("phiward", "agent-guards"), package=True):
+def _site(tree, scripts=("phiward",), package=True):
     return installed_site(tree, scripts, package)
 
 
 def test_the_record_names_the_launcher(tree):
     record, pkg, exe = _site(tree)
     got = selfcheck.launcher_scripts(record, pkg)
-    assert os.path.realpath(exe) in got and len(got) == 2
+    assert got == {os.path.realpath(exe)}
 
 
 def test_an_editable_record_or_another_package_names_none(tree):
@@ -40,8 +40,7 @@ def inst(tree, monkeypatch):
     _record, _pkg, exe = _site(tree)
     monkeypatch.setattr(selfcheck, "launcher_scripts",
                         lambda record=None, package_dir=None: frozenset(
-                            {os.path.realpath(exe), os.path.realpath(
-                                os.path.join(os.path.dirname(exe), "agent-guards"))}))
+                            {os.path.realpath(exe)}))
     other = tree / "bin"
     other.mkdir()
     (other / "phiward").write_text("#!/bin/sh\n")

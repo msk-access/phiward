@@ -173,7 +173,7 @@ def launcher_by_path(monkeypatch, module, exe):
     monkeypatch.setattr(module, "PHIWARD", str(exe), raising=False)  # for entries made in a test
 
 
-def installed_site(tree, scripts=("phiward", "agent-guards"), package=True):
+def installed_site(tree, scripts=("phiward",), package=True):
     """A made-up installed phiward: site-packages/phiward, its record (with package files, unless
     `package` is false: an editable install), and its bin/ scripts. (record, package, launcher)"""
     site = tree / "inst" / "lib" / "python3" / "site-packages"
@@ -200,6 +200,15 @@ def confinement(project, home, roots, patterns, guard=(), env=None, hidden=(), u
     r = claude_settings.confinement_reason(project, home, roots, patterns, guard, env, hidden,
                                            user_data)
     return (True, "") if r is None else (False, f"{r.text}; to fix it: {r.step}")
+
+
+def write_denied(body, place):
+    """Whether a denyWrite entry of the wiring `body` is `place` or a folder above it (install
+    writes no entry inside another one), with `~/` read as the test's HOME."""
+    home = os.environ["HOME"]
+    deny = [os.path.join(home, x[2:]) if x.startswith("~/") else x
+            for x in body["sandbox"]["filesystem"]["denyWrite"]]
+    return any(place == d or place.startswith(d.rstrip("/") + "/") for d in deny)
 
 
 def write_file(p, mode=0o644, text="x = 1\n"):

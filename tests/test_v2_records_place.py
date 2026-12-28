@@ -215,6 +215,32 @@ def test_a_job_home_hides_the_account_homes_credentials(tree, monkeypatch, where
         assert str(acct / rel) in local, rel
 
 
+@pytest.mark.parametrize("text, mode, linked, refused", [
+    ("", 0o444, False, False),  # what Claude Code's sandbox leaves at a missing deny path (Linux)
+    ("x", 0o444, False, True), ("", 0o644, False, True), ("", 0o444, True, True)])
+def test_the_sandboxes_empty_file_at_the_account_homes_phiward_folder_is_no_record(
+        tree, monkeypatch, text, mode, linked, refused):
+    # with a job's own HOME, `phiward run` in a session refused ("claude-config-dirs cannot be
+    # read (NotADirectoryError)") while Claude Code's sandbox held that file there
+    from phiward import hidden
+    acct = _job_home_account(tree, monkeypatch)
+    (acct / ".phiward").rmdir()
+    file = acct / ("elsewhere" if linked else ".phiward")
+    file.write_text(text)
+    file.chmod(mode)
+    if linked:
+        (acct / ".phiward").symlink_to(file)
+    env = dict(os.environ)
+    if refused:
+        with pytest.raises(hidden.RecordError):
+            hidden.recorded(env)
+        return
+    assert hidden.recorded(env) == []
+    hidden.record_config_dir(env)  # the hook's call: HOME's own record, nothing in the account's
+    assert hidden.recorded(env) == [str(tree / "home" / ".claude")]
+    assert (acct / ".phiward").read_text() == ""
+
+
 @pytest.mark.parametrize("sub", [".ssh", ".config/autostart", "Library/LaunchAgents"])
 def test_a_job_home_refuses_write_places_in_the_account_homes_startup_places(tree, monkeypatch,
                                                                              sub):

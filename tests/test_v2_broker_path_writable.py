@@ -26,7 +26,7 @@ def test_a_temp_folder_outside_home_is_not_searched(tree, monkeypatch):
     b = os.path.realpath(tmp / "bin")
     assert service._safe_path_entries(b) == []
     assert b in service.dropped_path_entries(b)
-    # a home folder inside a temp folder (a test's, mac.sh's) keeps its own PATH folders
+    # a home folder inside a temp folder (a test's) keeps its own PATH folders
     local = home / ".local" / "bin"
     local.mkdir(parents=True)
     assert service._safe_path_entries(str(local)) == [str(local)]

@@ -381,6 +381,8 @@ def cannot_wrap_why(states: set) -> str:
     return ""
 
 
+# the names a launcher entry may have, to name, unwrap or rewrite it; only the installed `phiward`
+# is trusted (`_is_launcher`), never an old `agent-guards`
 LAUNCHER_NAMES = ("phiward", "agent-guards")
 
 
@@ -399,13 +401,13 @@ def _safe_path(path: str, project: str = "", inputs=None) -> str:
 @functools.lru_cache(maxsize=8)
 def _launchers_on(path: str, project: str, inputs: tuple) -> frozenset:
     safe = _safe_path(path, project, inputs)
-    return frozenset(os.path.realpath(p) for p in (shutil.which(n, path=safe)
-                                                    for n in LAUNCHER_NAMES) if p)
+    exe = shutil.which("phiward", path=safe)
+    return frozenset([os.path.realpath(exe)] if exe else [])
 
 
 def _launcher_exes(path: str) -> frozenset:
-    """Where the installed `phiward` and its alias lead, found only on the folders of `path` the
-    agent cannot write (looked up once per PATH, project and `service.path_inputs()`: a hook
+    """Where the installed `phiward` leads, found only on the folders of `path` the agent cannot
+    write (looked up once per PATH, project and `service.path_inputs()`: a hook
     call may read many entries; the key is what the PATH filter reads, so a changed setting is
     seen at once)."""
     from phiward import service
@@ -462,7 +464,7 @@ _PY_VALUE_OPTS = frozenset({"-W", "-X", "-Q", "--check-hash-based-pycs"})
 
 def _launch_tail(cmd: List[str]) -> Optional[List[str]]:
     """The words from `launch` on, for any spelling that starts phiward's launcher: the launcher
-    (or the alias) by any path; one started through a runner (`uvx [--from X] phiward launch`,
+    (or its old name) by any path; one started through a runner (`uvx [--from X] phiward launch`,
     `env K=V phiward launch`, `uv run phiward launch`); or a Python whose words before `-m
     phiward` are all its own options. Well formed or not; None for any other command. For naming
     and rewriting an entry, never for trusting one (`_launch_rest`)."""
@@ -498,7 +500,7 @@ def _well_formed(rest: Optional[List[str]]) -> bool:
 
 def _launch_rest(cmd: List[str]) -> Optional[List[str]]:
     """What follows the launcher in `phiward launch [OPTIONS] -- PROGRAM ...`, from `launch` on,
-    when the command is the launcher file itself (or the alias): never a Python with `-m
+    when the command is the launcher file itself (or one with its old name): never a Python with `-m
     phiward`, which imports the folder it starts in (the project) before phiward. None for any
     other command, or a `launch` without `--` and a program."""
     if not cmd or os.path.basename(cmd[0]) not in LAUNCHER_NAMES:
@@ -595,7 +597,7 @@ def launcher_problem(spec: Any) -> str:
 
 
 def is_wrapped(cmd: List[str], spec: Optional[dict] = None) -> bool:
-    """`phiward launch [OPTIONS] -- PROGRAM ...` (or the alias) with the installed launcher file
+    """`phiward launch [OPTIONS] -- PROGRAM ...` with the installed launcher file
     by its full path (`_is_launcher`): only that exact shape counts, not a shell around it, not
     `phiward` by name (Claude Code looks a name up on its PATH, where a folder the agent can
     write may come first), not a Python with `-m phiward` (it imports the project folder first),

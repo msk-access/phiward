@@ -171,7 +171,10 @@ def _no_real_claude(monkeypatch):
     """Tests never run the real `claude` (not even `claude --version`): the version is unknown
     unless a test sets one."""
     from phiward import claude_settings
-    monkeypatch.setattr(claude_settings, "claude_version", lambda: None)
+    monkeypatch.setattr(claude_settings, "claude_version", lambda **k: None)
+    # nor judge the bubblewrap of the machine the tests run on: a test that means one sets it
+    from phiward import machine
+    monkeypatch.setattr(machine, "system_bwrap", lambda: None, raising=False)
     # nor change the folder of the operator's own `claude` (install's fix of its PATH folder)
     from phiward import install
     monkeypatch.setattr(install, "_claude_folder", lambda: "", raising=False)

@@ -577,7 +577,8 @@ Only Claude Code's seccomp filter for new Unix sockets then keeps a shell comman
 key lives in your user config, so it holds on every Linux node of this home folder. It counts
 only on Linux x86_64 and aarch64 (where that filter is); elsewhere doctor lists it as ignored.
 Each session start and `phiward doctor` say while it is on. `phiward setup` offers it only
-when `~/claude-env` was declined or could not be made, and offers to remove it on a node whose
+when `~/claude-env` was declined, could not be made or would not help (Claude Code 2.1.346 and
+newer runs the system's bubblewrap when there is one), and offers to remove it on a node whose
 bubblewrap hides a socket. It has no end date: the admins' `dnf update bubblewrap` ends the
 need for it.
 

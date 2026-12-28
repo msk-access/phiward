@@ -79,7 +79,7 @@ Before the agent works beside real protected data:
 ## After the first week
 
 - Run `phiward doctor` after each upgrade, and fix each `WARNING`.
-- Read the [release notes](release-notes/v0.2.0b3.md) of each release: they hold the upgrade
+- Read the [release notes](release-notes/v0.2.0.md) of each release: they hold the upgrade
   steps.
 - After agent sessions, review the files that [Reduce the risk](threat-model.md#reduce-the-risk-every-mode)
   lists.

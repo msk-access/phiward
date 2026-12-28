@@ -3,7 +3,7 @@
 All notable changes to phiward. Dates are UTC. Versions follow semantic versioning; until
 1.0, a minor version may change behaviour.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-28
 
 ### Added
 
@@ -19,13 +19,12 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   config reaches two or more hosts. An older phiward refuses the `HOST:/path` form.
 
 - A one-line installer, `install.sh`, served from each release tag:
-  `sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX/install.sh)"`.
+  `sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"`.
   It shows what it will do and asks once. It downloads uv's release archive and refuses it unless
   its sha256 is the one the script pins, installs phiward with that uv and a Python of its own
   (umask 022), puts uv's bin folder on PATH when it is not (`uv tool update-shell`), and starts
   `phiward setup`. A download cut short runs nothing. tcsh: run the line through `bash -c`. The
-  docs give the line from the first release that holds `install.sh`; until then they keep the
-  three commands (docs/releasing.md).
+  quick start gives this line first, and keeps the step-by-step commands.
 - A decision log, `decisions.jsonl` in the broker's log folder (`~/Library/Logs/phiward` on
   macOS, `~/.local/state/phiward` on Linux), which no session can read. It has one JSON line for
   each refusal of the hook, the prompt scan, the broker and the launch proxy, and each gateway
@@ -220,8 +219,28 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   `docs/endpoint-security.md`) has more `--exclude` arguments. Update the C2 matcher when you
   upgrade, or local copies are blocked.
 
+### Removed
+
+- The command `agent-guards`, the name before 0.2.0b1, which the betas installed as an alias of
+  `phiward`. Write `phiward` in your own scripts and aliases. No beta wrote the old command into
+  your settings (a deny rule for the folder `~/.agent-guards` stays). An MCP server entry that starts `agent-guards launch` no longer counts as wrapped: run
+  `phiward mcp wrap NAME`.
+
 ### Fixed
 
+- `install claude` writes no `denyWrite` entry inside another one. On Linux, a missing file named
+  inside a read-only folder (`~/.config/phiward/pinned.toml`) could stop Claude Code's sandbox, so
+  every Bash call failed ("bwrap: Can't create file ...: Read-only file system").
+  Run `(cd ~ && phiward install claude --user --write)` after the upgrade: it also takes the
+  entries inside phiward's own places (its folders and its Python), which an older phiward wrote,
+  out of your settings. In a project wired with `phiward init` or `--project`, also run
+  `phiward install claude --project --write` there, and commit the changed `.claude/settings.json`.
+- On Linux, `setup`, `install`, `doctor` and the session note check the bubblewrap that Claude
+  Code really runs. Claude Code 2.1.346 and newer runs the system's one when there is one, whatever
+  is first on PATH. On RHEL 8 with an old system bubblewrap, phiward called the one in
+  `~/claude-env` fine while every Bash call failed. Now setup offers `[shell] old_bubblewrap`
+  there, and names the admins' `dnf update bubblewrap`. With Claude Code 2.1.345 or older,
+  `~/claude-env` works as before, and doctor says what an update changes.
 - After an upgrade, a broker that still runs the old code refuses each request and names the step
   (`(cd ~ && phiward broker --service --write)`, or stop and start `phiward broker`). It takes a
   fingerprint of phiward's code when it starts. A broker of 0.2.0b3 or older cannot do this: when

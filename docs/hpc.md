@@ -378,14 +378,23 @@ What the node needs:
   9.0-9.6's 0.4.1 and later RHEL 9 builds are not measured; phiward checks the machine itself. The version number does not tell, so
   phiward asks the bubblewrap itself: setup's first screen, `phiward doctor` and
   `install claude --write` run the bubblewrap Claude Code runs on a socket phiward makes for
-  it. Where it cannot, install writes nothing and names `phiward setup`. Your ways, best first:
+  it. Where it cannot, install writes nothing and names `phiward setup`.
+
+  Claude Code 2.1.346 and newer runs the system's bubblewrap when there is one, whatever is first
+  on PATH (measured on RHEL 8). So where the system has an old one, way 2 helps only Claude Code
+  2.1.345 and older. An update of Claude Code can turn a "yes" into a "no": run `phiward doctor`
+  after one. setup and install read your Claude Code's version, and offer only what works with it.
+
+  Your ways, best first:
+
   1. the admins run `dnf update bubblewrap`;
-  2. `phiward setup` makes `~/claude-env` with a newer bubblewrap from conda-forge, without
+  2. for Claude Code 2.1.345 and older, or a node with no system bubblewrap: `phiward setup`
+     makes `~/claude-env` with a newer bubblewrap from conda-forge, without
      admin rights, on x86_64 only (a minute or two; it downloads the pinned micromamba itself
      when it is missing; [setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
      One `~/claude-env` serves every node that shares the home folder. A node with no
      internet gets it from a bundle ([below](#no-internet-on-the-node-the-bundle));
-  3. the last resort, when neither works (no internet, for one): setup offers `[shell]
+  3. the last resort, when neither works: setup offers `[shell]
      old_bubblewrap` in your user config ([configuration.md](configuration.md#shell)). The
      sockets then leave the sandbox's lists and the permission rules on every Linux node of
      this home (the hook still refuses a file tool that names them), and only Claude Code's
@@ -410,11 +419,57 @@ What the node needs:
   belongs to. `bash tools/check-claude-mcp-source.sh` (from a phiward
   checkout) shows what yours sends.
 
-Then, in your own terminal on the node, install phiward as in the
-[quick start](quickstart.md#1-install-phiward), and open a new terminal (`exec $SHELL -l`), so
-that the bare `phiward` below is found. Then:
+### Install on the node
 
-1. `(cd ~ && phiward setup)`: protect the data folders as roots. On Linux, protected patterns make the
+In your own terminal on the node (bash, the usual login shell), one line installs phiward and
+starts `phiward setup`:
+
+```bash
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"
+```
+
+It asks once before it writes. It runs with umask 022, so the folders it makes are writable
+by you alone, also where your umask is 002. It downloads uv's release archive and refuses it
+unless its sha256 is the one the script pins (it needs `sha256sum` or `shasum`). uv then
+installs phiward with a Python of its own, and setup starts in your home folder. uv takes
+phiward from PyPI and checks it by TLS only (no pinned sha256). When it says that uv's bin
+folder is not on your PATH, open a new terminal (`exec $SHELL -l`) after setup, before the
+steps below. It needs internet. The [bundle](#no-internet-on-the-node-the-bundle) carries
+only the sandbox tools, for a node where phiward is already installed. If `/tmp` is mounted noexec, it says so:
+run it again with `TMPDIR` set to a folder of your own. It refuses a bin folder that others
+could change (through a folder or link on its path), before its question. It names the first
+folder that fails and a step that works: `chmod go-w` on a folder of yours; for a folder of
+another account (a root-owned `/scratch` that its group may write, for one), run it with your
+account's own home folder as `HOME`, or ask the admins to remove group and other write.
+
+In tcsh, which has no `$(...)`, run it through bash:
+
+```bash
+bash -c 'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"'
+```
+
+To read the script before it runs, download it, compare its sha256 with the one in the
+release notes of that version, then run it:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh
+```
+
+```bash
+sha256sum install.sh
+```
+
+```bash
+sh install.sh
+```
+
+Without the installer, the steps are those of the [quick start](quickstart.md#1-install-phiward).
+
+Then, in your own terminal on the node, open a new terminal (`exec $SHELL -l`), so that the bare
+`phiward` below is found. Then:
+
+1. `(cd ~ && phiward setup)` (the installer has started it already): protect the data folders as
+   roots. On Linux, protected patterns make the
    hook refuse shell commands, so use roots.
 2. `(cd ~ && phiward install claude --user --write)`. It writes the hooks and sandbox entries into
    `~/.claude/settings.json`, and the file for `claude --settings`.
@@ -498,11 +553,12 @@ login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:
 
 A home folder on NFS was not part of that probe. The release check with the real Claude Code
 (`scripts/sandbox-check/check.sh`, [releasing.md](releasing.md)) runs on Linux too. On a RHEL 8
-compute node (2026-11-25, with 0.2.0b2) every Mode A line passed; the gateway refused there (no
-Landlock), as documented, so the check's verdict was INCONCLUSIVE for the gateway and for
-doctor's Landlock warning. Since 0.2.0b3, `install` refuses a bubblewrap that cannot hide a
-socket, such as RHEL 8's 0.4.0, so on such a node give the check the bubblewrap of
-`~/claude-env`: SBX_TOOLS may hold `bwrap` and `socat`, and `~/claude-env/sandbox-bin` holds
+compute node (2026-12-25, with the bubblewrap of `~/claude-env` and Claude Code 2.1.340) every
+Mode A line passed; the gateway refused there (no Landlock), as documented, so the check's
+verdict was INCONCLUSIVE, for doctor's Landlock warning. `install` refuses a bubblewrap that
+cannot hide a socket, such as RHEL 8's 0.4.0, so on such a node give the check the bubblewrap of
+`~/claude-env`, and a Claude Code of 2.1.345 or older (a newer one runs the node's own
+bubblewrap, so `install` refuses there): SBX_TOOLS may hold `bwrap` and `socat`, and `~/claude-env/sandbox-bin` holds
 both. `install` and the sessions then find that bwrap first, as in your own shell. To run it,
 as an interactive job:
 

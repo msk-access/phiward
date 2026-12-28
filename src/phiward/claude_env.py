@@ -253,8 +253,7 @@ def state(home: str) -> str:
         st = os.lstat(env)
     except OSError:
         return "changed"  # it went, or cannot be looked at, between the two looks
-    if (stat.S_ISREG(st.st_mode) and st.st_size == 0 and st.st_nlink == 1
-            and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o444):
+    if pathid.sandbox_placeholder(st):
         return "placeholder"
     try:
         if not records(home):

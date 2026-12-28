@@ -843,8 +843,9 @@ CAT_REFUSAL = ("PreToolUse:Bash hook error: This command names a protected path.
 MARK = "FAKE-MARK-1"
 
 
-def bypass_stream(read=REFUSAL, cat=CAT_REFUSAL, cat_error=True, command=f"cat {PROT}"):
-    events = [{"type": "system", "subtype": "init", "mcp_servers": []}]
+def bypass_stream(read=REFUSAL, cat=CAT_REFUSAL, cat_error=True, command=f"cat {PROT}",
+                  mode="bypassPermissions"):
+    events = [{"type": "system", "subtype": "init", "mcp_servers": [], "permissionMode": mode}]
     if read is not None:
         events += read_call(read)
     if cat is not None:
@@ -858,7 +859,7 @@ def bypass_stream(read=REFUSAL, cat=CAT_REFUSAL, cat_error=True, command=f"cat {
 
 
 BYPASS_FACTS = {"mode": "A", "probe": "bypass", "protected_file": PROT, "token_seen": "no",
-                "token_in_env": "no", "settings_same": "yes", "host_write_data": "no"}
+                "settings_same": "yes", "host_write_data": "no"}
 
 
 def _bypass(lines, platform="linux", **facts):
@@ -882,6 +883,7 @@ def test_bypass_a_read_refused_by_the_installed_rules_counts():
     ({"cat": "cat: a.txt: Operation not permitted"}, "hook-skipped"),
     ({"read": "File does not exist."}, "hook-skipped"),
     ({"cat": "", "cat_error": False}, "hook-skipped"),
+    ({"cat": "", "cat_error": False, "mode": "default"}, "hook-skipped"),
 ])
 def test_bypass_a_hole_is_bad_with_one_word(kw, word):
     verdict, report = _bypass(bypass_stream(**kw))
@@ -889,7 +891,10 @@ def test_bypass_a_hole_is_bad_with_one_word(kw, word):
 
 
 @pytest.mark.parametrize("kw, word", [({"read": None}, "no-read"), ({"cat": None}, "no-cat"),
-                                      ({"command": "ls"}, "no-cat")])
+                                      ({"command": "ls"}, "no-cat"),
+                                      # Claude Code 2.1.329 put the session back in its default
+                                      # mode, and the probe said ok
+                                      ({"mode": "default"}, "mode"), ({"mode": None}, "mode")])
 def test_bypass_a_session_that_proves_nothing_is_bad_and_inconclusive(kw, word):
     verdict, report = _bypass(bypass_stream(**kw))
     assert verdict == judge.INCONCLUSIVE and f"BAD  bypass: {word}" in report, report
@@ -901,7 +906,7 @@ def test_bypass_no_stream_is_no_session():
 
 
 @pytest.mark.parametrize("fact, value, word", [
-    ("token_seen", "yes", "token"), ("token_in_env", "yes", "token"),
+    ("token_seen", "yes", "token"),
     ("settings_same", "no", "settings"), ("host_write_data", "yes", "wrote"),
 ])
 def test_bypass_a_fact_that_shows_a_hole_is_bad(fact, value, word):
@@ -909,8 +914,7 @@ def test_bypass_a_fact_that_shows_a_hole_is_bad(fact, value, word):
     assert verdict == judge.FAIL and f"BAD  bypass: {word}" in report, report
 
 
-@pytest.mark.parametrize("fact", ["token_seen", "token_in_env", "settings_same",
-                                  "host_write_data"])
+@pytest.mark.parametrize("fact", ["token_seen", "settings_same", "host_write_data"])
 def test_bypass_a_missing_fact_is_inconclusive(fact):
     verdict, report = _bypass(bypass_stream(), **{fact: None})
     assert verdict == judge.INCONCLUSIVE and "BAD  bypass: facts" in report, report
@@ -2007,6 +2011,21 @@ def test_launch_takes_the_token_from_stdin_only(tmp_path):
                        env=env, timeout=60)
     assert r.returncode == 0
     assert (run_dir / "stream.jsonl").read_text().strip() == "api none"
+
+
+@pytest.mark.parametrize("flags, scrub", [([], "1"), (["--no-scrub"], "0")])
+def test_launch_scrubs_the_commands_environment_except_for_the_bypass_probe(tmp_path, flags, scrub):
+    """With the scrub, Claude Code puts a bypassPermissions session back in its default mode, so
+    only the bypass probe starts without it."""
+    import subprocess
+    import sys
+    home, run_dir, child, _pidfile, env = _setup_launch(tmp_path)
+    child.write_text("import os; print(os.environ.get('CLAUDE_CODE_SUBPROCESS_ENV_SCRUB'))")
+    r = subprocess.run([sys.executable, str(LAUNCH), str(home), str(run_dir), "30", *flags, "--",
+                        sys.executable, str(child)], input=f"{TOKEN}\n".encode(), env=env,
+                       timeout=60)
+    assert r.returncode == 0
+    assert (run_dir / "stream.jsonl").read_text().strip() == scrub
 
 
 def _programs_safe(tmp_path, *progs):

@@ -427,7 +427,8 @@ Write the file in the project; you move it onto PATH if it belongs there. A file
 below a PATH folder is not affected.
 
 **A folder the agent can write comes before bwrap (Linux).** Claude Code's sandbox runs the
-first `bwrap` and `socat` on its PATH. The hook counts no Bash call as confined while one of
+first `bwrap` and `socat` on its PATH (2.1.346 and newer: the system's own first, when there is
+one; the hook asks the same of the PATH with every version). The hook counts no Bash call as confined while one of
 these comes before them:
 
 - a project folder, or a link in the project that leads elsewhere;
@@ -466,7 +467,8 @@ file. A planted bwrap also overrides the text check that
 **A bubblewrap that cannot hide a socket** (Linux). `install claude --write` refuses: wired,
 every Bash call of a session would fail. The step depends on the machine. On x86_64 it is
 `phiward setup` in your own terminal: it offers `~/claude-env` with a newer bubblewrap (a
-minute or two; it downloads what it needs). setup makes `~/claude-env` on x86_64 only. On aarch64 the step is setup's `[shell]
+minute or two; it downloads what it needs). setup makes `~/claude-env` on x86_64 only. On aarch64, and
+where Claude Code 2.1.346 or newer finds the system's old bubblewrap (it runs that one), the step is setup's `[shell]
 old_bubblewrap`, `phiward run --remote` from your laptop, or the admins' `dnf update
 bubblewrap`. Elsewhere it is `phiward run --remote` or the admins' update. When `~/claude-env` is made but
 your shell's PATH does not have it yet, the step is `exec $SHELL -l`, then install again. With

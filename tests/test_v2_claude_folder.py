@@ -8,6 +8,7 @@ import json
 import os
 import stat
 import sys
+import time
 
 import pytest
 
@@ -52,6 +53,16 @@ def test_a_group_writable_local_bin_with_claude_gets_the_patterns_in_the_wiring(
     settings = (home / ".claude" / "settings.json").read_text()
     assert f"{tree}/runs/*/panel" in json.dumps(json.loads(settings)), settings
     assert claude_settings.claude_version() == (2, 1, 330)
+
+
+def test_a_claude_that_does_not_answer_is_no_version_in_time(home, real_lookup, monkeypatch):
+    # a site's wrapper that waits for a child: the child holds the pipe after the wrapper is killed
+    b = _local_bin(home, 0o755)
+    (b / "claude").write_text("#!/bin/sh\nsleep 20 &\nwait\n")
+    monkeypatch.setenv("PATH", f"{b}:/usr/bin:/bin")
+    start = time.monotonic()
+    assert claude_settings.claude_version(timeout=0.5) is None
+    assert time.monotonic() - start < 10
 
 
 def test_the_home_folder_itself_is_left_alone_and_named(tree, home, real_lookup, monkeypatch):
