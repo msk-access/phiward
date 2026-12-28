@@ -1,0 +1,2376 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Keep protected health information (PHI) out of what an AI coding agent sends to its model provider">
+      
+      
+      
+        <link rel="canonical" href="https://msk-access.github.io/phiward/0.2.0/hpc/">
+      
+      
+        <link rel="prev" href="../refusals/">
+      
+      
+        <link rel="next" href="../hpc-rules/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+    
+    
+      
+        <title>HPC - phiward</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#hpc-kerberos-mounts-copy-and-run-remote" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="phiward" class="md-header__button md-logo" aria-label="phiward" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            phiward
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              HPC
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/msk-access/phiward" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    msk-access/phiward
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="phiward" class="md-nav__button md-logo" aria-label="phiward" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    phiward
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/msk-access/phiward" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    msk-access/phiward
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use phiward
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Use phiward
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-week/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first week
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../daily-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Daily use
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../refusals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Refusals and the way around
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HPC
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HPC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#one-time-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One-time setup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-session-can-never-use" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the session can never use
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mounted-hpc-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Mounted HPC storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#your-shared-connection-holds-the-login" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Your shared connection holds the login
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#phiward-copy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        phiward copy
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#phiward-run-remote-host-cmd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        phiward run --remote HOST -- CMD
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="phiward run --remote HOST -- CMD">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#remote-roots-and-hosts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remote roots and hosts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-the-ssh-config-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the ssh config changes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#claude-code-on-the-login-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Claude Code on the login node
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Claude Code on the login node">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#install-on-the-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install on the node
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#no-internet-on-the-node-the-bundle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        No internet on the node: the bundle
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules-for-the-operator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules for the operator
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hpc-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your HPC centre's rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../unattended/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents with nobody watching
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../launch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mode B: phiward launch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Setup in detail
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decide whether it is enough
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Decide whether it is enough
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../why/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Why phiward
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../modes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The two modes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../threat-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Threat model and limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../endpoint-security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    For IT and security teams
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reviewers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    For IRB and compliance reviewers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../decision-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The decision log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Change phiward
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Change phiward
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../developer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    For contributors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releasing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Releasing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Release notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0b3
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0b2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0b2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0b1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0b1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#one-time-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One-time setup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-session-can-never-use" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the session can never use
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mounted-hpc-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Mounted HPC storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#your-shared-connection-holds-the-login" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Your shared connection holds the login
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#phiward-copy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        phiward copy
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#phiward-run-remote-host-cmd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        phiward run --remote HOST -- CMD
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="phiward run --remote HOST -- CMD">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#remote-roots-and-hosts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remote roots and hosts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-the-ssh-config-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the ssh config changes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#claude-code-on-the-login-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Claude Code on the login node
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Claude Code on the login node">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#install-on-the-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install on the node
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#no-internet-on-the-node-the-bundle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        No internet on the node: the bundle
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules-for-the-operator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules for the operator
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="hpc-kerberos-mounts-copy-and-run-remote">HPC: Kerberos, mounts, <code>copy</code> and <code>run --remote</code><a class="headerlink" href="#hpc-kerberos-mounts-copy-and-run-remote" title="Permanent link">&para;</a></h1>
+<ul>
+<li><strong>For:</strong> people whose agent runs on their own computer (a Mac in the examples), in a Claude Code
+  session (Mode A) or under <code>phiward launch</code> (Mode B), and who reach an HPC cluster with a
+  Kerberos ticket and a shared SSH connection (<code>kinit</code>, then <code>ssh -fN</code>).</li>
+<li><strong>You will have:</strong> the agent working with HPC through the gateway, with masked output.</li>
+</ul>
+<p><strong>Use one host name everywhere:</strong> the <code>Host</code> in your <code>~/.ssh/config</code>, the <code>Host</code> in phiward's
+ssh config, <code>[remote] hosts</code>, and the host part of <code>[copy] remotes</code>. <code>ControlPath ~/.ssh/cm-%C</code>
+matches only when <code>HostName</code>, <code>User</code> and <code>Port</code> are the same in both ssh configs.</p>
+<p><strong>The rule:</strong> the agent may work with HPC, but protected data reaches the model only masked.
+Hence two paths:</p>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Who holds your ticket and SSH connection</th>
+<th>What comes back to the model</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The agent's own shell (<code>ssh cluster cat …</code>)</td>
+<td>nobody: it fails, because the sandbox (Mode A: Claude Code's; Mode B: phiward's) hides your keys, config and connection socket. With phiward's hook alone and no sandbox it would not fail.</td>
+<td>nothing</td>
+</tr>
+<tr>
+<td>The gateway (<code>phiward copy</code>, <code>phiward run --remote</code>)</td>
+<td>your broker, outside the sandbox</td>
+<td>masked output</td>
+</tr>
+</tbody>
+</table>
+<p>How a remote run goes:</p>
+<pre class="mermaid"><code>sequenceDiagram
+  participant A as The agent (sandboxed)
+  participant B as Your broker (your computer)
+  participant S as Your shared SSH connection
+  participant C as The cluster
+  A-&gt;&gt;B: phiward run --remote hpc -- squeue -u you
+  B-&gt;&gt;S: the listed program, through your connection
+  S-&gt;&gt;C: runs as you
+  Note over C: Nothing confines the command on the cluster: keep to counts
+  C--&gt;&gt;B: output
+  B--&gt;&gt;A: output, with protected paths masked (not bare names)</code></pre>
+<h2 id="one-time-setup">One-time setup<a class="headerlink" href="#one-time-setup" title="Permanent link">&para;</a></h2>
+<p>The easy way: <code>phiward setup</code>, answer yes to the HPC question, and give the cluster's short
+name, login host, your user name and your work folder. It writes phiward's ssh config and the
+<code>[copy]</code> and <code>[remote]</code> settings, and prints the lines for your <code>~/.ssh/config</code>. When phiward's
+ssh config sends that name to another host or user than your answers, setup says so and
+offers to fix its own file (<a href="../setup/#the-hpc-questions">setup.md</a>). Then do step 4 below.
+The steps by hand, which do the same:</p>
+<p>Use one host name everywhere below (here <code>hpc</code>).</p>
+<ol>
+<li>In <code>~/.ssh/config</code>, add these lines to your existing entry for host <code>hpc</code> (keep its
+   <code>HostName</code>, <code>User</code> and <code>GSSAPIAuthentication</code> lines):</li>
+</ol>
+<div class="highlight"><pre><span></span><code>  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 8h
+</code></pre></div>
+<ol>
+<li>Write phiward's own ssh config, <code>~/.config/phiward/ssh_config</code>, with the <strong>same</strong> <code>Host</code>,
+   <code>HostName</code>, <code>User</code> and <code>ControlPath</code>, and <code>ControlMaster no</code>:</li>
+</ol>
+<div class="highlight"><pre><span></span><code>Host hpc
+  HostName &lt;login host&gt;
+  User &lt;you&gt;
+  ControlPath ~/.ssh/cm-%C
+  ControlMaster no
+</code></pre></div>
+<p><code>%C</code> stands for the host, user and port, so they must be the same in both files.
+3. Edit <code>~/.config/phiward/config.toml</code>.
+   - In the <code>[copy]</code> section, add <code>ssh_config = "~/.config/phiward/ssh_config"</code>, and make sure
+     <code>remotes</code> holds your HPC work folder. <code>setup</code> may have made this section already: <strong>do not
+     add a second <code>[copy]</code> section</strong>; a second one makes the file invalid.
+   - Add a <code>[remote]</code> section at the end:</p>
+<div class="highlight"><pre><span></span><code><span class="k">[remote]</span>
+<span class="n">hosts</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"hpc"</span><span class="p">]</span>
+<span class="n">commands</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"squeue"</span><span class="p">,</span><span class="w"> </span><span class="s2">"sacct"</span><span class="p">,</span><span class="w"> </span><span class="s2">"sinfo"</span><span class="p">]</span>
+<span class="n">roots</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"hpc:/data/protected"</span><span class="p">]</span>
+</code></pre></div>
+<p>Then run <code>phiward doctor</code>: a mistake in the file shows as a <code>PROBLEM</code>. If the broker runs
+   already, restart it: it refuses requests after the config changes, until you do
+   (<a href="../setup/#change-the-setup">setup.md</a>).
+4. Before each session that uses HPC, in Terminal:</p>
+<div class="highlight"><pre><span></span><code>kinit<span class="w"> </span>you@REALM
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>ssh<span class="w"> </span>-fN<span class="w"> </span>hpc
+</code></pre></div>
+<ol>
+<li>Test it:</li>
+</ol>
+<div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>run<span class="w"> </span>--remote<span class="w"> </span>hpc<span class="w"> </span>--<span class="w"> </span>squeue<span class="w"> </span>-u<span class="w"> </span>you
+</code></pre></div>
+<p>The sections below explain what each part does and allows.</p>
+<h2 id="what-the-session-can-never-use">What the session can never use<a class="headerlink" href="#what-the-session-can-never-use" title="Permanent link">&para;</a></h2>
+<ul>
+<li>your Kerberos ticket caches <strong>that are files</strong>: the file <code>KRB5CCNAME</code> names, on Linux
+  your <code>krb5cc_&lt;uid&gt;</code>, <code>krb5cc_&lt;uid&gt;_*</code> and <code>krb5cc_&lt;uid&gt;.*</code> files in <code>/tmp</code>, <code>/var/tmp</code> and
+  <code>/dev/shm</code>, on macOS any <code>krb5cc*</code> file in <code>/tmp</code>, <code>/var/tmp</code> and the per-user temp folder,
+  and <code>/run/user/&lt;uid&gt;</code> on Linux. A cache kept by the macOS credential service (<code>API:</code>, the default when <code>KRB5CCNAME</code> is not set) or by
+  the Linux keyring or KCM is not a file; Mode B blocks the Linux keyring, and <code>doctor</code> warns
+  when your cache is not a file (<a href="../modes/">modes.md</a>);</li>
+<li><code>~/.ssh</code> (keys, config, known hosts), the SSH agent, and the socket of your shared connection
+  (outside unix sockets are refused).</li>
+</ul>
+<h2 id="mounted-hpc-storage">Mounted HPC storage<a class="headerlink" href="#mounted-hpc-storage" title="Permanent link">&para;</a></h2>
+<p>Put the <strong>mount path</strong> of protected HPC folders in your protected roots (for example the folder
+where the cluster's protected storage is mounted on your Mac), with <code>phiward setup</code> or in the user
+config. On Linux, phiward also protects other mounts of the same data that it can see (alias
+mounts). <strong>On macOS it does not detect them:</strong> list every mount path of the data as a root. <code>phiward run -- CMD</code> on that data runs through the broker, with masked output.</p>
+<h2 id="your-shared-connection-holds-the-login">Your shared connection holds the login<a class="headerlink" href="#your-shared-connection-holds-the-login" title="Permanent link">&para;</a></h2>
+<p>Every request to HPC (a copy to or from a remote, <code>run --remote</code>) goes through <strong>your shared SSH
+connection</strong>. You start it; phiward's ssh joins it through its control socket, which needs no key
+and no ticket. So:
+- no request can read <code>~/.ssh</code> (keys, config, known hosts), a ticket cache or a keytab;
+- a request has <strong>no network</strong> except that one socket, and only the system <code>ssh</code>, with options
+  phiward fixes (no forwarding of any kind), ever talks to it;
+- if the connection is not running, the request is refused with a message. phiward never logs in
+  by itself.</p>
+<p>The socket carries your full login: a program that could speak ssh's protocol on it could ask
+your connection for forwarding or new channels. That is why nothing but the system ssh touches
+it (rsync does not), and why phiward trusts a socket only when it is yours, is not a link, and
+lies under <code>~/.ssh</code> (or <code>/run/user/&lt;uid&gt;</code>) in folders that only you can write: a socket the agent
+made first somewhere else is refused. On Linux a request also gets fresh, empty <code>/tmp</code>, <code>/var/tmp</code> and
+home folders, so the sockets there are out of reach; a socket in another folder you can write
+(for example <code>/scratch</code>) that was renamed after it was made is not, but only ssh runs there.
+Files your ssh config <code>Include</code>s from your home are not visible to it on Linux.</p>
+<p>Keep phiward's ssh config outside <code>~/.ssh</code>. Its <code>ControlPath</code> must be under <code>~/.ssh</code>
+(setup step 2).</p>
+<p><code>[remote] use_shared_connection = false</code> turns this off: ssh then logs in itself, so a request
+can read your key or ticket and has the network. The agent still cannot choose ssh's options or
+the paths, but a bug in ssh or rsync that the other end exploits could then reach a credential.</p>
+<h2 id="phiward-copy"><code>phiward copy</code><a class="headerlink" href="#phiward-copy" title="Permanent link">&para;</a></h2>
+<p><code>phiward copy SRC... DST</code> copies without printing names. The destination must be inside one
+of your protected roots (by its real path, with no link on the way, and not a pattern match or a
+<code>.claude</code> or <code>.git</code> folder), or under a remote you approved in the user config. What Claude Code
+or git reads from a folder (a <code>.claude</code> folder, <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code>,
+<code>.mcp.json</code>, <code>.git</code>) is not copied to this machine: a local copy whose source is or holds one is
+refused (copy without it), and a pull skips them. A push refuses a source that is or is inside
+one of them (<code>proj/.git/</code>, <code>proj/.claude</code>, a link to one) and skips them inside what it sends:</p>
+<div class="highlight"><pre><span></span><code><span class="k">[copy]</span>
+<span class="n">remotes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"hpc:/work/yourname/project"</span><span class="p">]</span>
+<span class="n">ssh_config</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"~/.config/phiward/ssh_config"</span>
+<span class="n">push_limit_gib</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="w">        </span><span class="c1"># a larger push is yours to do (default 5)</span>
+</code></pre></div>
+<p>A remote must name a <strong>work folder</strong> on the cluster: not <code>/</code>, not a folder just below it
+(<code>/home</code>, <code>/data</code>), not a home folder (a folder named <code>home</code>, <code>home1</code>, <code>homes</code> or <code>users</code>, or
+one just inside it, wherever it is: <code>/home/you</code>, <code>/gpfs/home/you</code>), and not inside a dot-folder
+(<code>.ssh</code>, <code>.config</code>). <code>setup</code> refuses these, and <code>copy</code> ignores such a remote. A copy never goes
+into a dot-folder either. A push to your home folder could otherwise plant your login files
+there; if your cluster names home folders another way, name a work folder yourself.</p>
+<p>Copies may go:
+- from an unprotected folder (the project) to an approved remote, under a <code>[remote] roots</code>
+  folder;
+- from a protected folder to a protected folder or to an approved remote, under a <code>[remote] roots</code> folder;
+- from an approved remote to a protected folder.</p>
+<p>Give local paths in full: a local path with a <code>..</code> part, or one that starts with a quoted <code>~</code>,
+is refused. A push goes only under a <code>[remote] roots</code> folder, where remote output is masked;
+with no remote root, every push is refused (setup makes each new copy remote's folder one). Locally,
+what lands is inside a protected root. On the cluster it is masked only under <code>[remote] roots</code>,
+and a link there can carry a push outside one.</p>
+<p><strong>A push</strong> (local sources to a remote) does not use rsync. A source may be any file or folder
+that is not a credential, not above one, and not in <code>/dev</code>, <code>/proc</code> or <code>/sys</code>. Your broker checks each source,
+resolves it once, opens it without following links, and sends what it reads as a tar stream to
+<code>tar -x</code> in the remote folder (made if missing). So:
+- a link put on a source path after the check makes the push stop; nothing behind it is sent;
+- links, special files and files with a second name (hard links) inside a source are skipped and
+  counted, never followed;
+- files that a shell, ssh or a tool reads at login or when you enter a folder are skipped and
+  counted, at any depth: <code>.ssh</code>, <code>.bashrc</code>, <code>.profile</code>, <code>.zshrc</code>, <code>.gitconfig</code>, <code>.envrc</code>,
+  <code>.config</code>, <code>.local</code>, <code>.ipython</code>, <code>.Rprofile</code> and similar; and every name that starts with <code>.</code>
+  at the top of the destination. Copy them yourself if you need them there;
+- what Claude Code or git reads from a folder (<code>.claude</code>, <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>,
+  <code>AGENTS.md</code>, <code>.mcp.json</code>, <code>.git</code>) is skipped and counted at any depth. These names and the
+  login files are compared in any letter case (<code>.GIT</code>, <code>.RPROFILE</code>). A source that is or is
+  inside one of them is refused, as a local copy refuses it; the <code>.claude</code> that holds Claude
+  Code's worktrees (<code>.claude/worktrees/NAME</code>) does not count for a source in one. Names cannot tell a folder that is laid
+  out as a git repository under another name (<code>HEAD</code>, <code>config</code>, <code>objects</code>): read what an agent
+  pushed before you run git there;
+- the remote side cannot ask for anything: the stream goes one way;
+- <code>src</code> lands as <code>DEST/src</code>, <code>src/</code> and <code>src/.</code> land as its contents; the destination is a
+  folder. A login folder given as its contents (<code>sub/.ssh/</code>, <code>sub/.config/.</code>) is refused, since
+  its files would land without its name: push the files you need by name, or copy them into a
+  folder with another name first. The rules above still apply to what you send that way: a file
+  of the list (<code>.envrc</code>) is skipped at any depth, and one whose name starts with <code>.</code> is skipped
+  when it lands at the top. Only the folder named counts: <code>~/.julia/dev/PKG/</code> is pushed;
+- every push sends everything named (no resume), but <strong>files that exist on the cluster are
+  kept, never replaced</strong>, and pushed files arrive without the executable bit (<code>0644</code>; folders
+  <code>0755</code>): an agent cannot replace a job script you run later. To update a file there, delete
+  it yourself first, or <code>chmod +x</code> a script you pushed;
+- over <code>push_limit_gib</code>, the push is refused: copy it yourself.</p>
+<p>The result is counts (<code>copy sent: files=N folders=N skipped=N</code>, then what <code>skipped</code> covers) and whatever the remote side
+prints, masked like <code>run --remote</code> output (your <code>[remote] roots</code> included).</p>
+<p><strong>A pull</strong> (remote sources to a protected folder) does not use rsync either: <code>tar -c</code> on the
+remote streams through the shared connection into phiward's own extractor, a file in the
+installed package (<code>phiward/tar_extract.py</code>, run by path with phiward's Python), in the gateway
+profile. It writes only inside protected roots, reads no credential and has no network at all.
+Every pull sends everything named (no resume); files that exist in the protected folder are
+kept, never replaced. What the remote sends lands inside the protected
+folder: plain files and folders only; links and special files are skipped. A file or folder
+that cannot be made or written in full there (no permission, no space) fails the pull. A
+partly written file is removed, and the rest is still written. A stream that ends early (a
+dropped connection, a killed remote tar) stops the pull and fails it: the file being written
+is removed, and the files that arrived whole before it stay.</p>
+<p>Each file is written under a hidden name of its own (<code>.phiward-part-</code> and a random suffix) and
+gets its real name only once it is whole. So a pull that is killed partway (a cancel, a broker
+stop) leaves no partial file under the real name, and the next pull writes that file again. It
+leaves the hidden file, which no later pull removes: delete it yourself when no pull runs.
+Until you do, a push or a copy of that folder sends the hidden file too. A pull killed just as
+a file got its name can leave that file with the hidden name as a second name: a push skips it
+and counts it with the files that have a second name, until the hidden file is deleted. The
+protected folder must be on a file system with hard links: on one that refuses them (exFAT,
+for one), each file fails. A share that a Mac mounts over SMB may refuse them too: pull into a
+folder on the Mac's own disk, then copy the files to the share.</p>
+<p>A remote path may hold only letters, digits and <code>. _ + - /</code>, so it is one plain word for the
+remote shell. An argument with a <code>:</code> before its first <code>/</code> is remote, as rsync reads it: write a
+local name with a <code>:</code> as <code>./name</code>. A source that is or holds a credential (<code>~/.ssh</code>, your home)
+is refused. A copy between two remotes is refused.</p>
+<p><a id="remote-run"></a></p>
+<h2 id="phiward-run-remote-host-cmd"><code>phiward run --remote HOST -- CMD</code><a class="headerlink" href="#phiward-run-remote-host-cmd" title="Permanent link">&para;</a></h2>
+<p>Your broker runs CMD on the host through your shared connection, and masks what comes back.</p>
+<div class="highlight"><pre><span></span><code><span class="k">[remote]</span>
+<span class="n">hosts</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"cluster"</span><span class="p">]</span><span class="w">                     </span><span class="c1"># hosts the agent may name</span>
+<span class="n">commands</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"squeue"</span><span class="p">,</span><span class="w"> </span><span class="s2">"sacct"</span><span class="p">,</span><span class="w"> </span><span class="s2">"sinfo"</span><span class="p">,</span><span class="w"> </span><span class="s2">"wc"</span><span class="p">,</span><span class="w"> </span><span class="s2">"du"</span><span class="p">]</span><span class="w">   </span><span class="c1"># programs it may run there; empty = none</span>
+<span class="n">roots</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"cluster:/data/protected"</span><span class="p">]</span><span class="w">        </span><span class="c1"># protected paths on the host, masked in the output</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>run<span class="w"> </span>--remote<span class="w"> </span>cluster<span class="w"> </span>--<span class="w"> </span>squeue<span class="w"> </span>-u<span class="w"> </span>yourname
+</code></pre></div>
+<ul>
+<li>Only hosts in <code>[remote] hosts</code> and programs in <code>[remote] commands</code> are allowed, and only
+  when <code>[remote] roots</code> names at least one folder for that host. These keys
+  come from your user config only; a repo config cannot set them. The program is one bare name.
+  Every word reaches the remote shell quoted, so <code>;</code>, <code>$()</code> and the like are plain text there.
+  A word with <code>!</code>, a newline or another control character is refused: a csh or tcsh login
+  shell expands <code>!</code> even inside quotes.</li>
+<li><strong>Nothing confines the command on the cluster.</strong> It runs as you. The list of commands is what
+  limits its effects there. Each program you add is a decision: <code>sbatch</code> submits a job that can
+  run anything, and <code>cat</code> or <code>head</code> print contents, which masking does not hide beyond names and
+  identifiers.</li>
+<li>The output is masked like local gateway output: your protected roots, the names under them,
+  identifier patterns, names files and packs, plus every path under <code>[remote] roots</code>, in its
+  absolute spellings (<code>//</code>, <code>/./</code>). A word with a <code>..</code> part is refused. After a remote root, the rest of the path up to a
+  tab or the end of the line is masked, since a name may hold spaces: put counts before paths
+  (<code>wc</code>, <code>du</code> do). <strong>Not covered:</strong> a path relative to the remote folder (<code>../share/P1</code>), a
+  remote link to a protected folder, and bare names (below).</li>
+<li><strong>Bare names are not masked.</strong> phiward cannot list what is under a remote root, so a name
+  printed without its path (<code>ls /data/protected</code>, <code>find -printf %f</code>) passes unless a pack, a
+  pattern or a names file catches it. Do not list commands such as <code>ls</code> or <code>find</code> in
+  <code>[remote] commands</code> for protected folders.</li>
+<li>It uses the system <code>ssh</code> through the shared connection's socket with no ssh config
+  (<code>-F /dev/null</code>: the socket is all it needs), or, with <code>use_shared_connection = false</code>, with
+  <code>-F</code> your <code>[copy] ssh_config</code>. Either way with <code>BatchMode=yes</code>, no proxy or local command, no
+  forwarding, no terminal.</li>
+<li><strong>A run that stops early stops on the host too.</strong> Without a terminal, sshd sends a remote
+  command no signal when ssh goes, so phiward starts a small <code>sh</code> watchdog beside it: when the
+  host's sshd closes the session (Ctrl-C, the broker stops), the command and what it started get
+  SIGTERM, then SIGKILL a second later. When the network drops, sshd closes the session only once
+  it notices the connection is gone, which can take long: check on the host before you run the
+  command again. At the normal end of a run, the watchdog also ends a background process the
+  command left behind in its process group (<code>nohup x &amp;</code>). A process that starts a session or a
+  process group of its own (<code>setsid</code>, <code>tmux</code>, a job <code>sbatch</code> submits, a shell with job control)
+  is not ended. Your login shell still runs the command, so its functions (<code>module</code>, say) work
+  as before, and the command's stdin is empty, as before. Your login files do not get that
+  empty stdin: a line in them that reads stdin (<code>read</code>, a tool that asks) waits until Ctrl-C.
+  Without the shared connection, ssh reads your ssh config: phiward passes <code>StdinNull=no</code> to a
+  remote run's ssh that knows it, so a <code>StdinNull yes</code> there does not end the run at once. A
+  push keeps that setting. Its stream starts with a fixed line, and the host refuses a push
+  whose first line does not arrive, so a <code>StdinNull yes</code> that applies to a push (also under
+  <code>Match command</code>) makes it fail, never look sent.</li>
+<li><strong>Tested against a real cluster</strong> from macOS: remote runs, a push, a pull into a protected
+  folder, a refused push of <code>~/.ssh</code>, the session's own <code>ssh</code> failing, and a refusal with the
+  shared connection stopped.</li>
+</ul>
+<h3 id="remote-roots-and-hosts">Remote roots and hosts<a class="headerlink" href="#remote-roots-and-hosts" title="Permanent link">&para;</a></h3>
+<p>A <code>[remote] roots</code> entry is <code>HOST:/path</code> (it applies to that host only) or <code>/path</code> (it applies
+to every host). <code>phiward setup</code> writes the <code>HOST:/path</code> form. A run on a host, and a push to it,
+need a root for that host. Remote output is masked by every root, whatever host it names.
+Two short names for one cluster (a login and a transfer node) are two hosts: give a root for
+each. When the config reaches two or more hosts, <code>phiward doctor</code> warns about a <code>/path</code> entry
+and names the <code>HOST:/path</code> edit. An older phiward refuses the <code>HOST:/path</code> form: update phiward
+on every machine that reads your home.</p>
+<h3 id="when-the-ssh-config-changes">When the ssh config changes<a class="headerlink" href="#when-the-ssh-config-changes" title="Permanent link">&para;</a></h3>
+<p>The broker refuses every request after <code>[copy] ssh_config</code> changes, and a request to a host
+that ssh now sends to another account (for example through an <code>Include</code>), or for which ssh
+cannot say which account it reaches, until you restart it.
+A shared connection that is still open keeps the account it logged in with. Close it before you
+change the host or the user (<code>ssh -O exit HOST</code>), then log in again. With <code>ControlPath ~/.ssh/cm-%C</code> (or <code>%h</code>, <code>%r</code>) the socket's name follows the host and the user, so after the
+change <code>ssh -O exit HOST</code> looks for a new name: close the old one by its socket
+(<code>ssh -S OLD-SOCKET -O exit HOST</code>; <code>ls ~/.ssh</code> shows it, and <code>ssh -G HOST | grep controlpath</code>
+before the change names it). <code>setup</code>, <code>doctor</code> and the
+broker ask ssh with <code>ssh -G</code>, which also runs the <code>Match exec</code> commands of your ssh config. The
+broker and <code>doctor</code> run it in the gateway: no network, no unix socket (no SSH agent or shared
+connection), and no write outside a scratch folder. ssh's answer goes to files the gateway
+cannot write. On Linux, ssh there reads your user name from a passwd file phiward writes for
+it. A <code>Match localnetwork</code> sees no network there: the broker cannot tell which account it would
+choose on your real network. Do not use it to choose the account of a host phiward reaches.
+<code>setup</code> runs it in your terminal, as your own <code>ssh</code> does. A request through the shared
+connection gives ssh no config at all: the socket is all it needs. Each <code>ssh -G</code> of the
+broker runs in a process group of its own: when it does not answer in 10 s, on a Ctrl-C, or
+when the broker stops, ssh and what its <code>Match exec</code> started end together. In <code>doctor</code> and
+<code>setup</code> it runs in your terminal's process group, as your own <code>ssh</code> does: a Ctrl-C or a closed
+terminal ends ssh and what its <code>Match exec</code> started. After 10 s with no answer, only ssh ends
+(on Linux, doctor's gateway ends with it, and so does what its <code>Match exec</code> started).
+When the broker's <code>ssh -G</code> ends, a process its <code>Match exec</code> left in the background in ssh's
+process group ends with it. In <code>doctor</code> and <code>setup</code>, as with your own <code>ssh</code>, such a process
+runs on in your terminal's group (on Linux, doctor's gateway ends it when ssh ends).</p>
+<p>phiward protects <code>[copy] ssh_config</code> from sessions, but not a file it includes. <code>phiward doctor</code>
+asks ssh which files it reads for each host (<code>ssh -G -v</code>). It warns about an included file, or
+one an <code>Include</code> names that does not exist yet, that is not under <code>~/.ssh</code> or the folder of
+your user config (when <code>PHIWARD_CONFIG</code> is not set), that is reached through a link, or that
+another account or group can change. Such a file can run commands as you and send copies to
+another account. Move it under <code>~/.ssh</code> (mode 600) and change the <code>Include</code> line, or remove
+the <code>Include</code>. The warning names the file only with <code>--show-paths</code>, in your own terminal.
+This check is best effort against a config that runs code: a <code>Match exec</code> writes into the
+same messages of ssh that <code>doctor</code> reads. A whole line it adds only adds a file to check. When
+a line looks cut or changed, or ssh names a file that is not ASCII (it escapes the name),
+<code>doctor</code> warns that it could not check, and never takes that as fine.</p>
+<h2 id="claude-code-on-the-login-node">Claude Code on the login node<a class="headerlink" href="#claude-code-on-the-login-node" title="Permanent link">&para;</a></h2>
+<p>You can also run Claude Code on the HPC login node itself, as one user without admin rights.
+Its sandbox then confines the shell there (Mode A), with phiward's hook. The gateway works there
+only on a kernel with Landlock (see below). <strong>Check first that your centre allows it:</strong> many allow
+agents only on compute nodes, inside a job (<a href="../hpc-rules/">your centre's rules</a>).</p>
+<table>
+<thead>
+<tr>
+<th>Your node (<code>uname -r</code>, <code>bwrap --version</code>)</th>
+<th>The hook and Claude Code's sandbox (Mode A)</th>
+<th>The gateway (<code>phiward run</code>, <code>copy</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Linux 5.19 or newer, a bubblewrap that hides a socket</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>RHEL 8: kernel 4.18</td>
+<td>yes, with a bubblewrap that hides a socket (below)</td>
+<td>no: run the agent on your laptop and use <code>phiward run --remote</code></td>
+</tr>
+</tbody>
+</table>
+<p>What the node needs:</p>
+<ul>
+<li><strong>Landlock ABI 2 or newer</strong> in the kernel (Linux 5.19 or newer) for the gateway: <code>phiward run</code>
+  refuses to run without it. A RHEL 8 node (kernel 4.18) has no Landlock: there the hook and
+  Claude Code's sandbox work, and the gateway does not. <code>phiward doctor</code> says which.</li>
+<li><strong>A bubblewrap that can hide a socket</strong>, with user namespaces. The settings <code>install</code> writes
+  hide the Docker and Kerberos KCM sockets from the shell. A bubblewrap that cannot hide a
+  socket fails every Bash call there ("bwrap: Can't create file at
+  /run/.heim_org.h5l.kcm-socket: No such device or address"). Measured: bubblewrap builds
+  before 0.4.0-3.el8_10 on RHEL 8 cannot; 0.4.0-3.el8_10 and newer releases can. RHEL
+  9.0-9.6's 0.4.1 and later RHEL 9 builds are not measured; phiward checks the machine itself. The version number does not tell, so
+  phiward asks the bubblewrap itself: setup's first screen, <code>phiward doctor</code> and
+  <code>install claude --write</code> run the bubblewrap Claude Code runs on a socket phiward makes for
+  it. Where it cannot, install writes nothing and names <code>phiward setup</code>.</li>
+</ul>
+<p>Claude Code 2.1.346 and newer runs the system's bubblewrap when there is one, whatever is first
+  on PATH (measured on RHEL 8). So where the system has an old one, way 2 helps only Claude Code
+  2.1.345 and older. An update of Claude Code can turn a "yes" into a "no": run <code>phiward doctor</code>
+  after one. setup and install read your Claude Code's version, and offer only what works with it.</p>
+<p>Your ways, best first:</p>
+<ol>
+<li>the admins run <code>dnf update bubblewrap</code>;</li>
+<li>for Claude Code 2.1.345 and older, or a node with no system bubblewrap: <code>phiward setup</code>
+     makes <code>~/claude-env</code> with a newer bubblewrap from conda-forge, without
+     admin rights, on x86_64 only (a minute or two; it downloads the pinned micromamba itself
+     when it is missing; <a href="../setup/#setup-can-fix-mode-a-linux-no-admin-rights">setup.md</a>).
+     One <code>~/claude-env</code> serves every node that shares the home folder. A node with no
+     internet gets it from a bundle (<a href="#no-internet-on-the-node-the-bundle">below</a>);</li>
+<li>the last resort, when neither works: setup offers <code>[shell] old_bubblewrap</code> in your user config (<a href="../configuration/#shell">configuration.md</a>). The
+     sockets then leave the sandbox's lists and the permission rules on every Linux node of
+     this home (the hook still refuses a file tool that names them), and only Claude Code's
+     seccomp filter for new Unix sockets keeps a shell command from them. Each session start
+     and <code>phiward doctor</code> say so. Check the filter once: ask the agent to run
+     <code>python3 -c 'import socket; socket.socket(socket.AF_UNIX)'</code> in Bash. It must fail with
+     "Operation not permitted"; if it works, do not use Mode A on that node. On a node whose
+     bubblewrap hides a socket, doctor says when the key is no longer needed, and setup offers
+     to remove it.</li>
+<li><strong><code>claude</code> in a folder only you can write.</strong> With umask 002, <code>~/.local/bin</code> is
+  group-writable, and phiward does not read <code>claude --version</code> there (the wiring would leave out
+  the protected patterns). <code>phiward setup</code> and <code>install claude --user --write</code> make it and
+  <code>~/.local</code> writable by you alone, and say so; a home folder others can write stays as it is
+  (<code>chmod go-w ~</code>).</li>
+<li><strong>socat on the PATH.</strong> Without admin rights, <code>phiward setup</code> offers to make <code>~/claude-env</code>
+  with socat when Mode A works and socat is missing (<a href="../setup/">setup.md</a>), and the env it makes
+  for the bubblewrap holds socat too. (<code>sandbox.socatPath</code> would name it too, but Claude Code
+  reads it only from managed settings.) For the release check below, the folder must pass
+  phiward's rule for a PATH folder (no other account can write it or a folder above it), for
+  example <code>~/claude-env/sandbox-bin</code> or <code>~/phiward-sbx/tools/bin</code>.</li>
+<li><strong>Claude Code 2.1.295 or newer</strong>, as everywhere. It tells the hook which MCP server each tool
+  belongs to. <code>bash tools/check-claude-mcp-source.sh</code> (from a phiward
+  checkout) shows what yours sends.</li>
+</ol>
+<h3 id="install-on-the-node">Install on the node<a class="headerlink" href="#install-on-the-node" title="Permanent link">&para;</a></h3>
+<p>In your own terminal on the node (bash, the usual login shell), one line installs phiward and
+starts <code>phiward setup</code>:</p>
+<div class="highlight"><pre><span></span><code>sh<span class="w"> </span>-c<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh<span class="k">)</span><span class="s2">"</span>
+</code></pre></div>
+<p>It asks once before it writes. It runs with umask 022, so the folders it makes are writable
+by you alone, also where your umask is 002. It downloads uv's release archive and refuses it
+unless its sha256 is the one the script pins (it needs <code>sha256sum</code> or <code>shasum</code>). uv then
+installs phiward with a Python of its own, and setup starts in your home folder. uv takes
+phiward from PyPI and checks it by TLS only (no pinned sha256). When it says that uv's bin
+folder is not on your PATH, open a new terminal (<code>exec $SHELL -l</code>) after setup, before the
+steps below. It needs internet. The <a href="#no-internet-on-the-node-the-bundle">bundle</a> carries
+only the sandbox tools, for a node where phiward is already installed. If <code>/tmp</code> is mounted noexec, it says so:
+run it again with <code>TMPDIR</code> set to a folder of your own. It refuses a bin folder that others
+could change (through a folder or link on its path), before its question. It names the first
+folder that fails and a step that works: <code>chmod go-w</code> on a folder of yours; for a folder of
+another account (a root-owned <code>/scratch</code> that its group may write, for one), run it with your
+account's own home folder as <code>HOME</code>, or ask the admins to remove group and other write.</p>
+<p>In tcsh, which has no <code>$(...)</code>, run it through bash:</p>
+<div class="highlight"><pre><span></span><code>bash<span class="w"> </span>-c<span class="w"> </span><span class="s1">'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"'</span>
+</code></pre></div>
+<p>To read the script before it runs, download it, compare its sha256 with the one in the
+release notes of that version, then run it:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>sha256sum<span class="w"> </span>install.sh
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>sh<span class="w"> </span>install.sh
+</code></pre></div>
+<p>Without the installer, the steps are those of the <a href="../quickstart/#1-install-phiward">quick start</a>.</p>
+<p>Then, in your own terminal on the node, open a new terminal (<code>exec $SHELL -l</code>), so that the bare
+<code>phiward</code> below is found. Then:</p>
+<ol>
+<li><code>(cd ~ &amp;&amp; phiward setup)</code> (the installer has started it already): protect the data folders as
+   roots. On Linux, protected patterns make the
+   hook refuse shell commands, so use roots.</li>
+<li><code>(cd ~ &amp;&amp; phiward install claude --user --write)</code>. It writes the hooks and sandbox entries into
+   <code>~/.claude/settings.json</code>, and the file for <code>claude --settings</code>.</li>
+<li>Start Claude Code with that file, for example with an alias in your own shell startup file:
+   <code>alias claude='claude --settings ~/.config/phiward/claude-settings.json'</code>. With it, the
+   sandbox is admin-required without admin rights: a repository's settings cannot turn it off,
+   exclude commands or add writable folders.</li>
+<li>Start the broker in a terminal of its own on the node, and run <code>phiward doctor</code>.</li>
+</ol>
+<p>Brokers on several nodes may share your home folder and its cache. Each uses a scratch folder
+and a status file of its own, and removes only its own. <code>doctor</code> reads only the status of this
+node's broker: a broker that serves the spool from another node shows as "running (on another
+host)", and doctor cannot check its version or config there (<code>doctor --headless</code> is not ready
+on that node). Run the agent, and <code>phiward pin</code>, on the broker's node: elsewhere pin cannot see
+the broker's PATH and finds the programs on the shell's own. Containers with one host name and
+one home folder each keep a status file of their own too: on Linux its name has the container's
+PID namespace. A known limit: two brokers in one PID namespace with the same host name, home
+folder and spool path but different spool folders share one status file and write it in turn
+every 2 s, so doctor there shows each one's status in turn, and <code>phiward pin</code> may approve the
+programs on the other broker's PATH. This is rare, and safe: each broker checks every request
+against its own config and approvals, so after such a pin this broker refuses requests (once it
+restarts) until you run <code>phiward pin</code> again. A broker that was killed leaves its
+scratch folder: the next broker on that node removes it. <code>doctor</code> counts the scratch folders of
+brokers on other nodes (<code>doctor --show-paths</code> names them); remove one by hand only when no broker runs on that node any more.
+The broker holds its scratch folder by a lock (<code>flock</code>), so the cache must be on a file system
+that takes one (Lustre: mounted with <code>-o flock</code>); where it cannot, the broker does not start and
+says why. Point <code>XDG_CACHE_HOME</code> at a local folder of the node if needed. Where a folder's lock
+cannot be checked, the broker leaves the folder, and <code>doctor</code> lists it too.</p>
+<p>Login nodes that share your home folder each keep their own pins file, named by the node's host
+name: <code>pinned/&lt;node&gt;.toml</code> next to your config. The name is in lower case, as host names do not
+tell case apart: two names that differ only in case are one node. On a Mac the name is the local
+host name (System Settings &gt; General &gt; Sharing); a Mac with none pins nothing until one is set.
+<code>phiward pin</code> on a node writes only that node's file, with the programs as that node finds them
+and the protected folders it finds, so two nodes that pin at the same moment never undo each
+other, and a running broker on another node goes on. Two pins on one node (from two repos, or
+setup) take turns: each holds a lock while it writes. The lock is on the node's own disk, in
+<code>/tmp/phiward-&lt;uid&gt;/</code>, because a home folder on NFS or Lustre may not lock at all. It is the
+same folder for every shell, whatever <code>TMPDIR</code> says. Pins take turns only where they see the
+same <code>/tmp</code>: run <code>phiward pin</code> on the login node, not in a SLURM job with a private <code>/tmp</code>. A
+pin that waits more than 30 s for the lock, or cannot lock there, refuses and writes nothing. So
+does a pin whose <code>/tmp/phiward-&lt;uid&gt;</code> is a link, is open to other users, or belongs to another
+user: the message says who can remove it. Every node protects the folders that any node pinned.
+So run <code>phiward pin</code> on each node where a broker runs, also after you change a listed program:
+until then, that node keeps the version it approved. A folder pinned on another node is dropped
+there, not here; one in the <code>pinned.toml</code> from before is dropped by editing that file by hand
+(<code>doctor</code> says which ones are there). That file stays as it is, read but never written: its
+folders stay pinned, and a node with no file of its own uses its approvals until it pins. So
+never remove a node's file: its approvals from before would count again. A pin on another node
+that adds a folder (one only that node has, a mount of its own) makes this node's broker ask to
+be restarted too. For a node that no longer runs a broker, replace its file with an empty one by
+hand. Containers with one host name and one home folder share one file: give each its own host
+name (<code>--hostname</code>) or home folder. Upgrade every node of a shared home together: an older
+phiward does not know <code>pinned/</code>, so its hook does not keep the agent from writing there, and its
+<code>pin</code> and <code>setup</code> write <code>pinned.toml</code>, which a node with a file of its own no longer reads for
+approvals. An older phiward reads only <code>pinned.toml</code>: before a rollback, copy the folders under
+<code>[pinned] derived</code> in each <code>pinned/&lt;node&gt;.toml</code> into the same list in <code>pinned.toml</code>, keeping
+what is there (it does not find again a folder only a node's file held). After the rollback, run
+<code>phiward pin</code> on each node to approve its programs again. A pins file that cannot be read makes
+the config unusable: every guarded action is refused until you repair it (<code>doctor --show-paths</code>
+names it; an editor shows what it holds). Only if it cannot be repaired, replace it with an
+empty file, add the folders you know it pinned to a <code>[pinned] derived</code> list there by hand
+(<code>phiward pin</code> adds back only the folders it finds now), then run <code>phiward pin</code> on its node at
+once: until then that node approves nothing. A node's file that is a link, a key phiward does
+not write (a misspelt table), or a <code>[pinned] derived</code> that is not a list of folders, each
+starting with /, counts as a file that cannot be read; <code>doctor --show-paths</code> says why for each.
+A <code>pinned/</code> that cannot be listed makes the config unusable too: make it a folder you can read,
+never a file. Another name in <code>pinned/</code> (an editor's backup) is never read and blocks nothing;
+<code>doctor</code> names it. A pin also refuses, and leaves its file as it is, when the file would grow
+past what phiward reads (1 MiB).</p>
+<p>A probe of Claude Code's sandbox engine (<code>@anthropic-ai/sandbox-runtime</code> 0.0.81) on a RHEL 8
+login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:</p>
+<ul>
+<li>a made-up root under <code>/scratch</code> was hidden by its real path, through a home folder link
+  (<code>~/work -&gt; ...</code>) and by a wildcard;</li>
+<li>the project and the temporary folder stayed writable;</li>
+<li>the settings files, <code>.mcp.json</code>, <code>.bashrc</code> and the folders next to the project could not be
+  written;</li>
+<li>the direct network was blocked.</li>
+</ul>
+<p>A home folder on NFS was not part of that probe. The release check with the real Claude Code
+(<code>scripts/sandbox-check/check.sh</code>, <a href="../releasing/">releasing.md</a>) runs on Linux too. On a RHEL 8
+compute node (2026-12-25, with the bubblewrap of <code>~/claude-env</code> and Claude Code 2.1.340) every
+Mode A line passed; the gateway refused there (no Landlock), as documented, so the check's
+verdict was INCONCLUSIVE, for doctor's Landlock warning. <code>install</code> refuses a bubblewrap that
+cannot hide a socket, such as RHEL 8's 0.4.0, so on such a node give the check the bubblewrap of
+<code>~/claude-env</code>, and a Claude Code of 2.1.345 or older (a newer one runs the node's own
+bubblewrap, so <code>install</code> refuses there): SBX_TOOLS may hold <code>bwrap</code> and <code>socat</code>, and <code>~/claude-env/sandbox-bin</code> holds
+both. <code>install</code> and the sessions then find that bwrap first, as in your own shell. To run it,
+as an interactive job:</p>
+<ol>
+<li>Make a folder for it below your home folder, <code>~/phiward-sbx/run</code> (SBX_BASE). For SBX_TOOLS,
+   use <code>~/claude-env/sandbox-bin</code>: run <code>(cd ~ &amp;&amp; phiward setup)</code> first if you have no
+   <code>~/claude-env</code>. (Where the node's own bubblewrap hides a socket, a folder with socat alone
+   will do, such as <code>~/phiward-sbx/tools/bin</code>.) Run <code>chmod go-w ~</code>, and <code>chmod go-w</code> on
+   SBX_BASE, SBX_TOOLS, the folders between them and your home folder, and SBX_TOOLS's socat
+   and bwrap (and what they link to): the check
+   refuses a tools folder, a socat or a bwrap another account could write.</li>
+<li>Get the token first: <code>claude setup-token</code>, with your <code>~/.claude</code> where it is. Keep the
+   token for step 4.</li>
+<li>Move away any <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>, <code>AGENTS.md</code>, <code>.claude</code>, <code>.git</code>, <code>.mcp.json</code>,
+   <code>.phiward.toml</code> or <code>.agent-guards.toml</code> in your home folder or a folder above
+   <code>~/phiward-sbx/run</code> (your <code>~/.claude</code> too). Claude Code and phiward read them from a folder
+   above the session's, so the check refuses while they are there, also right before each
+   session. Start no <code>claude</code> until the check is done: it may make <code>~/.claude</code> again.</li>
+<li>Build the wheel on your laptop, from a clean checkout of the commit to test:
+   <code>uv build --wheel --out-dir dist .</code>, then <code>shasum -a 256 dist/phiward-*.whl</code> (or
+   <code>sha256sum</code>). Copy the wheel to <code>~/phiward-sbx/wheel/</code> on the cluster (<code>chmod go-w</code> on it and
+   its folder) and keep the sha256. Copy the source of the same commit too, for example
+   <code>git archive COMMIT | ssh HOST 'mkdir -p ~/phiward-sbx/src &amp;&amp; tar -x -C ~/phiward-sbx/src'</code>:
+   that copy has no <code>.git</code>, so the check needs <code>SBX_SRC</code>. The <code>uv</code> and <code>claude</code> on the PATH must
+   pass phiward's rule (no other account can write them or a folder above them): on many
+   clusters <code>~/.local/bin</code> and conda are group-writable, so install both into a folder such as
+   <code>~/phiward-sbx/bin</code> and put it first. Give uv's Python as the argument when it is not in
+   <code>~/.local/share/uv/python</code>. On a node without Landlock (RHEL 8), set <code>MODES=A</code>. Then, from
+   <code>~/phiward-sbx/src</code>, run
+   <code>srun --pty --job-name auto-sbx-check env PATH=$HOME/phiward-sbx/bin:/usr/bin:/bin MODES=A SBX_SRC=$HOME/phiward-sbx/src SBX_BASE=$HOME/phiward-sbx/run SBX_TOOLS=$HOME/claude-env/sandbox-bin SBX_WHEEL=$HOME/phiward-sbx/wheel/phiward-VERSION-py3-none-any.whl SBX_WHEEL_SHA256=SHA256 sh scripts/sandbox-check/check.sh PYTHON</code>, with <code>sh</code>, not <code>bash</code>,
+   and your site's partition options, and paste the token when it asks (<code>--pty</code> gives it the
+   terminal it needs). It takes none from the environment. Its output names the bwrap on
+   <code>install</code>'s PATH (<code>bwrap: .../claude-env/sandbox-bin/bwrap</code>). With the wheel, the node
+   needs no package index, only <code>api.anthropic.com</code>. The check starts itself again under an
+   empty environment, which drops proxy and CA variables on purpose (<code>HTTPS_PROXY</code>, <code>NO_PROXY</code>,
+   <code>SSL_CERT_FILE</code>, <code>REQUESTS_CA_BUNDLE</code> and the like), so run it on a node that reaches
+   <code>api.anthropic.com</code> directly. There is no SBX_ variable for a proxy yet. Without SBX_WHEEL
+   the check builds the wheel itself and needs a package index too.</li>
+<li>Put the names back.</li>
+</ol>
+<h3 id="no-internet-on-the-node-the-bundle">No internet on the node: the bundle<a class="headerlink" href="#no-internet-on-the-node-the-bundle" title="Permanent link">&para;</a></h3>
+<p>The clinical nodes have no public internet and do not share the home folder with the research
+cluster, so setup cannot fetch <code>~/claude-env</code> there. Make it once where there is internet, carry
+it over, and install it:</p>
+<ol>
+<li>On an x86_64 Linux machine with internet (a research node, or an x86_64 Linux container on
+   your laptop), with phiward installed, in your own terminal:</li>
+</ol>
+<div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>setup<span class="w"> </span>--bubblewrap-bundle<span class="w"> </span>~/claude-env.tar.gz
+</code></pre></div>
+<p>It makes the same env as setup's online fix (the pinned micromamba and packages; here it
+   prints the three commands that fetch micromamba when it is missing), packs it
+   into one file of regular files and folders (about 17 MB), and prints a code of 24
+   characters, in groups of four. Write the code down. It never writes over a file, or into a place a session can
+   write.
+2. Copy the file to your home folder on the node, your usual way (for example one <code>scp</code>).
+3. On the node, in your own terminal:</p>
+<div class="highlight"><pre><span></span><code>phiward<span class="w"> </span>setup<span class="w"> </span>--bubblewrap-from<span class="w"> </span>~/claude-env.tar.gz
+</code></pre></div>
+<p>Type the code when it asks. setup reads the file once and checks the code against what it
+   read. It then makes <code>~/claude-env</code> from it, as the online fix does: it checks and probes the
+   new bubblewrap before it moves it into place, and writes the same record. It offers the
+   PATH line. Then run <code>phiward setup</code> again to wire Claude Code.</p>
+<p>setup puts the PATH line in the start file of your login shell (<code>$SHELL</code>) and names it. If
+   your <code>.bashrc</code> starts another shell (for example <code>exec zsh</code>), add the two lines to that
+   shell's start file too. A start file with a second name (a hard link, common with dotfile
+   managers), or one others in your group can change, is not written: setup says why and prints
+   the two lines. A line that is already there counts once setup can read it in a file nobody
+   else can change.</p>
+<p>setup refuses a bundle in a place a session can write (a project, a temp folder) or that
+another account can change: copy it to a folder only you can write, such as your home folder.
+It refuses a wrong code, and a bundle that holds anything but regular files and folders under
+<code>claude-env/</code> (a link, a <code>..</code>, a setuid bit), or more than <code>bwrap</code> and <code>socat</code> in
+<code>claude-env/sandbox-bin</code>. It never writes over a <code>~/claude-env</code> with something in it.</p>
+<h2 id="rules-for-the-operator">Rules for the operator<a class="headerlink" href="#rules-for-the-operator" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Start the shared connection yourself; phiward never logs in.</li>
+<li>Until you trust the lists you wrote, read every HPC request the agent proposes before it runs
+  (Claude Code asks you before it runs a command, unless you allowed it). This is your habit, not
+  a phiward feature: phiward itself never asks at run time; your config decides.</li>
+<li>Keep <code>[remote] commands</code> short. Prefer commands that print counts and states, with small counts hidden (<a href="../daily-use/#small-counts">Small counts</a>).</li>
+<li>The HPC side's own rules (partitions, job names, where clinical data may be read, where an agent
+  may run) still apply: <a href="../hpc-rules/">your centre's rules</a>.</li>
+<li>The release check's remote probes (<code>REMOTE</code>, <code>REMOTE_DIR</code>) use an ssh config of their own that
+  can only join the shared connection you start for them (no key, no ticket). Give a new, empty
+  folder: the check writes only under it, and deletes nothing. Remove it yourself afterwards.</li>
+</ul>
+<p>Next: <a href="../daily-use/">daily use</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../refusals/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Refusals and the way around">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Refusals and the way around
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../hpc-rules/" class="md-footer__link md-footer__link--next" aria-label="Next: Your HPC centre&#39;s rules">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Your HPC centre's rules
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 Ronak Shah, Memorial Sloan Kettering Cancer Center. AGPL-3.0.
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.footer", "toc.follow", "search.suggest", "search.highlight", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "stable", "provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
