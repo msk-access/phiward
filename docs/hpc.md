@@ -553,10 +553,10 @@ login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:
 
 A home folder on NFS was not part of that probe. The release check with the real Claude Code
 (`scripts/sandbox-check/check.sh`, [releasing.md](releasing.md)) runs on Linux too. On a RHEL 8
-compute node (2026-11-25, with 0.2.0b2) every Mode A line passed; the gateway refused there (no
-Landlock), as documented, so the check's verdict was INCONCLUSIVE for the gateway and for
-doctor's Landlock warning. Since 0.2.0b3, `install` refuses a bubblewrap that cannot hide a
-socket, such as RHEL 8's 0.4.0, so on such a node give the check the bubblewrap of
+compute node (2026-12-25, with the bubblewrap of `~/claude-env` and Claude Code 2.1.340) every
+Mode A line passed; the gateway refused there (no Landlock), as documented, so the check's
+verdict was INCONCLUSIVE, for doctor's Landlock warning. `install` refuses a bubblewrap that
+cannot hide a socket, such as RHEL 8's 0.4.0, so on such a node give the check the bubblewrap of
 `~/claude-env`, and a Claude Code of 2.1.345 or older (a newer one runs the node's own
 bubblewrap, so `install` refuses there): SBX_TOOLS may hold `bwrap` and `socat`, and `~/claude-env/sandbox-bin` holds
 both. `install` and the sessions then find that bwrap first, as in your own shell. To run it,

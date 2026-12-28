@@ -104,8 +104,8 @@ All tests use made-up data. From [status.md](status.md#what-passed):
   protected file. Mode A and Mode B passed in the real Claude Code. HPC passed through the
   shared SSH connection, against a real cluster. The full test suite passes.
 - **Linux:** the full sandbox check passed **only in Docker**. On a real Linux machine (a RHEL 8
-  compute node), only Mode A passed, with 0.2.0b2. Since 0.2.0b3, `install` refuses that node's
-  bubblewrap. The gateway cannot run on RHEL 8: it has no Landlock. The full test suite passes,
+  compute node), only Mode A passed, with the bubblewrap that setup installs: `install` refuses the
+  node's own. The gateway cannot run on RHEL 8: it has no Landlock. The full test suite passes,
   with bubblewrap. A published MCP server, wrapped in `phiward launch`, passed.
 
 ## What has not been tested
