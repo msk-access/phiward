@@ -1364,6 +1364,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -1651,7 +1679,7 @@
 </ul>
 <p>The setup is in the <a href="../quickstart/">quick start</a>. The agent's own rules are the ones
 <code>phiward init</code> adds to your project's <code>AGENTS.md</code>
-(<a href="https://github.com/msk-access/phiward/blob/v0.2.0b3/src/phiward/data/agents-section.md">the text</a>),
+(<a href="https://github.com/msk-access/phiward/blob/v0.2.0/src/phiward/data/agents-section.md">the text</a>),
 and the skill.</p>
 <p><strong>How to ask the agent.</strong> Ask for counts and summaries of protected data, and let the agent run
 them through the gateway: for example "count the reads per sample in the protected folder with
@@ -1941,8 +1969,7 @@ file that mixes BGZF blocks and plain gzip members is refused.</li>
   kept <code>#version</code> line, the codes too) may hold an ID of a coded column or of the key, also in
   another letter case, Unicode form, dash (<code>‐</code>, <code>–</code>, <code>−</code> and the other Unicode dashes) or
   script of digits, or escaped (<code>%2D</code>, <code>\u002D</code>, <code>%E2%80%90</code>, also escaped twice): an ID of
-  5 or more characters anywhere in a field, or across the fields of a line as written (<code>Doe,
-  John</code> as the CSV fields <code>Doe</code> and <code>John</code>), and one with a letter also with every
+  5 or more characters anywhere in a field, or across the fields of a line as written (<code>Doe, John</code> as the CSV fields <code>Doe</code> and <code>John</code>), and one with a letter also with every
   character but letters and digits removed (<code>FAKE PT 0001</code>, <code>FAKE.PT.0001</code>,
   <code>FAKE-**PT**-0001</code> for <code>FAKE-PT-0001</code>; digits are never joined, so <code>999 0001</code> is not
   <code>9990001</code>); one of 5 or more digits as a whole run of digits, so
@@ -2023,8 +2050,7 @@ whole command, or <code>phiward copy</code>. Once a config exists, it also refus
 <h3 id="a-prompt-that-was-not-sent">A prompt that was not sent<a class="headerlink" href="#a-prompt-that-was-not-sent" title="Permanent link">&para;</a></h3>
 <p>Before Claude Code sends a prompt, phiward checks it. A prompt that holds an identifier of
 your packs or <code>[sanitize] patterns</code>, or a path below a protected root, is not sent:
-<code>phiward: this prompt was not sent: it holds &lt;SAMPLEID&gt; (masked by your packs or [sanitize]
-patterns). ...</code>. The message names the kind, never the value, and the prompt does not reach
+<code>phiward: this prompt was not sent: it holds &lt;SAMPLEID&gt; (masked by your packs or [sanitize] patterns). ...</code>. The message names the kind, never the value, and the prompt does not reach
 the model. To go on, send it again without that part: use the masked form (<code>&lt;SAMPLEID&gt;</code>), a
 pseudonymized ID (<code>phiward pseudonymize</code>), or let the agent reach the data through the gateway
 (<code>phiward run -- CMD</code>). A message that ends "run <code>phiward doctor</code>" means the check itself
@@ -2242,8 +2268,7 @@ anything: the broker's log has the reason.</p>
 <li><strong>A folder with no PHI needs a sandbox opener</strong> (on macOS, <code>allowLocalBinding</code> for a dev
   server). The operator lists the exact folder in <code>[no_phi] folders</code> of the user config; there
   Bash gets the text check in place of the refusal, when the openers are the only cause
-  (<a href="../configuration/#no_phi">configuration.md</a>). The session's start message and <code>phiward
-  doctor</code> say whether the folder is relaxed, by the hook's own test; when it is not, they say
+  (<a href="../configuration/#no_phi">configuration.md</a>). The session's start message and <code>phiward doctor</code> say whether the folder is relaxed, by the hook's own test; when it is not, they say
   why (a unix socket, a root missing from <code>denyRead</code>) and the step when there is one.</li>
 <li><strong><code>doctor</code> says the broker uses another config.</strong> The broker and the agent tool were started
   with a different <code>HOME</code>, <code>PHIWARD_CONFIG</code> or <code>XDG_*</code> variable. Start both from the same
@@ -2259,8 +2284,7 @@ anything: the broker's log has the reason.</p>
   The <code>[network] limit</code> self-test tests phiward's own code with your list: a failure there is
   also a bug to report privately.</li>
 <li><strong><code>launch</code> refuses: <code>the project scan found &lt;SUBJECT&gt; in 3 files</code>.</strong> A project file, or a
-  file name, holds a subject or sample ID outside the protected roots. Run <code>phiward doctor
-  --show-paths</code> in your own terminal: it lists the files (masked) and line numbers. Move the
+  file name, holds a subject or sample ID outside the protected roots. Run <code>phiward doctor --show-paths</code> in your own terminal: it lists the files (masked) and line numbers. Move the
   data under a protected root, or make a pseudonymized copy (<code>phiward pseudonymize</code>). For
   made-up IDs (test fixtures), add the files or their folder to <code>[sanitize] scan_allow</code> in your
   user config (<a href="../launch/#the-project-scan">launch.md</a>).</li>

@@ -1509,6 +1509,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -2295,11 +2323,9 @@ self-test decides wrongly, and a NOTE for each of your rules that no example tes
 (<a href="../configuration/#sanitize">configuration.md</a>). It names index numbers only. A failure does
 not change the exit status; <code>--headless</code> lists it as a reason.</p>
 <p>Then doctor prints the project scan (<a href="../launch/#the-project-scan">launch.md</a>), with no time
-limit: <code>project scan: ok (N files)</code>, or <code>WARNING: project scan: found &lt;SUBJECT&gt; in 3 files,
-&lt;SAMPLEID&gt; in 1 file name; ...</code>. With <code>--show-paths</code>, it lists each file as
+limit: <code>project scan: ok (N files)</code>, or <code>WARNING: project scan: found &lt;SUBJECT&gt; in 3 files, &lt;SAMPLEID&gt; in 1 file name; ...</code>. With <code>--show-paths</code>, it lists each file as
 <code>data/&lt;SUBJECT&gt;.csv: line 2: &lt;SUBJECT&gt;</code> (the path masked, at most 50 files). A NOTE counts
-what it did not read. In <code>/</code>, the home folder or above it, it says <code>project scan: skipped (not
-a project folder)</code> (an activated <code>.venv</code>, on <code>PATH</code> or with phiward installed in it, does not
+what it did not read. In <code>/</code>, the home folder or above it, it says <code>project scan: skipped (not a project folder)</code> (an activated <code>.venv</code>, on <code>PATH</code> or with phiward installed in it, does not
 skip it); with no rule for subject IDs, <code>project scan: off</code>. A finding does not
 change the exit status; <code>--headless</code> lists it as a reason (it scans for 2 s at most).</p>
 <p>Before the <code>Claude Code:</code> section, doctor warns when the hook layer cannot be on for a reason
@@ -2553,14 +2579,7 @@ Guide: <a href="../launch/">Mode B: phiward launch</a>.</p>
 </tbody>
 </table>
 <p>Before the tool starts, launch runs the project scan for 2 s at most
-(<a href="../launch/#the-project-scan">launch.md</a>). On a finding it refuses: <code>phiward launch: the
-project scan found &lt;SUBJECT&gt; in 3 files: move the data under a protected root, pseudonymize it
-(phiward pseudonymize), or allow the files ([sanitize] scan_allow); phiward doctor --show-paths
-lists them; nothing runs</code>. When it stops at its limit, the tool starts after one line: <code>phiward
-launch: NOTE: the project scan stopped at its 2 s limit after N files; run phiward doctor for
-the full scan</code>. When it finished but left part unread: <code>phiward launch: NOTE: the project scan
-did not read all of the project (3 files read only to their head); phiward doctor gives the
-counts</code>.</p>
+(<a href="../launch/#the-project-scan">launch.md</a>). On a finding it refuses: <code>phiward launch: the project scan found &lt;SUBJECT&gt; in 3 files: move the data under a protected root, pseudonymize it (phiward pseudonymize), or allow the files ([sanitize] scan_allow); phiward doctor --show-paths lists them; nothing runs</code>. When it stops at its limit, the tool starts after one line: <code>phiward launch: NOTE: the project scan stopped at its 2 s limit after N files; run phiward doctor for the full scan</code>. When it finished but left part unread: <code>phiward launch: NOTE: the project scan did not read all of the project (3 files read only to their head); phiward doctor gives the counts</code>.</p>
 <p>The session writes the project and the <code>[launch] write_to</code> folders of your user config
 (<a href="../launch/#more-folders-to-write">launch.md</a>), which launch checks and names at the start.</p>
 <h3 id="phiward-check">phiward check<a class="headerlink" href="#phiward-check" title="Permanent link">&para;</a></h3>

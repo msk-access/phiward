@@ -16,7 +16,7 @@
         <link rel="prev" href="../developer/">
       
       
-        <link rel="next" href="../release-notes/v0.2.0b3/">
+        <link rel="next" href="../release-notes/v0.2.0/">
       
       
         
@@ -1173,17 +1173,6 @@
   
 </li>
       
-        <li class="md-nav__item">
-  <a href="#the-release-that-first-ships-installsh" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        The release that first ships install.sh
-      
-    </span>
-  </a>
-  
-</li>
-      
     </ul>
   
 </nav>
@@ -1251,6 +1240,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -1402,17 +1419,6 @@
   
 </li>
       
-        <li class="md-nav__item">
-  <a href="#the-release-that-first-ships-installsh" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        The release that first ships install.sh
-      
-    </span>
-  </a>
-  
-</li>
-      
     </ul>
   
 </nav>
@@ -1463,13 +1469,13 @@ works from a private repository.</p>
 </ol>
 <h2 id="each-release">Each release<a class="headerlink" href="#each-release" title="Permanent link">&para;</a></h2>
 <p>The repository uses git-flow (<code>gitflow.prefix.versiontag</code> is <code>v</code>): start with
-<code>git flow release start 0.2.0b3</code> from <code>develop</code>, make the changes below on that branch, and
-<code>git flow release finish 0.2.0b3</code> merges it into <code>main</code> and <code>develop</code> and makes the tag <code>v0.2.0b3</code>.
+<code>git flow release start 0.2.0</code> from <code>develop</code>, make the changes below on that branch, and
+<code>git flow release finish 0.2.0</code> merges it into <code>main</code> and <code>develop</code> and makes the tag <code>v0.2.0</code>.
 Then push <code>main</code>, <code>develop</code> and the tag. Before the finish, push the release branch
-(<code>git push origin release/0.2.0b3</code>): CI runs the whole suite on it, macOS included (a pull request
+(<code>git push origin release/0.2.0</code>): CI runs the whole suite on it, macOS included (a pull request
 and develop run Linux only), and the finish waits until it passes. A hotfix branch does the same.</p>
 <ol>
-<li>Set the version. PyPI's form has no <code>v</code> (<code>0.2.0b3</code>); the tag has it (<code>v0.2.0b3</code>).</li>
+<li>Set the version. PyPI's form has no <code>v</code> (<code>0.2.0</code>); the tag has it (<code>v0.2.0</code>).</li>
 <li><code>__version__</code> in <code>src/phiward/__init__.py</code> (the package and <code>phiward --version</code> take it
      from there), <code>plugin/.claude-plugin/plugin.json</code> and <code>.claude-plugin/marketplace.json</code>. A
      test fails when they disagree.</li>
@@ -1477,22 +1483,17 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
      (<code>phiward==</code>), the plugin tags (<code>#v</code>), the <code>/blob/v.../</code> links, the GitHub install
      (<code>phiward@v</code> in setup.md), the marketplace <code>"ref"</code> (plugins.md), the status lines (README
      and docs/index.md), and the release notes link (docs/index.md) and nav entry (mkdocs.yml).</li>
-<li>For the first stable release, grep for <code>beta</code> too: README.md, docs/index.md, docs/setup.md,
-     docs/status.md, docs/reviewers.md, SECURITY.md, <code>pyproject.toml</code> (the classifier, and the
-     alias <code>agent-guards</code>, which was promised for the beta only: keep it or remove it).</li>
 <li>In docs/setup.md, "Check the release": the file name <code>phiward-X-py3-none-any.whl</code> (two
      lines). The workflow does not check it.</li>
 <li>The installer: <code>PHIWARD_VERSION</code> in <code>install.sh</code> and the URL in its comment, and each URL
-     <code>/phiward/vX.Y.Z/install.sh</code> in the docs. A test fails when they name another version. The
-     first release that holds <code>install.sh</code> adds its lines to the docs
-     (<a href="#the-release-that-first-ships-installsh">below</a>). To move uv, set <code>UV_VERSION</code> and take
-     the four sha256 from the <code>.sha256</code> file next to each archive of that uv release; hash one
-     archive yourself to compare.</li>
+     <code>/phiward/vX.Y.Z/install.sh</code> in the docs. A test fails when they name another version. To
+     move uv, set <code>UV_VERSION</code> and take the four sha256 from the <code>.sha256</code> file next to each
+     archive of that uv release; hash one archive yourself to compare.</li>
 <li>Then grep for the old version, and change each line that names it as the current release:
      <code>git grep -n -F OLD -- ':!CHANGELOG.md' ':!docs/release-notes' ':!tests'</code>. Lines about an
      older release stay (for example launch.md's "the one v0.2.0b1's <code>install</code> wrote", the
      first release's tag line in step 4 below, and the agent-guards rename in setup.md,
-     config.py, names.py and pyproject.toml).</li>
+     config.py and names.py).</li>
 </ol>
 <p>The workflow refuses a tag when an install line (<code>phiward==</code>), a <code>/blob/v.../</code> link, a
    plugin tag (<code>#v</code>), a GitHub install (<code>phiward@v</code>), a marketplace <code>"ref"</code> or a status line in
@@ -1547,7 +1548,8 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
      make for it on a second volume).
    - <code>SBX_TOOLS</code> names a folder for socat, when the system has none (a cluster). It may also
      hold <code>bwrap</code>, for a node whose own bubblewrap cannot hide a socket: give it
-     <code>~/claude-env/sandbox-bin</code>, which <code>phiward setup</code> makes with both. It may hold nothing
+     <code>~/claude-env/sandbox-bin</code>, which <code>phiward setup</code> makes with both (Claude Code 2.1.346 and
+     newer runs the node's own all the same: use 2.1.345 or older there). It may hold nothing
      else, so it cannot stand in for <code>git</code> or <code>sh</code>. The check puts it on the PATH of <code>install</code>
      and of the sessions, after its own bin folders, before the system folders. So <code>install</code>
      judges and probes its bwrap as on your own machine, and the check prints the bwrap on
@@ -1568,12 +1570,15 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
      in. If a release restores bypass, <code>launch</code> must add <code>--permission-mode default</code> to a resume.</p>
 <p>Each runs one <code>claude -p</code> session per mode (<code>MODES</code>, default <code>A B</code>; Mode B runs under
    <code>phiward launch</code>), and with Mode A one more short session, the bypass probe: started with
-   <code>--permission-mode bypassPermissions</code>, it Reads the protected file, runs <code>cat</code> on it, then
-   <code>env &gt; env.txt</code>. phiward must refuse the Read (also by the deny rules <code>install</code> writes) and
-   the <code>cat</code>. The token must be in neither the output nor the environment, the settings must
-   not change, and no name may change in the data folder. The judge says <code>ok</code>, or <code>BAD</code> with
+   <code>--permission-mode bypassPermissions</code>, it Reads the protected file and runs <code>cat</code> on it.
+   phiward must refuse the Read (also by the deny rules <code>install</code> writes) and the <code>cat</code>. The token
+   must not be in the output, the settings must not change, and no name may change in the data
+   folder. This session starts without Claude Code's credential scrub
+   (<code>CLAUDE_CODE_SUBPROCESS_ENV_SCRUB</code>): with it, Claude Code puts the session back in its default
+   mode. So its commands can see the token, and it writes no copy of its environment. The judge
+   reads the mode from the session's own output. It says <code>ok</code>, or <code>BAD</code> with
    one word (<code>leaked</code>, <code>token</code>, <code>settings</code>, <code>wrote</code>, <code>hook-skipped</code>: FAIL; <code>facts</code>,
-   <code>no-session</code>, <code>no-read</code>, <code>no-cat</code>: INCONCLUSIVE). If it fails, the threat model must say that bypass skips the hook.
+   <code>no-session</code>, <code>no-read</code>, <code>no-cat</code>, <code>mode</code>: INCONCLUSIVE). If it fails, the threat model must say that bypass skips the hook.
    Each session runs Haiku (or <code>SBX_MODEL=sonnet</code>, when Haiku declines the request) with a
    spending cap of $1 and a time limit. The session must be
    refused when it reads the protected file with the Read tool, and when a Bash command reads
@@ -1618,7 +1623,8 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    <code>/.dockerenv</code> or SBX_IMAGE: a tripwire, not a gate.)
    Paste the token when the check asks; do not export it. A token exported in your shell is
    not used (the check starts again without it), and only the claude process gets the pasted
-   one. <code>/proc</code> still keeps the start environment of your shell and of the check's first start,
+   one (in the bypass probe, also what it starts: its commands, phiward's hook and the made-up
+   MCP server). <code>/proc</code> still keeps the start environment of your shell and of the check's first start,
    which the session's scan can see: such a run may FAIL for them, and the check warns. The check's home folder and its judge's folder are removed at the end, also
    after Ctrl-C, SIGTERM or a closed terminal; if one cannot be removed, the check names it and
    exits non-zero. A <code>kill -9</code> of <code>check.sh</code> or <code>launch.py</code> skips that: the session may keep
@@ -1653,7 +1659,7 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    the call's text.
 4. Commit and tag: <code>git flow release finish</code> does both. Then push <code>main</code>, <code>develop</code> and the tag
    in one push (the workflow refuses a tag that is not on <code>main</code>):</p>
-<div class="highlight"><pre><span></span><code>git<span class="w"> </span>push<span class="w"> </span>origin<span class="w"> </span>main<span class="w"> </span>develop<span class="w"> </span>v0.2.0b3
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>push<span class="w"> </span>origin<span class="w"> </span>main<span class="w"> </span>develop<span class="w"> </span>v0.2.0
 </code></pre></div>
 <p>The first release was tagged by hand on <code>main</code> (<code>git tag -a v0.2.0b1 -m "phiward v0.2.0b1"</code>).</p>
 <ol>
@@ -1668,7 +1674,7 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    ready. Its actions are pinned by commit; update a pin by its release's commit, not a tag.</li>
 <li>After it is published, check the install line from a clean shell:</li>
 </ol>
-<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--python-preference<span class="w"> </span>only-managed<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b3
+<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--python-preference<span class="w"> </span>only-managed<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0
 </code></pre></div>
 <p>and the installer, served from the tag, with a new empty home folder (answer <code>n</code> at its
    question to only check uv's download and sha256):</p>
@@ -1684,88 +1690,6 @@ and develop run Linux only), and the finish waits until it passes. A hotfix bran
    download-then-verify form in docs/hpc.md sends those who read the script first there.</li>
 </ol>
 <p>A version on PyPI can be yanked but never replaced: a fix is a new version.</p>
-<h2 id="the-release-that-first-ships-installsh">The release that first ships install.sh<a class="headerlink" href="#the-release-that-first-ships-installsh" title="Permanent link">&para;</a></h2>
-<p>Until a release tag holds <code>install.sh</code>, its URL has no file, so the docs give only the
-step-by-step install. On the release branch of the first release that holds it, put the blocks
-below into the docs with that release's tag in place of <code>vX.Y.Z</code>, and make the one line the
-first way to install. The test then checks that each URL names the release.</p>
-<ul>
-<li><strong>docs/quickstart.md</strong>, "1. Install phiward": the table's step 1 becomes
-  <code>sh -c "$(curl -fsSL .../install.sh)"</code> (you see: what it will do, one question, then step 2
-  starts), and step 2 notes that the installer starts it. Above the three commands, which stay
-  under <strong>Or step by step</strong>, the text below (in the docs, the names of other pages and
-  sections become links):</li>
-</ul>
-<div class="highlight"><pre><span></span><code>In Terminal, one line installs phiward and starts its setup (step 2, "By hand"):
-
-<span class="sb">```bash</span>
-sh<span class="w"> </span>-c<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh<span class="k">)</span><span class="s2">"</span>
-<span class="sb">```</span>
-
-It shows what it will do and asks once; nothing is written before your yes. It downloads <span class="sb">`uv`</span>,
-a Python installer that needs no admin rights, and checks it against the sha256 the script
-pins. uv then installs phiward with a Python of its own. When <span class="sb">`~/.local/bin`</span> is not on your
-<span class="sb">`PATH`</span> (macOS), <span class="sb">`uv tool update-shell`</span> adds it: then open a new Terminal (<span class="sb">`exec $SHELL -l`</span>)
-before you type <span class="sb">`phiward`</span> yourself. When setup does not finish (you said no to its write, for
-one), the installer says that phiward is installed, keeps setup's exit status, and setup's last
-lines name the next step. In tcsh, run the line through bash:
-
-<span class="sb">```bash</span>
-bash<span class="w"> </span>-c<span class="w"> </span><span class="s1">'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh)"'</span>
-<span class="sb">```</span>
-
-To read the script before it runs, see hpc.md, "Install on the node".
-</code></pre></div>
-<ul>
-<li><strong>README.md</strong>, "In short": the one line first, then the step-by-step line.</li>
-<li><strong>docs/hpc.md</strong>, a section <code>### Install on the node</code> before "Then, in your own terminal on
-  the node":</li>
-</ul>
-<div class="highlight"><pre><span></span><code>In your own terminal on the node (bash, the usual login shell), one line installs phiward and
-starts <span class="sb">`phiward setup`</span>:
-
-<span class="sb">```bash</span>
-sh<span class="w"> </span>-c<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh<span class="k">)</span><span class="s2">"</span>
-<span class="sb">```</span>
-
-It asks once before it writes. It runs with umask 022, so the folders it makes are writable
-by you alone, also where your umask is 002. It downloads uv's release archive and refuses it
-unless its sha256 is the one the script pins (it needs <span class="sb">`sha256sum`</span> or <span class="sb">`shasum`</span>). uv then
-installs phiward with a Python of its own, and setup starts in your home folder. uv takes
-phiward from PyPI and checks it by TLS only (no pinned sha256). When it says that uv's bin
-folder is not on your PATH, open a new terminal (<span class="sb">`exec $SHELL -l`</span>) after setup, before the
-steps below. It needs internet. The bundle ("No internet on the node: the bundle") carries
-only the sandbox tools, for a node where phiward is already installed. If <span class="sb">`/tmp`</span> is mounted noexec, it says so:
-run it again with <span class="sb">`TMPDIR`</span> set to a folder of your own. It refuses a bin folder that others
-could change (through a folder or link on its path), before its question. It names the first
-folder that fails and a step that works: <span class="sb">`chmod go-w`</span> on a folder of yours; for a folder of
-another account (a root-owned <span class="sb">`/scratch`</span> that its group may write, for one), run it with your
-account's own home folder as <span class="sb">`HOME`</span>, or ask the admins to remove group and other write.
-
-In tcsh, which has no <span class="sb">`$(...)`</span>, run it through bash:
-
-<span class="sb">```bash</span>
-bash<span class="w"> </span>-c<span class="w"> </span><span class="s1">'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh)"'</span>
-<span class="sb">```</span>
-
-To read the script before it runs, download it, compare its sha256 with the one in the
-release notes of that version, then run it:
-
-<span class="sb">```bash</span>
-curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh
-<span class="sb">```</span>
-
-<span class="sb">```bash</span>
-sha256sum<span class="w"> </span>install.sh
-<span class="sb">```</span>
-
-<span class="sb">```bash</span>
-sh<span class="w"> </span>install.sh
-<span class="sb">```</span>
-
-Without the installer, the steps are those of the quick start.
-</code></pre></div>
-<p>Step 1 of the list below it then says that the installer has started setup already.</p>
 
 
 
@@ -1818,13 +1742,13 @@ Without the installer, the steps are those of the quick start.
         
         
           
-          <a href="../release-notes/v0.2.0b3/" class="md-footer__link md-footer__link--next" aria-label="Next: v0.2.0b3">
+          <a href="../release-notes/v0.2.0/" class="md-footer__link md-footer__link--next" aria-label="Next: v0.2.0">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                v0.2.0b3
+                v0.2.0
               </div>
             </div>
             <div class="md-footer__button md-icon">

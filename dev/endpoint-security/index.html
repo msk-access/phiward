@@ -1342,6 +1342,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -1904,10 +1932,8 @@ points to the Python that uv or the system installed. "The launcher" is <code>~/
 a Python script; the kernel shows it as <code>&lt;python&gt; &lt;launcher&gt;</code>.</p>
 <p>The user also starts phiward in a terminal (<code>phiward launch -- claude</code>, <code>phiward doctor</code>,
 <code>phiward setup</code>). Those command lines are the user's own words after <code>&lt;python&gt; &lt;launcher&gt;</code>.</p>
-<p>Rarer forms, not in the list: a local copy without rsync runs <code>/bin/cp -R -n -- SOURCE...
-DEST</code>; a dry run runs <code>/usr/bin/true</code>; a git hook that 0.2.0b3 or older wrote, without <code>phiward</code>
-on <code>PATH</code>, runs <code>python3 -m phiward git-hook NAME</code>; <code>phiward run --remote</code> runs <code>/usr/bin/sandbox-exec -f &lt;profile&gt;
-/usr/bin/ssh ... HOST -- WORDS</code> (the C3 or C8 ssh words; without the shared connection, with
+<p>Rarer forms, not in the list: a local copy without rsync runs <code>/bin/cp -R -n -- SOURCE... DEST</code>; a dry run runs <code>/usr/bin/true</code>; a git hook that 0.2.0b3 or older wrote, without <code>phiward</code>
+on <code>PATH</code>, runs <code>python3 -m phiward git-hook NAME</code>; <code>phiward run --remote</code> runs <code>/usr/bin/sandbox-exec -f &lt;profile&gt; /usr/bin/ssh ... HOST -- WORDS</code> (the C3 or C8 ssh words; without the shared connection, with
 <code>-o StdinNull=no</code> after <code>-T</code> on OpenSSH 8.7 and later), where WORDS are the agent's own, quoted for the remote shell.</p>
 <p>G1 and L1 match any command under any file in <code>~/.phiward/profiles</code>. The account that runs
 phiward can write that folder, so a process of that account could start <code>sandbox-exec</code> there
@@ -1939,7 +1965,7 @@ process of that account to that extent.</p>
 <p>A path with a space in it shows as more than one word, so <code>[^ ]+</code> does not match it. Use <code>.+</code>
 there if your users have such paths.</p>
 <p>These command lines can change from one release to the next: compare your matchers with this
-list when you upgrade. From the release after 0.2.0b3, a local copy's rsync (C2) has more
+list when you upgrade. Since 0.2.0, a local copy's rsync (C2) has more
 <code>--exclude</code> arguments: update the C2 matcher when you upgrade, or local copies are blocked.</p>
 <!-- argv-shapes: tests/test_docs_endpoint_security.py and tests/test_macos_processes.py read this block -->
 <div class="highlight"><pre><span></span><code>G1 argv  /usr/bin/sandbox-exec -f &lt;profile&gt; &lt;command&gt; ...

@@ -1281,6 +1281,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -1495,8 +1523,7 @@ time in your user config, and what they do not allow is refused. The limits of e
 reasons when not. Put it first in the script. A NOTE line (for example, that no rule masks
 subject identifiers) does not change the exit status. It checks that:</p>
 <ul>
-<li>your user (or managed) settings run phiward's isolated hook on every tool. That is the <code>/bin/sh -c
-  '...; exec &lt;python&gt; -I -m phiward hook claude'</code> that <code>phiward install claude --user --write</code>
+<li>your user (or managed) settings run phiward's isolated hook on every tool. That is the <code>/bin/sh -c '...; exec &lt;python&gt; -I -m phiward hook claude'</code> that <code>phiward install claude --user --write</code>
   writes. The plugin's and project hooks alone are not enough here, because a project's <code>env.PATH</code>
   can replace them;</li>
 <li>the program the hook names is there, every entry blocks on failure and has no <code>async</code> or
@@ -1560,8 +1587,7 @@ because the hook then refuses shell commands other than gateway calls.</p>
   you; in CI every other step runs as the same user, can read the data and can change your
   config. A broker inside a container usually cannot start its confinement, and refuses.</li>
 <li><strong>A repository you have not read.</strong> <code>claude -p</code> shows no trust prompt: a cloned repository's
-  project settings (hooks, <code>env</code>, permission rules) apply at once. Run <code>phiward doctor
-  --headless</code> in that folder first; the hook refuses every call when the project's <code>env</code> would
+  project settings (hooks, <code>env</code>, permission rules) apply at once. Run <code>phiward doctor --headless</code> in that folder first; the hook refuses every call when the project's <code>env</code> would
   change it, and the checks above name the rest.</li>
 <li><strong>GitHub-hosted runners, cloud sessions, SLURM jobs.</strong> There is no operator side there. Keep
   protected data away from them. Only the identifier check works without data:

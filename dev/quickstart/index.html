@@ -1309,6 +1309,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -1554,13 +1582,13 @@
 <tr>
 <td>1. Install</td>
 <td>Terminal</td>
-<td><code>(umask 022; uv tool install ... phiward==0.2.0b3)</code></td>
-<td><code>phiward --version</code> prints the version</td>
+<td><code>sh -c "$(curl -fsSL .../install.sh)"</code></td>
+<td>what it will do, one question, then step 2 starts</td>
 </tr>
 <tr>
 <td>2. Set up</td>
 <td>Terminal (or the plugin)</td>
-<td><code>cd ~ &amp;&amp; phiward setup</code></td>
+<td><code>cd ~ &amp;&amp; phiward setup</code> (the installer starts it)</td>
 <td>its questions, then the config it wrote</td>
 </tr>
 <tr>
@@ -1593,10 +1621,23 @@ kernel has no Landlock. Choose before you start: run the agent on your laptop an
 cluster with <code>phiward run --remote</code> (<a href="../hpc/#remote-run">hpc.md</a>), or run
 Claude Code on the node with the hook and its sandbox only, no gateway
 (<a href="../hpc/#claude-code-on-the-login-node">hpc.md</a>).</p>
-<p>In Terminal:</p>
+<p>In Terminal, one line installs phiward and starts its setup (step 2, "By hand"):</p>
+<div class="highlight"><pre><span></span><code>sh<span class="w"> </span>-c<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh<span class="k">)</span><span class="s2">"</span>
+</code></pre></div>
+<p>It shows what it will do and asks once; nothing is written before your yes. It downloads <code>uv</code>,
+a Python installer that needs no admin rights, and checks it against the sha256 the script
+pins. uv then installs phiward with a Python of its own. When <code>~/.local/bin</code> is not on your
+<code>PATH</code> (macOS), <code>uv tool update-shell</code> adds it: then open a new Terminal (<code>exec $SHELL -l</code>)
+before you type <code>phiward</code> yourself. When setup does not finish (you said no to its write, for
+one), the installer says that phiward is installed, keeps setup's exit status, and setup's last
+lines name the next step. In tcsh, run the line through bash:</p>
+<div class="highlight"><pre><span></span><code>bash<span class="w"> </span>-c<span class="w"> </span><span class="s1">'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"'</span>
+</code></pre></div>
+<p>To read the script before it runs, see <a href="../hpc/#install-on-the-node">hpc.md</a>.</p>
+<p><strong>Or step by step</strong>, in Terminal:</p>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-LsSf<span class="w"> </span>https://astral.sh/uv/install.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>sh
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">022</span><span class="p">;</span><span class="w"> </span>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--python-preference<span class="w"> </span>only-managed<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b3<span class="o">)</span>
+<div class="highlight"><pre><span></span><code><span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">022</span><span class="p">;</span><span class="w"> </span>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--python-preference<span class="w"> </span>only-managed<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0<span class="o">)</span>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>tool<span class="w"> </span>update-shell
 </code></pre></div>
@@ -1622,7 +1663,7 @@ each one. If an older phiward is in conda, remove it there first
 <p>Choose one way. Both do the same steps.</p>
 <h3 id="with-claude-codes-help">With Claude Code's help<a class="headerlink" href="#with-claude-codes-help" title="Permanent link">&para;</a></h3>
 <p>In a Claude Code session, type these two commands:</p>
-<div class="highlight"><pre><span></span><code>/plugin marketplace add msk-access/phiward#v0.2.0b3
+<div class="highlight"><pre><span></span><code>/plugin marketplace add msk-access/phiward#v0.2.0
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>/plugin install phiward@phiward
 </code></pre></div>

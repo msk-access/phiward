@@ -1248,6 +1248,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -1607,8 +1635,7 @@ wrapped until you run <code>wrap</code> again. <code>wrap</code> writes the full
 phiward's install record lists, in every file, <code>.mcp.json</code> too. Only that file by that path counts
 as wrapped: <code>phiward</code> by name does not, since Claude Code looks a name up on its <code>PATH</code>, where a
 project's <code>.venv/bin</code> or <code>node_modules/.bin</code> could supply another <code>phiward</code>, which it would start
-with your rights. If you commit <code>.mcp.json</code>, a contributor whose phiward is elsewhere runs <code>phiward
-mcp wrap</code> again; <code>list</code> names an entry whose launcher is by name or another file, and <code>wrap</code> gives
+with your rights. If you commit <code>.mcp.json</code>, a contributor whose phiward is elsewhere runs <code>phiward mcp wrap</code> again; <code>list</code> names an entry whose launcher is by name or another file, and <code>wrap</code> gives
 it the path. (A source checkout has no install record: there the launcher is the <code>phiward</code> found in
 the <code>PATH</code> folders the agent cannot write.) It keeps its backups only in its own folder,
 <code>~/.phiward/backups/&lt;file&gt;-&lt;hash&gt;/</code>, which the agent cannot write: <code>original</code> (the file before

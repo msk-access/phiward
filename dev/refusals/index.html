@@ -1259,6 +1259,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -1496,8 +1524,7 @@ Doctor says the same before the start.</p>
   control entry that is itself a link (<code>.git/hooks -&gt; ../githooks</code>, shared lab hooks). The
   message ends:
   is a link, which a session could replace; replace it with a copy of what it leads to</p>
-<p>The command is <code>cp -a TARGET .git/hooks.new &amp;&amp; rm .git/hooks &amp;&amp; mv .git/hooks.new
-  .git/hooks</code>. For a second working folder of a repository, use <code>git worktree add</code> instead of
+<p>The command is <code>cp -a TARGET .git/hooks.new &amp;&amp; rm .git/hooks &amp;&amp; mv .git/hooks.new .git/hooks</code>. For a second working folder of a repository, use <code>git worktree add</code> instead of
   linked git folders.
 - A link in a hooks folder that leads through another link in the project. The message ends:
   a link in a place the session writes, which a session could replace; point it at the real
@@ -1525,14 +1552,12 @@ and says:
   reached, so a healthy submodule deeper in that folder may not have been found yet: look
   inside the folder before you run the command. A folder there that launch cannot read is
   skipped: git cannot read it either.</p>
-<p>A hook that is a plain link into the project (<code>.git/hooks/pre-commit -&gt;
-../../scripts/pre-commit</code>) is not refused: where it leads is read-only in the session. The
+<p>A hook that is a plain link into the project (<code>.git/hooks/pre-commit -&gt; ../../scripts/pre-commit</code>) is not refused: where it leads is read-only in the session. The
 folders on the way to it (<code>scripts</code>), and a git folder a <code>.git</code> file names, cannot be renamed,
 removed or swapped in the session either; the same holds for where a link in <code>.claude</code> or an
 editor folder leads (<code>.claude/skills -&gt; ../shared/skills</code>: <code>shared</code>), and on macOS for the
 project and each <code>[launch] write_to</code> folder itself. Files inside them can be made, changed and
-removed as usual. In the session, <code>git mv scripts tools</code> ends <code>fatal: renaming 'scripts' failed:
-Device or resource busy</code> (Linux) or <code>Operation not permitted</code> (macOS).</p>
+removed as usual. In the session, <code>git mv scripts tools</code> ends <code>fatal: renaming 'scripts' failed: Device or resource busy</code> (Linux) or <code>Operation not permitted</code> (macOS).</p>
 <p><code>git rm -r scripts</code> depends on the order of the names. When the kept file comes first, it ends
 <code>fatal: git rm: 'scripts/pre-commit':</code> with the same reason and changes nothing. Otherwise git
 shows no error: it deletes the other files, leaves the kept file on disk, and stages all of them as
@@ -1722,8 +1747,7 @@ that can run the gateway (a Mac, or Linux with the system's bubblewrap and Landl
 used either.</p>
 <p><strong>Linux below Landlock ABI 9 (the inner mode).</strong> There Claude Code's own sandbox blocks unix
 sockets, and launch passes its own <code>--settings</code>, last. So launch refuses your own <code>--settings</code>
-(put them in managed settings, or in launch's trusted copy with <code>phiward carryover add FILE --as
-settings.json --tool claude</code>), Claude Code commands such as <code>claude mcp</code> and <code>claude doctor</code>
+(put them in managed settings, or in launch's trusted copy with <code>phiward carryover add FILE --as settings.json --tool claude</code>), Claude Code commands such as <code>claude mcp</code> and <code>claude doctor</code>
 (run them outside launch), and a <code>--</code> among Claude Code's arguments:
 launch passes --add-dir (for [launch] write_to) or --settings to Claude Code as the last arguments, so <code>--</code> cannot be among them: drop the <code>--</code> and put the prompt last</p>
 <p>Doctor names the mode launch would use (Landlock or inner), and checks your settings for the
@@ -1740,8 +1764,7 @@ editable install has no install record: install with <code>uv tool</code> or <co
 <code>enableWeakerNestedSandbox</code>, <code>allowAppleEvents</code> or <code>allowNestedUserNamespaces</code> in any settings level
 means the shell is not confined, and the hook refuses every command but a gateway call. Doctor's
 line "sandbox confines the shell" names the key and the file. Remove the key; run a dev server or
-docker in your own terminal. Or, for a folder you are sure holds no PHI, list it in <code>[no_phi]
-folders</code> of your user config: when <code>network.allowLocalBinding</code> (macOS), <code>enableWeakerNestedSandbox</code>,
+docker in your own terminal. Or, for a folder you are sure holds no PHI, list it in <code>[no_phi] folders</code> of your user config: when <code>network.allowLocalBinding</code> (macOS), <code>enableWeakerNestedSandbox</code>,
 <code>allowAppleEvents</code> or <code>allowNestedUserNamespaces</code> is the only cause, Bash and Monitor there get the
 text check in place of the refusal (<a href="../configuration/#no_phi">configuration.md</a>). The socket openers
 (<code>allowUnixSockets</code>, <code>allowAllUnixSockets</code>) and <code>allowMachLookup</code> are not relaxed, nor is
@@ -1793,7 +1816,8 @@ the project it asked), also through another name of such a file (a link or a har
 Write the file in the project; you move it onto PATH if it belongs there. A file in a folder
 below a PATH folder is not affected.</p>
 <p><strong>A folder the agent can write comes before bwrap (Linux).</strong> Claude Code's sandbox runs the
-first <code>bwrap</code> and <code>socat</code> on its PATH. The hook counts no Bash call as confined while one of
+first <code>bwrap</code> and <code>socat</code> on its PATH (2.1.346 and newer: the system's own first, when there is
+one; the hook asks the same of the PATH with every version). The hook counts no Bash call as confined while one of
 these comes before them:</p>
 <ul>
 <li>a project folder, or a link in the project that leads elsewhere;</li>
@@ -1814,8 +1838,7 @@ search <code>lib/python3.x</code>. A <code>bwrap</code> with a second name, in a
 folder to a place another account or the agent can change (or to nothing) ends with "installs
 bwrap again in a folder only they can write". One that every account may write ends with a
 <code>chmod -R go-w</code> step. One a group may write is refused too, with <code>phiward setup</code> as the step: it offers <code>~/claude-env</code> (the
-default), the <code>chmod -R go-w</code>, or to accept that group for that folder (<code>[shell]
-group_writable_ok</code>; then it is a doctor warning, "a member of group G could change the bwrap
+default), the <code>chmod -R go-w</code>, or to accept that group for that folder (<code>[shell] group_writable_ok</code>; then it is a doctor warning, "a member of group G could change the bwrap
 that confines your shell"). For a bin folder with another name (setup's
 <code>~/claude-env/sandbox-bin</code>), the <code>lib/</code> beside it is judged too. So is each folder the program
 or a library it loads names (its RUNPATH or RPATH, as with Homebrew on Linux, and the folder of
@@ -1830,16 +1853,14 @@ file. A planted bwrap also overrides the text check that
 <p><strong>A bubblewrap that cannot hide a socket</strong> (Linux). <code>install claude --write</code> refuses: wired,
 every Bash call of a session would fail. The step depends on the machine. On x86_64 it is
 <code>phiward setup</code> in your own terminal: it offers <code>~/claude-env</code> with a newer bubblewrap (a
-minute or two; it downloads what it needs). setup makes <code>~/claude-env</code> on x86_64 only. On aarch64 the step is setup's <code>[shell]
-old_bubblewrap</code>, <code>phiward run --remote</code> from your laptop, or the admins' <code>dnf update
-bubblewrap</code>. Elsewhere it is <code>phiward run --remote</code> or the admins' update. When <code>~/claude-env</code> is made but
+minute or two; it downloads what it needs). setup makes <code>~/claude-env</code> on x86_64 only. On aarch64, and
+where Claude Code 2.1.346 or newer finds the system's old bubblewrap (it runs that one), the step is setup's <code>[shell] old_bubblewrap</code>, <code>phiward run --remote</code> from your laptop, or the admins' <code>dnf update bubblewrap</code>. Elsewhere it is <code>phiward run --remote</code> or the admins' update. When <code>~/claude-env</code> is made but
 your shell's PATH does not have it yet, the step is <code>exec $SHELL -l</code>, then install again. With
 <code>[shell] old_bubblewrap</code> (the last resort, <a href="../hpc/#claude-code-on-the-login-node">hpc.md</a>)
 install writes. Settings an earlier install wrote without the sockets make each session start
 say "phiward changed": quit Claude Code, run <code>phiward setup</code>, then <code>exec $SHELL -l</code> and
 <code>claude --continue</code>. <code>! phiward setup</code> inside Claude Code is refused: setup needs your terminal.</p>
-<p><strong><code>--block-outside-reads</code> and an unknown Claude Code version.</strong> <code>install claude --write
---block-outside-reads</code> refuses when <code>claude --version</code> gave none or an older one; without a
+<p><strong><code>--block-outside-reads</code> and an unknown Claude Code version.</strong> <code>install claude --write --block-outside-reads</code> refuses when <code>claude --version</code> gave none or an older one; without a
 version, the wiring also leaves out the protected patterns. phiward reads the version only from
 a <code>PATH</code> folder no other account can write. install first makes the folder of <code>claude</code> and the
 folders above it inside your home folder writable by you alone (with umask 002, <code>~/.local/bin</code>

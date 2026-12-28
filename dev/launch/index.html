@@ -1347,6 +1347,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -1662,14 +1690,12 @@ team.</p>
   phiward's tool folder, the macOS per-user temp folder) holds or is inside a script or folder
   that <code>[broker] commands</code> names, or holds a program the gateway runs, a link on its way, or a
   folder of the broker's <code>PATH</code> (docs/refusals.md). When the broker that answers runs on
-  another host, launch cannot see that <code>PATH</code>: it starts with a NOTE, and you run <code>phiward
-  doctor</code> on that host, or start the broker here. On Linux it also
+  another host, launch cannot see that <code>PATH</code>: it starts with a NOTE, and you run <code>phiward doctor</code> on that host, or start the broker here. On Linux it also
   refuses <code>/tmp</code> itself (as the project or the spool): the session's own <code>/tmp</code> would be the shared
   one. A folder below <code>/tmp</code> works.</li>
 <li><strong>Python environments:</strong> an activated <code>.venv</code> puts a folder of the project on your <code>PATH</code>, so
   <code>launch</code> refuses: your own shell would run what the session wrote there. The refusal names the
-  entry: <code>PATH holds /path/to/project/.venv/bin, inside the project; ... Run deactivate (or take
-  it off PATH), then start again</code>. Run <code>deactivate</code> before <code>launch</code>; inside the session, use
+  entry: <code>PATH holds /path/to/project/.venv/bin, inside the project; ... Run deactivate (or take it off PATH), then start again</code>. Run <code>deactivate</code> before <code>launch</code>; inside the session, use
   <code>.venv/bin/python</code> or <code>uv run</code>. For another entry (direnv), take it off <code>PATH</code> (<code>direnv deny</code>).
   An empty entry (a leading or trailing <code>:</code>, or <code>::</code>), <code>.</code> or another relative entry is refused
   too: it names the folder your shell is in, the project or a folder of it. So is an entry with a
@@ -1677,8 +1703,7 @@ team.</p>
   entry as the folder it leads to, when that is outside the project), then start again.</li>
 <li><code>--resume</code> and <code>-c</code> find this project's earlier <code>launch</code> sessions
   (<a href="#when-a-session-ends">When a session ends</a>).</li>
-<li><code>launch</code> refuses to start when the masking check fails: <code>the masking check failed: ...; run
-  phiward doctor</code>. A value of <code>[sanitize] examples</code> is not fully masked by your own rules, or a
+<li><code>launch</code> refuses to start when the masking check fails: <code>the masking check failed: ...; run phiward doctor</code>. A value of <code>[sanitize] examples</code> is not fully masked by your own rules, or a
   made-up path below a root came out unmasked or is not refused by the hook, or the
   <code>[network] limit</code> self-test failed (<a href="../configuration/#sanitize">configuration.md</a>). Fix the
   rule, the example or the root, then start again. A wrapped MCP server (<code>--entry</code>) is not checked.</li>
@@ -1732,17 +1757,14 @@ So, before the tool starts, <code>launch</code> reads the project for subject an
   <code>.claude/worktrees</code>), and the paths in <code>[sanitize] scan_allow</code>. It runs no git command:
   git would run programs that the project's <code>.git/config</code> names.</li>
 <li><strong>On a finding:</strong> <code>launch</code> refuses, and says the kinds and counts only:
-  <code>the project scan found &lt;SUBJECT&gt; in 3 files: move the data under a protected root,
-  pseudonymize it (phiward pseudonymize), or allow the files ([sanitize] scan_allow); phiward
-  doctor --show-paths lists them</code>. Run <code>phiward doctor --show-paths</code> in your own terminal to see
+  <code>the project scan found &lt;SUBJECT&gt; in 3 files: move the data under a protected root, pseudonymize it (phiward pseudonymize), or allow the files ([sanitize] scan_allow); phiward doctor --show-paths lists them</code>. Run <code>phiward doctor --show-paths</code> in your own terminal to see
   the files (masked paths and line numbers). Then move the data under a protected root, make a
   pseudonymized copy (<code>phiward pseudonymize</code>), or, for made-up IDs only, add the files to
   <code>[sanitize] scan_allow</code> in your user config
   (<a href="../configuration/#sanitize">configuration.md</a>).</li>
 <li><strong>The budget:</strong> 2 s. On a made-up project of 5,012 files (5,000 source files of 4 KB and ten
   2 MiB tables), the scan read all of them in 1.6 s on the maintainer's Mac. A larger project starts
-  anyway, after one line: <code>phiward launch: NOTE: the project scan stopped at its 2 s limit
-  after N files; run phiward doctor for the full scan</code>. An ID found before the limit still
+  anyway, after one line: <code>phiward launch: NOTE: the project scan stopped at its 2 s limit after N files; run phiward doctor for the full scan</code>. An ID found before the limit still
   refuses. <code>phiward doctor</code> scans with no limit. A scan that finished but left part of the
   project unread (files past their head, long lines, folders over the entry cap, files it
   cannot open) starts with one NOTE of those counts.</li>
@@ -1843,8 +1865,7 @@ List those folders in your user config (a repo's <code>.phiward.toml</code> cann
     link on its way, or a folder of the broker's <code>PATH</code> or what a link there leads to (the
     gateway runs it on protected data); launch
     refuses such a project, spool or temp folder too, with the step to keep your scripts apart.
-    A broker on another host gets a NOTE instead: launch cannot see its <code>PATH</code> (run <code>phiward
-    doctor</code> on that host, or start the broker here);</li>
+    A broker on another host gets a NOTE instead: launch cannot see its <code>PATH</code> (run <code>phiward doctor</code> on that host, or start the broker here);</li>
 <li>inside Claude Code's config folder (<code>CLAUDE_CONFIG_DIR</code>; the project too), which no session
     can read;</li>
 <li>a <code>[broker] write_to</code> folder, or one that holds or is inside one, or a credential;</li>
@@ -1852,11 +1873,9 @@ List those folders in your user config (a repo's <code>.phiward.toml</code> cann
 </ul>
 <p>The hook does not check them, so a bad entry stops only launch. <code>phiward doctor</code> gives the
   same refusals.
-- <strong>A missing entry is skipped,</strong> with one NOTE: <code>phiward launch: NOTE: [launch] write_to
-  &lt;entry&gt; does not exist, so the session does not write there</code>. An entry inside the project
+- <strong>A missing entry is skipped,</strong> with one NOTE: <code>phiward launch: NOTE: [launch] write_to &lt;entry&gt; does not exist, so the session does not write there</code>. An entry inside the project
   is dropped (the project is written already); one inside another entry is dropped too.
-- <strong>The folders are named at the start:</strong> <code>phiward launch: the session also writes: &lt;folder&gt;,
-  ...</code>, and in the <code>--report</code> JSON (<code>write_to</code>). <code>phiward doctor</code> counts them (the paths with
+- <strong>The folders are named at the start:</strong> <code>phiward launch: the session also writes: &lt;folder&gt;, ...</code>, and in the <code>--report</code> JSON (<code>write_to</code>). <code>phiward doctor</code> counts them (the paths with
   <code>--show-paths</code>).
 - <strong>The project's rules hold in each folder.</strong> What runs later and git control files are
   read-only there, as in the project (the table above). launch makes nothing in a listed
@@ -1903,8 +1922,7 @@ this session only; <code>NO_PROXY</code> is empty. Claude Code, git, pip, npm an
   registries: documentation, benchmarking, reserved and relay ranges (<code>198.18.x</code>, <code>240.x</code>,
   <code>2002::/16</code>, <code>3fff::/20</code>), and the whole of <code>192.0.0.x</code> and <code>2001::/23</code>, with the few anycast
   services in them. One refused address refuses the name.</li>
-<li><strong>Only the hosts you list, with <code>[network] limit</code>.</strong> When your user config sets <code>[network]
-  limit = true</code>, the proxy also refuses every host that <code>[network] allowed_domains</code> does not
+<li><strong>Only the hosts you list, with <code>[network] limit</code>.</strong> When your user config sets <code>[network] limit = true</code>, the proxy also refuses every host that <code>[network] allowed_domains</code> does not
   list. It reads each entry as Mode A does: <code>github.com</code> (that name only, any case),
   <code>*.pypi.org</code> (every name below it, not <code>pypi.org</code> itself), <code>github.com:443</code> (one port), and an
   IP address only when it is listed (<code>203.0.113.5</code>, <code>[2001:db8::1]</code>). A name that is not listed
@@ -1914,9 +1932,7 @@ this session only; <code>NO_PROXY</code> is empty. Claude Code, git, pip, npm an
   hosts Claude Code uses (the login and token refresh of a subscription login, update checks,
   Bedrock or Vertex) are refused until you list them; with <code>CLAUDE_CODE_OAUTH_TOKEN</code> no
   refresh is needed. The
-  address rules above still apply to a listed host. A refusal reads <code>other.example.org:443 is not
-  in [network] allowed_domains; the operator adds it to [network] allowed_domains (user
-  config)</code>. Without <code>limit</code>, the proxy allows every public host.</li>
+  address rules above still apply to a listed host. A refusal reads <code>other.example.org:443 is not in [network] allowed_domains; the operator adds it to [network] allowed_domains (user config)</code>. Without <code>limit</code>, the proxy allows every public host.</li>
 <li><strong>Private ranges you need</strong> (an HPC web service, an internal Git server): list them in
   <code>[launch] private_networks</code> in your user config (<a href="../configuration/#launch">configuration.md</a>).
   A project's <code>.phiward.toml</code> cannot.</li>
@@ -1931,16 +1947,12 @@ this session only; <code>NO_PROXY</code> is empty. Claude Code, git, pip, npm an
 <li><strong>At most 64 connections at once.</strong> One more is refused, not queued.</li>
 <li><strong>A refusal says why.</strong> The proxy answers <code>403 phiward: &lt;why&gt;</code> in the status line and the
   body; most tools print only the status line (<code>pip</code>: "Tunnel connection failed: 403 phiward:
-  ..."). For a private address it reads <code>git.example.internal is a private address; the operator
-  lists its range in [launch] private_networks (user config)</code>. At exit, <code>launch</code> prints the hosts
-  it refused (the first 20), also into <code>--report</code>: <code>phiward launch: the proxy refused 2
-  connection(s): git.example.internal (a private address), ...; private ranges go in [launch]
-  private_networks (user config)</code>.</li>
+  ..."). For a private address it reads <code>git.example.internal is a private address; the operator lists its range in [launch] private_networks (user config)</code>. At exit, <code>launch</code> prints the hosts
+  it refused (the first 20), also into <code>--report</code>: <code>phiward launch: the proxy refused 2 connection(s): git.example.internal (a private address), ...; private ranges go in [launch] private_networks (user config)</code>.</li>
 <li><strong><code>ANTHROPIC_BASE_URL</code></strong> (<code>--tool claude</code>): checked at the start with the proxy's rules. A
   URL that is not <code>https://</code>, or whose host is this machine, its link, or a private range you
   have not listed, stops the start, since the session could not reach its model: for example
-  <code>ANTHROPIC_BASE_URL (http://127.0.0.1:4000) is not an https:// URL; ...: run Claude Code in
-  Mode A</code>. A name that does not resolve at the start is left to the proxy.</li>
+  <code>ANTHROPIC_BASE_URL (http://127.0.0.1:4000) is not an https:// URL; ...: run Claude Code in Mode A</code>. A name that does not resolve at the start is left to the proxy.</li>
 <li><code>launch</code> refuses to start when the proxy cannot start.</li>
 </ul>
 <p>What this breaks:
@@ -2018,8 +2030,7 @@ phiward<span class="w"> </span>carryover<span class="w"> </span>status<span clas
   code under <code>.venv</code> or <code>node_modules</code> is in that count. In a very large project it says so, and
   past its limit checks only the first three kinds (dot folders such as <code>.claude</code> first); past
   2,000,000 entries it checks nothing more. <strong>Treat everything in the project as written
-  by the agent</strong>, and read it before you run anything outside <code>launch</code>. Each <code>[launch]
-  write_to</code> folder gets a report of its own, under its name.
+  by the agent</strong>, and read it before you run anything outside <code>launch</code>. Each <code>[launch] write_to</code> folder gets a report of its own, under its name.
 - <strong>Anything under <code>~/.phiward</code> may be deleted at any time</strong> (a disk quota, an HPC purge, or
   you). The next start rebuilds from what is left, and it never trusts a folder a session could
   write. <code>carryover status</code> says what each deletion costs.</p>
@@ -2055,8 +2066,7 @@ pattern match, credential or ticket cache made after the start, are not in the v
   <code>/data/study/&lt;name&gt;</code>). <code>launch</code> also counts bwrap's whole command line before it starts and
   says so when it is too long. A pattern whose <code>*</code> falls on a folder that cannot be listed cannot
   cover it: <code>launch</code> refuses, and you protect that folder as a root instead.
-- A pattern follows a linked folder only in its literal part (<code>/data/...</code> through <code>/data -&gt;
-  /gpfs/...</code>), not at a <code>*</code> level: a match reached through a link there is hidden at the link
+- A pattern follows a linked folder only in its literal part (<code>/data/...</code> through <code>/data -&gt; /gpfs/...</code>), not at a <code>*</code> level: a match reached through a link there is hidden at the link
   only. Protect the target as a root.</p>
 <p><strong>Protection follows the path, on Linux and macOS.</strong> A protected folder that you move into a
 folder the session can see is readable there, during a session or after it.</p>
@@ -2092,8 +2102,7 @@ when in doubt, reinstall: the step names the command for the tool that installed
   <code>.claude/settings.local.json</code>) holds for the rest of the session only, and Claude Code says it
   could not save it. To keep it, add the rule yourself in your own terminal, to
   <code>.claude/settings.local.json</code> at the repository's root (in a linked worktree, the main
-  checkout's root), for example <code>{"permissions": {"allow":
-  ["Bash(python3 *)"]}}</code>, and keep that file out of git (Claude Code ignores it in git only when
+  checkout's root), for example <code>{"permissions": {"allow": ["Bash(python3 *)"]}}</code>, and keep that file out of git (Claude Code ignores it in git only when
   it made the file itself); <code>launch</code> reads it. A folder that a link in them leads to (<code>.claude/skills -&gt; ../.agents/skills</code>)
   is read-only too; <code>launch</code> refuses to start when such a link leads to a folder that holds the
   project, to one that does not exist (Linux), or when one of these folders has more entries than
@@ -2107,8 +2116,7 @@ when in doubt, reinstall: the step names the command for the tool that installed
 <li><strong>A <code>git pull</code>, <code>checkout</code> or <code>switch</code> that changes a tracked file in a <code>.claude</code>, <code>.vscode</code> or
   <code>.idea</code> folder</strong> (at any depth) fails partway inside <code>launch</code>, since those folders are
   read-only. Run them in your own terminal.</li>
-<li><strong>Git control files are read-only</strong> for the repositories found at the start, so <code>git remote
-  add</code>, <code>git config</code>, <code>git submodule update --init</code>, <code>git worktree add</code> and <code>git push -u</code> fail
+<li><strong>Git control files are read-only</strong> for the repositories found at the start, so <code>git remote add</code>, <code>git config</code>, <code>git submodule update --init</code>, <code>git worktree add</code> and <code>git push -u</code> fail
   inside <code>launch</code> (and <code>git switch</code> to a remote branch, <code>git branch -u</code>, <code>-m</code> and <code>-d</code> cannot
   record their settings: <code>git switch</code> still prints "set up to track" but does not); run them in
   your own terminal. A repository the session makes is not
@@ -2139,11 +2147,9 @@ when in doubt, reinstall: the step names the command for the tool that installed
     <code>--settings</code>, so your own stops the start too, unless its content is just the same (the file
     <code>install</code> writes, as a shell alias adds it, or the one v0.2.0b1's <code>install</code> wrote, with no
     <code>env</code>; launch reads the content, not the path). One more key, another value or a file that does
-    not parse stops the start; if it is phiward's file, rerun <code>phiward install claude --user
-    --write</code>.
+    not parse stops the start; if it is phiward's file, rerun <code>phiward install claude --user --write</code>.
     Under <code>launch</code>, Claude Code reads a config folder of its own, not <code>~/.claude</code>: put other
-    settings in managed settings, or add a <code>settings.json</code> with <code>phiward carryover add FILE
-    --as settings.json --tool claude</code>.</li>
+    settings in managed settings, or add a <code>settings.json</code> with <code>phiward carryover add FILE --as settings.json --tool claude</code>.</li>
 <li><strong>What launch checks before the start.</strong> A Claude Code command (<code>claude mcp</code>, <code>doctor</code>,
     <code>logs</code>, ...), also after options (<code>claude --debug mcp list</code>), is not a session: some ignore
     <code>--settings</code> and run, and some are hidden from the help. <code>launch</code> refuses it: run it outside

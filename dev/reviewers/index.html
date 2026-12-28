@@ -1325,6 +1325,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -1580,7 +1608,7 @@ sends to its model provider. The agent's tools send their output to the provider
 the agent's tools from reading protected folders. The agent works on protected data only through
 a <strong>gateway</strong> (<code>phiward run</code>, <code>phiward copy</code>): a <strong>broker</strong> runs the command outside the agent
 and masks names and identifiers in the output.</p>
-<p>It runs on the researcher's own machine, as the researcher. It is a beta (<a href="../status/">status</a>). Its hook is
+<p>It runs on the researcher's own machine, as the researcher. What has been tested is on the <a href="../status/">status page</a>. Its hook is
 for Claude Code only. Another tool can run under <code>phiward launch</code> (Mode B,
 <a href="../setup/#other-tools">setup.md</a>); that is not tested.</p>
 <h2 id="what-it-does-not-change">What it does not change<a class="headerlink" href="#what-it-does-not-change" title="Permanent link">&para;</a></h2>
@@ -1727,8 +1755,8 @@ use agreement. See <a href="../why/#agreements-baa-irb-and-dua">Agreements: BAA,
   protected file. Mode A and Mode B passed in the real Claude Code. HPC passed through the
   shared SSH connection, against a real cluster. The full test suite passes.</li>
 <li><strong>Linux:</strong> the full sandbox check passed <strong>only in Docker</strong>. On a real Linux machine (a RHEL 8
-  compute node), only Mode A passed, with 0.2.0b2. Since 0.2.0b3, <code>install</code> refuses that node's
-  bubblewrap. The gateway cannot run on RHEL 8: it has no Landlock. The full test suite passes,
+  compute node), only Mode A passed, with the bubblewrap that setup installs: <code>install</code> refuses the
+  node's own. The gateway cannot run on RHEL 8: it has no Landlock. The full test suite passes,
   with bubblewrap. A published MCP server, wrapped in <code>phiward launch</code>, passed.</li>
 </ul>
 <h2 id="what-has-not-been-tested">What has not been tested<a class="headerlink" href="#what-has-not-been-tested" title="Permanent link">&para;</a></h2>
@@ -1764,7 +1792,7 @@ use agreement. See <a href="../why/#agreements-baa-irb-and-dua">Agreements: BAA,
 </tr>
 <tr>
 <td>The checks run for a release, and their results</td>
-<td>each release's notes, "Tested, on made-up data" (<a href="../release-notes/v0.2.0b3/#tested-on-made-up-data">v0.2.0b3</a>)</td>
+<td>each release's notes, "Tested, on made-up data" (<a href="../release-notes/v0.2.0/#tested-on-made-up-data">v0.2.0</a>)</td>
 </tr>
 <tr>
 <td>What each mode confines</td>

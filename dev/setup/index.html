@@ -1602,6 +1602,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -2166,7 +2194,8 @@ exists (<a href="#the-guided-first-run">below</a>).</p>
   Code's own sandbox (Mode A) also needs bubblewrap and <code>socat</code>; <code>install</code> sets
   <code>failIfUnavailable</code>, so without them Claude Code stops at start instead of running commands
   unsandboxed. <code>doctor</code> checks both. Claude Code's sandbox runs the first <code>bwrap</code> and <code>socat</code>
-  on its PATH, found again for each command. So no folder the agent can write may come before
+  on its PATH, found again for each command (2.1.346 and newer runs the system's own first, when
+  there is one). So no folder the agent can write may come before
   them: deactivate a project's environment (<code>.venv</code>, conda) before you start Claude Code, or the
   hook refuses every Bash call. On every platform, this holds for every entry of Claude
   Code's PATH, not only those before bwrap: start Claude Code with no project folder on PATH
@@ -2180,12 +2209,12 @@ exists (<a href="#the-guided-first-run">below</a>).</p>
 <h2 id="2-install">2. Install<a class="headerlink" href="#2-install" title="Permanent link">&para;</a></h2>
 <p>Install a release from PyPI with <code>uv</code> (to get <code>uv</code> itself:
 <code>curl -LsSf https://astral.sh/uv/install.sh | sh</code>, or <code>brew install uv</code>):</p>
-<div class="highlight"><pre><span></span><code><span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">022</span><span class="p">;</span><span class="w"> </span>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--python-preference<span class="w"> </span>only-managed<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b3<span class="o">)</span>
+<div class="highlight"><pre><span></span><code><span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">022</span><span class="p">;</span><span class="w"> </span>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--python-preference<span class="w"> </span>only-managed<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0<span class="o">)</span>
 </code></pre></div>
 <p>The <code>umask 022</code> keeps the new folders writable by you alone, also where your umask is 002 (common
 on a cluster): phiward's self-check refuses a folder a group may write.</p>
 <p>Or with <code>pipx</code>:</p>
-<div class="highlight"><pre><span></span><code><span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">022</span><span class="p">;</span><span class="w"> </span>pipx<span class="w"> </span>install<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0b3<span class="o">)</span>
+<div class="highlight"><pre><span></span><code><span class="o">(</span><span class="nb">umask</span><span class="w"> </span><span class="m">022</span><span class="p">;</span><span class="w"> </span>pipx<span class="w"> </span>install<span class="w"> </span><span class="nv">phiward</span><span class="o">==</span><span class="m">0</span>.2.0<span class="o">)</span>
 </code></pre></div>
 <p>To move to a new release, install it again by its version, with the same <code>umask 022</code>. With
 pipx, add <code>--force</code>: <code>(umask 022; pipx install --force phiward==VERSION)</code> (pipx skips a
@@ -2202,8 +2231,8 @@ install without a pin. After the new release is installed:</p>
 <li>In each repository that has phiward's git hooks, run <code>phiward git-hook install</code> again, so the
    hooks get the new text (<a href="#git-hooks">Git hooks</a>).</li>
 </ol>
-<p>Name the version: a beta is not chosen without it. The same release from its GitHub tag, without
-PyPI: <code>(umask 022; uv tool install git+https://github.com/msk-access/phiward@v0.2.0b3)</code>. Pin a version or a tag;
+<p>The same release from its GitHub tag, without
+PyPI: <code>(umask 022; uv tool install git+https://github.com/msk-access/phiward@v0.2.0)</code>. Pin a version or a tag;
 do not install a branch. Use <code>uv tool</code> or <code>pipx</code>: they give phiward a Python folder of its own.
 phiward protects the folder of the Python that runs it (the agent may not write there, or it could
 change what the broker runs), so an install into a shared environment (a conda base, a project's
@@ -2217,9 +2246,9 @@ install whose path holds the version (phiward in a Homebrew Python's own site fo
 <h3 id="check-the-release-optional">Check the release (optional)<a class="headerlink" href="#check-the-release-optional" title="Permanent link">&para;</a></h3>
 <p>PyPI keeps a signed statement, an attestation, for each file of a release: which repository's
 GitHub workflow published it. This command checks the statement and the file's hash:</p>
-<div class="highlight"><pre><span></span><code>uvx<span class="w"> </span>pypi-attestations<span class="w"> </span>verify<span class="w"> </span>pypi<span class="w"> </span>--repository<span class="w"> </span>https://github.com/msk-access/phiward<span class="w"> </span>pypi:phiward-0.2.0b3-py3-none-any.whl
+<div class="highlight"><pre><span></span><code>uvx<span class="w"> </span>pypi-attestations<span class="w"> </span>verify<span class="w"> </span>pypi<span class="w"> </span>--repository<span class="w"> </span>https://github.com/msk-access/phiward<span class="w"> </span>pypi:phiward-0.2.0-py3-none-any.whl
 </code></pre></div>
-<p>It prints <code>OK: phiward-0.2.0b3-py3-none-any.whl</code>. When the file came from another repository it
+<p>It prints <code>OK: phiward-0.2.0-py3-none-any.whl</code>. When the file came from another repository it
 prints <code>Verification failed</code> and the repository's name: do not install that release, and
 <a href="https://github.com/msk-access/phiward/security">report it</a>.</p>
 <ul>
@@ -2318,6 +2347,9 @@ refuse it.</p>
   it can hide a socket, on a socket phiward makes for it in a private folder: the sandbox's
   lists hold the Docker and Kerberos KCM sockets. "No" means Claude Code's sandbox would fail
   each Bash command where one of them exists, and <code>install claude --write</code> refuses here.
+  Claude Code 2.1.346 and newer runs the system's <code>bwrap</code> when there is one, an older one the
+  first on PATH, so phiward reads <code>claude --version</code> where the two differ. When it cannot, and
+  the two give different answers, the row says "unknown".
   phiward never reads the version: some RHEL 8 builds that say 0.4.0 hide a socket, others do
   not.</li>
 <li><strong>socat:</strong> yes or no: is there a <code>socat</code> on the PATH Mode A's row reads (the <code>env.PATH</code> of
@@ -2341,9 +2373,7 @@ refuse it.</p>
   cannot undo a change a group member already made; reinstalling phiward is the clean way.</li>
 <li><strong>The folder of <code>claude</code>:</strong> right after these rows, setup makes the <code>PATH</code> folder that holds
   <code>claude</code> (<code>~/.local/bin</code> for the native build) and the folders above it inside your home
-  folder writable by you alone, and says so in one line: <code>made ~/.local/bin and ~/.local
-  writable by you alone (others in group G could change claude)</code>. phiward reads <code>claude
-  --version</code> only from a folder no other account can write; without it, the wiring leaves out
+  folder writable by you alone, and says so in one line: <code>made ~/.local/bin and ~/.local writable by you alone (others in group G could change claude)</code>. phiward reads <code>claude --version</code> only from a folder no other account can write; without it, the wiring leaves out
   the protected patterns. It never changes your home folder, another account's folder or a
   link, and never a folder of the project or one the agent may write; it names what is still in
   the way. <code>install claude --user --write</code> does the same before it reads the version.</li>
@@ -2367,7 +2397,9 @@ when Claude Code's settings hide a socket that exists here and Mode A is not "ye
 before 0.4.0-3.el8_10 on RHEL 8; RHEL 9.0-9.6's 0.4.1 is not measured, and phiward checks the
 machine itself), or there is no <code>bwrap</code>, setup asks
 "Fix it now?" on x86_64. (The admins' <code>dnf update bubblewrap</code> fixes it for every user.) On
-other machines setup makes no env: on aarch64 the row's step names <code>[shell] old_bubblewrap</code>,
+other machines setup makes no env, and neither does it where Claude Code 2.1.346 or newer finds
+an old system bubblewrap: it would run that one, not the env's. There setup offers <code>[shell] old_bubblewrap</code> (<a href="../hpc/#claude-code-on-the-login-node">hpc.md</a>), after "Add socat now?" when
+socat is missing. On aarch64 the row's step names <code>[shell] old_bubblewrap</code>,
 <code>phiward run --remote</code> and the admins' update; elsewhere only the last two. The env it makes holds socat too. When Mode A
 is "yes" and only <code>socat</code> is missing, setup asks "Add socat now?" instead: the same steps, but
 the env holds only <code>socat</code>, and your bubblewrap stays the one Claude Code runs. Both questions
@@ -2460,8 +2492,8 @@ the acceptance counted, and wires Claude Code only when Mode A is not "no". When
 "no", run <code>phiward setup</code> again: it counts the acceptance in your config and offers the other
 fixes. When you do not confirm the write, the acceptance is dropped and nothing runs that
 bubblewrap.</p>
-<p>When ~/claude-env is declined or cannot be made (not when it is made and only the PATH line is
-declined), and the bubblewrap here cannot hide a socket
+<p>When ~/claude-env is declined, cannot be made or would not help (Claude Code 2.1.346 or newer
+with an old system bubblewrap), but not when it is made and only the PATH line is declined, and the bubblewrap here cannot hide a socket
 (never when there is no <code>bwrap</code>), setup offers the last resort, <code>[shell] old_bubblewrap</code>
 (<a href="../configuration/#shell">configuration.md</a>), default No. When the download failed on x86_64,
 it first says to run <code>phiward setup</code> on a node with internet that shares this home folder.
@@ -2512,7 +2544,7 @@ row's step (the fix, or a newer bubblewrap), or run the agent on another machine
 <code>phiward run --remote</code> to reach this one. When the env is there and Mode A is still "no", the
 step is to put <code>~/claude-env/sandbox-bin</code> first on the PATH Claude Code runs with (your shell's
 start file, and <code>env.PATH</code> in Claude Code's settings if they set one), open a new shell and run
-setup again.
+setup again. (Not where Claude Code runs the system's bubblewrap: there it is the row's step.)
 Once Mode A works, run setup again. "Unknown" wires as before.</p>
 <h3 id="run-setup-again-only-fix-this-machine-linux">Run setup again: only fix this machine (Linux)<a class="headerlink" href="#run-setup-again-only-fix-this-machine-linux" title="Permanent link">&para;</a></h3>
 <p>When a user config exists and a fix ran in this run, or Claude Code's user wiring is out of date
@@ -2542,8 +2574,7 @@ now?", the PATH line, this one, and the wiring's).</p>
 <h3 id="the-guided-first-run">The guided first run<a class="headerlink" href="#the-guided-first-run" title="Permanent link">&para;</a></h3>
 <p><strong>We recommend that you run <code>phiward setup</code> yourself</strong>, as above. The guided setup
 (<code>/phiward:setup</code>) recommends it too, and gives you the commands.</p>
-<p>It can also let the agent write the first config: <code>phiward setup --first-run --root PATH
-[--root PATH ...] [--remote host:/path ...]</code>, with the paths that you type in chat. This works
+<p>It can also let the agent write the first config: <code>phiward setup --first-run --root PATH [--root PATH ...] [--remote host:/path ...]</code>, with the paths that you type in chat. This works
 only while no config exists. It writes protected roots and copy remotes only (each remote's
 folder also as a <code>[remote] root</code>, so a push can land there), never a grant (no write places, no
 network). It refuses a <code>PHIWARD_CONFIG</code>, <code>PHIWARD_SPOOL</code> or <code>XDG_*</code> override
@@ -2624,8 +2655,7 @@ can write, none inside a project). It keeps the programs it finds, and says in o
 it left out: the broker does not run those until you install them where it finds them, add
 their names to <code>[broker] commands</code> and run <code>phiward pin</code>. When it finds every one, it writes <code>@genomics</code>. When
 it finds none, it still writes <code>@genomics</code> (an empty list would allow any program) and says the
-step: install them, or activate their environment where the broker starts, then run <code>phiward
-doctor</code>. A config that already has a program list keeps it. With no broker running, run setup
+step: install them, or activate their environment where the broker starts, then run <code>phiward doctor</code>. A config that already has a program list keeps it. With no broker running, run setup
 from a Terminal where your tools are found (for example after <code>conda activate</code>).</p>
 <h3 id="question-5-network-for-gateway-commands-broker-net">Question 5: network for gateway commands (<code>[broker] net</code>)<a class="headerlink" href="#question-5-network-for-gateway-commands-broker-net" title="Permanent link">&para;</a></h3>
 <p>With yes, <code>phiward run --net</code> gets the network. Code that reads protected data could then
@@ -2793,7 +2823,7 @@ contributor (it can be committed) and puts the personal part into <code>.claude/
   it meanwhile (while the question waits), nothing is written there; run install again. This
   covers edits made while install waits, not a write in the short moment between its last check
   and the replacement.</li>
-<li><code>install</code> only adds entries. When you remove a root from the config, remove it from
+<li><code>install</code> never removes a root. When you remove a root from the config, remove it from
   <code>denyRead</code> and <code>denyWrite</code> by hand.</li>
 <li>Without a terminal, <code>install --write</code> refuses unless <code>--yes</code> is given. The guided first run
   gives <code>--yes</code>, before your config exists. After that, do not give <code>--yes</code> to an agent: read
@@ -2900,8 +2930,7 @@ wildcard path, so the entries are an extra layer, the shell does not count as co
 hook refuses shell commands other than gateway calls. Protect plain folders (roots) on Linux.</p>
 <p><strong>The <code>--settings</code> file.</strong> <code>install --user --write</code> also writes
 <code>~/.config/phiward/claude-settings.json</code>, which sets <code>sandbox.enabled</code>, <code>failIfUnavailable</code> and
-<code>allowUnsandboxedCommands: false</code>, and turns <code>@</code> mentions off (below). Start Claude Code with <code>claude --settings
-~/.config/phiward/claude-settings.json</code> (an alias in your shell startup file does it): a <code>false</code>
+<code>allowUnsandboxedCommands: false</code>, and turns <code>@</code> mentions off (below). Start Claude Code with <code>claude --settings ~/.config/phiward/claude-settings.json</code> (an alias in your shell startup file does it): a <code>false</code>
 given with <code>--settings</code> makes the sandbox admin-required, as managed settings would, so a
 repository's <code>.claude/settings.json</code> cannot turn the sandbox off, add excluded commands or
 writable folders, or re-open a folder you deny (Claude Code's
@@ -3046,8 +3075,8 @@ prints the commands that remove it. Its log is in <code>~/Library/Logs/phiward</
 <a href="../decision-log/">decision log</a> is there too. <code>phiward doctor</code> shows whether the broker
 is running. The gateway is then available whenever
 you are logged in; every request is still checked against your config.</p>
-<p><strong>After an upgrade, restart the broker.</strong> A broker that still runs keeps the old code. From the
-release after 0.2.0b3, it refuses each request once phiward's installed code changed, and names
+<p><strong>After an upgrade, restart the broker.</strong> A broker that still runs keeps the old code. Since
+0.2.0, it refuses each request once phiward's installed code changed, and names
 this step. A broker of 0.2.0b3 or older does not see the change, and its commands can fail
 (<code>run failed (AttributeError)</code>); the new client then adds the step to the output. The broker's
 status file names its phiward version. <code>doctor</code> warns when that differs from its own, or is
@@ -3154,7 +3183,7 @@ there and asks whether to start that list again. Or edit the file by hand and ru
 <code>phiward doctor</code>. A bad file makes every guarded action refuse until you fix it.</p>
 <p>After you add a root, wire the agent tool again
 (<code>(cd ~ &amp;&amp; phiward install claude --user --write)</code>), so that its sandbox lists it; <code>doctor</code> says when a root is not covered. After you
-remove a root, remove it from <code>denyRead</code> and <code>denyWrite</code> by hand (<code>install</code> only adds).</p>
+remove a root, remove it from <code>denyRead</code> and <code>denyWrite</code> by hand (<code>install</code> never removes a root).</p>
 <p><strong>Restart the broker after every change.</strong> The broker takes a fingerprint of the config, the
 pins and the names and pack files the config names when it starts, and refuses requests when
 their content changes, until you restart it. Saving the same text again changes nothing. So a
@@ -3164,18 +3193,24 @@ config that something else changes has no effect until you have read it. On macO
 again.</p>
 <h2 id="upgrade-from-agent-guards-010">Upgrade from agent-guards 0.1.0<a class="headerlink" href="#upgrade-from-agent-guards-010" title="Permanent link">&para;</a></h2>
 <p>phiward was called agent-guards before 0.2.0b1.</p>
+<p><strong>End every Claude Code session first, and start none before step 5 passes.</strong> After step 1 the
+old hook's program is gone, so nothing guards a session until step 3 is done.</p>
 <ol>
 <li>Uninstall agent-guards first (<code>uv tool uninstall agent-guards</code>, or
-   <code>pipx uninstall agent-guards</code>): phiward also installs an <code>agent-guards</code> command, so the
-   installer refuses while the old one is there. Then install phiward (step 2).</li>
+   <code>pipx uninstall agent-guards</code>), so that no old copy stays on your PATH. Then install phiward
+   (step 2).</li>
 <li>Move your config: <code>mv ~/.config/agent-guards ~/.config/phiward</code>. In each repository, rename
-   <code>.agent-guards.toml</code> to <code>.phiward.toml</code>. Until you do, phiward refuses, because the old files
-   may protect paths.</li>
+   <code>.agent-guards.toml</code> to <code>.phiward.toml</code>. Until you do, phiward's own commands refuse, because
+   the old files may protect paths.</li>
 <li>Wire Claude Code again: <code>(cd ~ &amp;&amp; phiward install claude --user --write)</code>. This replaces the
    old hook entries.</li>
 <li>Delete <code>~/.agent-guards</code> (sessions cannot read it).</li>
+<li>In each project, run <code>phiward mcp list</code> and wrap again each server it names
+   (<code>phiward mcp wrap NAME</code>): an entry that starts <code>agent-guards</code> no longer runs. Then run
+   <code>phiward doctor</code> and fix each WARNING.</li>
 </ol>
-<p>The command <code>agent-guards</code> stays as an alias of <code>phiward</code> during the beta.</p>
+<p>The command <code>agent-guards</code> is gone since 0.2.0 (the betas still installed it). In your own scripts
+and aliases, write <code>phiward</code>.</p>
 <h2 id="remove-phiward">Remove phiward<a class="headerlink" href="#remove-phiward" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Unwrap your MCP servers first: a wrapped entry names phiward's launcher, so it fails to start
@@ -3191,8 +3226,7 @@ again.</p>
    <code>CLAUDE_CONFIG_DIR</code> names, and any other. <code>install</code> also wrote to each one it had recorded, and
    the backup, if there is one, is beside each <code>settings.json</code>. A hook left in one refuses every
    tool call there once phiward is gone.</li>
-<li>Stop the broker. If it runs as a login service: <code>launchctl bootout gui/$(id -u)
-   ~/Library/LaunchAgents/org.phiward.broker.plist</code> and remove that file (macOS), or
+<li>Stop the broker. If it runs as a login service: <code>launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/org.phiward.broker.plist</code> and remove that file (macOS), or
    <code>systemctl --user disable --now phiward-broker.service</code> and remove the unit (Linux).</li>
 <li>In each project where you ran <code>phiward init</code> or <code>phiward git-hook install</code>: remove the git
    hooks (<code>pre-commit</code> and <code>pre-push</code> in the folder that <code>git rev-parse --git-path hooks</code> prints;

@@ -1447,6 +1447,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -2236,8 +2264,7 @@ its own. Other spellings are another dash, other digits or other separators. Thi
 ID cells and never crosses a delimiter. The first line that is not such a row ends column
 mode: it and every later line are
 masked as text. Such a line is an empty line, a row with another field count, a quote, a
-backslash or a <code>%XX</code> escape, a row with no plain-number cell (another header, as from <code>cat
-a.csv b.csv</code>, or a row of words such as <code>TP53,BRCA1</code>), and a line too long to read. A row
+backslash or a <code>%XX</code> escape, a row with no plain-number cell (another header, as from <code>cat a.csv b.csv</code>, or a row of words such as <code>TP53,BRCA1</code>), and a line too long to read. A row
 that fails the second pass only because of the masks in other spellings is withheld; column
 mode goes on. Output
 without a header line, or with a line before it (a warning on stderr too), is all text.
@@ -2298,8 +2325,7 @@ listed in the
 <li><strong><code>patterns</code></strong> (list). Each entry is <code>REGEX =&gt; &lt;PLACEHOLDER&gt;</code>. Like every identifier rule of a
   pack, it matches in any letter case; write <code>(?-i:...)</code> around a part that must keep its case.
   So a word in an ID's shape is masked too (with the <code>msk</code> pack, <code>C-STRING</code> or <code>donor_v2</code>), the
-  git hook refuses a commit that holds it as it would an identifier, and <code>phiward sanitize
-  --check</code> counts it. To check that your rules match your data, run a command over it: the
+  git hook refuses a commit that holds it as it would an identifier, and <code>phiward sanitize --check</code> counts it. To check that your rules match your data, run a command over it: the
   note at the end of <code>phiward run</code> counts the placeholders shown and says when no identifier
   placeholder was shown. A new rule (or name) can also mask codes that a <code>phiward pseudonymize</code>
   key gave before: the agent then sees them masked. Old codes are kept, and a run that reuses
@@ -2501,8 +2527,7 @@ and the derived protected folders. Details and limits:
   project's <code>.phiward.toml</code> list only narrows what runs. Files and
   folders named by path, and listed programs you own, are protected from agent writes
   (<code>(cd ~ &amp;&amp; phiward install claude --user --write)</code>; run it again after you change the list).
-  <code>phiward launch</code> does not start when a place the session writes (the project, a <code>[launch]
-  write_to</code> folder, the spool, phiward's tool folder, the macOS per-user temp folder) holds or
+  <code>phiward launch</code> does not start when a place the session writes (the project, a <code>[launch] write_to</code> folder, the spool, phiward's tool folder, the macOS per-user temp folder) holds or
   is inside a file or folder named here, a program found in such a folder or by its name, a
   link on its path, or a folder of the broker's <code>PATH</code>: keep your scripts where no session
   writes. Launch, <code>pin</code> and <code>doctor</code> take the <code>PATH</code> of the broker that will answer: the one
@@ -2575,8 +2600,7 @@ written earlier (<code>phiward doctor</code> checks that file), and it cannot te
 <p>With <code>limit = true</code>,
 <code>install</code> replaces <code>sandbox.network.allowedDomains</code> in your user settings with exactly
 <code>allowed_domains</code>, and prints each host it removes. To open the network again, set
-<code>limit = false</code> and edit <code>sandbox.network</code> in <code>~/.claude/settings.json</code> yourself. <code>phiward
-doctor</code> shows how many hosts are open, and warns about hosts in the settings that the config
+<code>limit = false</code> and edit <code>sandbox.network</code> in <code>~/.claude/settings.json</code> yourself. <code>phiward doctor</code> shows how many hosts are open, and warns about hosts in the settings that the config
 does not list.</p>
 <h3 id="git"><code>[git]</code><a class="headerlink" href="#git" title="Permanent link">&para;</a></h3>
 <ul>
@@ -2642,7 +2666,8 @@ Only Claude Code's seccomp filter for new Unix sockets then keeps a shell comman
 key lives in your user config, so it holds on every Linux node of this home folder. It counts
 only on Linux x86_64 and aarch64 (where that filter is); elsewhere doctor lists it as ignored.
 Each session start and <code>phiward doctor</code> say while it is on. <code>phiward setup</code> offers it only
-when <code>~/claude-env</code> was declined or could not be made, and offers to remove it on a node whose
+when <code>~/claude-env</code> was declined, could not be made or would not help (Claude Code 2.1.346 and
+newer runs the system's bubblewrap when there is one), and offers to remove it on a node whose
 bubblewrap hides a socket. It has no end date: the admins' <code>dnf update bubblewrap</code> ends the
 need for it.</p>
 <p><strong><code>group_writable_ok</code></strong> lists folders of your own bubblewrap (the folder <code>chmod -R go-w</code> would
@@ -2705,8 +2730,7 @@ written.</p>
   relaxed, so take it off the list.</li>
 <li><strong><code>phiward launch</code></strong> runs as usual in a listed folder, with a NOTE: it confines the whole
   tool all the same.</li>
-<li><strong>Shown</strong> at the start of each session there (Claude Code's start message) and by <code>phiward
-  doctor</code>. Nothing is shown at the session's end: phiward has no step there in Mode A.</li>
+<li><strong>Shown</strong> at the start of each session there (Claude Code's start message) and by <code>phiward doctor</code>. Nothing is shown at the session's end: phiward has no step there in Mode A.</li>
 </ul>
 <p>No variable or flag of its own sets it. Which file is the user config is chosen as for every
 user-only key: <code>PHIWARD_CONFIG</code>, else <code>XDG_CONFIG_HOME</code>, else <code>~/.config/phiward/config.toml</code>
@@ -2714,8 +2738,7 @@ user-only key: <code>PHIWARD_CONFIG</code>, else <code>XDG_CONFIG_HOME</code>, e
 <a href="../threat-model/#known-no-phi-folders">threat model</a>.</p>
 <h2 id="mcp-servers">MCP servers<a class="headerlink" href="#mcp-servers" title="Permanent link">&para;</a></h2>
 <p>An MCP server is a program Claude Code starts, outside its sandbox, with your rights. phiward
-judges a server's tools by what confines them, not by guessing from their fields. <code>phiward mcp
-list</code> shows what each of your servers is and what to do about it; <code>phiward mcp wrap NAME</code> wraps
+judges a server's tools by what confines them, not by guessing from their fields. <code>phiward mcp list</code> shows what each of your servers is and what to do about it; <code>phiward mcp wrap NAME</code> wraps
 one (<a href="../modes/#wrap-an-mcp-server-mode-a">modes.md</a>).</p>
 <ul>
 <li>A tool of a server <strong>wrapped</strong> in <code>phiward launch --</code> runs in phiward's kernel profile: it works
@@ -2804,8 +2827,7 @@ of strings) counts as not wrapped, and does not change how the others are read. 
 older Claude Code (and with Copilot) the hook knows only the tool's name: then only your own
 config (<code>~/.claude.json</code>) can make a server wrapped or remote, and a server of <code>.mcp.json</code>
 counts as bare. <code>doctor</code> warns when Claude Code is too old. To see what your Claude Code
-sends, run <code>bash tools/check-claude-mcp-source.sh</code> from a phiward checkout (it runs <code>claude
--p</code> once, in a temporary project, and changes no settings of yours).</p>
+sends, run <code>bash tools/check-claude-mcp-source.sh</code> from a phiward checkout (it runs <code>claude -p</code> once, in a temporary project, and changes no settings of yours).</p>
 <h2 id="the-repo-config">The repo config<a class="headerlink" href="#the-repo-config" title="Permanent link">&para;</a></h2>
 <p><code>.phiward.toml</code> uses the same sections and keys, with the limits in
 <a href="#who-may-set-what">Who may set what</a>. An example:</p>

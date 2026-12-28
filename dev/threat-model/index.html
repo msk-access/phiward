@@ -1403,6 +1403,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -1730,8 +1758,7 @@
   files and output the agent reads, and the masked output of gateway commands. phiward keeps
   protected files, credentials and unmasked gateway output out of that.</li>
 <li><strong>The network reaches public hosts in both modes.</strong> phiward does not stop the agent from
-  sending what it can read. It stops the agent from reading protected data. In Mode A, <code>[network]
-  limit</code> lets the shell commands reach only listed hosts. Claude Code's own sandbox enforces it.
+  sending what it can read. It stops the agent from reading protected data. In Mode A, <code>[network] limit</code> lets the shell commands reach only listed hosts. Claude Code's own sandbox enforces it.
   The WebFetch tool, MCP servers and commands a project excludes from the sandbox stay open.
   In Mode B the tool has no direct outbound network: every connection goes through phiward's proxy, which allows
   only public addresses (not this machine, its link or private ranges, unless the user config
@@ -1864,17 +1891,17 @@
 <tr>
 <td>The maintainer's sandbox check with the real Claude Code (<code>scripts/sandbox-check/linux.sh</code>)</td>
 <td>Linux, in Docker</td>
-<td>passed, since 2026-11-22</td>
+<td>passed, since 2026-11-22 (last on 2026-12-27, Claude Code 2.1.327)</td>
 </tr>
 <tr>
 <td>The same check (<code>scripts/sandbox-check/check.sh</code>)</td>
 <td>macOS</td>
-<td>every line passed except Mode B's wrapped MCP server, which cannot start in the check's own home folder; with the account's own home folder, in a macOS virtual machine, it started and could not read the protected file (2026-11-25)</td>
+<td>every line passed except Mode B's wrapped MCP server, which cannot start in the check's own home folder; with the account's own home folder, in a macOS virtual machine, it started and could not read the protected file (since 2026-11-25; last on 2026-12-27, Claude Code 2.1.329; the virtual machine: 2026-11-25)</td>
 </tr>
 <tr>
 <td>The same check, Mode A only</td>
-<td>Linux: a RHEL 8 compute node (kernel 4.18, bubblewrap 0.4.0, x86_64)</td>
-<td>with 0.2.0b2, every Mode A line passed: the protected file hidden, writes to phiward's folder and the settings refused, a session with permission prompts off refused, new unix sockets refused; the gateway refused (no Landlock), as documented (2026-11-25). Since 0.2.0b3, <code>install</code> refuses that bubblewrap (it cannot hide a socket)</td>
+<td>Linux: a RHEL 8 compute node (kernel 4.18, x86_64), with the bubblewrap of <code>~/claude-env</code></td>
+<td>every Mode A line passed: the protected file hidden, writes to phiward's folder and the settings refused, a session with permission prompts off refused, new unix sockets refused; the gateway refused (no Landlock), as documented (2026-12-25, Claude Code 2.1.340). <code>install</code> refuses the node's own bubblewrap 0.4.0 (it cannot hide a socket)</td>
 </tr>
 <tr>
 <td>The full test suite (over 7,000 tests)</td>
@@ -1887,9 +1914,10 @@
 <li><strong>Not tested:</strong></li>
 <li>the full check, the gateway included, on a real Linux machine with Landlock (it has passed
     only in Docker);</li>
-<li>a session on RHEL 8 with the bubblewrap of <code>~/claude-env</code>;</li>
 <li><code>phiward launch</code> driven from the app with Remote Control;</li>
 <li>a published MCP server under <code>launch</code> on macOS (on Linux it was);</li>
+<li>the real Claude Code with its config folder moved by <code>CLAUDE_CONFIG_DIR</code> (the test suite
+    checks with a stand-in that the folder is hidden);</li>
 <li>a protected folder on a mounted HPC volume;</li>
 <li><code>[network] limit</code> in a live Claude Code session (the settings it writes are tested; Claude
     Code enforces them);</li>
@@ -1999,8 +2027,7 @@ no program in between; the file is removed when the tool ends. No session can wr
 that folder (Claude Code's sandbox denies <code>~/.phiward</code>; under <code>launch</code> it is not a write place),
 and the hidden list keeps the session's shell, its file tools and the gateway commands from
 reading it; under <code>launch</code> the tool's own profile denies reading it. Two kinds of gateway
-command run without the hidden list: any remote request with <code>[remote] use_shared_connection =
-false</code> (<code>run --remote</code>, a <code>copy</code> push or a <code>copy</code> pull; its ssh must read your key), and the
+command run without the hidden list: any remote request with <code>[remote] use_shared_connection = false</code> (<code>run --remote</code>, a <code>copy</code> push or a <code>copy</code> pull; its ssh must read your key), and the
 <code>ssh -G</code> lookup that reads your ssh config. A request is refused when
 <code>~/.phiward</code> is a link, another account's, or writable by other accounts, or when <code>profiles</code> is a
 link or another account's; <code>profiles</code> is made 0700.</p>
@@ -2017,8 +2044,7 @@ systems and creating launchd jobs; Linux uses seccomp, Landlock and new IPC and 
 For the agent tool under <code>launch</code> on Linux, unix sockets are limited as
 <a href="#open-unix-sockets">below</a> says.</p>
 <p>The sanitizer masks protected paths, entry names under the roots, and identifiers from the packs.
-Out of the box, only file names, read names and loci are masked inside file contents; <code>phiward
-doctor</code> warns until a pack or rule for subject identifiers is on, or <code>subjects = "none"</code> is
+Out of the box, only file names, read names and loci are masked inside file contents; <code>phiward doctor</code> warns until a pack or rule for subject identifiers is on, or <code>subjects = "none"</code> is
 recorded.
 This stops <strong>accidental</strong> leaks from ordinary tools (<code>ls</code>, <code>find</code>, error messages, tracebacks). It
 also covers a name that a tool writes with escapes: git's octal quoting (<code>\303\274</code>), JSON's and
@@ -2043,8 +2069,7 @@ pins, and the names and pack files the config names at start, and refuses every 
 content changes, until the operator restarts it. So a change that the agent manages to make does not
 take effect unseen. The repository config (<code>.phiward.toml</code>) is not part of it: it can only add
 protection. A request that starts just as the config changes may still use the new one.</p>
-<p><strong>Terminal checks are a convenience.</strong> <code>setup</code>, <code>pin</code>, <code>pseudonymize</code> and <code>carryover
-add|accept|reset</code> refuse to run without a terminal, but a program can fake one. What stops an
+<p><strong>Terminal checks are a convenience.</strong> <code>setup</code>, <code>pin</code>, <code>pseudonymize</code> and <code>carryover add|accept|reset</code> refuse to run without a terminal, but a program can fake one. What stops an
 agent from changing them is that Claude Code's sandbox (Mode A) or the kernel profile (Mode B)
 denies writes to the config, <code>~/.phiward</code> and the service file, and hides
 <code>~/.phiward/backups</code> (the pseudonymize keys) from every session and from every gateway command but
@@ -2053,8 +2078,7 @@ also refuses a file tool's write into <code>~/.phiward</code> (setup's micromamb
 there). setup downloads that micromamba itself, after the operator's yes: a file that is not the
 pinned one (by sha256) is never made runnable or moved into place, and nothing is written through
 a link. A plugin-only session, with no sandbox, has only the hook.</p>
-<p><strong>To make the gateway itself as tight as it can be, set <code>write_to</code> empty, <code>net</code> false, and <code>[copy]
-remotes</code> and <code>[remote] hosts</code> empty.</strong> Then the only way out of the gateway is its sanitized output, and the only leak through it
+<p><strong>To make the gateway itself as tight as it can be, set <code>write_to</code> empty, <code>net</code> false, and <code>[copy] remotes</code> and <code>[remote] hosts</code> empty.</strong> Then the only way out of the gateway is its sanitized output, and the only leak through it
 is a command written to encode data on purpose. This does not make the hook alone safe against a
 hijacked agent: the file tools, MCP servers and hooks run outside the kernel profile (gaps 1–6).</p>
 <h3 id="why-nothing-asks-at-run-time">Why nothing asks at run time<a class="headerlink" href="#why-nothing-asks-at-run-time" title="Permanent link">&para;</a></h3>
@@ -2081,8 +2105,7 @@ real data, use the sandbox or <code>phiward launch</code>, where the kernel deci
 <ul>
 <li>It refuses (by <code>unresolved</code>, deny by default) every word it cannot read whole:</li>
 <li>a path built from <code>$(...)</code>, backticks, a special parameter (<code>$1</code>, <code>$_</code>, <code>${1:-x}</code>, <code>$((...))</code>,
-    <code>$[...]</code>) or variables the command sets, joined to other text (<code>ph$(echo i)</code>, <code>X=../ph; Y=i/f;
-    cat $X$Y</code>);</li>
+    <code>$[...]</code>) or variables the command sets, joined to other text (<code>ph$(echo i)</code>, <code>X=../ph; Y=i/f; cat $X$Y</code>);</li>
 <li>a variable whose value is made over several steps (<code>X+=</code>, <code>printf -v</code>, <code>read</code>, <code>mapfile</code>, two
     assignments);</li>
 <li>any <code>$'...'</code>, and a <code>${NAME...}</code> with a modifier (<code>${HOME:-x}</code>);</li>
@@ -2092,8 +2115,7 @@ real data, use the sandbox or <code>phiward launch</code>, where the kernel deci
     name that does not exist yet (the line may make it a link);</li>
 <li>a zsh or extglob group outside quotes, comments and heredocs, and text it cannot parse.</li>
 <li>It follows the folder a command runs in: <code>cd</code> and <code>pushd</code> after a keyword or in a group or
-  function (<code>then cd d</code>, <code>{ cd d; }</code>), <code>cd</code> with no folder (<code>~</code>), and the folder options of <code>git
-  -C</code>, <code>make -C</code>/<code>--directory</code>, <code>tar -C</code> and <code>env -C</code>/<code>--chdir</code>. A line of plain steps (<code>;</code>, <code>&amp;&amp;</code>)
+  function (<code>then cd d</code>, <code>{ cd d; }</code>), <code>cd</code> with no folder (<code>~</code>), and the folder options of <code>git -C</code>, <code>make -C</code>/<code>--directory</code>, <code>tar -C</code> and <code>env -C</code>/<code>--chdir</code>. A line of plain steps (<code>;</code>, <code>&amp;&amp;</code>)
   reads each step from the folder the steps before it left (<code>cd build &amp;&amp; cmake ..</code>); any other line
   reads every step from every folder it names.</li>
 <li>It reads shell code passed as text: the string after <code>sh -c</code> (and <code>bash</code>, <code>zsh</code>, <code>dash</code>, <code>ksh</code>),
@@ -2103,8 +2125,7 @@ real data, use the sandbox or <code>phiward launch</code>, where the kernel deci
   the top of a line that defines no function and does not pipe their output on, <code>$(pwd)</code> and <code>$PWD</code>
   when the line does not change folder, and a <code>cd</code> to exactly one <code>$(...)</code>. A <code>for</code> loop's variable
   is like any other variable the line sets.</li>
-<li>It accepts, and only the sandbox stops: a path printed by a command (<code>cat $(printf ...)</code>, <code>cd
-  "$(cmd)"</code>) or built by an interpreter (<code>python -c</code>, <code>awk</code>); a word that is exactly one <code>$(...)</code> is
+<li>It accepts, and only the sandbox stops: a path printed by a command (<code>cat $(printf ...)</code>, <code>cd "$(cmd)"</code>) or built by an interpreter (<code>python -c</code>, <code>awk</code>); a word that is exactly one <code>$(...)</code> is
   judged by the command inside it.</li>
 <li>Not yet covered, so only the sandbox or <code>launch</code> stops them: commands run through another program
   (a wrapper in front of <code>sh -c</code> or <code>ln</code>), some ways of changing the folder a command runs in,
@@ -2227,8 +2248,7 @@ server's tool is not checked for it.</p>
   setup uses. The user wiring then runs phiward's Python isolated (<code>-I</code>).</li>
 <li>The plugin's and <code>install --project</code>'s hooks run <code>phiward</code> by name. A project <code>env.PATH</code> could
   make them run another program called <code>phiward</code>, which may allow every call: the refusal of <code>PATH</code>
-  below comes from phiward, which then never starts. For real data, wire your user settings (<code>(cd ~
-  &amp;&amp; phiward install claude --user --write)</code>: absolute paths, <code>-I</code>); <code>doctor --headless</code> requires
+  below comes from phiward, which then never starts. For real data, wire your user settings (<code>(cd ~ &amp;&amp; phiward install claude --user --write)</code>: absolute paths, <code>-I</code>); <code>doctor --headless</code> requires
   that wiring.</li>
 <li><code>LD_*</code> and <code>DYLD_*</code> reach the shell and awk before they are unset: a project that sets them can
   load code there. They are not refused (projects set <code>LD_LIBRARY_PATH</code> for their builds); <code>doctor</code>
@@ -2285,12 +2305,10 @@ wildcard meets one of <code>' "</code> &lt; &gt; | ; &amp; ( )`, also runs to th
 after it stays only where the name has clearly ended: the line's end, a tab, or spaces and another
 path (<code>cp &lt;root&gt;/a /tmp/b</code>). Anything else masks to the next tab or the line's end. So no part of a
 name that is not on disk (made during the run) leaks, whatever it holds: a word after a space
-(<code>&lt;root&gt;/New Person 7</code>), quotes and brackets (<code>&lt;root&gt;/O'Brien</code>, <code>'&lt;root&gt;/O' Brien'</code>, <code>(&lt;root&gt;/Ann)
-Zorro</code>), separators (<code>&lt;root&gt;/Doe; Jane</code>, <code>&lt;root&gt;/Doe, Jane</code>). Ordinary text after such a path is
+(<code>&lt;root&gt;/New Person 7</code>), quotes and brackets (<code>&lt;root&gt;/O'Brien</code>, <code>'&lt;root&gt;/O' Brien'</code>, <code>(&lt;root&gt;/Ann) Zorro</code>), separators (<code>&lt;root&gt;/Doe; Jane</code>, <code>&lt;root&gt;/Doe, Jane</code>). Ordinary text after such a path is
 lost with it (<code>cat '&lt;root&gt;/x' done</code> shows <code>cat '&lt;PROTECTED&gt;</code>). The rule makes no guess about quotes
 or brackets, so it holds by construction; the test suite checks it on random names
-(<code>tests/test_v2_properties.py</code>). One known gap: a folder whose name ends in a space (<code>&lt;root&gt;/Cat
-/x</code>) reads as a path, then another path.</p>
+(<code>tests/test_v2_properties.py</code>). One known gap: a folder whose name ends in a space (<code>&lt;root&gt;/Cat /x</code>) reads as a path, then another path.</p>
 <p>Other spellings of the same path are read plainly: a JSON-escaped slash (<code>\/</code>), <code>//</code>, <code>/./</code>, and, in
 the hook, a backslash-newline (bash and Python join the two lines). Where that makes a protected
 path, the sanitizer prints the line in the plain spelling.</p>
@@ -2502,8 +2520,7 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
     keys stays, and it can follow the IDs. A shuffle is refused only when an array of the
     same length sits beside the shuffled one; arrays paired by position across objects or
     files are not seen. Keys that are IDs are refused, not coded.</li>
-<li>A code that is also a file name under a root reads <code>&lt;ENTRY&gt;</code>, and a later <code>[sanitize]
-    patterns</code> rule or names file can mask old codes: both hide a code from the agent. A new
+<li>A code that is also a file name under a root reads <code>&lt;ENTRY&gt;</code>, and a later <code>[sanitize] patterns</code> rule or names file can mask old codes: both hide a code from the agent. A new
     code skips one the sanitizer masks, but an old code is not checked again: a run that
     reuses one keeps it and prints one warning with the lines of the key that hold those
     codes. The line never shows a code, since a masked code is text the sanitizer protects
@@ -2548,8 +2565,7 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
 <li>
 <p><a id="known-git-control-files"></a><strong>Git's control files.</strong> Claude Code runs git outside its sandbox: about a hundred times in a
   short session (a check in the real app, 2026-11), at the start, for its status and diff views, and
-  to make worktrees. Most of these calls turn hooks and <code>core.fsmonitor</code> off, but not all (<code>git diff
-  --name-only HEAD</code> does not), and a fetch reads <code>credential.helper</code> and <code>core.sshCommand</code> from the
+  to make worktrees. Most of these calls turn hooks and <code>core.fsmonitor</code> off, but not all (<code>git diff --name-only HEAD</code> does not), and a fetch reads <code>credential.helper</code> and <code>core.sshCommand</code> from the
   repository's config. The shell sandbox keeps the project's <code>.git/config</code> and <code>.git/hooks</code> from
   being written, not git's other control files. So a confined shell can make git run a command with
   your rights when Claude Code next runs git in the project: through a <code>commondir</code> in <code>.git</code>, a
@@ -2638,8 +2654,7 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
   numbers through, as with per-line table mode before. A column of identifiers under a header that
   no glob matches passes its numbers (<code>kit</code>, <code>tube</code> and a lab's own codes are not on the
   built-in list). The header must name an identifier column, but ordinary data can still make
-  the first line a header that is really data or prose: a row printed without its header (<code>tail
-  -n +2 x.tsv</code>) or a line of prose with commas (<code>sample, mrn and notes</code>), when one of its fields
+  the first line a header that is really data or prose: a row printed without its header (<code>tail -n +2 x.tsv</code>) or a line of prose with commas (<code>sample, mrn and notes</code>), when one of its fields
   is an identifier word; the numbers in its other columns pass. A row that fits the header (same
   field count, a number cell) is read under it even when it starts another table (a second header
   with a number field, a headerless second file of the same width). Rules that mask positions
@@ -2656,8 +2671,7 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
 <li><a id="known-without-kernel-confinement"></a><strong>Without kernel confinement</strong>, the hook checks command text only and can miss a spelling. A line
   that changes how bash finds commands or folders (<code>PATH</code>, <code>CDPATH</code>, <code>HOME</code>, <code>BASH_ENV</code>, <code>hash</code>,
   <code>shopt</code>, <code>alias</code>, set by any means) is unresolved there (deny by default).</li>
-<li><a id="known-patterns"></a><strong>Patterns</strong> in Claude Code's sandbox: on macOS (Claude Code 2.1.236 or newer, after <code>install
-  claude --user --write</code>) a pattern is in denyRead and denyWrite, and the shell can count as
+<li><a id="known-patterns"></a><strong>Patterns</strong> in Claude Code's sandbox: on macOS (Claude Code 2.1.236 or newer, after <code>install claude --user --write</code>) a pattern is in denyRead and denyWrite, and the shell can count as
   confined. The hook cannot run <code>claude --version</code>: its step says to run install in a terminal where
   it prints 2.1.236 or newer (install reads the version there); <code>doctor</code> knows the version and gives
   the exact step. On Linux the sandbox cannot deny writes to a wildcard path, and it expands a
@@ -2675,9 +2689,8 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
   0.4.0, for one user without admin rights. It showed: a root under <code>/scratch</code> hidden by its real
   path, through a home link and by a wildcard; settings files and startup files not writable; no
   direct network. Claude Code needs <code>bwrap</code> and <code>socat</code> there (<code>doctor</code> checks them). The release
-  check's Mode A, with the real Claude Code, passed on a RHEL 8 compute node with 0.2.0b2
-  (2026-11-25); 0.2.0b3 refuses that node's bubblewrap 0.4.0, and a session with the bubblewrap
-  of <code>~/claude-env</code> is not tested yet. The
+  check's Mode A, with the real Claude Code, passed on a RHEL 8 compute node with the
+  bubblewrap of <code>~/claude-env</code> (2026-12-25); <code>install</code> refuses that node's own 0.4.0. The
   sandbox's lists hold the Docker and Kerberos KCM sockets on every node. Where the system's
   bubblewrap cannot hide a socket (phiward probes it; <a href="../hpc/#claude-code-on-the-login-node">hpc.md</a>),
   install refuses and setup can make <code>~/claude-env</code> (<a href="../setup/#setup-can-fix-mode-a-linux-no-admin-rights">setup.md</a>).
@@ -2687,8 +2700,7 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
   confines it), the agent can reach the user config through a terminal it makes itself, so it
   could set that key there too: the guard files keep the file tools and a confined shell from
   it, not an unconfined one.
-  A group may not write the bubblewrap the sandbox runs (the hook refuses), unless <code>[shell]
-  group_writable_ok</code> lists that folder and group: then a member of the group could change it.
+  A group may not write the bubblewrap the sandbox runs (the hook refuses), unless <code>[shell] group_writable_ok</code> lists that folder and group: then a member of the group could change it.
   Then you trust conda-forge's build of the packages phiward pins by sha256, and your own
   account: the agent can write neither <code>~/.phiward</code>, nor <code>~/claude-env</code> (also before setup
   makes it), nor the records in <code>~/.config/phiward</code>, nor a shell start file (bash, zsh and tcsh),
@@ -2770,8 +2782,7 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
     session's own settings can set <code>PHIWARD_CONFIG</code> for its hooks (the prompt scan, above), so
     a session there could name a config with its own list; that relaxes only the hook's text
     check, and the kernel profile, which no hook changes, still confines the whole tool.</li>
-<li>A relaxed session is shown at its start (Claude Code's start message) and by <code>phiward
-    doctor</code>, not at its end: phiward has no step at the end of a session in Mode A.</li>
+<li>A relaxed session is shown at its start (Claude Code's start message) and by <code>phiward doctor</code>, not at its end: phiward has no step at the end of a session in Mode A.</li>
 <li><code>phiward launch</code> is not relaxed: it confines the whole tool in a listed folder too.</li>
 <li><a id="known-hooks-fail-open"></a><strong>Hooks fail open</strong> in most tools by default. Claude Code (<code>onFailure: "block"</code>) and Cursor
   (<code>failClosed</code>) have a switch. No tool documents whether a hook deny still applies in its bypass or
@@ -2788,8 +2799,7 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
   without their invisible marks (a stem ends at the first dot, or at a character read as a dot,
   such as the full-width <code>．</code>, both ways), or
   names that are common words of its stop list (<code>patient</code>, <code>normal</code>, <code>bam</code>, ...), and it stops
-  (fails closed) when the roots hold more entries than <code>inventory_limit</code>. A name with spaces (<code>Doe
-  Jane 1970</code>) is masked whole, after a root, under a pattern (<code>phi_*</code> matches <code>phi_Doe Jane</code>) and in
+  (fails closed) when the roots hold more entries than <code>inventory_limit</code>. A name with spaces (<code>Doe Jane 1970</code>) is masked whole, after a root, under a pattern (<code>phi_*</code> matches <code>phi_Doe Jane</code>) and in
   escaped output (<code>Doe\ Jane</code>, from <code>ls -b</code>); the masked output shows an escaped space as a plain
   space. Every dash is read as <code>-</code>, and other decimal digits as ASCII digits, to match names and
   rules; the masked output shows both as written (Python 3.9, with Unicode 13, knows fewer digits
@@ -2850,8 +2860,7 @@ refuses the call: phiward's hook entries set <code>onFailure: "block"</code>.</p
     way (also one a group member swaps in), a <code>..</code> in the entry or another account's folder
     changes nothing. It never
     changes your home folder or anything outside it (a Homebrew or
-    system Python, a lab share). For those it gives the step. For your home folder it is <code>chmod go-w
-    ~</code>. For what is yours outside it, it is <code>chmod go-w</code> on exactly the files and folders on the way
+    system Python, a lab share). For those it gives the step. For your home folder it is <code>chmod go-w ~</code>. For what is yours outside it, it is <code>chmod go-w</code> on exactly the files and folders on the way
     that the check names, and one command per folder of phiward's Python, run from inside it. Or
     else install phiward on uv's own Python.</li>
 <li>
@@ -2889,8 +2898,7 @@ that Python a venv for phiward as it does for <code>site.py</code>. On macOS <co
 interpreter from <code>__PYVENV_LAUNCHER__</code> when it is set. Whoever sets phiward's environment is not
 the agent, so the check reads the one <code>sys.executable</code> names.
   - <strong>The reinstall step</strong> names the tool that installed phiward, read from the file that tool keeps
-in its venv (<code>uv-receipt.toml</code>, <code>pipx_metadata.json</code>), at the running version: <code>uv tool install
---force --reinstall</code>, or <code>pipx reinstall</code>, then <code>pipx install --force</code>. Each restores a changed
+in its venv (<code>uv-receipt.toml</code>, <code>pipx_metadata.json</code>), at the running version: <code>uv tool install --force --reinstall</code>, or <code>pipx reinstall</code>, then <code>pipx install --force</code>. Each restores a changed
 file and removes a planted one. Known limit: a file of the base Python that is missing (a link
 loop in its standard library) gets the reinstall step, which does not restore it.
   - <strong>What a check reports.</strong> The problems are kept by kind, in the order the step reads them, at
@@ -3020,10 +3028,10 @@ still work.</p>
     settings file that is a link, and makes its backup and temporary file as new files, never
     through a link.
 13. <a id="gap-13"></a><strong>The git hook's fallback</strong> (<code>python3 -m phiward</code>) can import a planted package from the
-    repository (confirmed). Only hooks that 0.2.0b3 or older wrote have it: <code>phiward git-hook
-    install</code> replaces them with hooks that run <code>phiward</code> from the <code>PATH</code> only.
+    repository (confirmed). Only hooks that 0.2.0b3 or older wrote have it: <code>phiward git-hook install</code> replaces them with hooks that run <code>phiward</code> from the <code>PATH</code> only.
 14. <a id="gap-14"></a><strong>Programs and their settings</strong>: on Linux, Claude Code's own sandbox runs the first <code>bwrap</code> and
-    <code>socat</code> on its PATH, found again for each command (confirmed; phiward's own sandbox runs only
+    <code>socat</code> on its PATH, found again for each command (confirmed; 2.1.346 and newer runs the
+    system's <code>bwrap</code> when there is one, measured, and the hook judges the PATH all the same; phiward's own sandbox runs only
     the system one). The hook now judges them: a PATH folder the agent can change on the way to
     them (each link on the way included), an entry it cannot look at, a second name, a <code>lib/</code>
     the agent can change, a library in <code>lib/</code> or <code>lib64/</code> (or a link there that leads out of
@@ -3191,8 +3199,7 @@ server's own (<code>SERVER_READ_ONLY</code>), as on macOS. Any launch inside a s
 another project: that project's repo config (<code>.phiward.toml</code>) is not applied. Any process may install such a filter on itself and its children, so the fingerprint is not a secret: forging it needs code running in the launcher or one of its ancestors, and such code could skip <code>launch</code> anyway.</p>
 <p><strong>Plugins and configured servers.</strong> A launcher also notes a hash of its <code>CLAUDE_PLUGIN_ROOT</code>, which
 Claude Code exports only to a plugin's stdio server.
-- A configured server needs a launcher without one, started with its entry's own id (<code>phiward launch
-  --entry ID</code>, which <code>wrap</code> writes). That id is its launch hash. So one launcher never vouches for
+- A configured server needs a launcher without one, started with its entry's own id (<code>phiward launch --entry ID</code>, which <code>wrap</code> writes). That id is its launch hash. So one launcher never vouches for
   two entries, and no entry is parsed for what else it might start. An id found twice in
   the server entries (<code>mcpServers</code>) of the config files is trusted for nothing (decoded JSON: a copy of the entry, in any
   wrapper, makes both untrusted).
@@ -3253,10 +3260,8 @@ tell). So R's <code>renv::init()</code>, which writes <code>.Rprofile</code>, ru
 names git control files a session changed, on both systems; on Linux it also compares their
 content. It names the files git runs commands from when a paused rebase or cherry-pick goes on
 (<code>rebase-merge/git-rebase-todo</code>, <code>rebase-merge/strategy</code>, <code>sequencer/opts</code>). These stay writable,
-so that a session can rebase: read them before you continue. The same rules hold in each <code>[launch]
-write_to</code> folder (<a href="#open-launch-write-to">below</a>). But the class cannot be closed by a list. <strong>The rule:</strong> treat everything in the project as written by the agent.
-Run project commands inside <code>launch</code> (<code>phiward launch -- git status</code>, <code>phiward launch -- make
-test</code>), or read the change before you run it outside.
+so that a session can rebase: read them before you continue. The same rules hold in each <code>[launch] write_to</code> folder (<a href="#open-launch-write-to">below</a>). But the class cannot be closed by a list. <strong>The rule:</strong> treat everything in the project as written by the agent.
+Run project commands inside <code>launch</code> (<code>phiward launch -- git status</code>, <code>phiward launch -- make test</code>), or read the change before you run it outside.
 The exit report cannot know every file that your own tools load from the project. Read its whole
 list, not only the group "files that run later", before you run git, an editor or a build there
 outside <code>launch</code>.</p>
@@ -3323,8 +3328,7 @@ outside <code>launch</code>.</p>
   it. A durable <code>/loop</code> task fails with an error (a task for this session only works), and
   <code>--worktree</code> stops with an error. To keep an answer, add the rule yourself, in your own
   terminal, to <code>.claude/settings.local.json</code> at the repository's root (in a linked worktree,
-  the main checkout's root; <code>"permissions": {"allow":
-  ["Bash(python3 *)"]}</code>), and keep that file out of git: Claude Code ignores it in git only when
+  the main checkout's root; <code>"permissions": {"allow": ["Bash(python3 *)"]}</code>), and keep that file out of git: Claude Code ignores it in git only when
   it made the file itself. <code>launch</code> reads it;
 - <a id="open-unix-sockets"></a>Linux: unix sockets are limited by the kernel, not by their names.
   The session's network namespace is its own, so no abstract unix socket outside is reachable,
@@ -3367,13 +3371,11 @@ outside <code>launch</code>.</p>
   (<a href="../hpc/">hpc.md</a>): <code>phiward run --remote</code> and <code>phiward copy</code> (tested against a real cluster).
   Protected data on HPC storage mounted on the Mac needs its mount path in the protected roots.
 - <a id="open-carry-over"></a>carry-over: each session gets a fresh config folder, built from a trusted copy and thrown away at
-  exit. Only this project's transcripts are shared between sessions (below). Instruction changes go to quarantine (<code>phiward carryover
-  show | accept ID</code>, <code>add PATH</code>). Every file the session changed in the project is listed,
+  exit. Only this project's transcripts are shared between sessions (below). Instruction changes go to quarantine (<code>phiward carryover show | accept ID</code>, <code>add PATH</code>). Every file the session changed in the project is listed,
   instructions for models first. Auto memory is off unless <code>--memory</code>. Nothing is ever killed: on
   macOS a process a session leaves behind keeps running, but what it writes does not reach a later
   session (tests/test_v2_s17.py, test_18);
-- <a id="open-transcripts"></a>kept transcripts (<code>--resume</code>, <code>-c</code>; on by default, <code>[launch]
-  keep_transcripts = false</code> turns it off): <code>launch</code> keeps one folder of transcripts for each
+- <a id="open-transcripts"></a>kept transcripts (<code>--resume</code>, <code>-c</code>; on by default, <code>[launch] keep_transcripts = false</code> turns it off): <code>launch</code> keeps one folder of transcripts for each
   project, copied whole at the end into a store no session can read or write, and back at the
   next start; plain files and real folders only, never <code>memory/</code> or <code>mcp-tasks/</code>. A resume
   restores the conversation, the model, the agent, a permission mode other than bypass (Claude

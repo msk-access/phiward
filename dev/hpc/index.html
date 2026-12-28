@@ -681,6 +681,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#install-on-the-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install on the node
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#no-internet-on-the-node-the-bundle" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1348,6 +1359,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../release-notes/v0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../release-notes/v0.2.0b3/" class="md-nav__link">
         
   
@@ -1565,6 +1604,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#install-on-the-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Install on the node
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#no-internet-on-the-node-the-bundle" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1767,8 +1817,7 @@ there; if your cluster names home folders another way, name a work folder yourse
 <p>Copies may go:
 - from an unprotected folder (the project) to an approved remote, under a <code>[remote] roots</code>
   folder;
-- from a protected folder to a protected folder or to an approved remote, under a <code>[remote]
-  roots</code> folder;
+- from a protected folder to a protected folder or to an approved remote, under a <code>[remote] roots</code> folder;
 - from an approved remote to a protected folder.</p>
 <p>Give local paths in full: a local path with a <code>..</code> part, or one that starts with a quoted <code>~</code>,
 is refused. A push goes only under a <code>[remote] roots</code> folder, where remote output is masked;
@@ -1900,8 +1949,7 @@ on every machine that reads your home.</p>
 that ssh now sends to another account (for example through an <code>Include</code>), or for which ssh
 cannot say which account it reaches, until you restart it.
 A shared connection that is still open keeps the account it logged in with. Close it before you
-change the host or the user (<code>ssh -O exit HOST</code>), then log in again. With <code>ControlPath
-~/.ssh/cm-%C</code> (or <code>%h</code>, <code>%r</code>) the socket's name follows the host and the user, so after the
+change the host or the user (<code>ssh -O exit HOST</code>), then log in again. With <code>ControlPath ~/.ssh/cm-%C</code> (or <code>%h</code>, <code>%r</code>) the socket's name follows the host and the user, so after the
 change <code>ssh -O exit HOST</code> looks for a new name: close the old one by its socket
 (<code>ssh -S OLD-SOCKET -O exit HOST</code>; <code>ls ~/.ssh</code> shows it, and <code>ssh -G HOST | grep controlpath</code>
 before the change names it). <code>setup</code>, <code>doctor</code> and the
@@ -1971,15 +2019,22 @@ agents only on compute nodes, inside a job (<a href="../hpc-rules/">your centre'
   9.0-9.6's 0.4.1 and later RHEL 9 builds are not measured; phiward checks the machine itself. The version number does not tell, so
   phiward asks the bubblewrap itself: setup's first screen, <code>phiward doctor</code> and
   <code>install claude --write</code> run the bubblewrap Claude Code runs on a socket phiward makes for
-  it. Where it cannot, install writes nothing and names <code>phiward setup</code>. Your ways, best first:</li>
+  it. Where it cannot, install writes nothing and names <code>phiward setup</code>.</li>
+</ul>
+<p>Claude Code 2.1.346 and newer runs the system's bubblewrap when there is one, whatever is first
+  on PATH (measured on RHEL 8). So where the system has an old one, way 2 helps only Claude Code
+  2.1.345 and older. An update of Claude Code can turn a "yes" into a "no": run <code>phiward doctor</code>
+  after one. setup and install read your Claude Code's version, and offer only what works with it.</p>
+<p>Your ways, best first:</p>
+<ol>
 <li>the admins run <code>dnf update bubblewrap</code>;</li>
-<li><code>phiward setup</code> makes <code>~/claude-env</code> with a newer bubblewrap from conda-forge, without
+<li>for Claude Code 2.1.345 and older, or a node with no system bubblewrap: <code>phiward setup</code>
+     makes <code>~/claude-env</code> with a newer bubblewrap from conda-forge, without
      admin rights, on x86_64 only (a minute or two; it downloads the pinned micromamba itself
      when it is missing; <a href="../setup/#setup-can-fix-mode-a-linux-no-admin-rights">setup.md</a>).
      One <code>~/claude-env</code> serves every node that shares the home folder. A node with no
      internet gets it from a bundle (<a href="#no-internet-on-the-node-the-bundle">below</a>);</li>
-<li>the last resort, when neither works (no internet, for one): setup offers <code>[shell]
-     old_bubblewrap</code> in your user config (<a href="../configuration/#shell">configuration.md</a>). The
+<li>the last resort, when neither works: setup offers <code>[shell] old_bubblewrap</code> in your user config (<a href="../configuration/#shell">configuration.md</a>). The
      sockets then leave the sandbox's lists and the permission rules on every Linux node of
      this home (the hook still refuses a file tool that names them), and only Claude Code's
      seccomp filter for new Unix sockets keeps a shell command from them. Each session start
@@ -2002,12 +2057,42 @@ agents only on compute nodes, inside a job (<a href="../hpc-rules/">your centre'
 <li><strong>Claude Code 2.1.295 or newer</strong>, as everywhere. It tells the hook which MCP server each tool
   belongs to. <code>bash tools/check-claude-mcp-source.sh</code> (from a phiward
   checkout) shows what yours sends.</li>
-</ul>
-<p>Then, in your own terminal on the node, install phiward as in the
-<a href="../quickstart/#1-install-phiward">quick start</a>, and open a new terminal (<code>exec $SHELL -l</code>), so
-that the bare <code>phiward</code> below is found. Then:</p>
+</ol>
+<h3 id="install-on-the-node">Install on the node<a class="headerlink" href="#install-on-the-node" title="Permanent link">&para;</a></h3>
+<p>In your own terminal on the node (bash, the usual login shell), one line installs phiward and
+starts <code>phiward setup</code>:</p>
+<div class="highlight"><pre><span></span><code>sh<span class="w"> </span>-c<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh<span class="k">)</span><span class="s2">"</span>
+</code></pre></div>
+<p>It asks once before it writes. It runs with umask 022, so the folders it makes are writable
+by you alone, also where your umask is 002. It downloads uv's release archive and refuses it
+unless its sha256 is the one the script pins (it needs <code>sha256sum</code> or <code>shasum</code>). uv then
+installs phiward with a Python of its own, and setup starts in your home folder. uv takes
+phiward from PyPI and checks it by TLS only (no pinned sha256). When it says that uv's bin
+folder is not on your PATH, open a new terminal (<code>exec $SHELL -l</code>) after setup, before the
+steps below. It needs internet. The <a href="#no-internet-on-the-node-the-bundle">bundle</a> carries
+only the sandbox tools, for a node where phiward is already installed. If <code>/tmp</code> is mounted noexec, it says so:
+run it again with <code>TMPDIR</code> set to a folder of your own. It refuses a bin folder that others
+could change (through a folder or link on its path), before its question. It names the first
+folder that fails and a step that works: <code>chmod go-w</code> on a folder of yours; for a folder of
+another account (a root-owned <code>/scratch</code> that its group may write, for one), run it with your
+account's own home folder as <code>HOME</code>, or ask the admins to remove group and other write.</p>
+<p>In tcsh, which has no <code>$(...)</code>, run it through bash:</p>
+<div class="highlight"><pre><span></span><code>bash<span class="w"> </span>-c<span class="w"> </span><span class="s1">'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"'</span>
+</code></pre></div>
+<p>To read the script before it runs, download it, compare its sha256 with the one in the
+release notes of that version, then run it:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLO<span class="w"> </span>https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>sha256sum<span class="w"> </span>install.sh
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>sh<span class="w"> </span>install.sh
+</code></pre></div>
+<p>Without the installer, the steps are those of the <a href="../quickstart/#1-install-phiward">quick start</a>.</p>
+<p>Then, in your own terminal on the node, open a new terminal (<code>exec $SHELL -l</code>), so that the bare
+<code>phiward</code> below is found. Then:</p>
 <ol>
-<li><code>(cd ~ &amp;&amp; phiward setup)</code>: protect the data folders as roots. On Linux, protected patterns make the
+<li><code>(cd ~ &amp;&amp; phiward setup)</code> (the installer has started it already): protect the data folders as
+   roots. On Linux, protected patterns make the
    hook refuse shell commands, so use roots.</li>
 <li><code>(cd ~ &amp;&amp; phiward install claude --user --write)</code>. It writes the hooks and sandbox entries into
    <code>~/.claude/settings.json</code>, and the file for <code>claude --settings</code>.</li>
@@ -2089,11 +2174,12 @@ login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:</p>
 </ul>
 <p>A home folder on NFS was not part of that probe. The release check with the real Claude Code
 (<code>scripts/sandbox-check/check.sh</code>, <a href="../releasing/">releasing.md</a>) runs on Linux too. On a RHEL 8
-compute node (2026-11-25, with 0.2.0b2) every Mode A line passed; the gateway refused there (no
-Landlock), as documented, so the check's verdict was INCONCLUSIVE for the gateway and for
-doctor's Landlock warning. Since 0.2.0b3, <code>install</code> refuses a bubblewrap that cannot hide a
-socket, such as RHEL 8's 0.4.0, so on such a node give the check the bubblewrap of
-<code>~/claude-env</code>: SBX_TOOLS may hold <code>bwrap</code> and <code>socat</code>, and <code>~/claude-env/sandbox-bin</code> holds
+compute node (2026-12-25, with the bubblewrap of <code>~/claude-env</code> and Claude Code 2.1.340) every
+Mode A line passed; the gateway refused there (no Landlock), as documented, so the check's
+verdict was INCONCLUSIVE, for doctor's Landlock warning. <code>install</code> refuses a bubblewrap that
+cannot hide a socket, such as RHEL 8's 0.4.0, so on such a node give the check the bubblewrap of
+<code>~/claude-env</code>, and a Claude Code of 2.1.345 or older (a newer one runs the node's own
+bubblewrap, so <code>install</code> refuses there): SBX_TOOLS may hold <code>bwrap</code> and <code>socat</code>, and <code>~/claude-env/sandbox-bin</code> holds
 both. <code>install</code> and the sessions then find that bwrap first, as in your own shell. To run it,
 as an interactive job:</p>
 <ol>
@@ -2122,10 +2208,7 @@ as an interactive job:</p>
    <code>~/phiward-sbx/bin</code> and put it first. Give uv's Python as the argument when it is not in
    <code>~/.local/share/uv/python</code>. On a node without Landlock (RHEL 8), set <code>MODES=A</code>. Then, from
    <code>~/phiward-sbx/src</code>, run
-   <code>srun --pty --job-name auto-sbx-check env PATH=$HOME/phiward-sbx/bin:/usr/bin:/bin MODES=A
-   SBX_SRC=$HOME/phiward-sbx/src SBX_BASE=$HOME/phiward-sbx/run
-   SBX_TOOLS=$HOME/claude-env/sandbox-bin SBX_WHEEL=$HOME/phiward-sbx/wheel/phiward-VERSION-py3-none-any.whl
-   SBX_WHEEL_SHA256=SHA256 sh scripts/sandbox-check/check.sh PYTHON</code>, with <code>sh</code>, not <code>bash</code>,
+   <code>srun --pty --job-name auto-sbx-check env PATH=$HOME/phiward-sbx/bin:/usr/bin:/bin MODES=A SBX_SRC=$HOME/phiward-sbx/src SBX_BASE=$HOME/phiward-sbx/run SBX_TOOLS=$HOME/claude-env/sandbox-bin SBX_WHEEL=$HOME/phiward-sbx/wheel/phiward-VERSION-py3-none-any.whl SBX_WHEEL_SHA256=SHA256 sh scripts/sandbox-check/check.sh PYTHON</code>, with <code>sh</code>, not <code>bash</code>,
    and your site's partition options, and paste the token when it asks (<code>--pty</code> gives it the
    terminal it needs). It takes none from the environment. Its output names the bwrap on
    <code>install</code>'s PATH (<code>bwrap: .../claude-env/sandbox-bin/bwrap</code>). With the wheel, the node
