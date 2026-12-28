@@ -7,6 +7,7 @@ Written by the review in a Linux container; part of the suite since round 18f.
 import io
 import json
 import os
+import queue
 import shutil
 import subprocess
 import time
@@ -257,12 +258,43 @@ def _stub_broker():
     class _Spool:
         def exists(self, name):
             return False
+
+        found = exists  # a lookup that fails is never asked for here
     b = object.__new__(broker.Broker)
     b.spool, b.log = _Spool(), io.StringIO()
-    b.config_print = broker.config_print()
-    b.unapproved = pin.unapproved(config.load("/"))
+    b.code_print = broker.code_print()
+    b.path = broker.command_env().get("PATH", "")
+    b.programs = broker.resolve(config.load("/").user_commands, b.path)
+    b.config_print = broker.config_print(b.path)
+    b.unapproved = pin.unapproved(config.load("/"), path=b.path)
     b.masking = phicheck.check(config.load("/"), "/")
+    b.notes = queue.Queue()  # the decision log's entries (no thread writes them here)
     return b
+
+
+def test_inv1_the_broker_runs_what_it_found_at_its_start_on_the_path_it_had(tree, monkeypatch):
+    """The broker finds the listed programs once, at its start, and gives every command the
+    PATH it had then: a folder put first on PATH later changes neither what starts nor what the
+    command searches."""
+    from phiward import broker, run
+    d = tree / "opbin"
+    d.mkdir()
+    _script(d / "count", "echo REAL-COUNT")
+    late = tree / "late"
+    late.mkdir()
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": str(d)})
+    _cfg(tree, '["count"]')
+    from phiward import config, pin
+    pin.write_pins(config.load("/"))
+    b = _stub_broker()
+    monkeypatch.setattr(broker, "command_env", lambda env=None: {"PATH": f"{late}:{d}"})
+    _script(late / "count", "echo LATE")
+    seen = []
+    monkeypatch.setattr(run, "run_confined",
+                        lambda cmd, *a, **k: seen.append((cmd[0], k["env"]["PATH"])) or 0)
+    body = {"cmd": "run", "args": ["--", "count", "x"], "cwd": str(tree / "repo")}
+    assert b.execute("r" * 16, body, io.StringIO()) == 0
+    assert seen == [(str(d / "count"), str(d))], seen
 
 
 def test_inv3_a_changed_program_is_refused(tree, monkeypatch):
@@ -499,3 +531,53 @@ def test_extra_copy_starts_only_system_programs(tree, monkeypatch):
     for name in ("rsync", "ssh", "cp"):
         p = copying.system_program(name)
         assert p is None or os.path.dirname(p) in copying.SYSTEM_DIRS
+
+
+def test_inv3_pin_records_the_programs_it_showed(tree, monkeypatch):
+    # `phiward pin` approves the scan it printed: a program that changes after the print is
+    # not recorded as approved
+    from phiward import pin
+    _cfg(tree, '["FAKE-tool"]')
+    calls = []
+
+    def record(cfg, path=None):
+        calls.append(1)
+        return [("a" if len(calls) == 1 else "b") * 64 + "  /FAKE/bin/FAKE-tool"]
+    monkeypatch.setattr(pin, "program_record", record)
+
+    class TtyIO(io.StringIO):
+        def isatty(self):
+            return True
+    out = TtyIO()
+    assert pin.main([], TtyIO("\ny\n"), out) == 0, out.getvalue()
+    assert pin.read_approved() == ["a" * 64 + "  /FAKE/bin/FAKE-tool"], out.getvalue()
+
+
+def test_inv3_pin_refuses_when_the_approvals_changed_since_it_showed_them(tree, monkeypatch):
+    # a `phiward pin` that waits at its question does not replace approvals another session
+    # wrote meanwhile: it refuses, and the newer file stays
+    from phiward import pin
+    _cfg(tree, '["FAKE-tool"]')
+    monkeypatch.setattr(pin, "program_record",
+                        lambda cfg, path=None: ["a" * 64 + "  /FAKE/bin/FAKE-tool"])
+    newer = '[programs]\napproved = ["' + "c" * 64 + '  /FAKE/bin/FAKE-tool"]\n'
+
+    class TtyIO(io.StringIO):
+        def isatty(self):
+            return True
+
+    class Late(TtyIO):
+        def readline(self, *a):
+            line = super().readline(*a)
+            if line.strip() == "y":
+                # another session's approval on this node, while this one waited: in the
+                # node's own pins file (before per-node files, the shared pinned.toml)
+                os.makedirs(pin.pins_folder(), exist_ok=True)
+                with open(pin.node_file(), "w") as fh:
+                    fh.write(newer)
+            return line
+    out = TtyIO()
+    assert pin.main([], Late("\ny\n"), out) != 0, out.getvalue()
+    assert "changed since" in out.getvalue() and "phiward pin" in out.getvalue(), out.getvalue()
+    with open(pin.node_file()) as fh:
+        assert fh.read() == newer

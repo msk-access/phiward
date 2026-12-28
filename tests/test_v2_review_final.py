@@ -3,6 +3,8 @@
 import os
 from pathlib import Path
 
+import pytest
+
 from phiward import config, hidden, service
 from phiward.core import DENY, FILE_READ, SHELL, Action
 from phiward.guards import protected_paths
@@ -65,6 +67,29 @@ def test_the_service_path_drops_relative_and_shared_writable_entries(tree, monke
 def test_the_service_records_the_kerberos_variables(tree, monkeypatch):
     monkeypatch.setenv("KRB5CCNAME", "FILE:/tmp/krb5cc_custom")
     assert "KRB5CCNAME" in service.render("/opt/bin/phiward")
+
+
+@pytest.mark.parametrize("bad", [False, True])
+def test_doctor_lists_the_recorded_config_folders(tree, capsys, monkeypatch, bad):
+    from phiward import doctor
+    (tree / "home" / ".phiward").mkdir(exist_ok=True)
+    (tree / "home" / ".phiward" / "claude-config-dirs").write_text(
+        "rel/cc\n" if bad else f"{tree / 'cc'}\n")
+    monkeypatch.chdir(tree / "repo")
+    code = doctor.main([])
+    out = capsys.readouterr().out
+    assert (code != 0) == bad, out  # a PROBLEM fails doctor, as elsewhere
+    if not bad:
+        # the paths are the operator's to see (--show-paths, in a terminal): plain doctor
+        # gives the count
+        assert str(tree / "cc") not in out, out
+        assert "Claude Code config folders phiward recorded: 1" in out, out
+        return
+    assert "remove it" not in out, out  # the step keeps the folders still in use
+    # the project scan is not skipped as if the project were no project folder: it warns
+    assert "skipped (not a project folder)" not in out, out
+    assert any(ln.startswith("WARNING: project scan") and "claude-config-dirs" in ln
+               for ln in out.splitlines()), out
 
 
 def test_systemd_drop_ins_are_guarded(tree):

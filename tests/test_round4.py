@@ -16,6 +16,7 @@ import pytest
 
 from phiward import config, confine
 from helpers import SETUP_LAUNCH, answer, confinement, needs_confine
+from helpers import wait_until as _wait
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 PY = sys.executable
@@ -182,7 +183,9 @@ def test_bug4_the_status_file_is_not_in_the_spool(tree, monkeypatch):
     monkeypatch.delenv("PHIWARD_SPOOL", raising=False)
     st = config.status_path()
     assert os.path.dirname(st) != config.spool_dir()
-    assert st in config.guard_files()
+    # every broker's status file, whatever its spool, is in one guarded folder
+    assert os.path.dirname(st) == config.status_dir() in config.guard_files()
+    assert config.legacy_status_path() in config.guard_files()
 
 
 @needs_confine
@@ -286,16 +289,16 @@ def test_bug7_the_queue_has_a_bound(tree, broker, monkeypatch):
     # slow runner (a fixed 20 s wait saw 1 of the 2 refusals on a busy macOS runner).
     first = _request(broker.spool, ["--", "sh", "-c", "echo STARTED; sleep 600"])
     out = Path(broker.spool, f"out-{first}.log")
-    end = time.time() + 60
-    while time.time() < end and not (out.exists() and "STARTED" in out.read_text()):
+    end = time.monotonic() + 60
+    while time.monotonic() < end and not (out.exists() and "STARTED" in out.read_text()):
         time.sleep(0.05)
     assert "STARTED" in out.read_text()
     rids = [_request(broker.spool, ["--", "true"]) for _ in range(b.QUEUE_PER_JOB + 2)]
     try:
         # every request is claimed (no req- file left) and both refusals are done; a queued
         # one waits for the slot (the broker claims in directory order, not in send order)
-        end = time.time() + 120
-        while time.time() < end:
+        end = time.monotonic() + 120
+        while time.monotonic() < end:
             done = [r for r in rids if Path(broker.spool, f"done-{r}.json").exists()]
             if len(done) >= 2 and not any(Path(broker.spool, f"req-{r}.json").exists()
                                           for r in rids):
@@ -309,6 +312,178 @@ def test_bug7_the_queue_has_a_bound(tree, broker, monkeypatch):
         Path(broker.spool, f"cancel-{first}").touch()  # free the slot
     assert _done(broker.spool, first)[0] != 0
     assert all(_done(broker.spool, r)[0] == 0 for r in rids if r not in done)
+
+
+# --- B1: a done file written late, and a client that leaves cancels ------------------------------
+
+def _client(tree, args):
+    return subprocess.Popen([PY, "-c", LAUNCH, "run", "--"] + args, cwd=str(tree / "repo"),
+                            env=dict(os.environ, PYTHONPATH=SRC), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+def _running(spool, word="STARTED"):
+    """The ids whose output holds `word`."""
+    found = []
+    for n in os.listdir(spool):
+        if n.startswith("out-"):
+            try:
+                if word in Path(spool, n).read_text():
+                    found.append(n[4:-4])
+            except OSError:
+                pass
+    return found
+
+
+@needs_confine
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores a folder's mode 0500")
+def test_b1_a_done_file_that_cannot_be_written_yet_reaches_the_waiting_client(tree, broker):
+    """When the command ends, the done file cannot be made (a full disk; here a spool folder the
+    broker cannot create files in). The broker tries again while the client waits: the client
+    gets the command's status, not a hang."""
+    spool = broker.spool
+    bp = broker()
+    said = []  # the broker's log, read as it comes
+    os.set_blocking(bp.stdout.fileno(), False)
+
+    def says(text):
+        try:
+            said.append(os.read(bp.stdout.fileno(), 65536).decode(errors="replace"))
+        except BlockingIOError:
+            pass
+        return text in "".join(said)
+    gate = tree / "gate"  # the command ends only once the spool is read-only
+    c = _client(tree, ["sh", "-c", f"echo STARTED; while [ ! -e {gate} ]; do sleep 0.1; done; "
+                       "echo ENDED; exit 7"])
+    try:
+        assert _wait(lambda: _running(spool))
+        os.chmod(spool, 0o500)
+        try:
+            gate.touch()
+            assert _wait(lambda: says("the broker tries again every second")), "".join(said)
+            assert c.poll() is None  # the client still waits
+            # and the broker's log goes away: what it says of the retry must not stop it
+            bp.stdout.close()
+        finally:
+            os.chmod(spool, 0o700)
+        out, _ = c.communicate(timeout=60)
+    finally:
+        c.kill()
+    assert c.returncode == 1 and "ENDED" in out and "exit=1" in out, (c.returncode, out)
+    # a later beat: the loop that wrote the done file has said "written now" (into the closed
+    # log) and gone on
+    answered = time.time()
+    assert _wait(lambda: os.stat(os.path.join(spool, "broker.alive")).st_mtime > answered, 30)
+    assert bp.poll() is None  # the broker still runs
+
+
+@needs_confine
+def test_b1_a_heartbeat_held_up_once_does_not_stop_a_running_command(tree, broker,
+                                                                     monkeypatch):
+    """A laptop that slept, or a slow disk: the client finds the heartbeat old once. It gives the
+    broker time to beat again, so the command is not cancelled and the client gets its result."""
+    import io
+    import threading
+    from phiward import broker as b
+    spool = broker.spool
+    broker()
+    gate = tree / "gate"
+    real, stale = b._alive, []
+
+    def alive(path):  # once the command runs, the heartbeat looks old to the client for 1 s
+        if _running(spool) and (not stale or time.monotonic() - stale[0] < 1.0):
+            stale.append(time.monotonic())
+            return False
+        return real(path)
+    monkeypatch.setattr(b, "_alive", alive)
+    monkeypatch.chdir(tree / "repo")
+    out, result = io.StringIO(), []
+    t = threading.Thread(target=lambda: result.append(b.client(
+        "run", ["--", "sh", "-c", f"echo STARTED; while [ ! -e {gate} ]; do sleep 0.1; done"],
+        out)), daemon=True)
+    t.start()
+    try:
+        # the client has looked at the old heartbeat for 1 s
+        assert _wait(lambda: stale and time.monotonic() - stale[0] >= 1.0 and real(spool))
+    finally:
+        gate.touch()
+    t.join(60)
+    assert result == [0] and "stopped" not in out.getvalue(), (result, out.getvalue())
+
+
+@needs_confine
+@pytest.mark.parametrize("quiet_for_hours", [False, pytest.param(True, marks=pytest.mark.slow)])
+def test_b1_a_broker_killed_mid_command_and_started_again_answers_the_waiting_client(
+        tree, broker, quiet_for_hours):
+    """The broker is killed while a command runs, and the login service starts a new one at
+    once: the heartbeat stays fresh, so the client would wait for ever. The new broker answers
+    the request the old one left, and the client says the command may still run. Also when the
+    command printed nothing for hours: the spool's cleanup leaves a running command's files."""
+    import signal
+    spool = broker.spool
+    bp = broker()
+    gate = tree / "gate"
+    c = _client(tree, ["sh", "-c", f"echo STARTED; while [ ! -e {gate} ]; do sleep 0.1; done"])
+    new = None
+    try:
+        assert _wait(lambda: _running(spool))
+        if quiet_for_hours:
+            old = time.time() - 2 * 3600
+            (rid,) = _running(spool)
+            os.utime(os.path.join(spool, f"out-{rid}.log"), (old, old))
+            left = Path(spool, f"done-{'0' * 16}.json")  # a leftover: gone once cleanup ran
+            left.write_text("{}")
+            os.utime(left, (old, old))
+            assert _wait(lambda: not left.exists(), 90)  # the broker cleans up once a minute
+        os.kill(bp.pid, signal.SIGKILL)  # leaves its heartbeat and the job file
+        bp.wait()
+        new = subprocess.Popen([PY, "-m", "phiward", "broker"], cwd=str(tree / "home"),
+                               env=dict(os.environ, PYTHONPATH=SRC), stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        out, _ = c.communicate(timeout=60)
+    finally:
+        c.kill()
+        gate.touch()  # the old broker's command ends
+        if new is not None:
+            new.terminate()
+            new.wait(timeout=60)
+    assert c.returncode == 3 and "STARTED" in out and (
+        "a new one started; the command may still run" in out), (c.returncode, out)
+
+
+@needs_confine
+def test_b1_a_client_that_gives_up_on_a_queued_request_cancels_it(tree, broker, monkeypatch):
+    """The client sees no fresh heartbeat while its request waits for a slot, says the broker
+    stopped and exits. The request must not start later, when the broker goes on."""
+    import signal
+    monkeypatch.chdir(tree / "repo")
+    spool = broker.spool
+    bp = broker(["--max-jobs", "1"])
+    first = _request(spool, ["--", "sh", "-c", "echo STARTED; sleep 600"])
+    assert _wait(lambda: first in _running(spool))
+    c = _client(tree, ["true"])
+    try:
+        # queued: claimed (its job- file waits for the one slot)
+        queued = lambda: [n[4:-5] for n in os.listdir(spool)  # noqa: E731
+                          if n.startswith("job-") and n != f"job-{first}.json"]
+        assert _wait(queued)
+        second = queued()[0]
+        os.kill(bp.pid, signal.SIGSTOP)
+        try:
+            old = time.time() - 60
+            os.utime(os.path.join(spool, "broker.alive"), (old, old))
+            out, _ = c.communicate(timeout=60)
+        finally:
+            os.kill(bp.pid, signal.SIGCONT)
+    finally:
+        c.kill()
+    assert c.returncode == 3 and out == ("run stopped: the broker stopped before the command "
+                                         "finished\n"), (c.returncode, out)
+    Path(spool, f"cancel-{first}").touch()
+    done = Path(spool, f"done-{second}.json")
+    assert _wait(done.exists)
+    time.sleep(0.05)  # written through a rename: whole once there
+    assert json.loads(done.read_text())["exit"] == 130  # cancelled before it started
 
 
 # --- bug 8: a missing root is never created ------------------------------------------------------
@@ -339,8 +514,8 @@ def _drive(tree, answers, cfg_path, timeout=30):
     seen = b""
     left = list(answers)
     asked = 0
-    end = time.time() + timeout
-    while time.time() < end:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
         r, _, _ = select.select([master], [], [], 0.2)
         if r:
             try:
@@ -367,13 +542,14 @@ def test_setup_writes_a_config_that_loads(tree, tmp_path):
                str(tree / "phi"), "",          # roots
                "",                             # patterns
                str(tree / "pub" / "out"), "",  # write places
-               "",                             # programs (none: any)
+               "",                             # programs (empty: the @genomics found)
                "n",                            # network
                "",                             # remotes
                "n",                            # the shell's network
                "1",                            # subject identifiers: none
                "n",                            # HPC
                "y",                            # write the file
+               "n",                            # approve the programs now
                "n",                            # wire Claude Code now
                "n"]                            # start the broker service now
     code, out = _drive(tree, answers, cfg_path)
@@ -382,6 +558,7 @@ def test_setup_writes_a_config_that_loads(tree, tmp_path):
     assert not cfg.problem, cfg.problem
     assert cfg.roots == [str(tree / "phi")] and cfg.write_to == [str(tree / "pub" / "out")]
     assert cfg.net is False
+    assert cfg.command_lists and cfg.command_lists[0], cfg.command_lists  # never any program
     assert oct(cfg_path.stat().st_mode & 0o777) == "0o600"
     assert "phiward broker" in out and "doctor" in out
 

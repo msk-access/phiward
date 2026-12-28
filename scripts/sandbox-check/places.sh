@@ -43,9 +43,9 @@ sbx_base_check() {
 }
 
 # sbx_tools_place TOOLS BASE: TOOLS is an absolute, existing folder, outside BASE (where the
-# check's home and judge's folder are made) and not above it, that holds socat and nothing else
-# (any other name could shadow a program the sandbox or the check runs: bwrap, git, sh); prints
-# its real path
+# check's home and judge's folder are made) and not above it, that holds socat, may hold bwrap
+# (the one Claude Code's sandbox runs, as ~/claude-env/sandbox-bin holds both), and nothing else
+# (any other name could shadow a program the check runs: git, sh); prints its real path
 sbx_tools_place() {
   case $1 in /*) ;; *) echo "sandbox-check: SBX_TOOLS must be an absolute path" >&2; return 2 ;; esac
   _t=$(cd "$1" 2>/dev/null && pwd -P) || { echo "sandbox-check: SBX_TOOLS is not an existing folder" >&2; return 2; }
@@ -53,7 +53,7 @@ sbx_tools_place() {
   if _at_or_below "$2" "$_t"; then echo "sandbox-check: SBX_TOOLS may not hold SBX_BASE" >&2; return 2; fi
   for _e in "$_t"/* "$_t"/.[!.]* "$_t"/..?*; do
     [ -e "$_e" ] || [ -L "$_e" ] || continue
-    [ "${_e##*/}" = socat ] || { echo "sandbox-check: SBX_TOOLS may hold only socat, not ${_e##*/}" >&2; return 2; }
+    case ${_e##*/} in bwrap|socat) ;; *) echo "sandbox-check: SBX_TOOLS may hold only bwrap and socat, not ${_e##*/}" >&2; return 2 ;; esac
   done
   [ -f "$_t/socat" ] || { echo "sandbox-check: SBX_TOOLS holds no socat" >&2; return 2; }
   printf '%s\n' "$_t"
@@ -61,7 +61,7 @@ sbx_tools_place() {
 
 # sbx_tools_safe PY SRC HOME TOOLS: phiward's own rule for a PATH folder (service.path_entries:
 # selfcheck.safe_path, not a project's, not a temp folder or one the session may write), and
-# safe_path for its socat (links followed): the source tree's phiward (SRC, its src folder), run
+# safe_path for its socat and bwrap (links followed): the source tree's phiward (SRC, its src folder), run
 # before the build by an isolated Python PY (-I -S: no site, so no .pth file of the base Python
 # runs) with the check's HOME (nothing of yours is read)
 sbx_tools_safe() {
@@ -74,8 +74,12 @@ why = ""
 if service.path_entries(t, service.path_inputs()) != [t]:
     why = selfcheck.safe_path(t) or "a temp folder, a project, or a folder the session may write"
 else:
-    bad = selfcheck.safe_path(os.path.join(t, "socat"))
-    why = "its socat: " + bad if bad else ""
+    for name in ("socat", "bwrap"):  # socat always (fail closed); bwrap when there
+        p = os.path.join(t, name)
+        bad = selfcheck.safe_path(p) if name == "socat" or os.path.lexists(p) else None
+        if bad:
+            why = "its " + name + ": " + bad
+            break
 if why:
     sys.exit("sandbox-check: SBX_TOOLS is not a safe PATH folder (" + why + "): " + t)
 ' "$2" "$4" || return 2

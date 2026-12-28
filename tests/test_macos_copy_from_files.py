@@ -26,14 +26,17 @@ PKG = Path(remote.__file__).resolve().parent
 
 def _recorder(seen, fail=None):
     """Stands for run.run_confined: records the argv and its grants, then starts it unconfined
-    (with the request's stdin feed, as the gateway would). `fail(cmd)` true: refused, not run."""
+    (with the request's stdin feed or stdin, as the gateway would). `fail(cmd)` true: refused,
+    not run."""
     def run_confined(cmd, cfg, san, write_to, net, out, **k):
         seen.append({"cmd": list(cmd), "write_to": list(write_to), "net": net,
                      "deny_read": list(k.get("deny_read", ()))})
         if fail and fail(cmd):
             return 1
         feed = k.get("stdin_feed")
-        p = subprocess.Popen(cmd, stdin=subprocess.PIPE if feed else subprocess.DEVNULL,
+        given = k.get("stdin")
+        p = subprocess.Popen(cmd, stdin=given if given is not None else
+                             subprocess.PIPE if feed else subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              cwd=k.get("cwd"), env=k.get("env"))
         t = None

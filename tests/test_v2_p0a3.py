@@ -80,11 +80,23 @@ def test_f2_a_planted_nearer_git_never_hides_the_real_one_even_without_pins(tmp_
     assert str(base / "repo" / ".git") in cfg.derived_roots, cfg.derived_roots
 
 
-def test_f2_a_worktree_git_file_is_a_derived_root(tmp_path, monkeypatch):
+@pytest.mark.parametrize("kind", ["worktree", "module-commondir-dot"])
+def test_f2_a_worktree_git_file_is_a_derived_root(tmp_path, monkeypatch, kind):
+    """A `.git` file's git folder and the main `.git` are derived roots. A `commondir` of `.`
+    (launch's placeholder, Claude Code's env scrub) means no commondir: the main `.git` above
+    `modules` is still found."""
     base = tmp_path.resolve()
     git_repo(base / "main")
-    subprocess.run(["git", "worktree", "add", "-q", str(base / "wt")], cwd=base / "main",
-                   check=True, capture_output=True)
+    if kind == "worktree":
+        subprocess.run(["git", "worktree", "add", "-q", str(base / "wt")], cwd=base / "main",
+                       check=True, capture_output=True)
+    else:
+        mod = base / "main" / ".git" / "modules" / "wt"
+        (mod / "objects").mkdir(parents=True)
+        (mod / "HEAD").write_text("ref: refs/heads/main\n")
+        (mod / "commondir").write_text(".\n")
+        (base / "wt").mkdir()
+        (base / "wt" / ".git").write_text(f"gitdir: {mod}\n")
     (base / "wt" / "phi").mkdir()
     _only_root(monkeypatch, base, base / "wt" / "phi")
     cfg = config.load(str(base))

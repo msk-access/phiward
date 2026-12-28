@@ -13,11 +13,14 @@ case-folded; on Linux the path itself). A walk that blocks on a stale network mo
 caller (a known limit: docs/threat-model.md).
 """
 
+import contextlib
+import errno
 import os
 import stat
 import sys
+import threading
 import unicodedata
-from typing import List, NamedTuple, Optional, Tuple
+from typing import Iterator, List, NamedTuple, Optional, Tuple
 
 _F_GETPATH = 50  # <sys/fcntl.h>
 _O_EVTONLY = 0x8000  # macOS: open for event notification only (no read access needed)
@@ -71,10 +74,17 @@ def _dir_flags() -> int:
 MAX_LINKS = 40
 
 
+# the errors that say a path cannot be followed by you either (launch's rule 2): a program the
+# broker would look for there, as you, it does not find
+UNFOLLOWED = (errno.EACCES, errno.ELOOP, errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG)
+
+
 class Walk(NamedTuple):
     canon: str
     ids: List[Tuple[int, int]]  # (dev, ino) of every folder on the way, and of the last part
     complete: bool  # False: some part could not be resolved (callers fail closed)
+    stopped: Optional[Tuple[int, int]] = None  # (dev, ino) of a folder found but not opened
+    stopped_at: str = ""  # that folder's path
 
 
 def _file_flags() -> int:
@@ -103,6 +113,8 @@ def walk_full(path: str) -> Walk:
     st = os.fstat(fd)
     ids.append((st.st_dev, st.st_ino))
     links = 0
+    stopped: Optional[Tuple[int, int]] = None
+    stopped_at = ""
     tail: List[str] = []
     last_name = ""
     base_override = ""
@@ -210,6 +222,8 @@ def walk_full(path: str) -> Walk:
                     nxt = os.open(part, flags | os.O_NOFOLLOW, dir_fd=fd)
                 except OSError:
                     complete = False
+                    stopped = (st.st_dev, st.st_ino)
+                    stopped_at = os.path.join(_from_fd(fd) or "/", part)
                     break
                 os.close(fd)
                 fd = nxt
@@ -231,7 +245,8 @@ def walk_full(path: str) -> Walk:
                 out.pop()
         elif p and p != ".":
             out.append(p)
-    return Walk(os.path.join(base, *out) if out else base, ids, complete)
+    return Walk(os.path.join(base, *out) if out else base, ids, complete, stopped,
+                stopped_at)
 
 
 _PROC_SUPER_MAGIC = 0x9FA0
@@ -339,12 +354,33 @@ def canon_new(path: str) -> str:
     c = canon(head)
     return os.path.join(c, rest) if rest else c
 
+_MEMO = threading.local()
+
+
+@contextlib.contextmanager
+def memo() -> Iterator[None]:
+    """Within the block, on this thread only, `spellings` answers each path once: for the
+    masking check, which asks the hook once per root and so would canonicalise the same
+    credential list each time. Off everywhere else: a guard always looks again. Not nested (an
+    inner block's end turns it off: slower, never less safe)."""
+    _MEMO.d = {}
+    try:
+        yield
+    finally:
+        _MEMO.d = None
+
+
 def spellings(path: str) -> List[str]:
     """The path as written (normalized), resolved, and canonical, without duplicates."""
+    d = getattr(_MEMO, "d", None)
+    if d is not None and path in d:
+        return list(d[path])
     out: List[str] = []
     for v in (os.path.normpath(path), os.path.realpath(path), canon(path)):
         if v not in out:
             out.append(v)
+    if d is not None:
+        d[path] = list(out)
     return out
 
 
@@ -354,6 +390,73 @@ def home(env=None) -> str:
     home on purpose: config.user_config_path)."""
     env = os.environ if env is None else env
     return env.get("HOME") or os.path.expanduser("~")
+
+
+def other_home(env=None) -> str:
+    """The account's home folder (the password database) when `HOME` of `env` is another folder
+    (a job that sets its own HOME), else "" (also when it cannot be found). The one lookup: a
+    folder whose identity cannot be read counts as another one, so more is hidden, never less."""
+    acct = account_home()
+    h = home(env)
+    if not acct or os.path.realpath(h) == acct:
+        return ""
+    ident = identity(acct)
+    if ident is not None and ident == identity(h):
+        return ""
+    return acct
+
+
+def homes(env=None) -> List[str]:
+    """`HOME`, and the account's home folder when it is another one (`other_home`): the home
+    folders whose credentials, startup places and phiward state every list covers. A job that
+    sets its own HOME still runs as the account, whose own tools read the account's home."""
+    acct = other_home(env)
+    return [home(env)] + ([acct] if acct else [])
+
+
+def sandbox_placeholder(st: os.stat_result) -> bool:
+    """Whether `st` (an lstat) is the empty, read-only file Claude Code's sandbox puts at a
+    missing deny path on Linux while a command runs, and can leave behind."""
+    return (stat.S_ISREG(st.st_mode) and st.st_size == 0 and st.st_nlink == 1
+            and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o444)
+
+
+class RelativeConfigDir(ValueError):
+    """$CLAUDE_CONFIG_DIR is set to a relative path, or one with a `..` part: which folder
+    Claude Code reads is unknown."""
+
+
+CONFIG_DIR_REFUSAL = (
+    "$CLAUDE_CONFIG_DIR must be an absolute path with no `..` part: Claude Code takes a "
+    "relative one in the folder it starts in, and after a link `..` leads the file system to "
+    "another folder than the path's spelling names, so phiward cannot tell which settings and "
+    "MCP config it reads. Set it to the absolute path of the folder you meant, then run this "
+    "again (a Claude Code session started with the old value needs a new start)")
+
+
+def claude_config_dir(env=None) -> Optional[str]:
+    """Claude Code's config folder from `$CLAUDE_CONFIG_DIR` of `env` (os.environ by default):
+    None when it is unset or empty (Claude Code then uses ~/.claude and ~/.claude.json). The one
+    lookup: a relative value, or one with a `..` part, raises RelativeConfigDir (fail closed,
+    never a guess)."""
+    env = os.environ if env is None else env
+    conf = env.get("CLAUDE_CONFIG_DIR")
+    if not conf:
+        return None
+    if not os.path.isabs(conf) or ".." in conf.split("/"):
+        raise RelativeConfigDir(CONFIG_DIR_REFUSAL)
+    return conf
+
+
+def account_home() -> str:
+    """The account's home folder from the password database (never `HOME`), in the file
+    system's own spelling (links resolved, the volume's letter case); "" when it cannot be
+    found."""
+    import pwd
+    try:
+        return canon(pwd.getpwuid(os.getuid()).pw_dir)
+    except (KeyError, OSError):
+        return ""
 
 
 def identity(path: str) -> Optional[Tuple[int, int]]:

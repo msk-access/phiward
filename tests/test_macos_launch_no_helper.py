@@ -26,7 +26,7 @@ NAME = re.compile(r"[0-9a-f]{32}\.sb")
 RUN_ID = "20261122-101010-0a1b2c3d"
 ci_macos = pytest.mark.skipif(
     sys.platform != "darwin" or not os.environ.get("GITHUB_ACTIONS"),
-    reason="macOS on GitHub Actions only: no sandbox is started on a maintainer's machine")
+    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): no sandbox is started on a maintainer's machine")
 
 
 @pytest.fixture()
@@ -345,6 +345,7 @@ def _confined_in(profile: str, run: str) -> str:
 
 
 @ci_macos
+@pytest.mark.real_home  # the session canary is in the account's home folder
 def test_ci_a_sandbox_that_only_tightens_is_not_a_session(tmp_path):
     home = _account_home()
     canary = os.path.join(home, ".phiward", wholetool.CANARY)

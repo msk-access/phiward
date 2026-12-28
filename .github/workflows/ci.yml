@@ -2,19 +2,21 @@ name: ci
 
 on:
   push:
-    # develop only: main moves only by a release, whose tag runs this suite from release.yml before
-    # anything is published; not tags, for the same reason
-    branches: [develop]
+    # not main: main moves only by a release, whose tag runs this suite from release.yml before
+    # anything is published; not tags, for the same reason. A release or hotfix branch runs the
+    # whole suite, macOS included, before `git flow ... finish` (docs/releasing.md)
+    branches: [develop, "release/**", "hotfix/**"]
   pull_request:  # every other branch, once, through its pull request
   workflow_call:  # the release workflow runs the suite before it builds
+  workflow_dispatch:  # a maintainer's run on any branch: every cell, macOS included
 
 permissions:
   contents: read
 
 # a newer push to the same branch or pull request stops the older run; a release run is never
-# stopped
+# stopped; a manual run and a push of the same branch do not stop each other
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
@@ -24,12 +26,18 @@ jobs:
       fail-fast: false
       matrix:
         # Ubuntu 24.04 by name: ubuntu-latest (26.04) has no Python 3.9 build; the newest Ubuntu
-        # still runs once, with the newest Python
-        os: [ubuntu-24.04, macos-latest]
-        # a pull request runs the oldest and newest Python (5 cells, 2 on macOS, whose runners
-        # queue); a push to develop and a release run every version (13 cells). The rule is "short
-        # only on a pull_request": under workflow_call the event is the caller's (the tag push),
-        # so a release always gets every version. Never decide this by github.ref.
+        # still runs once, with the newest Python.
+        # macOS is left out only for a pull request and a push to develop: GitHub's macOS
+        # runners queue, and jobs were cancelled unstarted. A maintainer runs the macOS suite
+        # for each pull request in a VM instead (scripts/mac-check/vm.sh, which copies this
+        # job's settings: change both together). Every other event gets macOS: a release or
+        # hotfix branch, the tag (workflow_call: the event is the caller's push), a manual run,
+        # and any event added later.
+        os: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')) && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-latest"]') }}
+        # a pull request runs the oldest and newest Python (3 cells); a push to develop runs
+        # every version (7 cells); a release, hotfix, tag or manual run every version on both
+        # systems (13 cells). The rule is "short only on a pull_request": under workflow_call
+        # the event is the caller's (the tag push), so a release always gets every version.
         python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.9", "3.14"]' || '["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]') }}
         include:
           - os: ubuntu-latest

@@ -103,9 +103,10 @@ def test_r11_git_init_in_a_subfolder_works(tree):
 
 def test_r3_a_submodule_git_file_and_its_gitdir_are_read_only(tree):
     g = tree / "repo" / ".git"
-    (g / "modules" / "sm").mkdir(parents=True)
+    (g / "modules" / "sm" / "objects").mkdir(parents=True)
     (g / "config").write_text("[core]\n")
     (g / "modules" / "sm" / "config").write_text("[core]\n")
+    (g / "modules" / "sm" / "HEAD").write_text("ref: refs/heads/main\n")  # a git folder
     (tree / "repo" / "sm").mkdir()
     (tree / "repo" / "sm" / ".git").write_text("gitdir: ../.git/modules/sm\n")
     _, out = launch(tree, tries(str(tree / "repo" / "sm" / ".git")))

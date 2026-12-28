@@ -11,7 +11,8 @@ that other tools run later stay read-only: git's control files and `.git` entrie
 (`claude_settings.RUNS_LATER_DIRS`, `RUNS_LATER_FILES`) as a whole, at any depth, with the targets
 of the links inside them. The tool and a wrapped MCP server differ only in the whole `.git`
 folder. On Linux, `.claude`, `.vscode` and `.idea` are made at start and `.mcp.json` as a
-read-only `{}` placeholder; nested ones are bound when they exist at start. The git control files
+read-only `{}` placeholder, and in each git folder found at start a missing `commondir` (`.`),
+`config.worktree` and `hooks`; nested ones are bound when they exist at start. The git control files
 are compared after the session.
 
 Carry-over (see carryover): each session runs in its own config folder, built from a trusted
@@ -26,12 +27,14 @@ be made in the session's own run folder (`PHIWARD_RUN`); on Linux the tool's sec
 gives its fingerprint errno.
 """
 
+import contextlib
 import errno
 import hashlib
 import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import struct
@@ -40,12 +43,15 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import (Any, Callable, Collection, Dict, Iterator, List, Optional, Sequence, Set,
+                    Tuple)
 
 from phiward import (carryover, claude_settings, config, confine, install, netproxy, pathid,
                      pathmatch, safeio)
 from phiward.hidden import IPC_PATHS, KRB5_CACHE_NAMES, KRB5_CACHE_PATTERNS
 from phiward.hidden import credentials as _credentials  # noqa: E402
+from phiward.hidden import RecordError, config_folders as _config_folders  # noqa: E402
+from phiward.hidden import record_config_dir as _record_config_dir  # noqa: E402
 
 USAGE = ("Run an agent tool, or one program, in phiward's kernel profile (Mode B), for example "
          "`phiward launch --tool claude`.\n"
@@ -61,9 +67,14 @@ Options:
                 nobody watching (`-- claude -p ...`): exit, ran, needs_review (true when the
                 tool did not run, or the session changed instructions, files that run later,
                 settings or git control files), project_changed (counts by kind) and the lines
-                launch printed. Written on every exit, as a new file moved into place. FILE
-                must be outside every place the session can write (the project, the spool,
-                the temp folder, ~/.phiward); otherwise nothing runs.
+                launch printed. Written when launch ends after it checks FILE's place (not
+                after a crash or a kill), as a new file moved into place. FILE must be
+                outside every place the session can write (the project, the spool, the temp
+                folder, ~/.phiward); otherwise nothing runs. A refusal before that check
+                writes no report either: remove FILE before each run (rm -f FILE, and stop
+                when that fails), so an earlier run's report cannot pass for this one; runs
+                that may overlap each need their own FILE. Stop when no report is there,
+                when launch exits with a status other than 0, or when needs_review is true.
   --entry ID    written by `phiward mcp wrap` into a wrapped MCP server's entry: the
                 server's profile (also keeps the project's .git folders read-only as a
                 whole). Not for you to type.
@@ -77,8 +88,9 @@ read protected data. It works with protected data only through the gateway (`phi
 
 Start it from the project folder, in your own terminal. It refuses to start in /, in your
 home or a folder above it, in a dot folder of your home, in a folder that holds a phiward
-folder, or in a folder inside or above protected data. It also refuses when the config has a
-problem or when no protected paths are configured. An activated .venv puts a project folder on
+folder, when a place it writes holds or is inside a program the gateway runs for [broker]
+commands, or holds a folder of the broker's PATH, or in a folder inside or above protected data. It
+also refuses when the config has a problem or when no protected paths are configured. An activated .venv puts a project folder on
 PATH, which launch refuses: run `deactivate` first, and in the session use .venv/bin/python or
 uv run.
 
@@ -100,7 +112,9 @@ What the session can do:
   other apps.
 - Network: only through phiward's proxy, which launch runs outside the profile, and only to
   public addresses (not this machine, its link or private ranges; private ranges you list in
-  [launch] private_networks in the user config). It takes HTTPS (CONNECT) only, and chains to
+  [launch] private_networks in the user config). With [network] limit in the user config, only
+  to the hosts of [network] allowed_domains, read as Mode A reads them, and with --tool claude
+  to the model provider's host. It takes HTTPS (CONNECT) only, and chains to
   the HTTPS_PROXY of your own environment by checked address. Tools that ignore the proxy
   variables, and UDP, have no network. On Linux the session has a network of its own (launch
   refuses where network namespaces are not available); on macOS it cannot reach servers on
@@ -129,7 +143,8 @@ When the session ends:
   -c, never read by phiward ([launch] keep_transcripts in the user config turns it off).
 - Changes to the tool's instructions and settings go to quarantine. Read and keep them with
   `phiward carryover show` and `phiward carryover accept ID`.
-- Every file the session changed in the project is reported.
+- Every file the session changed in the project is reported, also the to-do list of a paused git
+  rebase: read it before you continue the rebase.
 - No process is ended by phiward.
 
 phiward checks its own installed files before it starts the tool. Set PHIWARD_DEV=1 to start
@@ -145,18 +160,15 @@ class Adapter:
     config_env: str = ""  # the variable that moves its config folder
     extra_env: Dict[str, str] = field(default_factory=dict)
 
-    def turn_own_sandbox_off(self, folder_fd: int) -> None:
-        """The tool's settings in its own folder: its sandbox off on macOS (sandboxes do not
-        nest; this profile replaces it), on Linux no retry of a Bash command outside it, the
-        fast hook as a first layer, and the prompt scan (the session can remove it: a stated
-        limit)."""
+    def turn_own_sandbox_off(self, data: Dict[str, Any]) -> None:
+        """The tool's settings (`data`, changed in place) for one session: its sandbox off on
+        macOS (sandboxes do not nest; this profile replaces it), on Linux no retry of a Bash
+        command outside it, the fast hook as a first layer, and the prompt scan (the session can
+        remove it: a stated limit)."""
         if self.name != "claude":
             return
-        data = _read_json_at(folder_fd, "settings.json")
-        before = json.dumps(data, sort_keys=True)
+        # their shapes were checked (carryover._settings_shape): a wrong one is refused
         sb = data.setdefault("sandbox", {})
-        if not isinstance(sb, dict):
-            sb = data["sandbox"] = {}
         if sys.platform == "darwin":
             sb["enabled"] = False
         else:
@@ -171,8 +183,6 @@ class Adapter:
                     "args": ["-I", "-S", entry] + words, "timeout": timeout,
                     "onFailure": "block"}
         hooks = data.setdefault("hooks", {})
-        if not isinstance(hooks, dict):
-            hooks = data["hooks"] = {}
 
         def text(h: Dict[str, Any]) -> str:
             args = h.get("args") if isinstance(h.get("args"), list) else []
@@ -181,21 +191,25 @@ class Adapter:
         def others(event: str, what: str) -> list:
             # our entry replaced each time (phiward may have moved; a decoy left by a session
             # is dropped); other entries kept
-            groups = hooks.get(event) if isinstance(hooks.get(event), list) else []
-            return [g for g in groups if not (isinstance(g, dict) and any(
-                isinstance(h, dict) and what in text(h)
-                and any(n in text(h) for n in config.PROGRAMS)
-                for h in g.get("hooks", []) if isinstance(g.get("hooks"), list)))]
+            return [g for g in hooks.get(event, []) if not (
+                isinstance(g, dict) and isinstance(g.get("hooks"), list) and any(
+                    isinstance(h, dict) and what in text(h)
+                    and any(n in text(h) for n in config.PROGRAMS) for h in g["hooks"]))]
 
         pre = others("PreToolUse", "hook claude")
         pre.append({"matcher": "Read|Grep|Glob|Bash|Edit|Write|NotebookEdit|MultiEdit",
                     "hooks": [launched(["hook", "claude", "--launched"], 5)]})
         hooks["PreToolUse"] = pre
+        # after a call the kernel refused: the step for a file that runs later, as context. The
+        # call has failed already and this hook never refuses, so no onFailure
+        after = dict(launched(["hook", "claude", "--launched", "--failed"], 5))
+        del after["onFailure"]
+        failed = others("PostToolUseFailure", "hook claude")
+        failed.append({"matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [after]})
+        hooks["PostToolUseFailure"] = failed
         prompt = others("UserPromptSubmit", "prompt-scan claude")
         prompt.append({"hooks": [launched(["prompt-scan", "claude"], 10)]})
         hooks["UserPromptSubmit"] = prompt
-        if json.dumps(data, sort_keys=True) != before:
-            _write_at(folder_fd, "settings.json", json.dumps(data, indent=2) + "\n")
 
 
 ADAPTERS: Dict[str, Adapter] = {
@@ -279,6 +293,75 @@ PROJECT_STEP = "this folder cannot be the project ({}); start the tool in a proj
 PROTECTED_STEP = ("this folder is inside or above a protected path; start the tool in a project "
                   "folder")
 LINK_STEP = "{} in the project is a link; replace it with a real file or folder"
+# a git folder whose control files a session could reach another way: the start is refused
+GIT_DOT_LINK = ("{} is a link, which a session could replace; make it a `.git` file that names "
+                "the git folder: {}")
+GIT_ENTRY_LINK = ("{} is a link, which a session could replace; replace it with a copy of what "
+                  "it leads to: {}")
+GIT_DIR_LINK = ("the .git file {} names its git folder through {}, a link in a place the "
+                "session writes; write the real path in it: {}")
+GIT_DIR_NONE = ("the .git file {} names {}, which is not a git folder, in a place the session "
+                "writes; remove the .git file, or make it name the git folder: {}")
+GIT_LINK_CHAIN = ("{} leads through {}, a link in a place the session writes, which a session "
+                  "could replace; point it at the real path: {}")
+LINK_MISSING = ("a link in the project leads to {}, which does not exist, so it cannot be made "
+                "read-only; make it or replace the link")
+GIT_MODULES_WIDE = ("{} holds more than {} entries that are not git folders (one without a HEAD, "
+                    "such as a damaged submodule's, is one), which launch looks through to find "
+                    "the git folders below a git folder; {}")
+GIT_REPORT_WIDE = ("phiward launch: WARNING: the report did not look at all of the git control "
+                   "files of {} (more than {} entries); check them before you run git outside "
+                   "launch")
+GIT_MODULES_MOVE = "move it out of the git folder and out of the work tree: {}"
+GIT_HOOK_NAMES = ("{} has a second name (a hard link), and a change made through that name "
+                  "would change the hook; make it a file of its own: {}")
+# a program of the user's `[broker] commands` in a place the session writes: the gateway runs it
+# on protected data, so a session that changed it would run its own code there
+SERVICE_UNREAD = ("phiward cannot read the PATH in the broker's login service file {}, so it "
+                  "cannot tell which programs of [broker] commands that broker would run; write "
+                  "the file again in your own terminal (`(cd ~ && phiward broker --service "
+                  "--write)`), or start the broker yourself")
+# a folder of the broker's PATH, by where that PATH comes from (broker.broker_path): whose PATH
+# it is, and the step that takes the folder off it
+PATH_STEPS = {
+    "here": ("the broker running here",
+             "restart the broker from a shell whose PATH leaves that folder out (deactivate the "
+             "project's environment, or take it off PATH); a broker that runs as the login "
+             "service gets its PATH from the service file: from such a shell, write it again "
+             "in your own terminal, `(cd ~ && phiward broker --service --write)`"),
+    "service": ("the broker's login service",
+                "in your own terminal, from a shell whose PATH leaves that folder out "
+                "(deactivate the project's environment), write the service again: "
+                "`(cd ~ && phiward broker --service --write)`"),
+    "shell": ("this shell (no broker runs, and none is set up as a login service)",
+              "start the broker and the tool from a shell whose PATH leaves that folder out "
+              "(deactivate the project's environment, or take it off PATH)")}
+BROKER_PATH_STEP = ("{} is on the PATH of {}, and the session writes it ({}): a gateway program, "
+                    "or a name it calls, could be found there first; {}, or start the tool "
+                    "elsewhere")
+PATH_LOOK = ("phiward cannot look at {}, a folder on the PATH of {}, so it cannot tell whether "
+             "the session writes it; make that folder readable to you, or take "
+             "it off that PATH: {}")
+PATH_LINK_LOOK = ("phiward cannot follow {}, a link in a folder on the PATH of {}, though you can, "
+                  "so it cannot tell whether it leads into a place the session writes; make the "
+                  "folders on its way readable to you, or remove that link: {}")
+PATH_LINK = ("{} on the PATH of {} leads into a place the session writes ({}): a listed script "
+             "that calls it by name would run what the session wrote; remove that link, or keep "
+             "what it leads to apart from the places a session writes, or start the tool "
+             "elsewhere")
+OTHER_HOST_NOTE = ("the broker that answers runs on another host, so launch cannot check its "
+                   "PATH, nor the programs of [broker] commands it finds there by name; run "
+                   "`phiward doctor` on that host, or start the broker here")
+COMMAND_LOOK = ("phiward cannot look at {}, on the way to a program of [broker] commands, so "
+                "it cannot tell whether the session could change that program; make that way "
+                "readable to you, or take the entry out of [broker] "
+                "commands, run `phiward pin` and restart the broker")
+COMMAND_STEP = ("{} holds, or is inside, a program of [broker] commands or a link on its path, "
+                "which the gateway runs on protected data, and the session writes it; keep your "
+                "scripts apart from the places a session writes (the project, [launch] write_to, "
+                "the spool, phiward's tool folder, the macOS per-user temp folder): move them, "
+                "set their new place in [broker] commands, run `phiward pin` and restart the "
+                "broker, or start the tool elsewhere")
 DASH_DASH = ("launch passes --add-dir (for [launch] write_to) or --settings to Claude Code as the "
              "last arguments, so `--` cannot be among them: drop the `--` and put the prompt last")
 CLAUDE_STEP = ("run Claude Code's own program directly (the native binary, or the npm package's "
@@ -288,6 +371,9 @@ WRITE_TO_STEP = "[launch] write_to {}: {}; fix or remove it in [launch] write_to
 WRITE_TO_MISSING = "[launch] write_to {} does not exist, so the session does not write there"
 WRITE_TO_BROKER = ("it is, holds or is inside a [broker] write_to folder: the gateway writes "
                    "unmasked output there; keep the two apart")
+# a $PHIWARD_SPOOL the session may not write (the spool is one of its write places)
+SPOOL_STEP = ("PHIWARD_SPOOL {}: {}; unset it (the default is ~/.phiward-spool) or name a folder "
+              "of its own")
 # the variables that give Claude Code a login without asking (launch and doctor say LOGIN_NOTE when
 # none is set)
 LOGIN_TOKEN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
@@ -297,25 +383,6 @@ LOGIN_NOTE = ("each session starts with a fresh config folder, so Claude Code as
 
 
 # -- safe file work in agent-writable folders -----------------------------------
-
-
-def _read_json_at(dfd: int, name: str) -> dict:
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
-    except FileNotFoundError:
-        return {}
-    except OSError:
-        raise LaunchError(f"the tool's {name} is not a plain file (a link?)")
-    try:
-        st = os.fstat(fd)
-        if (st.st_mode & 0o170000) != 0o100000 or st.st_nlink != 1:
-            raise LaunchError(f"the tool's {name} is not a plain file with one link")
-        data = json.loads(os.read(fd, 1 << 20).decode("utf-8") or "{}")
-    except ValueError:
-        data = {}
-    finally:
-        os.close(fd)
-    return data if isinstance(data, dict) else {}
 
 
 def _write_at(dfd: int, name: str, text: str) -> None:
@@ -328,8 +395,25 @@ def _write_at(dfd: int, name: str, text: str) -> None:
 
 
 def _project_problem(project: str, env: Dict[str, str]) -> str:
-    """The project folder is writable as a whole: it may not be `/`, the home folder or above
-    it, a dot-folder in it, or hold a phiward folder."""
+    """The project folder is writable as a whole: `_place_problem`, and it may not hold a
+    phiward file or folder (a session could change what runs phiward)."""
+    why = _place_problem(project, env)
+    if why:
+        return why
+    home = os.path.realpath(pathid.home(env))
+    for g in config.guard_files(env) + [os.path.join(home, ".phiward"),
+                                        os.path.join(home, config.LEGACY_STATE),
+                                        os.path.dirname(config.legacy_user_config_path(env))]:
+        if _inside(os.path.realpath(g), project):
+            return "it holds a phiward file or folder"
+    return ""
+
+
+def _place_problem(project: str, env: Dict[str, str]) -> str:
+    """The folder itself is no project: `/`, not absolute, the home folder or above it, a
+    dot-folder in it, Claude Code's config folder, or in ~/Library. The project scan asks only
+    this: it reads, so a phiward file or folder inside (such as the launcher or `sys.prefix` of
+    an activated `.venv`) does not stop it."""
     home = os.path.realpath(pathid.home(env))
     if project == "/":
         return "it is /"
@@ -339,39 +423,42 @@ def _project_problem(project: str, env: Dict[str, str]) -> str:
         return "it is the home folder or above it"
     if _inside(project, home) and os.path.relpath(project, home).split("/")[0].startswith("."):
         return "it is a dot-folder in the home folder"
-    for g in config.guard_files(env) + [os.path.join(home, ".phiward"),
-                                        os.path.join(home, config.LEGACY_STATE),
-                                        os.path.dirname(config.legacy_user_config_path(env))]:
-        if _inside(os.path.realpath(g), project):
-            return "it holds a phiward file or folder"
+    try:
+        confs = _config_folders(env)
+    except RecordError as exc:
+        return str(exc)
+    if any(config._deny_inside(project, c) for c in confs):
+        return CONFIG_FOLDER_INSIDE
     if sys.platform == "darwin" and _inside(project, os.path.join(home, "Library")):
         return "it is in ~/Library (LaunchAgents and preferences run later)"
     return ""
 
 
+CONFIG_FOLDER_INSIDE = ("it is inside Claude Code's config folder (CLAUDE_CONFIG_DIR), which "
+                        "sessions cannot read; use a folder outside it")
 PATH_INSIDE = "it holds a folder on PATH (programs there run later, outside launch)"
 
 
-PATH_RELATIVE = ("PATH holds an empty or relative entry (it names the folder your shell is in, "
-                 "and programs there run later, outside launch); remove it from PATH")
+PATH_RELATIVE = config.PATH_UNKNOWN  # one message for the write places and launch
 EMPTY_PATH_ENTRY = "an empty entry"
 
 
 def _path_reason(entry: str) -> str:
     """The short reason for a PATH entry `_path_entry_inside` found (write_to, the scan)."""
-    return PATH_INSIDE if os.path.isabs(entry) else PATH_RELATIVE
+    return PATH_RELATIVE if config.path_entry_unknown(entry) else PATH_INSIDE
 
 
 def _path_entry_inside(project: str, env: Dict[str, str]) -> str:
     """The first PATH entry, as written, that is the project or inside it, or "": the operator's
     own shell runs what is there after the session (an activated `.venv/bin`). An empty entry
-    (EMPTY_PATH_ENTRY) or a relative one counts, fail-closed: it is resolved against the folder
-    the shell stands in, the project or a folder of it, which cannot be known."""
+    (EMPTY_PATH_ENTRY), a relative one or one with `..` counts, fail-closed
+    (config.path_entry_unknown): the folder the shell stands in, the project or a folder of it,
+    or a link on the way decides where it leads, which cannot be known."""
     path = env.get("PATH")
     if path is None:
         return ""
     for e in path.split(":"):
-        if not os.path.isabs(e):
+        if config.path_entry_unknown(e):
             return e or EMPTY_PATH_ENTRY
         if _inside(os.path.realpath(e), project):
             return e
@@ -381,7 +468,20 @@ def _path_entry_inside(project: str, env: Dict[str, str]) -> str:
 def _path_step(entry: str, env: Dict[str, str], shown: str = "") -> str:
     """The refusal for a PATH entry inside the project, with the way out; `shown` is how the
     entry is named (doctor names it relative to the project)."""
-    if not os.path.isabs(entry):
+    venv = env.get("VIRTUAL_ENV") or ""
+    activated = bool(venv) and entry.startswith("/") and \
+        os.path.realpath(venv) == os.path.dirname(os.path.realpath(entry))
+    if entry.startswith("/") and config.path_entry_unknown(entry):
+        # `shown`: doctor names it without its full path unless --show-paths
+        why = (f"PATH holds {shown or f'the entry {entry}'}, with `..`: a link on the way "
+               "decides where it leads, and the session can make one that leads into the "
+               "project, so programs there could run in your terminal after the session. ")
+        if activated:  # the venv may be in the project or not: the step is the same
+            return why + ("Run `deactivate` (or take it off PATH), then start again; in the "
+                          "session, use .venv/bin/python or uv run")
+        return why + ("Remove it from PATH (or write it as the folder it leads to, when that is "
+                      "outside the project), then start again")
+    if not entry.startswith("/"):  # empty (EMPTY_PATH_ENTRY) or relative
         name = entry if entry == EMPTY_PATH_ENTRY else f"the relative entry {entry}"
         return (f"PATH holds {name}: it names a folder of the "
                 "project when your shell is in it, and programs there run in your terminal after "
@@ -390,11 +490,126 @@ def _path_step(entry: str, env: Dict[str, str], shown: str = "") -> str:
     name = shown or entry
     why = (f"PATH holds {name}, inside the project; programs there run in your terminal after "
            "the session. ")
-    venv = env.get("VIRTUAL_ENV") or ""
-    if venv and os.path.realpath(venv) == os.path.dirname(os.path.realpath(entry)):
+    if activated:
         return why + (f"Run `deactivate` (or take {name} off PATH), then start again; in the "
                       "session, use .venv/bin/python or uv run")
     return why + f"Take {name} off PATH (direnv: `direnv deny`), then start again"
+
+
+def gateway_program_place(project: str, listed: Sequence[str], env: Dict[str, str],
+                          cfg: config.Config) -> str:
+    """The refusal when a place the session writes (the project, the `[launch] write_to`
+    folders kept, the spool, the macOS per-user temp folder, the tool folders under
+    ~/.phiward/tools) holds a folder of the broker's PATH, a program of the user's `[broker]
+    commands`, or a place on its way (a link too, or a name not made yet), or is inside a
+    listed folder; else "". What is judged is what the broker found (`broker.resolve`) on the
+    PATH of the broker that will answer (`broker.broker_path`); a broker on another host has
+    a PATH launch cannot see (`gateway_note`), so no PATH is judged then. Launch and doctor
+    both say it."""
+    from phiward import broker, pathid
+    if not cfg.user_commands:
+        return ""
+    places = [("this folder (the project)", project)]
+    places += [(f"[launch] write_to {p}", p) for p in listed]
+    spool = config.spool_dir(env)
+    places.append((f"the spool {spool}", spool))
+    tmp = _darwin_user_dir("DARWIN_USER_TEMP_DIR") if sys.platform == "darwin" else ""
+    places += [("the per-user temp folder", tmp)] if tmp else []
+    places.append(("phiward's tool folder", os.path.join(_real_home(env), ".phiward", "tools")))
+    # a place by its identity (any spelling, link or letter case leads to it), else, when it is
+    # not made yet, by its spelling
+    ids: Dict[Tuple[int, int], str] = {}
+    texts: Dict[str, str] = {}
+    for name, p in places:
+        i = pathid.identity(p)
+        if i:
+            ids.setdefault(i, name)
+        else:
+            texts.setdefault(pathid.canon_new(os.path.abspath(p)), name)
+
+    folded = [(config._folded(t), n) for t, n in texts.items()]
+
+    def judge(p: str, folder: bool = False, links: Optional[List[str]] = None) -> Optional[str]:
+        """The one rule for a path the broker may look at (a PATH folder, a link in one, a
+        listed program or a folder on its way), links followed as the kernel does:
+        1. it leads into, or its walk stops at, a place the session writes: that place;
+        2. else you cannot follow it (a folder: enter it) either, by an error that says so:
+           None, skip it (the broker runs as you and finds nothing there);
+        3. else "" when its way is judged to its end (a folder named in `links`: also listed,
+           its links added), or OSError: phiward cannot tell (another error, such as one of NFS;
+           a way the kernel follows and the walk cannot; a folder you can enter but not list)."""
+        w = pathid.walk_full(p)
+        hit = next((ids[i] for i in w.ids if i in ids), "")
+        if not hit and folded:  # as config._deny_inside, each side folded once
+            mine = config._folded(w.canon)
+            hit = next((n for ys, n in folded if any(config.inside(x, y) for x in mine
+                                                     for y in ys)), "")
+        hit = hit or (ids.get(w.stopped, "") if w.stopped else "")  # a place closed to you?
+        if hit:
+            return hit
+        # can you follow it (a folder: enter it)? Past a folder the walk found but could not
+        # open, what lies beyond is unknown: ask whether you can enter that folder
+        stop = os.path.join(w.stopped_at, ".") if not w.complete and w.stopped_at else ""
+        try:
+            os.stat(stop or (os.path.join(p, ".") if folder else p))
+        except OSError as e:
+            if e.errno in pathid.UNFOLLOWED:
+                return None
+            raise
+        if not w.complete:
+            raise OSError(errno.EACCES, "the way cannot be followed", p)
+        if links is not None:
+            links += [e.path for e in os.scandir(p) if e.is_symlink()]
+        return ""
+    path, source = broker.broker_path()
+    if source == "service unreadable":
+        from phiward import service
+        return SERVICE_UNREAD.format(service.service_file(""))
+    if source == "other host":
+        path = ""  # its PATH is not known here: what is named by path is judged all the same
+    whose, step = PATH_STEPS.get(source, ("", ""))
+    links: List[str] = []  # each link in a PATH folder (a tool installed as a link), judged last
+    for d in path.split(":"):  # a listed script may call any name on it
+        try:
+            w = judge(d, True, links) if d.startswith("/") else None
+        except (OSError, ValueError):
+            return PATH_LOOK.format(d, whose, step)
+        if w:
+            return BROKER_PATH_STEP.format(d, whose, w, step)
+    try:
+        found = broker.resolve(cfg.user_commands, path)
+        bad = next((f for f in found.files if f.startswith("unreadable:")), "")
+        if bad:
+            return COMMAND_LOOK.format(bad.split(":", 1)[1])
+        judged: Dict[str, Optional[str]] = {}  # each folder once; then each link on its own
+        for p in found.looked + [f for f in found.files if f.startswith("/")]:
+            d = os.path.dirname(p)
+            if d not in judged:
+                judged[d] = judge(d, True)
+            w = judged[d] or (judge(p) if judged[d] == "" and os.path.islink(p) else "")
+            if w:
+                return COMMAND_STEP.format(w)
+    except (OSError, ValueError) as e:
+        return COMMAND_LOOK.format(getattr(e, "filename", None) or "a place on the way")
+    for name, p in places:
+        if any(config._deny_inside(os.path.realpath(p), f) for f in found.walked):
+            return COMMAND_STEP.format(name)
+    for link in links:  # after the listed programs: a listed link gets their message
+        try:
+            w = judge(link)
+        except (OSError, ValueError):
+            return PATH_LINK_LOOK.format(link, whose, step)
+        if w:
+            return PATH_LINK.format(link, whose, w)
+    return ""
+
+
+def gateway_note(cfg: config.Config) -> str:
+    """OTHER_HOST_NOTE when a broker on another host answers and `[broker] commands` is set:
+    launch could not judge its PATH. A NOTE, not a refusal: a broker shared by the login nodes
+    of a cluster is a normal setup. Else ""."""
+    from phiward import broker
+    return OTHER_HOST_NOTE if cfg.user_commands and broker.running() == "on another host" else ""
 
 
 def _folder_checks(full: str, cfg: config.Config, env: Dict[str, str]) -> Tuple[str, str]:
@@ -609,12 +824,13 @@ def seatbelt_tool_profile(cfg: config.Config, places: Sequence[str], project: st
     # with `.claude`)
     trees = "|".join(_rx(t) for t in SKIP_TREES if t.split("/")[0] not in RUNS_LATER_DIRS)
     later: List[str] = []
-    for top in tops:
-        for gd, entry in git_dirs_in(top):
-            rule = f'(regex #"^{_rx(gd)}/({ctl})(/.*)?$")'
+    gits, git_linked = git_folders(tops, places, _real_home(env), server, "darwin")
+    for gd, entry in gits:
+        # and the .git entry itself: no rename or replacement (two can name one git folder)
+        for rule in (f'(regex #"^{_rx(gd)}/({ctl})(/.*)?$")', f"(literal {s(entry)})"):
             if rule not in ro:
                 ro.append(rule)
-                ro.append(f"(literal {s(entry)})")  # the .git entry itself: no rename or replacement
+    for top in tops:
         # what other tools run later from the folder, read-only as a whole at any depth, made
         # before the session or not (so none can be made, or made a link); and where the links
         # among and inside them lead, when that is a place the session writes
@@ -623,7 +839,12 @@ def seatbelt_tool_profile(cfg: config.Config, places: Sequence[str], project: st
         ro.append(f'(require-all (regex #"^{_rx(top)}/(.*/)?({files})$") {inside})')
         later += [e for e in runs_later_in(top) if e not in later]
     linked = runs_later_links(later, places, _real_home(env))
+    linked += [t for t in git_linked if t not in linked]
     ro += [f"(subpath {s(t)})" for t in confine._spellings(linked)]
+    # the folders on the way to them, and the project and write_to folders themselves: not moved
+    # aside, removed or swapped for others (what is inside them is written as before)
+    ro += [f"(literal {s(a)})" for a in confine._spellings(
+        tops + pinned_folders(linked, gits, places))]
     if server:
         # a wrapped MCP server (`--entry`) runs inside a Mode A session that is not confined:
         # every git folder of the project is read-only as a whole too, made before the server
@@ -820,12 +1041,16 @@ def tool_seccomp_program(machine: Optional[str] = None, deny_unix: bool = False)
     return b"".join(struct.pack("<HBBI", *i) for i in prog)
 
 
-def git_dirs_in(project: str, limit: int = 50000) -> List[Tuple[str, str]]:
+def git_dirs_in(project: str, limit: int = 50000, within: Optional[Sequence[str]] = None,
+                links: Optional[List[str]] = None) -> List[Tuple[str, str]]:
     """Every git folder in the project at launch: (the folder that holds the control files, the
     `.git` entry), for the top `.git`, nested repositories and the `.git` files of submodules and
-    worktrees (their gitdir when it is inside the project). Links are never followed; the walk
-    is bounded. Repositories made during the session are not covered (docs/threat-model.md:
-    files that run later)."""
+    worktrees. A `.git` file's gitdir is taken where it really leads, as git takes it, when that
+    is a folder inside one of `within` (default: the project); otherwise the `.git` file stands
+    for itself. A `.git` that is a link is not listed; `links`, when given, gets it. Links are
+    never followed; the walk is bounded. Repositories made during the session are not covered
+    (docs/threat-model.md: files that run later)."""
+    within = [project] if within is None else within
     out: List[Tuple[str, str]] = []
     seen = 0
     stack = [project]
@@ -839,18 +1064,211 @@ def git_dirs_in(project: str, limit: int = 50000) -> List[Tuple[str, str]]:
         for e in it:
             seen += 1
             if e.name == ".git":
-                if e.is_dir(follow_symlinks=False):
+                if e.is_symlink():
+                    if links is not None:
+                        links.append(e.path)
+                elif e.is_dir(follow_symlinks=False):
                     out.append((e.path, e.path))
                 elif e.is_file(follow_symlinks=False):
                     gd = _gitdir_of(e.path)
-                    real = gd and _no_link_on_path(gd) and _inside(gd, project) and os.path.isdir(gd)
-                    # a gitdir with a link on its path is never used: it is agent-written;
-                    # the .git file itself is still covered
-                    out.append((gd if real else e.path, e.path))
+                    real = os.path.realpath(gd) if gd else ""
+                    use = real and os.path.isdir(real) and any(_inside(real, w) for w in within)
+                    out.append((real if use else e.path, e.path))
                 continue
             if e.is_dir(follow_symlinks=False) and e.name not in skip:
                 stack.append(e.path)
     return out
+
+
+def _q(p: str) -> str:
+    return shlex.quote(p)
+
+
+def git_link_problem(gits: Sequence[Tuple[str, str]], links: Sequence[str],
+                     places: Sequence[str], whole: bool = False,
+                     platform: str = sys.platform) -> str:
+    """Why launch cannot keep the git folders `gits` (git_dirs_in) as they are, with the step,
+    or "": a `.git` that is a link (`links`); a `.git` file whose gitdir is named through a link
+    inside a place the session writes; a link at or above a GIT_CONTROL entry inside a git
+    folder (Linux: a bind follows the link, and the git folder that holds it stays writable, so
+    the link could be replaced; macOS keeps the entries by name, but not a folder above one);
+    and a hook that has a second name (a hard link): a write to that name changes the hook.
+    `whole`: the git folders are read-only as a whole (a wrapped MCP server), so only the `.git`
+    link, the gitdir's way and the second names count."""
+    for link in links:
+        real = os.path.realpath(link)
+        if not os.path.isdir(real):
+            return GIT_DOT_LINK.format(link, f"`rm {_q(link)}`")
+        return GIT_DOT_LINK.format(
+            link, f"`rm {_q(link)} && printf 'gitdir: %s\\n' {_q(real)} > {_q(link)}`")
+    for gd, entry in gits:
+        spelled = _gitdir_of(entry) if os.path.isfile(entry) else ""
+        if spelled:
+            try:
+                w = claude_settings._agent_can_change(spelled, list(places), links_only=True)
+            except OSError:
+                w = spelled
+            real = os.path.realpath(spelled)
+            if w:
+                return GIT_DIR_LINK.format(
+                    entry, w, f"`printf 'gitdir: %s\\n' {_q(real)} > {_q(entry)}`")
+            if any(_inside(real, p) for p in places) and not config._looks_like_git_dir(real):
+                return GIT_DIR_NONE.format(entry, real, f"`rm {_q(entry)}`")
+        if not os.path.isdir(gd):
+            continue
+        for c in ([] if whole else GIT_CONTROL):
+            parts = c.split("/")
+            q = gd
+            for i, part in enumerate(parts):
+                q = os.path.join(q, part)
+                if not os.path.islink(q):
+                    if not os.path.isdir(q):
+                        break
+                    continue
+                if platform == "darwin" and i == len(parts) - 1:
+                    break  # macOS: the entry itself is kept by name; where it leads is followed
+                real = os.path.realpath(q)
+                new = _q(q + ".new")
+                step = f"`cp -a {_q(real)} {new} && rm {_q(q)} && mv {new} {_q(q)}`" \
+                    if os.path.exists(real) else f"`rm {_q(q)}`"
+                return GIT_ENTRY_LINK.format(q, step)
+        hooks = os.path.join(gd, "hooks")
+        try:
+            names = sorted(os.listdir(hooks))
+        except OSError:
+            names = []
+        for n in names:
+            if n.endswith(".sample"):  # git never runs these
+                continue
+            f = os.path.join(hooks, n)
+            try:
+                st = os.stat(f)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+                return GIT_HOOK_NAMES.format(
+                    f, f"`cp -p {_q(f)} {_q(f)}.new && mv {_q(f)}.new {_q(f)}`")
+    return ""
+
+
+def git_folders(tops: Sequence[str], places: Sequence[str], home: str, whole: bool = False,
+                platform: str = sys.platform) -> Tuple[List[Tuple[str, str]], List[str]]:
+    """git_dirs_in of each of `tops`, with gitdirs in any of `places`, and where the links in
+    their control entries lead in a write place (runs_later_links); LaunchError with the step
+    where git_link_problem or that walk finds a problem (launch and doctor both say it)."""
+    gits: List[Tuple[str, str]] = []
+    links: List[str] = []
+    for top in tops:
+        gits += [g for g in git_dirs_in(top, within=places, links=links) if g not in gits]
+    entries, nested = git_entries(gits)
+    # below `modules` and `worktrees`, an entry itself is kept with the folder that holds it (a
+    # Linux bind, a macOS rule by name), as macOS keeps every entry: a link above one counts
+    why = git_link_problem(gits, links, places, whole, platform) or \
+        git_link_problem([(g, g) for g in nested], [], places, whole, "darwin")
+    if why:
+        raise LaunchError(why)
+    linked = runs_later_links(entries, places, home, True)
+    for t in linked if platform.startswith("linux") else []:  # a bind needs the file
+        if not os.path.lexists(t):
+            raise LaunchError(LINK_MISSING.format(t))
+    return gits, linked
+
+
+def git_entries(gits: Sequence[Tuple[str, str]]) -> Tuple[List[str], List[str]]:
+    """The GIT_CONTROL entries that exist of each git folder, and of each git folder below its
+    `modules` (a submodule's, also `a/b` and one in a submodule) and `worktrees`: where their
+    links lead is made read-only too (runs_later_links); and those git folders found below.
+    LaunchError where git_walk stops at its limit, with the folder and the step."""
+    out: List[str] = []
+    nested: List[str] = []
+    for kind, gd, path in git_walk(gits):
+        if kind == "git" and (gd, path) not in gits:
+            nested.append(gd)
+        elif kind == "entry":
+            out.append(path)
+        elif kind == "link":
+            out.append(path)  # a link below `modules` or `worktrees`: followed as an entry
+        elif kind == "wide":
+            raise LaunchError(path)
+    return out, nested
+
+
+def git_walk(gits: Sequence[Tuple[str, str]]) -> Iterator[Tuple[str, str, str]]:
+    """The one walk of git control files, for launch (git_entries) and the end report
+    (_git_snapshot). For each git folder of `gits` and each git folder found below its
+    `modules` and `worktrees`: ("git", gd, entry), then ("entry", gd, q) for each GIT_CONTROL
+    entry that exists (`modules` and `worktrees` only when they are links). Below `modules`
+    and `worktrees`, only folders that are not git folders are looked through (a submodule's
+    object, LFS or annex store is never entered): ("looked", gd, p) for each of their entries,
+    ("link", gd, p) for a link among them. Past TREE_WALK such entries in one `modules`:
+    ("wide", gd, the message) and that `modules` is not looked through further."""
+    todo = [(gd, entry) for gd, entry in gits if os.path.isdir(gd)]
+    done: Set[str] = set()
+    while todo:
+        gd, entry = todo.pop(0)
+        if gd in done:
+            continue
+        done.add(gd)
+        yield "git", gd, entry
+        for c in GIT_CONTROL:
+            q = os.path.join(gd, c)
+            if os.path.lexists(q) and (c not in ("modules", "worktrees") or os.path.islink(q)):
+                yield "entry", gd, q
+        for c in ("modules", "worktrees"):
+            base = os.path.join(gd, c)
+            look = [base]
+            holds_git: Set[str] = set()  # folders on the way to a git folder found below
+            seen = 0
+            while look:
+                here = look.pop(0)
+                try:
+                    found = [] if os.path.islink(here) else sorted(os.scandir(here),
+                                                                    key=lambda e: e.name)
+                except OSError:  # none, or one git cannot read either
+                    found = []
+                gitty = [e for e in found if not e.is_symlink() and e.is_dir() and (
+                    c == "worktrees" or config._looks_like_git_dir(e.path))]
+                if gitty:  # marked before the count, so the name in a refusal holds none
+                    a = here
+                    while a != base and a not in holds_git:
+                        holds_git.add(a)
+                        a = os.path.dirname(a)
+                for e in gitty + [e for e in found if e not in gitty]:
+                    seen += 1  # git folders count too: what launch walks stays bounded
+                    if seen > claude_settings.TREE_WALK:
+                        yield "wide", gd, _modules_wide(base, here, holds_git, entry, gits)
+                        look = []
+                        break
+                    if e in gitty:
+                        todo.append((e.path, entry))
+                        continue
+                    if e.is_symlink():
+                        yield "link", gd, e.path
+                        continue
+                    yield "looked", gd, e.path
+                    if e.is_dir():
+                        look.append(e.path)
+
+
+def _modules_wide(base: str, here: str, holds_git: Set[str], entry: str,
+                  gits: Sequence[Tuple[str, str]]) -> str:
+    """GIT_MODULES_WIDE for the folder below `base` that holds `here`, the highest one that
+    holds no git folder found (so its step moves no submodule), with a step that moves it next
+    to the outermost work tree of `gits` that holds `entry`'s, out of it; where every such
+    folder holds one (or `here` is `base`), the step is to move the files out by hand."""
+    name = ""
+    a = here
+    while a != base and a not in holds_git:
+        name, a = a, os.path.dirname(a)
+    if not name:
+        return GIT_MODULES_WIDE.format(here, claude_settings.TREE_WALK,
+                                       "move the files that do not belong there out of it")
+    trees = sorted((os.path.dirname(e) for _gd, e in gits
+                    if _inside(os.path.dirname(entry), os.path.dirname(e))),
+                   key=len) or [os.path.dirname(entry)]
+    away = os.path.join(os.path.dirname(trees[0]), os.path.basename(name) + ".from-git-modules")
+    return GIT_MODULES_WIDE.format(name, claude_settings.TREE_WALK, GIT_MODULES_MOVE.format(
+        f"`mv {_q(name)} {_q(away)}`"))
 
 
 def _gitdir_of(dot_git: str) -> str:
@@ -864,7 +1282,8 @@ def _gitdir_of(dot_git: str) -> str:
         return ""
     if not line.startswith("gitdir:"):
         return ""
-    return os.path.normpath(os.path.join(os.path.dirname(dot_git), line[7:].strip()))
+    # as written: `..` after a link is taken where the link leads, as git and the kernel take it
+    return os.path.join(os.path.dirname(dot_git), line[7:].strip())
 
 
 # trees of installed or built code, which runs anyway and is not what an editor or agent tool
@@ -917,16 +1336,20 @@ def runs_later_in(project: str, limit: Optional[int] = None) -> List[str]:
     return out
 
 
-def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str) -> List[str]:
+def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str,
+                     chains: bool = False) -> List[str]:
     """Where the links among and inside `entries` (runs_later_in) really lead, for those that
     lead into a place the session writes: each is made read-only too, so a write through
     `.claude/skills -> ../shared/skills` or to `shared/skills` itself fails. A target outside
     every write place is read-only already. The walk is claude_settings' link walk (each linked
-    tree in turn, bounded by TREE_WALK and LINK_WALK). Raises LaunchError where it cannot decide:
-    a walk past its bound, a target too wide to be code (`/`, the home folder), or one that holds
-    a write place (the project itself)."""
+    tree in turn, bounded by TREE_WALK and LINK_WALK; SKIP_TREES not walked).
+    Raises LaunchError where it cannot decide: a walk past its bound, a target too wide to be
+    code (`/`, the home folder), or one that holds a write place (the project itself).
+    `chains` (the git entries): also where a link is named through another link that lies in a
+    write place, which a session could replace."""
     starts: List[Tuple[str, Optional[int], str]] = []
     out: List[str] = []
+    met: List[str] = []
 
     def judge(real: str, via: str) -> None:
         if any(_inside(real, p) for p in places):
@@ -937,6 +1360,7 @@ def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str) -
                               "it cannot be made read-only; replace the link")
     for e in entries:
         if os.path.islink(e):
+            met.append(e)
             real = os.path.realpath(e)
             if os.path.isdir(real):
                 starts.append((real, None, e))
@@ -944,7 +1368,8 @@ def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str) -
                 judge(real, e)  # a file, or nothing yet
         elif os.path.isdir(e):
             starts.append((os.path.realpath(e), None, ""))
-    roots, notes = claude_settings._code_walk(starts, home, SKIP_TREES)
+    roots, notes = claude_settings._code_walk(starts, home, SKIP_TREES,
+                                              links=met if chains else None)
     for why, real, via in notes:
         what = {"wide": "leads to a folder too wide to make read-only"}.get(
             why, f"has more entries than launch walks for links ({claude_settings.TREE_WALK} "
@@ -953,7 +1378,47 @@ def runs_later_links(entries: Sequence[str], places: Sequence[str], home: str) -
     for real, via in roots:
         if via:
             judge(real, via)
+    for via in met if chains else []:
+        try:
+            w = claude_settings._agent_can_change(
+                os.path.join(os.path.dirname(via), os.readlink(via)), list(places),
+                links_only=True)
+        except OSError:
+            w = via
+        if w:
+            raise LaunchError(GIT_LINK_CHAIN.format(
+                via, w, f"`ln -sfn {_q(os.path.realpath(via))} {_q(via)}`"))
     return out
+
+
+def _way(t: str, places: Sequence[str]) -> List[str]:
+    """The folders between each write place that holds `t` and `t`, outer first (neither the
+    place nor `t`)."""
+    out: List[str] = []
+    for p in places:
+        if t != p and _inside(t, p):
+            rel = os.path.relpath(os.path.dirname(t), p)
+            cur = p
+            for part in [] if rel == "." else rel.split(os.sep):
+                cur = os.path.join(cur, part)
+                if cur not in out:
+                    out.append(cur)
+    return out
+
+
+def pinned_folders(linked: Sequence[str], gits: Sequence[Tuple[str, str]],
+                   places: Sequence[str]) -> List[str]:
+    """The folders a session must not move aside, remove or swap for others, outer first: those
+    between a write place and where a link that runs later leads (`linked`), and each git folder
+    a `.git` file names (git_folders) with the folders on its way. Linux binds each over itself;
+    macOS denies writes to the folder itself (and to the project and `[launch] write_to`
+    folders, which Linux binds as places). A wrapped server's are the same."""
+    named = [gd for gd, entry in gits if gd != entry]
+    out: List[str] = []
+    for t in list(linked) + named:
+        out += [a for a in _way(t, places) if a not in out]
+    out += [gd for gd in named if gd not in out]
+    return sorted(out, key=lambda q: q.count(os.sep))
 
 
 def _ci_rx(name: str) -> str:
@@ -962,26 +1427,257 @@ def _ci_rx(name: str) -> str:
     return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else _rx(c) for c in name)
 
 
-def _placeholders(project: str) -> List[str]:
+# `commondir` in a git folder that only a `.git` file names (a submodule, a worktree): git drops the
+# newlines and reads `.`. The releases up to 0.2.0b3 read at most 4096 bytes and take a longer file
+# as missing, so they still hide the main `.git` above it (with `.` alone they do not). In a `.git`
+# folder it is `.` alone: the doctor (from 0.2.0b2) accepts that, and reports the long one
+_OWN_FOLDER = "." + "\n" * 4096
+
+
+def _placeholders(project: str, gits: Sequence[Tuple[str, str]] = ()) -> List[str]:
     """D15: a missing `.mcp.json` is made as a read-only `{}` placeholder, so bubblewrap can
-    cover it (the folders of the one list are bound as a whole)."""
+    cover it (the folders of the one list are bound as a whole). In each git folder found at the
+    start (`gits`, from `git_dirs_in`), a missing `commondir` (`.`: git's own folder; _OWN_FOLDER),
+    `config.worktree` (empty) and `hooks` (an empty folder) are made too: a session cannot plant
+    them for a `git status` run outside it. Where `commondir` would change what git does, launch
+    has refused to start (commondir_effect). Only in a folder git itself would use: a `.git` file
+    can name any folder. They stay after the session: removing one on the host drops the read-only
+    mount in every other session, which could then plant it."""
+    made = [".mcp.json"] if _make_at(project, ".mcp.json", "{}\n") else []
+    direct = {gd for gd, entry in gits if gd == entry}  # a `.git` folder, not only a file's gitdir
+    for gd, _entry in gits:
+        if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd):
+            continue
+        rel = os.path.relpath(gd, project)
+        made += [os.path.join(rel, n) for n, text, whole in (
+                     ("commondir", ".\n" if gd in direct else _OWN_FOLDER, True),
+                     ("config.worktree", "", False), ("hooks", None, False))
+                 if _make_at(gd, n, text, whole)]
+    return made
+
+
+# why launch does not start where its `commondir` would change what git does (commondir_effect):
+# the setting, the git folder and what git would do; then where to start
+COMMONDIR_WHY = ("launch keeps a read-only `commondir` in each git folder, and with it git {2} "
+                 "({0} is set in {1}/config)")
+COMMONDIR_IGNORES = "can ignore {}, so a commit could record the wrong files"
+COMMONDIR_REFTABLE = "cannot commit to refs in the reftable format"
+COMMONDIR_BARE_STEP = ("start in a clone of that repository, or in a linked worktree of it (a "
+                       "session there can read with git, but not commit)")
+COMMONDIR_TREE_STEP = "start in a clone of that repository"
+COMMONDIR_REFTABLE_STEP = "start in a clone made with `git clone --ref-format=files`"
+COMMONDIR_UNREAD = "launch cannot be certain what git reads in {}/config: {}, then start again"
+COMMONDIR_NO_FILE = "it is no file phiward can read, or larger than 4 MiB; repair it"
+COMMONDIR_LINE = ("line {} is in a form phiward does not read; repair or remove it, or write it as a "
+                  "plain `name = value` line")
+COMMONDIR_NO_VALUE = "{} has no value; give it one, or remove that line"
+COMMONDIR_BOOL = "{} is not a plain boolean; write `true` or `false`"
+COMMONDIR_REFS = ("launch cannot be certain what git does with the refs of {}: extensions.refStorage in "
+                  "its config is not plain `files`; " + COMMONDIR_REFTABLE_STEP)
+GIT_CONFIG_LIMIT = 4 * 1024 * 1024  # a repository with thousands of branches has about 1 MiB
+
+
+def commondir_effect(project: str, gits: Sequence[Tuple[str, str]]) -> str:
+    """Why launch does not start: in a git folder of the project (`gits`, from `git_dirs_in`) its
+    `commondir` would change what git does, or phiward cannot be certain that it does not, with the
+    step; or "". With `commondir` there, git ignores `core.bare` and `core.worktree` of the folder's
+    `config` (not from 2.20 with `extensions.worktreeConfig` on: phiward runs no git, so it does not
+    know the version), and cannot commit to reftable refs. A `core.worktree` that leads to the
+    folder of the `.git` entry (a submodule) is what git uses anyway. A linked worktree's folder
+    has no `config`. No include is followed: git does not either to open a repository."""
+    for gd, entry in gits:
+        if not config._looks_like_git_dir(gd) or not _no_link_on_path(gd):
+            continue
+        # escaped: a session can name a folder, and must not write a line of its own here
+        rel = carryover._esc(os.path.relpath(gd, project))
+        path = os.path.join(gd, "config")
+        if not os.path.lexists(path):
+            continue
+        raw = _read_regular(path, GIT_CONFIG_LIMIT)
+        if raw is None:
+            return COMMONDIR_UNREAD.format(rel, COMMONDIR_NO_FILE)
+        got, line = git_config_values(raw, ("core.bare", "core.worktree", "extensions.refstorage"))
+        if line:
+            return COMMONDIR_UNREAD.format(rel, COMMONDIR_LINE.format(line))
+        is_bare = got.get("core.bare", "false")
+        bare = _GIT_BOOLEANS.get(is_bare and is_bare.lower())
+        if bare is None:
+            return COMMONDIR_UNREAD.format(rel, COMMONDIR_BOOL.format("core.bare"))
+        tree = got.get("core.worktree", "")
+        refs = got.get("extensions.refstorage", "files")
+        if tree is None or refs is None:
+            return COMMONDIR_UNREAD.format(rel, COMMONDIR_NO_VALUE.format(
+                "core.worktree" if tree is None else "extensions.refStorage"))
+        if refs != "files" and not refs.startswith("reftable"):
+            return COMMONDIR_REFS.format(rel)
+        # a path is bytes to git; the values are latin-1 (git_config_values)
+        own = os.path.realpath(os.path.dirname(os.fsencode(entry)))
+        if refs != "files":
+            key, does, step = ("extensions.refStorage", COMMONDIR_REFTABLE, COMMONDIR_REFTABLE_STEP)
+        elif bare:
+            key, does, step = "core.bare", COMMONDIR_IGNORES, COMMONDIR_BARE_STEP
+        elif "core.worktree" in got and own != \
+                os.path.realpath(os.path.join(os.fsencode(gd), tree.encode("latin-1"))):
+            key, does, step = "core.worktree", COMMONDIR_IGNORES, COMMONDIR_TREE_STEP
+        else:
+            continue
+        return COMMONDIR_WHY.format(key, rel, does.format(key)) + "; " + step
+    return ""
+
+
+# git's booleans that need no arithmetic (it takes other numbers too: 2, 0x0, 1k); None: a name
+# alone on its line
+_GIT_BOOLEANS = {None: True, "true": True, "yes": True, "on": True, "1": True,
+                 "false": False, "no": False, "off": False, "0": False, "": False}
+_GIT_SECTION = re.compile(r'\[([A-Za-z0-9.-]+)(?:[ \t]+"((?:[^"\\\n]|\\[^\n])*)")?\]')
+_GIT_KEY = re.compile(r"([A-Za-z][A-Za-z0-9-]*)[ \t]*")
+_GIT_ESCAPES = {"n": "\n", "t": "\t", "b": "\b", '"': '"', "\\": "\\"}
+
+
+def git_config_values(raw: bytes, keys: Collection[str]) -> Tuple[Dict[str, Optional[str]], int]:
+    """({key: its last value}, 0) for those of `keys` that one git config file sets, as
+    `git config --file F --list` reads it: section and name in lower case, the subsection as
+    written, None for a name with no `=`. git reads bytes, so each byte is one character here
+    (latin-1), whatever the locale. Or ({}, the line) where phiward is not certain that every git
+    reads it so: what git refuses, and in a value of `keys` a few forms it takes but that differ
+    between its versions or need more rules (a tab outside quotes, a space before a line that goes
+    on, a lone carriage return)."""
+    if raw.startswith(b"\xef\xbb\xbf"):  # git skips a byte-order mark
+        raw = raw[3:]
+    text = raw.decode("latin-1").replace("\r\n", "\n")
+    out: Dict[str, Optional[str]] = {}
+    section, i = "", 0
+
+    def stop(at: int) -> Tuple[Dict[str, Optional[str]], int]:
+        return {}, text.count("\n", 0, at) + 1
+
+    if "\0" in text:
+        return stop(text.index("\0"))
+    while i < len(text):
+        if text[i] in " \t\n":
+            i += 1
+        elif text[i] in "#;":
+            i = _line_end(text, i)
+        elif text[i] == "[":
+            m = _GIT_SECTION.match(text, i)
+            if not m:
+                return stop(i)
+            section, i = m[1].lower() + ".", m.end()
+            if m[2] is not None:
+                section += re.sub(r"\\(.)", r"\1", m[2]) + "."
+        else:
+            m = _GIT_KEY.match(text, i)
+            if not m or not section:
+                return stop(i)
+            key, i = section + m[1].lower(), m.end()
+            value: Optional[str] = None
+            if text[i:i + 1] == "=":
+                start = i
+                value, i, certain = _git_value(text, i + 1)
+                if value is None or (key in keys and not certain):
+                    return stop(start)
+            elif text[i:i + 1] not in ("", "\n"):
+                return stop(i)
+            if key in keys:
+                out[key] = value
+    return out, 0
+
+
+def _git_value(text: str, i: int) -> Tuple[Optional[str], int, bool]:
+    """The value that starts at `i`, after the `=`, or None where git refuses it; where its line
+    ends; and whether phiward is certain of the value (git_config_values)."""
+    value: List[str] = []
+    certain = True
+    spaces, quoted = "", False  # `spaces`: outside quotes, kept only if more follows
+    while i < len(text) and (quoted or text[i] != "\n"):
+        c = text[i]
+        i += 1
+        if not quoted and c in " \t":
+            spaces += c if value else ""
+            continue
+        if not quoted and c in "#;":
+            return "".join(value), _line_end(text, i), certain
+        if c == "\n":
+            return None, i, False
+        if c == "\r" or "\t" in spaces:
+            certain = False
+        if c == "\\":
+            c = text[i:i + 1]
+            i += 1
+            if c == "\n":
+                certain = certain and not spaces
+                continue
+            if c not in _GIT_ESCAPES:
+                return None, i, False
+            c = _GIT_ESCAPES[c]
+        elif c == '"':
+            quoted, c = not quoted, ""
+        value += [x for x in (spaces, c) if x]
+        spaces = ""
+    return (None if quoted else "".join(value)), i, certain
+
+
+def _line_end(text: str, i: int) -> int:
+    end = text.find("\n", i)
+    return len(text) if end < 0 else end
+
+
+def _make_at(folder: str, name: str, text: Optional[str], whole: bool = False) -> bool:
+    """Make `name` in `folder` (a file holding `text`, or an empty folder for None), by
+    descriptor, never through a link; False when it is there already (another launch made it
+    meanwhile, or the user's own) or it cannot be made; a file whose write fails is removed.
+    With `whole`, the file appears whole or not at all, and under one name only (an empty
+    `commondir`, left by a full disk or a power loss, would stop git; a second name would stay
+    writable): it is written and flushed with no name (O_TMPFILE, Linux), then linked into
+    place, which never replaces one. Where that is refused it is not made."""
     nofollow = os.O_NOFOLLOW | os.O_CLOEXEC
-    # by descriptor, never through a link, and a file another launch made meanwhile is simply
-    # there already (two wrapped MCP servers start at once)
+    # part by part from `/`: a link anywhere on the path, also one swapped in, stops it. O_PATH
+    # (Linux) needs only the right to pass a folder, not to list it (a lab folder on HPC)
+    walk = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | nofollow
+    if not folder.startswith("/"):
+        return False
     try:
-        top = os.open(project, os.O_RDONLY | os.O_DIRECTORY | nofollow)
+        top = os.open("/", walk)
+        for part in [p for p in folder.split("/") if p]:
+            try:
+                nxt = os.open(part, walk, dir_fd=top)
+            finally:
+                os.close(top)
+            top = nxt
     except OSError:
-        return []
+        return False
+    made = False
     try:
-        fd = os.open(".mcp.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o644,
-                     dir_fd=top)
+        if text is None:
+            os.mkdir(name, 0o755, dir_fd=top)
+            return True
+        if whole:
+            tmpfile = getattr(os, "O_TMPFILE", 0)
+            if not tmpfile:
+                return False
+            fd = os.open(".", tmpfile | os.O_WRONLY | os.O_CLOEXEC, 0o644, dir_fd=top)
+        else:
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o644,
+                         dir_fd=top)
+            made = True
+        try:
+            data = text.encode()
+            while data:
+                data = data[os.write(fd, data):]
+            if whole:
+                os.fsync(fd)
+                os.link(f"/proc/self/fd/{fd}", name, dst_dir_fd=top, follow_symlinks=True)
+        finally:
+            os.close(fd)
+        made = False
+        return True
     except OSError:
-        return []
+        return False
     finally:
+        if made:  # this launch made it (O_EXCL), and its write failed
+            with contextlib.suppress(OSError):
+                os.unlink(name, dir_fd=top)
         os.close(top)
-    with os.fdopen(fd, "w") as fh:
-        fh.write("{}\n")
-    return [".mcp.json"]
 
 
 def _open_no_follow(path: str) -> int:
@@ -1125,6 +1821,21 @@ def hidden_view(literal: Sequence[str], patterns: Sequence[str], replaced: Seque
 
     keep_names = {os.path.normpath(x) for x in
                   (named if named is not None else [h for h in literal if h not in may_skip])}
+    seen: Dict[str, Any] = {}
+
+    def listed(d: str) -> List[str]:
+        # each folder is read once: the walk, the cost the shrink counts and the view all come
+        # from that one listing, so an entry another process makes meanwhile is not in the view,
+        # and one it removes only lowers the cost (the final check still refuses a view over
+        # its limit, as when a removed entry comes back before the view is made)
+        if d not in seen:
+            try:
+                seen[d] = os.listdir(d)
+            except OSError as exc:
+                seen[d] = exc
+        if isinstance(seen[d], OSError):
+            raise seen[d]
+        return list(seen[d])
     named_dirs: Set[str] = set()  # folded folders that hold a hidden path whose name must not show
     for h in literal:
         h = os.path.normpath(h)
@@ -1150,7 +1861,7 @@ def hidden_view(literal: Sequence[str], patterns: Sequence[str], replaced: Seque
                     continue
                 chain(base)
                 try:
-                    names = [n for n in os.listdir(base) if pathmatch.match_part(part, n) or
+                    names = [n for n in listed(base) if pathmatch.match_part(part, n) or
                              fold(n) == fold(part)]
                 except OSError:
                     if pathmatch.WILD.search(part) and pat not in soft:
@@ -1170,11 +1881,12 @@ def hidden_view(literal: Sequence[str], patterns: Sequence[str], replaced: Seque
                             wild.add(fold(base))  # a hidden name a wildcard chose
             level = nxt
     whole: Set[str] = set()  # folded split folders shown whole: too many entries to rebuild
-    ops = _view_ops(split, hidden, whole, under_replaced, fold)
+    ops = _view_ops(split, hidden, whole, under_replaced, fold, listed)
     total = sum(_OP_ARGS[o[0]] for o in ops)
     if total > limit:
-        whole = _shrink(split, hidden, under_replaced, fold, wild | named_dirs, total, limit)
-        ops = _view_ops(split, hidden, whole, under_replaced, fold)
+        whole = _shrink(split, hidden, under_replaced, fold, wild | named_dirs, total, limit,
+                        listed)
+        ops = _view_ops(split, hidden, whole, under_replaced, fold, listed)
         if sum(_OP_ARGS[o[0]] for o in ops) > limit:
             crowded = any(f in named_dirs or f in wild for f in split)
             raise LaunchError(f"the protected paths need more than {limit} mount arguments in the "
@@ -1188,7 +1900,8 @@ def hidden_view(literal: Sequence[str], patterns: Sequence[str], replaced: Seque
 
 
 def _shrink(split: Dict[str, str], hidden: Dict[str, str], under_replaced: Callable[[str], bool],
-            fold: Callable[[str], str], never: Set[str], total: int, limit: int) -> Set[str]:
+            fold: Callable[[str], str], never: Set[str], total: int, limit: int,
+            listed: Callable[[str], List[str]]) -> Set[str]:
     """The split folders to show whole so the view fits in `limit` arguments: those that save
     the most first. A folder's own mounts depend only on whether it and its parent are shown
     whole (`_view_ops`), so each choice changes the savings of its parent and children only."""
@@ -1216,7 +1929,7 @@ def _shrink(split: Dict[str, str], hidden: Dict[str, str], under_replaced: Calla
             kids[p].append(f)
         own[f] = masks[f] = 0
         try:
-            names = os.listdir(x)
+            names = listed(x)
             listable[f] = True
         except OSError:
             listable[f] = False
@@ -1226,7 +1939,8 @@ def _shrink(split: Dict[str, str], hidden: Dict[str, str], under_replaced: Calla
             fc = fold(c)
             if fc in hidden:
                 masks[f] += 1
-            elif not (fc in split or under_replaced(c) or (x == "/" and n in ("proc", "dev"))):
+            elif not (fc in split or under_replaced(c) or (x == "/" and n in ("proc", "dev"))) \
+                    and os.path.lexists(c):  # as `_view_ops` counts: one gone is not rebuilt
                 own[f] += 1
     whole: Set[str] = set()
 
@@ -1263,13 +1977,18 @@ def _shrink(split: Dict[str, str], hidden: Dict[str, str], under_replaced: Calla
 
 def _view_ops(split: Dict[str, str], hidden: Dict[str, str], whole: Set[str],
               under_replaced: Callable[[str], bool],
-              fold: Callable[[str], str]) -> List[Tuple[str, ...]]:
-    """The mount operations of `hidden_view`, with the folders in `whole` shown whole."""
+              fold: Callable[[str], str],
+              listed: Callable[[str], List[str]]) -> List[Tuple[str, ...]]:
+    """The mount operations of `hidden_view`, with the folders in `whole` shown whole.
+    `listed`: the folder's names as `hidden_view` read them."""
     ops: List[Tuple[str, ...]] = []
+    kids: Dict[str, List[Tuple[str, str]]] = {}  # folded folder -> its split entries, sorted
+    for f, x in sorted(split.items()):
+        kids.setdefault(os.path.dirname(f), []).append((f, x))
 
     def emit(d: str, inside_whole: bool = False) -> None:
         try:
-            names = sorted(os.listdir(d))
+            names = sorted(listed(d))
             listable = fold(d) not in whole
         except OSError:
             names, listable = [], False
@@ -1278,15 +1997,15 @@ def _view_ops(split: Dict[str, str], hidden: Dict[str, str], whole: Set[str],
             # only what is known, and mask the hidden entries that exist
             if not inside_whole:
                 ops.append(("bind", d))
-            for f, x in sorted(split.items()):
+            for f, x in kids.get(fold(d), []):
                 # a hidden folder that is also split (a pattern walks it) is masked below,
                 # not rebuilt: nothing of it shows
-                if x != d and os.path.dirname(f) == fold(d) and f not in hidden:
+                if x != d and f not in hidden:
                     emit(os.path.join(d, os.path.basename(x)), True)
             # every entry whose folded name is hidden, by the name it has on disk (a case or
             # Unicode form other than the one written): as hidden as in a rebuilt folder
             try:
-                on_disk = [os.path.join(d, n) for n in sorted(os.listdir(d))
+                on_disk = [os.path.join(d, n) for n in sorted(listed(d))
                            if fold(os.path.join(d, n)) in hidden]
             except OSError:  # cannot be listed: the names as written
                 on_disk = [os.path.join(d, os.path.basename(x)) for f, x in sorted(hidden.items())
@@ -1342,17 +2061,20 @@ def bwrap_tool_args(cfg: config.Config, places: Sequence[str], project: str,
                          "entries masked; a protected entry made or replaced in them during the "
                          "session is not hidden\n")
     tops = [project] + ([] if server else [t for t in listed if t != project])
-    gits: List[Tuple[str, str]] = []
+    gits, git_linked = git_folders(tops, places, _real_home(env), server, "linux")
     later: List[str] = []
     for top in tops:
-        gits += [g for g in git_dirs_in(top) if g not in gits]
         later += [e for e in runs_later_in(top) if e not in later]
     linked = runs_later_links(later, places, _real_home(env))
+    linked += [t for t in git_linked if t not in linked]
     guards = confine._spellings(config.guard_files(env))
     # a descriptor for every bind except the view's (those are named, below): the places, the
     # tool's /tmp, what runs later and where its links lead, the git control files and the
     # guard files
-    _raise_fd_limit(len(places) + 3 + len(gits) * (len(GIT_CONTROL) + 1) +
+    # a folder on the way from a write place to where a git control link leads, and a git folder
+    # a `.git` file names, with the folders on its way: bound over themselves (below)
+    pinned = pinned_folders(linked, gits, places)
+    _raise_fd_limit(len(places) + 3 + len(gits) * (len(GIT_CONTROL) + 1) + len(pinned) +
                     len(later) + len(linked) + len(guards) + 64)
 
     def bind(path: str, ro: bool, dest: Optional[str] = None) -> None:
@@ -1412,13 +2134,17 @@ def bwrap_tool_args(cfg: config.Config, places: Sequence[str], project: str,
     # files that run code later, by descriptor, read-only: what other tools run later, as a whole
     # (top and nested, as they are at the start; one that is a link is not bound, where it leads
     # is), and the git control files (a wrapped MCP server: the whole git folder)
+    # the pinned folders, each over itself, outer first: a session cannot move one aside and make
+    # another of that name (a mount point cannot be renamed)
+    for a in sorted(pinned, key=lambda q: q.count("/")):
+        if os.path.isdir(a) and _no_link_on_path(a):
+            bind(a, False)
     for q in later:
         if _no_link_on_path(q):
             bind(q, True)
     for t in linked:
         if not os.path.lexists(t):
-            raise LaunchError(f"a link in the project leads to {t}, which does not exist, so "
-                              "it cannot be made read-only; make it or replace the link")
+            raise LaunchError(LINK_MISSING.format(t))
         bind(t, True)
     for gd, entry in gits:
         if _no_link_on_path(entry):
@@ -1583,7 +2309,7 @@ for c in close:
 # helper: the profile lets the tool reach the proxy's one port directly
 relay = os.environ.pop("PHIWARD_PROXY_RELAY", "")
 if relay:
-    import socket, threading
+    import select, socket, threading
     rport, _, rfd = relay.partition(":")
     try:
         ctl = socket.socket(fileno=int(rfd))
@@ -1608,9 +2334,20 @@ if relay:
             os.closerange(keep[1] + 1, 65536)
             asking = threading.Lock()
 
-            def pump(a, b):
+            def pump(a, b, proxy=None):
+                # a to b until a ends; with `proxy` (the pair's end), also until the proxy
+                # closes its end (a hang-up), so its slot comes back while the tool keeps its
+                # socket: a half-close from the proxy keeps the tunnel
+                if proxy is not None:
+                    watch = select.poll()
+                    watch.register(a, select.POLLIN)
+                    watch.register(proxy, 0)  # a hang-up is always reported
                 try:
                     while True:
+                        if proxy is not None and any(
+                                fd == proxy.fileno() and ev & (select.POLLHUP | select.POLLERR)
+                                for fd, ev in watch.poll()):
+                            break
                         d = a.recv(65536)
                         if not d:
                             break
@@ -1641,13 +2378,25 @@ if relay:
                 u = socket.socket(fileno=fds[0])
                 t = threading.Thread(target=pump, args=(u, c), daemon=True)
                 t.start()
-                pump(c, u)
+                pump(c, u, u)
                 t.join()
                 c.close()
                 u.close()
+            # at most 64 connections at once, as the proxy (netproxy.MAX_CONNECTIONS); one more
+            # is closed, not queued
+            slots = threading.BoundedSemaphore(64)
+
+            def held(c):
+                try:
+                    serve(c)
+                finally:
+                    slots.release()
             while True:
                 c, _ = ls.accept()
-                threading.Thread(target=serve, args=(c,), daemon=True).start()
+                if not slots.acquire(blocking=False):
+                    c.close()
+                    continue
+                threading.Thread(target=held, args=(c,), daemon=True).start()
         finally:
             os._exit(0)
     ls.close()
@@ -1814,38 +2563,60 @@ except OSError as e:
 
 
 
-def _git_snapshot(project: str, limit: int = 20000) -> Dict[str, str]:
-    """The git control files of every git folder in the project: content hashes, with links
-    recorded and never followed, only below folders with no link on their path, at most
-    `limit` entries."""
+def _git_snapshot(project: str, within: Sequence[str],
+                  notes: List[str]) -> Dict[str, str]:
+    """The git control files of every git folder in the project, and of one its `.git` file
+    names in `within` (a `[launch] write_to` folder, where launch makes no placeholders), as
+    git_walk finds them, never an object, LFS or annex store: content hashes, with links
+    recorded and never followed, only below folders with no link on their path. At most
+    TREE_WALK entries for each git folder; where one stops there, `notes` says so."""
     out: Dict[str, str] = {}
-    for gd, entry in git_dirs_in(project):
-        for q in [entry] + [os.path.join(gd, c) for c in GIT_CONTROL]:
-            if len(out) >= limit or not os.path.lexists(q):
-                continue
-            if not _no_link_on_path(os.path.dirname(q)):
-                out[q] = "link on the path"
-                continue
-            if os.path.islink(q):
-                out[q] = "link:" + os.readlink(q)
-                continue
-            if os.path.isdir(q) and q != entry:
-                for dirpath, dirs, files in os.walk(q, followlinks=False):
-                    for n in dirs + files:
-                        if len(out) >= limit:
-                            break
-                        x = os.path.join(dirpath, n)
-                        out[x] = _digest(x)
-            elif os.path.isfile(q):
-                out[q] = _digest(q)
+    gits = git_dirs_in(project, within=within)
+    count: Dict[str, int] = {}
+
+    def put(gd: str, q: str, value: str) -> bool:
+        count[gd] = count.get(gd, 0) + 1
+        if count[gd] > claude_settings.TREE_WALK:
+            note = GIT_REPORT_WIDE.format(gd, claude_settings.TREE_WALK)
+            if note not in notes:
+                notes.append(note)
+            return False
+        out[q] = value
+        return True
+
+    # each `.git` file or link, also one whose gitdir is outside `within`, missing or not a
+    # gitdir line, and a second name of a git folder (git_walk takes each git folder once)
+    for gd, entry in gits:
+        if os.path.islink(entry) or not os.path.isdir(entry):
+            put(gd, entry, _digest(entry))
+    folders: List[Tuple[str, str]] = []
+    for kind, gd, q in git_walk(gits):
+        if kind == "wide":
+            note = GIT_REPORT_WIDE.format(gd, claude_settings.TREE_WALK)
+            if note not in notes:
+                notes.append(note)
+        elif kind == "git":
+            continue
+        elif not _no_link_on_path(os.path.dirname(q)):
+            put(gd, q, "link on the path")
+        elif kind != "entry" or os.path.islink(q) or not os.path.isdir(q):
+            put(gd, q, _digest(q))
+        else:
+            folders.append((gd, q))
+    for gd, q in folders:  # after every single entry, so a full folder cannot hide one
+        if put(gd, q, "dir"):
+            for dirpath, dirs, files in os.walk(q, followlinks=False):
+                if not all(put(gd, os.path.join(dirpath, n),
+                               _digest(os.path.join(dirpath, n))) for n in dirs + files):
+                    break
     return out
 
 
-def _git_snapshots(tops: Sequence[str]) -> Dict[str, str]:
+def _git_snapshots(tops: Sequence[str], notes: List[str]) -> Dict[str, str]:
     """`_git_snapshot` of the project and each `[launch] write_to` folder, as one."""
     out: Dict[str, str] = {}
     for top in tops:
-        out.update(_git_snapshot(top))
+        out.update(_git_snapshot(top, tops, notes))
     return out
 
 
@@ -2032,7 +2803,12 @@ def _read_regular(path: str, cap: int, whole: bool = True) -> Optional[bytes]:
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None
-        data = os.read(fd, cap + 1)
+        data = b""
+        while len(data) <= cap:  # one read may give less (a network file system)
+            more = os.read(fd, cap + 1 - len(data))
+            if not more:
+                break
+            data += more
     except OSError:
         return None
     finally:
@@ -2069,6 +2845,12 @@ def _native_version(real: str, env: Optional[Dict[str, str]]) -> Optional[Tuple[
         out = ""
     m = re.match(r"\s*(\d+)\.(\d+)\.(\d+) \(Claude Code\)", out)
     return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def hook_roots(cfg: config.Config) -> str:
+    """`PHIWARD_HOOK_ROOTS`: the roots the fast hook refuses (fasthook), as the masking check
+    hands them to it too."""
+    return json.dumps(sorted(set(cfg.all_roots)))
 
 
 def claude_version_problem(tool: str, places: Sequence[str],
@@ -2177,9 +2959,43 @@ def base_url_refusal(url: str, allow: Sequence[str]) -> str:
             f"on public addresses and listed private ranges: {step}")
 
 
-def _start_proxy(cfg: config.Config, env: Dict[str, str], pair: bool = False) -> "netproxy.Proxy":
+MODEL_HOST = "api.anthropic.com:443"  # Claude Code's model provider without ANTHROPIC_BASE_URL
+
+
+def proxy_hosts(cfg: config.Config, env: Dict[str, str], claude: bool) -> Optional[List[str]]:
+    """The hosts the session's proxy allows, as `[network] allowed_domains` entries: None without
+    `[network] limit` (no list); else the user config's list, the same one Mode A writes, and
+    for Claude Code its model provider's host (ANTHROPIC_BASE_URL's host and port, else
+    MODEL_HOST)."""
+    if not cfg.network_limit:
+        return None
+    hosts = list(cfg.allowed_domains)
+    if claude:
+        from urllib.parse import urlsplit  # parsing only
+        model = MODEL_HOST
+        try:
+            u = urlsplit((env.get("ANTHROPIC_BASE_URL") or "").strip())
+            host = (u.hostname or "").lower().rstrip(".")
+            if host:
+                host = f"[{host}]" if ":" in host else host
+                model = f"{host}:{u.port or 443}"
+        except ValueError:
+            pass  # base_url_refusal stops such a start
+        if config.domain_problem(model):
+            raise LaunchError(f"ANTHROPIC_BASE_URL ({_shown_url(env.get('ANTHROPIC_BASE_URL', ''))}) "
+                              "names a host that [network] allowed_domains cannot hold, so "
+                              "under [network] limit the session could not reach its model: "
+                              "use the host's DNS name, or run Claude Code in Mode A")
+        if model not in hosts:
+            hosts.append(model)
+    return hosts
+
+
+def _start_proxy(cfg: config.Config, env: Dict[str, str], claude: bool,
+                 pair: bool = False) -> "netproxy.Proxy":
     try:
-        return netproxy.start(env, cfg.launch_private_networks, pair)
+        return netproxy.start(env, cfg.launch_private_networks, pair,
+                              proxy_hosts(cfg, env, claude))
     except netproxy.ProxyError as exc:
         raise LaunchError(f"the session's network proxy cannot start: {exc}") from None
 
@@ -2200,10 +3016,10 @@ def _scan_tops(cfg: config.Config, project: str, listed: Sequence[str]) -> None:
     done: Dict[str, List[projectscan.Result]] = {t: [] for t in tops}
 
     def judged(top: str, r: projectscan.Result) -> projectscan.Result:
+        where = "" if top == project else f" in {top}"
         if r.error:
-            raise LaunchError("the project scan could not run; run phiward doctor")
+            raise LaunchError(f"the project scan could not run{where}; run phiward doctor")
         if r.hits:
-            where = "" if top == project else f" in {top}"
             raise LaunchError(f"the project scan found {projectscan.found_text(r)}{where}: "
                               + SCAN_FIX)
         done[top].append(r)
@@ -2266,6 +3082,9 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
     kind, what = _folder_checks(project, cfg, env)
     if kind:
         raise LaunchError(folder_step(kind, what, env))
+    why = config.spool_problem(cfg, env)
+    if why:
+        raise LaunchError(SPOOL_STEP.format(config.spool_dir(env), why))
     # the `[launch] write_to` folders, and the project scan of them all: not for a wrapped MCP
     # server, which writes only its own folder (not the agent's project)
     listed: List[str] = []
@@ -2280,6 +3099,12 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         if info is not None:
             info["write_to"], info["notes"] = list(listed), notes
         _scan_tops(cfg, project, listed)
+    why = gateway_program_place(project, listed, env, cfg)
+    if why:
+        raise LaunchError(why)
+    note = gateway_note(cfg)
+    if note:
+        sys.stderr.write(f"phiward launch: NOTE: {note}\n")
     if project in cfg.no_phi_folders:  # Mode A's opt-out; launch stays all or nothing
         sys.stderr.write("phiward launch: NOTE: the operator lists this folder in [no_phi] "
                          "folders; launch confines it all the same (plain claude here is "
@@ -2305,11 +3130,16 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
     run = os.path.join(folder, carryover.RUNS, time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(4))
     store = store if store is not None else carryover.Store(adapter.name, _real_home(env))
     try:
-        for line in store.start(folder, run, memory, adapter.turn_own_sandbox_off,
-                                transcripts if cfg.launch_keep_transcripts else ""):
-            sys.stderr.write(line + "\n")
+        store.start(folder, run, memory, adapter.turn_own_sandbox_off,
+                    transcripts if cfg.launch_keep_transcripts else "")
     except (carryover.CarryoverError, OSError, RecursionError) as exc:
         raise LaunchError(f"carry-over: {exc}")
+    finally:  # a refused start too: it may have finished an earlier session
+        try:
+            for line in store.said:
+                sys.stderr.write(line + "\n")
+        except (OSError, ValueError):  # the terminal is gone: the report still has them
+            pass
     if listed:
         # the record of the write set, in runs/ (no session writes there): a session that does
         # not finish is named with its folders at the next start (carryover._clean_runs)
@@ -2348,7 +3178,10 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         child_env[adapter.config_env] = os.path.join(run, "config")
         if adapter.name == "claude":
             child_env["CLAUDE_CODE_TMPDIR"] = tmp
-    child_env["PHIWARD_HOOK_ROOTS"] = json.dumps(sorted(set(cfg.all_roots)))
+    child_env["PHIWARD_HOOK_ROOTS"] = hook_roots(cfg)
+    # the folders whose files that run later are read-only (the profile's tops): where the hook
+    # after a refused call looks for such a name
+    child_env["PHIWARD_HOOK_TOPS"] = json.dumps([project] + [t for t in listed if t != project])
     child_env["PHIWARD_LAUNCH_DEPTH"] = str(int(env.get("PHIWARD_LAUNCH_DEPTH", "0") or 0) + 1)
     if transcripts:  # set last: an operator's own value (it passes CLAUDE_) never wins
         child_env["CLAUDE_CODE_PROJECT_DIR_NAME"] = transcripts
@@ -2379,7 +3212,7 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         # the session's own run folder: a launch inside the session checks it (already_confined)
         child_env["PHIWARD_RUN"] = run
         _make_folders(project, [".claude"])
-        proxy = _start_proxy(cfg, env)
+        proxy = _start_proxy(cfg, env, claude)
         try:
             child_env.update(_proxy_env(proxy.url()))
             child_env.pop("PHIWARD_PROXY_RELAY", None)  # no relay on macOS
@@ -2418,14 +3251,19 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         for k in ("TMPDIR", "TMUX_TMPDIR", "CLAUDE_CODE_TMPDIR"):
             if k in child_env:
                 child_env[k] = "/tmp"
+        # a wrapped MCP server's git folders are bound read-only as a whole: nothing to make there
+        gits = [] if server else git_dirs_in(project)
+        why = commondir_effect(project, gits)
+        if why:
+            raise LaunchError(why)
         made = _make_folders(project, MADE_ON_LINUX)
         if made:
             sys.stderr.write("phiward launch: made empty, read-only folders in the project: "
                              f"{', '.join(made)}\n")
-        made = _placeholders(project)
+        made = _placeholders(project, gits)
         if made:
             sys.stderr.write("phiward launch: made read-only placeholders in the project: "
-                             f"{', '.join(made)}\n")
+                             f"{carryover._esc(', '.join(made))}\n")
         # unix sockets: Landlock where the kernel can tell the session's own from those
         # outside (ABI 9); below it, Claude Code's own sandbox blocks them for Bash, and a tool
         # without one cannot make any
@@ -2446,7 +3284,7 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
             unix = "deny"
         # the session reaches the proxy through the relay on its own 127.0.0.1, which asks for
         # each connection on its end of the proxy's socket pair (no socket with a path)
-        proxy = _start_proxy(cfg, env, pair=True)
+        proxy = _start_proxy(cfg, env, claude, pair=True)
         opened: List[int] = []  # every descriptor made here: closed with the proxy on a refusal
         try:
             relay = netproxy.random_port()
@@ -2602,6 +3440,15 @@ def _launch(tool: str, memory: bool, rest: List[str], env: Dict[str, str], run: 
     if report and not _write_report(report, run.data(None)):
         run.say("phiward launch: the report cannot be written; nothing runs")
         return 2
+    if not server and int(env.get("PHIWARD_LAUNCH_DEPTH", "0") or 0) == 0:
+        # the operator's own CLAUDE_CONFIG_DIR, for the gateway (a broker started from an older
+        # login service does not know it); never an MCP entry's, whose env the project writes.
+        # Not $HOME/.claude of a job's own HOME: the tool's folder here is launch's own
+        try:
+            _record_config_dir(env, own_home=False)
+        except RecordError as exc:
+            run.say(f"phiward launch: {exc}; nothing runs")
+            return 126
     store = carryover.Store(adapter.name, _real_home(env))
     folder = tool_folder(adapter, env)
     info: Dict[str, Any] = {}
@@ -2609,6 +3456,7 @@ def _launch(tool: str, memory: bool, rest: List[str], env: Dict[str, str], run: 
         cmd, child_env, fds, project, ready, proxy = build(rest, os.getcwd(), env, adapter,
                                                            memory, store, server, info)
     except (LaunchError, confine.ConfineError, OSError, RecursionError) as exc:
+        run.notes += info.get("notes", []) + store.said  # printed by `build`
         run.say(f"phiward launch: {exc}; nothing runs")
         if store.run:  # only a session this launcher built: closed, it never ran
             try:
@@ -2618,7 +3466,7 @@ def _launch(tool: str, memory: bool, rest: List[str], env: Dict[str, str], run: 
                 pass
         return 127 if isinstance(exc, ToolNotFound) else 126
     run.write_to = list(info.get("write_to", []))
-    run.notes += info.get("notes", [])
+    run.notes += info.get("notes", []) + store.said
     if store.run:
         run.record = (folder, store.run)  # moved away by `_end`, after the final report
     try:
@@ -2660,7 +3508,8 @@ def _run_tool(cmd: List[str], child_env: Dict[str, str], fds: List[int], project
     import signal
     tops = [project] + [t for t in listed if t != project]
     linux = sys.platform.startswith("linux")
-    git_before = _git_snapshots(tops) if linux else {}
+    git_notes: List[str] = []
+    git_before = _git_snapshots(tops, git_notes) if linux else {}
     before = [carryover.project_state(t) for t in tops]
     try:
         ready()  # last, so the host has the least time to change what was checked
@@ -2705,9 +3554,10 @@ def _run_tool(cmd: List[str], child_env: Dict[str, str], fds: List[int], project
             # not a run folder a later session reads
             try:
                 run.carryover = store.end(folder)
-            except Exception as exc:  # the session stays open: the next start tries again
+            except Exception as exc:  # the record stays: the next start reads it
                 run.carryover = [f"phiward launch: carry-over did not finish ({exc}); the next "
-                                 "launch tries again before the tool starts"]
+                                 "launch finishes it, or says that this session's changes to "
+                                 "instructions and settings may not all have been kept"]
             lines: List[str] = []
             for top, b in zip(tops, before):
                 changes = carryover.project_changes(b, carryover.project_state(top), top)
@@ -2722,10 +3572,10 @@ def _run_tool(cmd: List[str], child_env: Dict[str, str], fds: List[int], project
                 lines += carryover.project_report(changes, top)
             for line in run.carryover + lines:
                 run.say(line)
-        git_after = _git_snapshots(tops) if linux else {}
+        git_after = _git_snapshots(tops, git_notes) if linux else {}
         run.git = sorted(k for k in set(git_before) | set(git_after)
                          if git_before.get(k) != git_after.get(k))
-        for line in _git_lines(run.git) + WALK_NOTES:
+        for line in _git_lines(run.git) + git_notes + WALK_NOTES:
             run.say(line)
         # sandbox-exec fails at the start; a session that ends with an error later gets no hint
         if code and quick and cmd[:2] == [confine.SANDBOX_EXEC, "-f"]:

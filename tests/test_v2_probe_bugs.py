@@ -55,11 +55,23 @@ def test_the_status_records_the_spool(tree, monkeypatch):
     assert brk._status()["spool"] == str(tree / "sp")
 
 
-def test_doctor_names_a_broker_on_another_spool(tree, broker, tmp_path):
+def test_doctor_names_a_broker_on_another_spool(tree, broker, tmp_path, monkeypatch, capsys):
     spool = os.environ["PHIWARD_SPOOL"]
-    out = _doctor(tree / "repo", PHIWARD_SPOOL=str(tmp_path / "other-spool"))
+    other = str(tmp_path / "other-spool")
+    out = _doctor(tree / "repo", PHIWARD_SPOOL=other)
     assert "NOT RUNNING" in out
-    assert spool in out and "PHIWARD_SPOOL" in out, out
+    assert "another spool" in out and "PHIWARD_SPOOL" in out, out
+    # doctor's output may reach the model: the spool paths only with --show-paths
+    assert spool not in out and other not in out, out
+    from helpers import Tty
+    from phiward import doctor
+    monkeypatch.setenv("PHIWARD_SPOOL", other)
+    monkeypatch.setattr(sys, "stdin", Tty())
+    monkeypatch.chdir(tree / "repo")
+    capsys.readouterr()
+    doctor.main(["--show-paths"])
+    shown = capsys.readouterr().out
+    assert spool in shown and other in shown, shown
 
 
 def test_doctor_names_both_configs(tree, broker, tmp_path):
@@ -121,9 +133,9 @@ def test_program_path_is_the_running_broker_s(tree, monkeypatch):
     monkeypatch.setattr(brk, "command_env", lambda: {"PATH": "/usr/bin:/bin"})
     brk.write_status()
     monkeypatch.setattr(brk, "command_env", lambda: {"PATH": "/this/process/bin"})
-    assert brk.program_path() == "/this/process/bin"  # no heartbeat: no broker runs
+    assert brk.broker_path() == ("/this/process/bin", "shell")  # no heartbeat: no broker runs
     (spool / "broker.alive").write_text("")
-    assert brk.program_path() == "/usr/bin:/bin"
+    assert brk.broker_path() == ("/usr/bin:/bin", "here")
 
 
 def test_the_broker_s_path_keeps_only_safe_folders(tree, monkeypatch):
@@ -137,8 +149,10 @@ def test_the_broker_s_path_keeps_only_safe_folders(tree, monkeypatch):
     monkeypatch.setattr(brk, "command_env", lambda: {"PATH": f"{shared}:/usr/bin:relative"})
     brk.write_status()
     (spool / "broker.alive").write_text("")
-    assert brk.program_path() == "/usr/bin"
+    # the PATH as the broker searches it (it filtered its own at its start: command_env), so
+    # pin approves what the broker runs; never another filter in the reader's folder
+    assert brk.broker_path() == (f"{shared}:/usr/bin:relative", "here")
     os.chmod(config.status_path(), 0o644)  # not the broker's own private file any more
     monkeypatch.setattr(brk, "command_env", lambda: {"PATH": "/this/process/bin"})
-    assert brk.program_path() == "/this/process/bin"
+    assert brk.broker_path() == ("/this/process/bin", "shell")  # its file is not trusted
     assert st_.S_IMODE(os.stat(config.status_path()).st_mode) == 0o644

@@ -7,12 +7,14 @@ digits drawn with `secrets` from the codes not used yet, so neither an ID nor it
 file decides its code. The key (ID -> code) is kept in `~/.phiward/backups/keys/NAME.tsv`, below
 a folder that every session, launch and gateway command has hidden from install on; it is only
 ever appended to. The output is a new file inside a protected root of the user config: the agent
-reads it through `phiward run`, masked, and every code passes the sanitizer in force unchanged.
+reads it through `phiward run`, masked. Every new code passes the sanitizer in force unchanged; a
+code reused from the key that it now masks is kept, and the run warns.
 
 Only the operator runs it, in a terminal: it refuses without one, and the hook refuses it as an
-agent command. Its messages never name a cell, a key line, a header or a path, and on success
-give the row count only (a JSON run gives none; the agent may read the operator's terminal, and
-counts of new or known IDs would confirm guessed IDs).
+agent command. Its messages never name a cell, a header or a path, and on success give the
+row count only (a JSON run gives none; the agent may read the operator's terminal, and counts of
+new or known IDs would confirm guessed IDs). The one exception is the warning for reused codes
+the sanitizer masks: it names their key lines, never a code or an ID.
 """
 
 import csv
@@ -77,6 +79,10 @@ The key: ~/.phiward/backups/keys/NAME.tsv (ID, a tab, the code). No agent sessio
 gateway command can read or write it. Keep a backup of it where no agent can reach it: a lost
 key cannot be rebuilt, and new runs give new codes. A code is `PREFIX` and 4 digits, so a key
 holds at most 9999 IDs. The same ID gets the same code in every table coded with one key.
+An old code stays even when the sanitizer in force now masks it (a rule or a names file added
+later): the agent sees it masked, and the run warns, naming the lines of the key that hold
+those codes (never a code or an ID). The check reads each code alone. Change that rule, or
+start a new key.
 
 The kinds (the extensions decide; the content must fit them):
 - .tsv, .csv; .txt, read as a TSV, with 2 or more columns (free text is refused);
@@ -122,7 +128,10 @@ The kinds (the extensions decide; the content must fit them):
   matter, an HTML comment) is free text, refused. A line with a backslash or a backtick (an
   escaped pipe, a code span), with <, [ or ] (inline HTML, a link, an image), or a second
   alignment row (two tables need a blank line between them) is refused, and so is a header
-  with emphasis or an entity (**id**, _mrn_, &#95;). Each table follows the table rules
+  with emphasis or an entity (**id**, _mrn_, &#95;; an _ between two letters or digits,
+  also a lone _ beside a combining mark such as an accent written as a second character, is
+  not emphasis; in a header, lone means the only _ of its row). Each table
+  follows the table rules
   with the names of --columns, --drop and --keep that its header holds; each name is in
   some table, and one ID gets one code in all of them. The body rows of a table with a
   coded column are shuffled; the header and the alignment row are kept. For the scan, each
@@ -147,9 +156,14 @@ The rules:
 - Every column whose header looks like an identifier (the built-in list and [sanitize]
   id_columns) is named in --columns, --drop or --keep. A header the sanitizer would mask is
   refused. A cell's ID is the cell without outer spaces; an empty cell stays empty; a cell
-  with an invisible format character is refused. Two IDs that are the same once normalized
-  as the scan below reads them (P-1, p-1, a full-width P, an en dash; FAKE%2DPT-0001,
-  FAKE PT 0001 for FAKE-PT-0001; not FAKE-PT-00011), in IN or in IN and the key, are
+  with a control character, a line or paragraph separator (U+2028, U+2029), an invisible
+  mark (a format character, a variation selector, a Hangul filler) or escapes or entities
+  nested more than 4 deep is refused: remove it first (for an ID the key already holds with
+  the mark, start a new key). In Markdown, a
+  cell to code with emphasis or an HTML entity is refused.
+  Two IDs that are the same once normalized as the scan below reads them (P-1, p-1, a
+  full-width P, an en dash; FAKE%2DPT-0001, FAKE PT 0001 for FAKE-PT-0001; 999**0005** for
+  9990005, as a Markdown copy reads it; not FAKE-PT-00011), in IN or in IN and the key, are
   refused: make them one first. A key that already holds two such IDs cannot code either
   again: start a new key. No field of the output (a
   cell, a header, the kept # line, the codes too) may hold an ID of a coded column or of
@@ -159,12 +173,19 @@ The rules:
   letter also with every character but letters and digits removed (FAKE PT 0001,
   FAKE.PT.0001 for FAKE-PT-0001); one of 5 or more digits as a whole run of digits; a
   shorter one with a letter as a whole word; a shorter one of digits only as the whole
-  field. Drop such a column or clean it first. Run it from the folder of the
-  project whose agent will read the copy (its sandbox settings name the places refused).
+  field. No field may hold, also once its escapes are decoded (%E2%80%8D), a control
+  character other than a tab or a line break, or an invisible mark (a format character, a
+  variation selector, a Hangul filler): a reader may take a mark for an edge where the scan
+  reads nothing (999%30002<mark>7). In a body cell or a JSON value, marks right beside an
+  emoji or a symbol pass (a heart with its variation selector, a family emoji, a keycap, a
+  flag). Escapes still changing after 4 rounds are refused too. Drop such a column or clean
+  it first. Run it from the folder of the project whose agent will read the copy (its
+  sandbox settings name the places refused).
 - OUT is a new file of the same kind as IN (the same extensions), inside a protected root of
   your user config and outside every write_to folder (never replaced, mode 0600).
-- Messages never name a cell, a header, a key path, a path or a key line; a run reports the
-  row (or VCF record) count only, and a JSON run no count.
+- Messages never name a cell, a header, a key path or a path; a run reports the row (or VCF
+  record) count only, and a JSON run no count. Only the warning for reused codes the sanitizer
+  masks names key lines (never a code or an ID).
 """
 
 PREFIX = re.compile(r"[A-Z]{1,3}")
@@ -205,7 +226,9 @@ MD_MARKS = re.compile(r"[*_~]")  # the marks of emphasis and strike-through
 # twin rule only (one table with the sanitizer's form, `inventory.normalize`)
 DASHES = inventory.DASHES
 ROUNDS = 4  # rounds of normalizing and decoding escapes, at most
-MD_MARKUP = re.compile(r"[*~]|(?<![0-9A-Za-z])_|_(?![0-9A-Za-z])")  # emphasis: not in a header
+# emphasis: not in a header. `_` between two letters or digits of any script is not emphasis
+# (CommonMark: no intraword `_`); `[^\W_]` is a letter or a digit
+MD_MARKUP = re.compile(r"[*~]|(?<![^\W_])_|_(?![^\W_])")
 
 
 class Refused(Exception):
@@ -505,6 +528,7 @@ class Key:
         self.prefix = prefix
         self.codes = codes  # ID -> code
         self.ident = ident  # (dev, inode, size) when read
+        self.reused: set[str] = set()  # codes of the key this run gives again (`_draw`)
 
 
 def _read_key(kfd: int, file: str) -> Key:
@@ -747,24 +771,32 @@ _ascii_digits = inventory.ascii_digits  # `٩` -> `9`: for the scan only
 
 
 def _plain(text: str) -> str:
-    """NFKC with format characters removed (`inventory.normalize`), decimal digits as ASCII and
+    """NFKC with invisible marks removed (`inventory.normalize`), decimal digits as ASCII and
     every dash as `-` (`DASHES`: `FAKE‐PT`, `FAKE–PT`, `FAKE−PT` read `FAKE-PT`)."""
     return _ascii_digits(inventory.normalize(text)).translate(DASHES)
 
 
-def _forms(text: str) -> "set[str]":
-    """Every form a text takes on the way to its fixed point, in any letter case: one round is
-    `_plain`, then `\\u`, `\\x` and `%XX` escapes decoded; the rounds stop when the text no
-    longer changes, or after ROUNDS. So an escape that NFKC makes (`％２Ｄ`), one escaped twice
-    (`%252D`) or a dash escaped (`%E2%80%90`) is decoded too."""
-    forms = {text.casefold(), text.translate(DASHES).casefold()}
+def _rounds(text: str) -> "Tuple[List[str], bool]":
+    """(the text and each text a round makes, whether it is settled): one round is `_plain`,
+    then `\\u`, `\\x` and `%XX` escapes decoded; the rounds stop when the text no longer
+    changes, or after ROUNDS. Not settled: one more round would still change it."""
+    texts, cur = [text], text
     for _ in range(ROUNDS):
-        nxt = sanitize.unescape(_plain(text))
-        forms.add(_plain(nxt).casefold())
-        if nxt == text:
-            break
-        text = nxt
-    return forms
+        nxt = sanitize.unescape(_plain(cur))
+        if nxt == cur:
+            return texts, True
+        texts.append(nxt)
+        cur = nxt
+    return texts, sanitize.unescape(_plain(cur)) == cur
+
+
+def _forms(text: str) -> "set[str]":
+    """Every form a text takes on the way to its fixed point (`_rounds`), in any letter case.
+    So an escape that NFKC makes (`％２Ｄ`), one escaped twice (`%252D`) or a dash escaped
+    (`%E2%80%90`) is decoded too."""
+    texts, _ = _rounds(text)
+    return {text.casefold(), text.translate(DASHES).casefold()} | \
+        {_plain(t).casefold() for t in texts[1:] + texts[-1:]}
 
 
 class _Matcher:
@@ -789,6 +821,8 @@ class _Matcher:
         self.sx = re.compile("|".join(re.escape(v) for v in bare)) if bare else None
         self.wx = re.compile(r"(?<![0-9a-z])(?:" + "|".join(re.escape(v) for v in words) +
                              r")(?![0-9a-z])") if words else None
+        # the characters of the IDs: an emoji an ID holds is no anchor (`_anchor`)
+        self.id_chars = set("".join(norm_ids)) | set("".join(ids))
 
     def hit(self, field: str, whole: bool = True) -> bool:
         """`whole`: also the rule of a short digit ID as the whole text (a field; not a line,
@@ -803,10 +837,61 @@ class _Matcher:
                 return True
         return False
 
+    def marked(self, text: str, kept: bool) -> bool:
+        """Whether a field holds, in the text of any round (`_rounds`), a control character
+        other than a tab, a line break or the CR of a CRLF, or an invisible mark the scan reads
+        as nothing (`_is_mark`). In kept free text (`kept`: a body cell, a JSON value) a run of
+        marks right beside an emoji or a symbol (`_anchor`) passes: read as nothing or as an
+        edge, it moves no ID's edge. Elsewhere, a mark a reader may read as an edge hides an ID
+        from the scan (`999%30002<VS16>7`, `%<VS16>39990002<VS16>7`); a header, a key, a `#`
+        line or a VCF field holds none. A text still changing after the last round cannot be
+        read: it counts too."""
+        if not _MAYBE_MARK.search(text):
+            return False
+        texts, settled = _rounds(text)
+        return not settled or any(self._loose(t, kept) for t in texts)
+
+    def _loose(self, text: str, kept: bool) -> bool:
+        i, n = 0, len(text)
+        while i < n:
+            ch = text[i]
+            if " " <= ch <= "~" or ch in "\t\n" or (ch == "\r" and text[i + 1:i + 2] == "\n"):
+                i += 1
+            elif unicodedata.category(ch) == "Cc":
+                return True
+            elif _is_mark(ch):
+                j = i
+                while j < n and _is_mark(text[j]):
+                    j += 1
+                if not kept or not ((i and self._anchor(text[i - 1])) or
+                                    (j < n and self._anchor(text[j]))):
+                    return True
+                i = j
+            else:
+                i += 1
+        return False
+
+    def _anchor(self, ch: str) -> bool:
+        """An emoji or a symbol (So, Sk, Me; `❤`, a skin tone, a keycap) that is in no word for
+        any rule of the scan and that `_plain` and the decoders leave as it is (NFKC makes `™`
+        letters; `˗` is a dash), and that no ID holds."""
+        return (not ch.isascii() and unicodedata.category(ch) in ("So", "Sk", "Me") and
+                unicodedata.normalize("NFKC", ch) == ch and ch.casefold() == ch and
+                ord(ch) not in DASHES and ch not in self.id_chars)
+
+
+_MAYBE_MARK = re.compile(r"[^\t\n\x20-\x7e]|[%\\]")  # else no round holds a mark
+
+
+def _is_mark(ch: str) -> bool:
+    """An invisible mark: a character `inventory.drop_invisible` removes."""
+    return not inventory.drop_invisible(ch)
+
 
 def _alnum(text: str) -> str:
-    """The letters and digits of a text, every other character removed."""
-    return "".join(ch for ch in text if ch.isalnum())
+    """The letters and digits of a text, every other character removed (a Hangul filler is a
+    letter to Python, but an invisible mark: `_is_mark`)."""
+    return "".join(ch for ch in text if ch.isalnum() and not _is_mark(ch))
 
 
 def _letters_digits(norm: str) -> str:
@@ -819,13 +904,38 @@ def _letters_digits(norm: str) -> str:
     return b if len(b) >= 5 else ""
 
 
-def _has_cf(text: str) -> bool:
-    return any(unicodedata.category(ch) == "Cf" for ch in text)
+def _has_mark(text: str) -> bool:
+    """Whether a text holds a control character or an invisible mark the scan and the sanitizer
+    drop (`inventory.drop_invisible`: format characters, variation selectors, Hangul
+    fillers...)."""
+    return inventory.drop_invisible(text) != text or \
+        any(unicodedata.category(ch) == "Cc" for ch in text)
+
+
+BAD_ID = ("holds a tab, a line break, a control character or an invisible mark, or escapes or "
+          "entities nested too deep to read")
+# kept free text (`_Matcher.marked`)
+MARK = ("an invisible mark or a control character not right beside an emoji or a symbol, or "
+        "escapes nested too deep to read")
+
+
+def _bad_name_text(text: str) -> bool:
+    """Whether a text holds a tab, a line break (also U+2028, U+2029), a control character or
+    an invisible mark (`_has_mark`)."""
+    return _has_mark(text) or any(unicodedata.category(ch) in ("Zl", "Zp") for ch in text)
 
 
 def _bad_id_text(text: str) -> bool:
-    """Whether a value to code holds a tab, a line break or an invisible format character."""
-    return "\t" in text or "\n" in text or "\r" in text or _has_cf(text)
+    """Whether a value to code holds what `_bad_name_text` refuses (the key would keep a
+    spelling the scan reads without it), or escapes or entities still changing after the last
+    round (`_md_readings`: the scan cannot read it to the end)."""
+    if _bad_name_text(text):
+        return True
+    try:
+        _md_readings(text)
+    except ValueError:
+        return True
+    return False
 
 
 def _is_id_header(name: str, globs: List[str]) -> bool:
@@ -847,20 +957,21 @@ def _coded_cells(rows: List[List[str]], cols: List[int]) -> Iterator[Tuple[int, 
 def _scan(meta: List[str], table: List[List[str]], cols: List[int], coded: "set[int]",
           m: _Matcher) -> None:
     """The scan of the whole output as it was read back, codes included: no field may hold an
-    invisible format character or an ID (`_Matcher`). A place is named by the input's column
-    number, never by a value."""
+    ID (`_Matcher`), and only a body cell a mark beside an emoji (`_Matcher.marked`). A place
+    is named by the input's column number, never by a value."""
     for line in meta:
-        if _has_cf(line) or m.hit(line):
-            raise Refused("the kept # line holds an ID of a coded column or of the key.")
+        if m.marked(line, kept=False) or m.hit(line):
+            raise Refused("the kept # line holds an ID of a coded column or of the key, or "
+                          "an invisible mark or a control character.")
     for j, i in enumerate(cols):
         h = table[0][j]
-        if _has_cf(h) or m.hit(h):
-            raise Refused(f"the header of column {i + 1} in the output holds an ID or an "
-                          "invisible format character.")
+        if m.marked(h, kept=False) or m.hit(h):
+            raise Refused(f"the header of column {i + 1} in the output holds an ID, or an "
+                          "invisible mark or a control character.")
         for r in table[1:]:
             cell = r[j]
-            if _has_cf(cell):
-                raise Refused(f"a cell of column {i + 1} holds an invisible format character.")
+            if m.marked(cell, kept=True):
+                raise Refused(f"column {i + 1} holds {MARK}: remove it first.")
             if m.hit(cell):
                 if i in coded:
                     raise Refused(f"a code in column {i + 1} matches an ID of this table or of "
@@ -870,7 +981,7 @@ def _scan(meta: List[str], table: List[List[str]], cols: List[int], coded: "set[
 
 
 def _fold(text: str) -> str:
-    """NFKC with format characters removed, every dash as `-`, then a case fold: for the rule
+    """NFKC with invisible marks removed, every dash as `-`, then a case fold: for the rule
     of sample names that are words (`ｓａｍｐｌｅ1`)."""
     return inventory.normalize(text).translate(DASHES).casefold()
 
@@ -892,25 +1003,50 @@ def _draw(ids: List[str], key: Key, san: Sanitizer, m: _Matcher, values: "set[st
     from every code not used yet, skipping one the sanitizer would touch, one the scan would
     flag (`m`), or one that is a value of the input (`values`) or the key."""
     forms: Dict[str, set[str]] = {}
-    for v in key.codes:
-        for f in _twin_forms(v):
+    marked: set[str] = set()
+
+    def id_forms(v: str) -> "set[str]":
+        # an ID with Markdown emphasis or an entity (coded from a table, not Markdown) is
+        # also read as a Markdown copy's scan reads it: `999**0005**` as `9990005`
+        if not _md_marked(v):
+            return _twin_forms(v)
+        marked.add(v)
+        return _twin_forms(v) | {f for r in _md_readings(v) for f in _twin_forms(r)}
+
+    for n, v in enumerate(key.codes, 2):  # the line in the key: its first line is the head
+        try:
+            key_forms = id_forms(v)
+        except ValueError:
+            raise Refused(f"line {n} of the key holds an ID with escapes or entities nested too "
+                          "deep to read: start a new key (--new-key).") from None
+        for f in key_forms:
             forms.setdefault(f, set()).add(v)
     for v in ids:
-        for f in _twin_forms(v):
+        for f in id_forms(v):
             twins = forms.setdefault(f, set())
             twins.add(v)
+            if len(twins) > 1 and twins & marked:
+                raise Refused("two IDs of the input, or of the input and the key, differ only "
+                              "in Markdown emphasis or an HTML entity (the scan of a Markdown "
+                              "copy reads them as one): make them one first; if the key holds "
+                              "one of them, start a new key.")
             if len(twins) > 1:
                 raise Refused("two IDs of the input, or of the input and the key, differ only "
                               "in letter case, Unicode form, digits, escapes or separators (the "
                               "scan reads them as one): make them one first.")
     used = {c.casefold() for c in key.codes.values()} | {v.casefold() for v in key.codes}
-    used |= {v.casefold() for v in values}
+    # as the scan reads them (`S٠٠٠١`, `S%39999`); only a form of a code's
+    # length can be one
+    code_len = len(key.prefix) + DIGITS
+    used |= {f for v in values for f in _forms(v) if len(f) == code_len}
     free = [n for n in range(1, 10 ** DIGITS)
             if f"{key.prefix}{n:0{DIGITS}d}".casefold() not in used]
     added: List[Tuple[str, str]] = []
     codes = dict(key.codes)
     for v in ids:
         if v in codes:
+            if v in key.codes:
+                key.reused.add(codes[v])
             continue
         while True:
             if not free:
@@ -981,10 +1117,9 @@ def build(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, rows: Lis
     ids: List[str] = []
     seen = set()
     for i, v in _coded_cells(rows[1:], list(coded)):
-        if _bad_id_text(v):
-            raise Refused(f"a cell of column {i + 1} holds a tab, a line break or an "
-                          "invisible format character.")
         if v not in seen:
+            if _bad_id_text(v):
+                raise Refused(f"a cell of column {i + 1} {BAD_ID}.")
             seen.add(v)
             ids.append(v)
     # an ID of the key or of a coded column left anywhere in the output would link its code to
@@ -1085,10 +1220,14 @@ def _sample_check(samples: List[str], keep: "set[int]", san: Sanitizer) -> None:
     if any(n > len(samples) for n in keep):
         raise Refused("--keep-samples names a sample number the VCF does not have.")
     for n, s in enumerate(samples, 1):
-        if not s.strip() or s != s.strip() or \
+        if not s.strip() or s != s.strip() or _bad_name_text(s) or \
                 any(unicodedata.category(ch).startswith("C") for ch in s):
             raise Refused(f"the name of sample {n} (column {n + 9}) is empty, has outer spaces "
-                          "or holds an invisible or control character.")
+                          "or holds an invisible or control character or a line or paragraph "
+                          "separator.")
+        if n not in keep and _bad_id_text(s):
+            raise Refused(f"the name of sample {n} (column {n + 9}) holds escapes or entities "
+                          "nested too deep to read.")
         if n in keep:
             if not _clean_both(san, s):
                 raise Refused(f"the kept name of sample {n} (column {n + 9}) holds what the "
@@ -1104,11 +1243,11 @@ def _scan_vcf(meta: List[str], header: List[str], recs: List[List[str]], coded: 
     """The scan of the whole VCF as it was read back, codes included (`_vcf_hit`). A place is
     named by its number, never by a value."""
     for n, line in enumerate(meta, 1):
-        if _has_cf(line) or _vcf_hit(line, m):
+        if m.marked(line, kept=False) or _vcf_hit(line, m):
             raise Refused(f"the kept ## line {n} of the output holds an ID of a sample or of the "
-                          "key, or an invisible format character.")
+                          "key, or an invisible mark or a control character.")
     for j, name in enumerate(header[9:]):
-        if _has_cf(name) or _vcf_hit(name, m):
+        if m.marked(name, kept=False) or _vcf_hit(name, m):
             if j in coded:
                 raise Refused(f"the code of sample column {j + 10} matches an ID of this VCF or "
                               "of the key.")
@@ -1116,10 +1255,10 @@ def _scan_vcf(meta: List[str], header: List[str], recs: List[List[str]], coded: 
                           "of the key.")
     for n, r in enumerate(recs, 1):
         for f in r:
-            if _has_cf(f) or _vcf_hit(f, m):
+            if m.marked(f, kept=False) or _vcf_hit(f, m):
                 raise Refused(f"record {n} holds an ID of a sample or of the key, or an "
-                              "invisible format character: clean it first (bcftools "
-                              "annotate).")
+                              "invisible mark or a control character: clean it first "
+                              "(bcftools annotate).")
 
 
 def _code_vcf(opts: Dict[str, object], san: Sanitizer, text: str, key: Key
@@ -1137,9 +1276,12 @@ def _code_vcf(opts: Dict[str, object], san: Sanitizer, text: str, key: Key
     _sample_check(samples, keep, san)
     ids = [s for n, s in enumerate(samples, 1) if n not in keep]
     m = _Matcher(set(ids) | set(key.codes))
-    # a code is never a value of the input: a whole field or a part the scan splits (`X=S0042`)
+    # a code is never a value of the input: a whole field or a part the scan splits (`X=S0042`),
+    # also escaped (`S%39999`): a longer value only when the scan may read it shorter
+    n = len(key.prefix) + DIGITS
     values = set(samples) | {v for r in recs for f in r for v in [f] + VCF_SPLIT.split(f)
-                             if len(v) <= len(key.prefix) + DIGITS}
+                             if len(v) <= n or "%" in v or "\\" in v or
+                             not (v.isascii() and v.isprintable())}
     codes, added = _draw(ids, key, san, m, values)
     perm = list(range(len(samples)))
     if not opts["keep_order"]:
@@ -1296,15 +1438,19 @@ def _json_text(v: object) -> Optional[str]:
 
 def _scan_json(doc: object, m: _Matcher) -> None:
     """The scan of the whole document as it was read back, codes included: no key and no
-    scalar may hold an invisible format character or an ID (`_Matcher`)."""
+    scalar may hold an ID (`_Matcher`), and only a value a mark beside an emoji
+    (`_Matcher.marked`)."""
     for _, _, k, v, _ in _json_items(doc):
-        if k is not None and (_has_cf(k) or any(m.hit(f) for f in _json_readings(k))):
+        if k is not None and (m.marked(k, kept=False) or
+                              any(m.hit(f) for f in _json_readings(k))):
             raise Refused("a key of the output holds an ID of a coded path or of the key, or an "
-                          "invisible format character.")
+                          "invisible mark or a control character.")
         text = _json_text(v)
-        if text is not None and (_has_cf(text) or any(m.hit(f) for f in _json_readings(text))):
-            raise Refused("a value of the output holds an ID of a coded path or of the key, or "
-                          "an invisible format character: drop it, or clean it first.")
+        if text is not None and m.marked(text, kept=True):
+            raise Refused(f"a value of the output holds {MARK}: drop it, or clean it first.")
+        if text is not None and any(m.hit(f) for f in _json_readings(text)):
+            raise Refused("a value of the output holds an ID of a coded path or of the key: "
+                          "drop it, or clean it first.")
 
 
 def _code_json(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: str, key: Key
@@ -1373,8 +1519,7 @@ def _code_json(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text
                               "or null.")
             s = (v if isinstance(v, str) else str(v)).strip()
             if _bad_id_text(s):
-                raise Refused(f"a value at path {n} of --columns holds a tab, a line break or "
-                              "an invisible format character.")
+                raise Refused(f"a value at path {n} of --columns {BAD_ID}.")
             fills.append((parent, slot, s))
         for parent, slot in arrays:
             shuffled[id(parent[slot])] = (n, parent, slot)  # type: ignore[index]
@@ -1399,9 +1544,11 @@ def _code_json(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text
     ids = list(dict.fromkeys(s for _, _, s in fills if s))  # in order of first appearance
     m = _Matcher(set(ids) | set(key.codes))
     for _, p, k, _, _ in _json_items(box[0]):
-        if k is not None and (_has_cf(k) or any(m.hit(f) for f in _json_readings(k))):
+        if k is not None and (m.marked(k, kept=False) or
+                              any(m.hit(f) for f in _json_readings(k))):
             raise Refused(f"key {number[(id(p), k)]} (in the order of the file) holds an ID of "
-                          "a coded path or of the key, or an invisible format character.")
+                          "a coded path or of the key, or an invisible mark or a control "
+                          "character.")
     values = {c for _, _, k, v, _ in _json_items(box[0])
               for c in (k, _json_text(v)) if c is not None}
     codes, added = _draw(ids, key, san, m, {v.strip() for v in values})
@@ -1496,9 +1643,24 @@ def _md_readings(text: str) -> List[str]:
     raise ValueError("entities nested too deep")
 
 
-def _md_header_markup(header: str) -> bool:
-    """Whether a Markdown header holds emphasis markup (`MD_MARKUP`) or an HTML entity."""
-    return bool(MD_MARKUP.search(header)) or html.unescape(header) != header
+def _md_header_markup(header: str, row: Optional[List[str]] = None) -> bool:
+    """Whether a Markdown header holds emphasis markup (`MD_MARKUP`) or an HTML entity. A
+    lone `_` beside a combining mark is inside a word (CommonMark: a mark is neither space nor
+    punctuation), as in `é_1` for `e<U+0301>_1`: `MD_MARKUP` reads a text with one `_` without
+    its marks. Two `_` can make emphasis for a reader that takes a mark for an edge
+    (`9<U+0301>_999_<U+0301>2`), also in two cells of one header `row` for a reader that does
+    not parse tables: read as written."""
+    lone = sum(h.count("_") for h in (row if row is not None else [header])) == 1
+    bare = header if not lone else \
+        "".join(ch for ch in header if not unicodedata.category(ch).startswith("M"))
+    return bool(MD_MARKUP.search(bare)) or html.unescape(header) != header
+
+
+def _md_marked(text: str) -> bool:
+    """Whether a reading of a Markdown cell (`_md_readings`), or one before its entities are
+    decoded, holds emphasis or an entity (`_md_header_markup`): an ID is written plain."""
+    return any(_md_header_markup(x) for f in _md_readings(text)
+               for x in (f, sanitize.unescape(inventory.normalize(f))))
 
 
 def _scan_md(tables: List[List[List[str]]], cols: List[List[int]], m: _Matcher) -> None:
@@ -1506,13 +1668,16 @@ def _scan_md(tables: List[List[List[str]]], cols: List[List[int]], m: _Matcher) 
     rows included, in each of its forms (`_md_readings`). A place is named by the table and the
     input's column number, never by a value."""
     for t, rows in enumerate(tables, 1):
-        for row in rows:
+        for r, row in enumerate(rows):
             for c, cell in enumerate(row):
-                if any(_has_cf(f) or m.hit(f) for f in _md_readings(cell)):
+                readings = _md_readings(cell)
+                if any(m.marked(f, kept=r > 0) for f in readings):  # a header holds no mark
                     raise Refused(f"table {t}: column {cols[t - 1][c] + 1} of the output holds "
-                                  "an ID of a coded column or of the key, or an invisible "
-                                  "format character (also behind an entity or markup): drop "
-                                  "it, or clean it first.")
+                                  f"{MARK} (also behind an entity): remove it first.")
+                if any(m.hit(f) for f in readings):
+                    raise Refused(f"table {t}: column {cols[t - 1][c] + 1} of the output holds "
+                                  "an ID of a coded column or of the key (also behind an entity "
+                                  "or markup): drop it, or clean it first.")
 
 
 def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: str, key: Key
@@ -1530,7 +1695,7 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
     ids = set()
     for t, rows in enumerate(tables, 1):
         for c, h in enumerate(rows[0], 1):
-            if _md_header_markup(h):
+            if _md_header_markup(h, rows[0]):
                 raise Refused(f"table {t}: the header of column {c} holds Markdown or HTML "
                               "markup or an entity: write it plain.")
         keys = [col_key(h) for h in rows[0]]
@@ -1541,7 +1706,17 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
             found |= {(opt, s) for s in sub[opt]}  # type: ignore[attr-defined]
         coded = [keys.index(col_key(s.partition("=")[0]))
                  for s in sub["columns"]]  # type: ignore[attr-defined]
-        ids |= {v for _, v in _coded_cells(rows[2:], coded)}
+        for i, v in _coded_cells(rows[2:], coded):
+            # the key keeps the cell as written, the scan reads it rendered and decoded
+            # (`999**0005**` as `9990005`, `&#45;` as `-`, `&#7;` as nothing, also behind
+            # NFKC or an escape: `＆#45;`, `%26%2345%3B`): an ID is written plain, as a
+            # header is
+            if _bad_id_text(v):  # before `_md_marked`, which cannot read a cell nested too deep
+                raise Refused(f"table {t}: a cell of column {i + 1} {BAD_ID}.")
+            if _md_marked(v):
+                raise Refused(f"table {t}: a cell of column {i + 1} holds emphasis or an "
+                              "HTML entity: write the ID plain.")
+            ids.add(v)
         sub["keep_order"] = opts["keep_order"] or not sub["columns"]
         subs.append(sub)
     if any((opt, s) not in found for opt, specs in names.items() for s in specs):
@@ -1549,6 +1724,7 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
     m = _Matcher(ids | set(key.codes))
     values = {f.strip() for rows in tables for r in rows for c in r for f in _md_readings(c)}
     work = Key(key.prefix, dict(key.codes), key.ident)
+    work.reused = key.reused  # one set: `_run` warns of the key's own codes only
     out: List[List[List[str]]] = []
     cols_of: List[List[int]] = []
     added: List[Tuple[str, str]] = []
@@ -1559,7 +1735,7 @@ def _code_md(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, text: 
         except Refused as exc:
             raise Refused(f"table {t}: {exc}") from None
         for h in table[0]:
-            if "|" in h or "\\" in h or "`" in h or _md_header_markup(h):
+            if "|" in h or "\\" in h or "`" in h or _md_header_markup(h, table[0]):
                 raise Refused(f"table {t}: a new header holds a pipe, a backslash, a backtick, "
                               "markup or an entity.")
         work.codes.update(new)
@@ -1619,7 +1795,7 @@ def _open_walk(folder: str) -> int:
     return fd
 
 
-def run(argv: Sequence[str]) -> Tuple[int, str]:
+def run(argv: Sequence[str]) -> Tuple[int, str, List[int]]:
     opts = _parse(argv)
     home = _home()
     bfd, kfd = _open_state(home)
@@ -1631,7 +1807,11 @@ def run(argv: Sequence[str]) -> Tuple[int, str]:
             os.close(kfd)
 
 
-def _run(opts: Dict[str, object], home: str, bfd: int, kfd: int) -> Tuple[int, str]:
+def _run(opts: Dict[str, object], home: str, bfd: int, kfd: int
+         ) -> Tuple[int, str, List[int]]:
+    """(the count, the text of the success line, the key lines of the codes reused from the key
+    that the sanitizer in force masks: `_draw` skips such a code for a new ID, but an old one
+    stays)."""
     if kfd < 0 and not opts["new"]:
         raise Refused("the key does not exist (start one with --new-key).")
     cfg = config.load(os.getcwd())
@@ -1667,8 +1847,12 @@ def _run(opts: Dict[str, object], home: str, bfd: int, kfd: int) -> Tuple[int, s
         # member, a decode error, memory): one fixed text, never the exception's own
         raise Refused(f"the input cannot be read as a {_label(kind, gz)} file.") from None
     _commit(opts, key, bfd, kfd, file, added, out_dir, out_name, data)
+    # the line in the key (its first line is the head; the key is only appended to), not the
+    # code: a code the sanitizer masks is text it protects
+    masked = [n for n, c in enumerate(key.codes.values(), 2)
+              if c in key.reused and not _clean_both(san, c)]
     return count, {".vcf": "VCF, {} record(s)", ".json": "JSON file",
-                   ".md": "Markdown tables, {} row(s)"}.get(kind, "table, {} row(s)")
+                   ".md": "Markdown tables, {} row(s)"}.get(kind, "table, {} row(s)"), masked
 
 
 def _code(opts: Dict[str, object], cfg: config.Config, san: Sanitizer, raw: bytes, kind: str,
@@ -1809,7 +1993,7 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
                    "terminal, not through an agent tool. Nothing was written.\n")
         return 2
     try:
-        n, what = run(argv)
+        n, what, masked = run(argv)
     except Refused as exc:
         done = "" if isinstance(exc, Removed) else " Nothing was written."
         ferr.write(f"phiward pseudonymize: {exc}{done}\n")
@@ -1825,4 +2009,11 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
         return 1
     fout.write(f"phiward pseudonymize: wrote the coded {what.format(n)}. Read it with "
                "`phiward run`.\n")
+    if masked:
+        # key lines only, never an ID or a code: one line on the terminal the operator reads
+        ferr.write(f"phiward pseudonymize: warning: the sanitizer in force masks, each read "
+                   f"alone, codes reused from the key, on key lines "
+                   f"{', '.join(map(str, masked))}. The agent may see them masked (nothing "
+                   "leaks, but rows with these codes then cannot be linked by code). To show "
+                   "them, change the rule or names file that masks them, or start a new key.\n")
     return 0

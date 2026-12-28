@@ -4,6 +4,7 @@ protects part of it. Nothing here reads the operator's own config or data."""
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -21,6 +22,91 @@ if str(SRC) not in sys.path:
 # launcher's: ones no other account can write (`service._safe_path_entries`). Under a umask of
 # 002 (Debian's default for a user with a private group) a new folder is group-writable.
 os.umask(0o022)
+
+
+def _without_real_claude(path):
+    """PATH without a folder that holds a `claude`: every child process (doctor, install,
+    setup, and theirs) inherits PATH, so none runs the real `claude --version` or changes the
+    real `claude`'s folder (install.claude_folder_lines), wherever it is installed (the home
+    folder, Homebrew). A test that needs a `claude` puts a made-up one on PATH itself."""
+    return ":".join(e for e in path.split(":") if not os.path.lexists(
+        os.path.join(e or ".", "claude")))
+
+
+def _real_home():
+    import pwd
+    return os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+
+
+REAL_HOME = _real_home()
+_PATH = os.environ.get("PATH", "")
+os.environ["PATH"] = _without_real_claude(_PATH)
+# a folder outside the home folder goes with every other program in it: say so, as a test
+# that needs one of them then skips
+_GONE = [e for e in _PATH.split(":") if e and e not in os.environ["PATH"].split(":")
+         and not os.path.realpath(e).startswith(REAL_HOME + "/")]
+if _GONE:
+    print(f"NOTE: these PATH folders hold a `claude`, so the tests run without them and every "
+          f"program in them: {', '.join(_GONE)}", file=sys.stderr)
+# a test's child processes get this folder first on PYTHONPATH: its sitecustomize makes the
+# account's home folder the child's $HOME (`_children_never_see_the_real_home`)
+CHILD_SITE = str(Path(__file__).with_name("childsite"))
+STEP = "run the suite with --basetemp=/tmp/phiward-pt (tests/README.md)"
+# where an operator's own settings may be named; one that points into the real home folder is
+# cleared for the run
+_PLACES = ("PHIWARD_CONFIG", "PHIWARD_SPOOL", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME",
+           "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
+
+
+def pytest_configure(config):
+    """The made-up trees and temp files never lie in a git work tree (a test's `git commit`
+    would land in that repository), in a `.claude` folder or below a folder that holds one (a
+    Claude Code project, a home folder with Claude Code's settings: phiward takes every tree
+    there for a project, as setup_cmd's project lookup walks up to /). The run has a made-up
+    HOME."""
+    if os.environ.get("GIT_DIR") or os.environ.get("GIT_WORK_TREE"):
+        raise pytest.UsageError("GIT_DIR or GIT_WORK_TREE is set: a test's git commands would "
+                                f"use that repository. Unset them and {STEP}.")
+    import tempfile
+    # the basetemp, the root of the run's made-up HOME (and of pytest's own folder when there
+    # is no basetemp), and the temp folder
+    for base in (config.option.basetemp, os.environ.get("PYTEST_DEBUG_TEMPROOT"),
+                 tempfile.gettempdir()):
+        if not base:
+            continue
+        p = Path(os.path.realpath(base))
+        for d in [p, *p.parents]:
+            where = ("a .claude folder" if d.name == ".claude" else
+                     "a folder that holds a .claude folder" if os.path.lexists(d / ".claude")
+                     else "a git work tree" if os.path.lexists(d / ".git") else "")
+            if where:
+                raise pytest.UsageError(f"the temp folder {base} is inside {where} ({d}): "
+                                        f"{STEP}, and a TMPDIR outside it.")
+    # pytest empties the basetemp when a test first asks for a folder: the run's HOME is made
+    # in PYTEST_DEBUG_TEMPROOT, so that may not be in it
+    root = os.environ.get("PYTEST_DEBUG_TEMPROOT")
+    if config.option.basetemp and root:
+        b, r = os.path.realpath(config.option.basetemp), os.path.realpath(root)
+        if r == b or r.startswith(b + "/"):
+            raise pytest.UsageError(f"PYTEST_DEBUG_TEMPROOT {root} is inside the basetemp, which "
+                                    f"pytest empties: unset it and {STEP}.")
+    for k in _PLACES:
+        v = os.environ.get(k)
+        if v and (os.path.realpath(v) + "/").startswith(REAL_HOME + "/"):
+            del os.environ[k]
+    # an empty folder for the run (the `tree` fixture gives each of its tests one of its own)
+    home = tempfile.mkdtemp(prefix="phiwardhome", dir=os.environ.get("PYTEST_DEBUG_TEMPROOT")
+                            or "/tmp")
+    config._phiward_home = home
+    os.environ["HOME"] = os.path.realpath(home)
+
+
+def pytest_unconfigure(config):
+    home = getattr(config, "_phiward_home", None)
+    if home:
+        shutil.rmtree(home, ignore_errors=True)
+
+
 # the confinement self-test runs once, here, with the operator's own HOME and PATH (not inside
 # a test that made them up)
 import helpers  # noqa: E402,F401
@@ -85,9 +171,19 @@ def _no_real_claude(monkeypatch):
     """Tests never run the real `claude` (not even `claude --version`): the version is unknown
     unless a test sets one."""
     from phiward import claude_settings
-    monkeypatch.setattr(claude_settings, "claude_version", lambda: None)
+    monkeypatch.setattr(claude_settings, "claude_version", lambda **k: None)
+    # nor judge the bubblewrap of the machine the tests run on: a test that means one sets it
+    from phiward import machine
+    monkeypatch.setattr(machine, "system_bwrap", lambda: None, raising=False)
+    # nor change the folder of the operator's own `claude` (install's fix of its PATH folder)
+    from phiward import install
+    monkeypatch.setattr(install, "_claude_folder", lambda: "", raising=False)
     # nor a real login service: `service.load` runs nothing, also in child processes
     monkeypatch.setenv("PHIWARD_SERVICE_RUNNER", "none")
+    # and a user service manager is there unless a test says not (`service.user_bus` is
+    # tested on its own)
+    from phiward import service
+    monkeypatch.setattr(service, "_has_user_bus", lambda: True, raising=False)
 
 
 @pytest.fixture()
@@ -156,6 +252,123 @@ def tree(tmp_path, monkeypatch):
         monkeypatch.undo()
         from phiward import safeio
         safeio.remove_tree(str(t))
+
+
+@pytest.fixture(autouse=True)
+def _no_broker_identities():
+    """The accounts a broker recorded at its start (remote.take_identities) belong to that
+    test's broker: the next test starts with none."""
+    from phiward import remote
+    remote.take_identities(None)
+    yield
+    remote.take_identities(None)
+
+
+@pytest.fixture(autouse=True)
+def _broker_registry_open(monkeypatch):
+    """`run.end_all` closes the broker's process registry for the rest of the process (the
+    broker exits next): each test starts with it open and empty."""
+    from phiward import run
+    monkeypatch.setattr(run, "_CLOSED", False, raising=False)
+    monkeypatch.setattr(run, "_RUNNING", {}, raising=False)
+    monkeypatch.setattr(run, "_STARTING", 0, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _broker_scratch(request, monkeypatch):
+    """A test that runs a command in this process outside a broker gets a scratch folder as a
+    broker's (a broker started in this process uses its own): made in the cache of that moment (the test's made-up HOME) at the first
+    request, held by its lock until the test ends. A test marked `no_broker_scratch` gets none,
+    as a process that is no broker. A broker started in this process owns nothing after its
+    test (its scratch folder and its status file)."""
+    from phiward import broker, config, run
+    monkeypatch.setattr(run, "_SCRATCH", None, raising=False)
+    monkeypatch.setattr(broker, "_WROTE", False, raising=False)
+    if request.node.get_closest_marker("no_broker_scratch"):
+        yield
+        return
+    held = []
+
+    def scratch_root():
+        if run._SCRATCH is not None:  # a broker started in this process: its own
+            return run._SCRATCH[0]
+        if not held:
+            os.makedirs(config.cache_dir(), mode=0o700, exist_ok=True)
+            held.append(run._claim(config.cache_dir()))
+        return held[0][0]
+    monkeypatch.setattr(run, "scratch_root", scratch_root)
+    yield
+    for _folder, fd in held:
+        os.close(fd)
+
+
+@pytest.fixture(autouse=True)
+def _no_download(monkeypatch):
+    """setup's download of micromamba never reaches the network in a test: the opener refuses
+    (a test of the download passes an opener of its own)."""
+    from phiward import claude_env
+
+    def refuse(url, timeout=None):
+        raise OSError("FAKE: no network in tests")
+    monkeypatch.setattr(claude_env, "_urlopen", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _children_never_see_the_real_home(request, monkeypatch):
+    """A child process a test starts with the operator's real home folder as $HOME fails the
+    test (the run's own HOME is made up: `pytest_configure`); and its PYTHONPATH starts with
+    CHILD_SITE, so in a Python child the password database's home folder is that $HOME too. A
+    test marked `real_home` uses the real home folder on purpose (the macOS session canary
+    lives there). Not covered, so they keep the password database's real home folder: a child
+    with no $HOME (the hooks' cleaned environments); a Python child that skips PYTHONPATH
+    (`-I`, `-E`, an environment cleaned of it) or sitecustomize (`-S`), as phiward starts some
+    of its own; a child whose own PYTHONPATH drops CHILD_SITE; a child started without
+    subprocess.Popen (pty.fork, os.exec*, os.system, os.posix_spawn), before this fixture (at
+    import, in a module or session fixture), or from another thread (the failure is then only
+    a warning). These reach the real home folder only on an operator's own machine: in CI and
+    linux-check it holds nothing. A made-up /etc/passwd under bwrap cannot close them: inside
+    it root's files show as owned by uid 65534, which phiward's owner checks refuse."""
+    if request.node.get_closest_marker("real_home"):
+        return
+    real_init = subprocess.Popen.__init__
+
+    def init(self, args, *a, **kw):
+        env = kw.get("env")
+        env = dict(os.environ if env is None else env)
+        home = env.get("HOME")
+        if home and os.path.realpath(home) == REAL_HOME:
+            pytest.fail(f"a child process would see the real home folder (HOME={home!r}): "
+                        f"{args!r}. Give it the test's made-up HOME (the `tree` fixture).",
+                        pytrace=False)
+        env["PYTHONPATH"] = os.pathsep.join([CHILD_SITE] + [
+            e for e in (env.get("PYTHONPATH") or "").split(os.pathsep) if e])
+        kw["env"] = env
+        real_init(self, args, *a, **kw)
+    monkeypatch.setattr(subprocess.Popen, "__init__", init)
+
+
+@pytest.fixture(autouse=True)
+def _account_home_is_home(monkeypatch):
+    """The account's home folder is the test's made-up HOME in the test process, so a deny list
+    (config.sandbox_denied) never depends on the operator's own home folder; a child process
+    sees the same (`_children_never_see_the_real_home`)."""
+    from phiward import claude_env, pathid
+    monkeypatch.setattr(pathid, "account_home",
+                        lambda: os.path.realpath(os.environ.get("HOME") or "/"))
+    monkeypatch.setattr(claude_env, "account_home",
+                        lambda: os.path.realpath(os.environ.get("HOME") or "/"))
+
+
+@pytest.fixture(scope="session")
+def _lock_root(tmp_path_factory):
+    return str(tmp_path_factory.mktemp("lockroot"))
+
+
+@pytest.fixture(autouse=True)
+def _pin_locks_in_the_run(monkeypatch, _lock_root):
+    """A pin in the test process takes its lock under the run's own folder, not /tmp."""
+    from phiward import pin
+    monkeypatch.setattr(pin, "LOCK_ROOT", _lock_root)
 
 
 @pytest.fixture(autouse=True)
@@ -266,17 +479,34 @@ def broker(tree, monkeypatch):
         for p in procs:
             stop(p)
         procs.clear()
+        # a broker that was killed leaves its heartbeat: without this, the wait below took it
+        # for the new broker's and returned before the new one had started (its sweep, F4)
+        alive = os.path.join(spool, "broker.alive")
+        try:
+            os.unlink(alive)
+        except FileNotFoundError:
+            pass
         env = dict(os.environ, PYTHONPATH=str(SRC))
         p = subprocess.Popen([sys.executable, "-m", "phiward", "broker"] + list(args),
                              cwd=str(tree / "home"), stdin=stdin, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, env=env)
         procs.append(p)
-        alive = os.path.join(spool, "broker.alive")
-        for _ in range(100):
-            if os.path.exists(alive) or p.poll() is not None:
-                break
+        end = time.monotonic() + 60  # a slow runner; the broker beats in ~0.2 s here
+        while not os.path.exists(alive) and p.poll() is None and time.monotonic() < end:
             time.sleep(0.05)
-        assert p.poll() is None, p.stdout.read().decode() if p.stdout else ""
+        if not os.path.exists(alive):
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+            out = b""
+            if p.stdout:
+                os.set_blocking(p.stdout.fileno(), False)  # a child may hold the pipe open
+                try:
+                    out = p.stdout.read() or b""
+                except OSError:
+                    pass
+            raise AssertionError("the broker gave no heartbeat; its output:\n"
+                                 + out.decode(errors="replace"))
         return p
 
     start.spool = spool  # type: ignore[attr-defined]

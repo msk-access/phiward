@@ -149,13 +149,21 @@ def test_g4_pin_can_drop_an_entry(tree, monkeypatch):
     assert "/usr/local/fake-planted" not in pin.read_pins()
 
 
-def test_g9_doctor_reports_pins_that_are_no_longer_found(tree):
+@pytest.mark.parametrize("where", ["this node's file", "the file from before"])
+def test_g9_doctor_reports_pins_that_are_no_longer_found(tree, where):
+    # and says how to drop one: `phiward pin` for a node's file; by hand for the pinned.toml
+    # from before, which pin never writes. (This test had only the first case.)
     cfg = config.load(str(tree / "repo"))
-    pin.write_pins(cfg, add=[str(tree / "pub")])
+    if where == "this node's file":
+        pin.write_pins(cfg, add=[str(tree / "pub")])
+    else:
+        os.makedirs(os.path.dirname(pin.pins_path()), exist_ok=True)
+        Path(pin.pins_path()).write_text(f'[pinned]\nderived = ["{tree / "pub"}"]\n')
     env = dict(os.environ, PYTHONPATH=SRC)
     r = subprocess.run([sys.executable, "-m", "phiward", "doctor"], cwd=str(tree / "repo"),
                        capture_output=True, text=True, env=env)
     assert "pinned but not found" in r.stdout, r.stdout
+    assert ("by hand" in r.stdout) == (where == "the file from before"), r.stdout
 
 
 def test_g11_the_derived_set_does_not_depend_on_the_working_folder(tree):

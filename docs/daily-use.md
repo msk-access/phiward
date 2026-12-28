@@ -6,7 +6,7 @@
 
 The setup is in the [quick start](quickstart.md). The agent's own rules are the ones
 `phiward init` adds to your project's `AGENTS.md`
-([the text](https://github.com/msk-access/phiward/blob/v0.2.0b3/src/phiward/data/agents-section.md)),
+([the text](https://github.com/msk-access/phiward/blob/v0.2.0/src/phiward/data/agents-section.md)),
 and the skill.
 
 **How to ask the agent.** Ask for counts and summaries of protected data, and let the agent run
@@ -82,7 +82,8 @@ Nothing asks the operator for a grant. A grant that is not in the user config is
 agent tool's permission mode does not change this.
 
 A gateway command cannot read credentials or traces either: the same list that `launch` hides
-(`~/.ssh`, `~/.aws`, Kerberos tickets and keytabs, histories, other tools' logins, …). A command
+(`~/.ssh`, `~/.aws`, Claude Code's config folder, Kerberos tickets and keytabs, histories,
+other tools' logins, …). A command
 that needs one is not one for the gateway. This includes settings files that may hold a token:
 `~/.Renviron` (R libraries set there are not found), pip and npm settings, `~/.m2/settings.xml`,
 `~/.ipython`, `~/.gnupg`. Pass what a script needs as arguments, or set it in the script. On
@@ -153,10 +154,13 @@ the user config, or under a `[copy] remotes` entry. Each local path is made abso
 check and the copy itself use that path. One with a `..` part, or one that starts with `~` (quoted,
 so the shell left it), is refused: give the full path. A local copy first makes the destination
 folder with the system `mkdir -p`, then copies with the system `rsync` (files that exist are kept,
-never replaced; a `.claude/` folder is skipped; times are kept, modes and links are not), or without
+never replaced; times are kept, modes and links are not), or without
 rsync with `cp -R -n`, single files only: two steps in the same profile, and the copy runs only when
-the folder was made. A copy to or from a remote is a tar stream through your shared SSH connection
-([hpc.md](hpc.md#phiward-copy)). The copy runs in the gateway profile and cannot read credentials.
+the folder was made. A source that is or holds what Claude Code or git reads from a folder
+(`.claude`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.git`) is refused: copy
+without it. The `.claude` that holds Claude Code's worktrees (`.claude/worktrees/NAME`) does not
+count, so a copy from a worktree to a protected folder outside it works. A copy to or from a
+remote is a tar stream through your shared SSH connection ([hpc.md](hpc.md#phiward-copy)). The copy runs in the gateway profile and cannot read credentials.
 Its output is sanitized. The only option is `--dry-run`, as the first word: it counts what a push
 would send, and for a local copy with rsync it shows what rsync would copy (without rsync it shows
 nothing).
@@ -288,8 +292,13 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
     - For the scan, every cell is also read with its HTML entities decoded (`&#45;`,
       `&amp;#45;`, `&hyphen;`, also nested up to 4 times; deeper is refused) and its
       emphasis marks removed (`**`, `_`, `~~`): `&#70;AKE-PT-0001` and `999**0001**` are
-      found. A message names a table by its number. The run reports the row count of all
-      tables.
+      found. A cell to code with emphasis or an entity (also behind a full-width `＆` or
+      an escape such as `%26`) is refused: write the ID plain. An underscore between two
+      letters or digits, in any script (`A_1`, `FAKEé_1x`), is not emphasis; a lone
+      underscore beside a combining mark (an accent written as a second character, `e` and
+      U+0301, or a vowel sign) is not either; in a header, only when it is the one underscore
+      of the header row. A message
+      names a table by its number. The run reports the row count of all tables.
   - Not covered: Parquet; convert it to TSV with your own tools first.
   - A file that cannot be read or written as its kind gives one fixed refusal.
 - The rows are shuffled, so a file sorted by MRN does not give away the order of the IDs.
@@ -310,16 +319,25 @@ phiward pseudonymize --new-key labs --columns mrn --drop dob ~/raw/labs.tsv ~/da
   `FAKE-**PT**-0001` for `FAKE-PT-0001`; digits are never joined, so `999 0001` is not
   `9990001`); one of 5 or more digits as a whole run of digits, so
   `see 9990002` refuses and `19990001` does not; a shorter one with a letter as a whole word;
-  a shorter one of digits only as the whole field. No field may hold an invisible format
-  character. Not found: a short digit ID
+  a shorter one of digits only as the whole field. No field may hold, also once its escapes
+  are decoded (`%E2%80%8D`), a control character other than a tab or a line break, or an
+  invisible mark (a format character such as a soft hyphen, a variation selector, a Hangul
+  filler). The scan reads a mark as nothing; a reader may take it for an edge
+  (`999%30002<mark>7`). In a body cell or a
+  JSON value, marks right beside an emoji or a symbol pass: `❤️`, a family emoji, a keycap, a
+  flag. Not after a letter, a digit, `™`, `ℹ`, `‼` or an arrow: remove such marks first, and
+  ANSI colour codes too. Escapes still changing after 4 rounds are refused. A line break or a
+  tab is an edge, as a space is. Not found: a short digit ID
   inside a cell (`12` in `12 mg`), an ID glued to other digits (`19990001`), an ID written
   another way (with spaces or other hyphens, `9 990 001`), an ID with its leading zeros
   dropped or added (`0001` and `1`). Check such columns yourself, or drop them. Two IDs
   that are the same once normalized, as the scan reads them (`P-1`, `p-1`, a full-width
-  `Ｐ-1`; `FAKE%2DPT-0001`, `FAKE PT 0001` for `FAKE-PT-0001`; not `FAKE-PT-00011`), in the
+  `Ｐ-1`; `FAKE%2DPT-0001`, `FAKE PT 0001` for `FAKE-PT-0001`; `999**0005**` for `9990005`,
+  as a Markdown copy reads it; not `FAKE-PT-00011`), in the
   input or in the input and the key, are refused: make them one first. A key that already
   holds two such IDs cannot code either again: start a new key. The output is a new file of the same kind inside a protected root of your user
-  config, outside every `write_to` folder. It is never replaced. The agent reads it through `phiward run`, masked; the codes pass the masks.
+  config, outside every `write_to` folder. It is never replaced. The agent reads it through `phiward run`, masked; every new code passes the masks (a code
+  reused from the key that a mask added later now covers is kept, and the run warns).
 - The key is `~/.phiward/backups/keys/NAME.tsv`. No session, launch or gateway command can read
   or write it. It is only ever added to. `phiward install claude` makes `~/.phiward/backups`;
   until then the command refuses. Keep a backup of the key where no agent can reach it: a lost
@@ -405,9 +423,9 @@ What the check does not see: [threat-model.md](threat-model.md#known-prompt-scan
 ### Messages from `run` and `copy`
 
 Messages start with `run` or `copy` (the table shows `run`; `copy` says the same), and the real
-text goes on with more detail. Five come from the broker itself and start with `refused:`
-(busy; cannot use this request; the config changed; programs not approved; the masking check
-failed); all five exit with 3. An exit of 3 with no output at all means the broker refused the request before it could write
+text goes on with more detail. Six come from the broker itself and start with `refused:`
+(busy; cannot use this request; the config changed; phiward's code changed; programs not approved;
+the masking check failed); all six exit with 3. An exit of 3 with no output at all means the broker refused the request before it could write
 anything: the broker's log has the reason.
 
 | Message | Meaning | What to do |
@@ -430,14 +448,24 @@ anything: the broker's log has the reason.
 | `copy refused: options are not accepted` | `copy` picks its own options. | Remove the options (only `--dry-run` first is allowed). |
 | `refused: the broker is busy` | Too many requests wait. | Try again later. |
 | `refused: the gateway cannot run on this host: ...` | This Linux host has no usable Landlock ABI 2, so the gateway cannot run here ([refusals.md](refusals.md)). | From a machine that can run the gateway: `phiward run --remote HOST -- CMD`. |
-| `refused: the masking check failed when the broker started` | A value of `[sanitize] examples` is not fully masked by the operator's rules, or a made-up path below a root came out unmasked. | The operator runs `phiward doctor`, which names the entry or the root by number, fixes the config and restarts the broker. |
-| `refused: the phiward config changed since the broker started` | The config, the approved programs or a names file changed while the broker ran. | The operator reads the change and restarts the broker. |
+| `refused: the masking check failed when the broker started` | A value of `[sanitize] examples` is not fully masked by the operator's rules, or a made-up path below a root came out unmasked or is not refused by the hook, or the `[network] limit` self-test failed. | The operator runs `phiward doctor`, which names the entry or the root by number, fixes the config and restarts the broker. |
+| `refused: the phiward config changed since the broker started` | The config, the approved programs or a names file changed while the broker ran. `phiward doctor` warns about it too. | The operator reads the change and restarts the broker. |
+| `refused: phiward's own code changed since the broker started ...` | phiward was upgraded (or its files cannot be read) while the broker ran. | The operator restarts the broker: `(cd ~ && phiward broker --service --write)`, or stops and starts `phiward broker`. If phiward was removed, or the broker still refuses after the restart, they install phiward again first. |
+| `run: the broker that answered is from an older phiward ...`, after a message such as `run failed (AttributeError)` | phiward was upgraded, and a broker of 0.2.0b3 or older still runs. The failure can come from that. | The same: the operator restarts the broker. Then run the command again. |
+| `run refused: the ssh config now sends HOST to another account than when the broker started` | ssh reaches another host name or user for the alias than at the broker's start: `[copy] ssh_config` or a file it includes changed. | The operator checks the change and restarts the broker. |
+| `run refused: ssh could not say which account it reaches for HOST ...` | `ssh -G` with `[copy] ssh_config` failed or took over 10 s, at the broker's start or now (a bad line, or a `Match exec` that runs long). | The operator fixes the ssh config or a file it includes, and restarts the broker. |
+| `run refused: there is no system ssh (...) to say which account HOST reaches ...` | The broker's host has no ssh in `/usr/bin`, `/bin`, `/usr/sbin` or `/sbin` (phiward uses no other). | The operator installs the OpenSSH client and restarts the broker. |
 | `refused: N program(s) of [broker] commands differ from what the operator approved` | A listed program changed, is new, cannot be read or is a link. | The operator runs `phiward doctor`, checks the programs, runs `phiward pin` and restarts the broker. |
 | `run refused: the sanitizer cannot start` | A pack, a names file or the entry limit is wrong. | The operator runs `phiward doctor`. |
+| `run refused: [remote] roots of the user config is empty ...` | No remote path would be masked in the output of a remote run. | Ask the operator to add the protected folders on the host to `[remote] roots`. |
 | `copy refused: the destination is not under [remote] roots of the user config ...` | A push goes only under a remote root, where remote output is masked. | Ask the operator to add the folder to `[remote] roots` (`phiward setup` does it). |
 | `copy refused: the destination is not inside a protected path of the user config` | A copy may not leave the protected folders. | Copy into a protected folder, or to a configured remote. |
-| `run stopped: cancelled` | The client was interrupted (Ctrl-C); the broker stopped the command. | None. |
-| `run stopped: the broker stopped before the command finished` | The broker went away. | The operator restarts it. |
+| `phiward: no data reached the host: check that the ssh config of phiward does not set StdinNull yes for it`, then `copy failed` | The push's stream did not reach the command on the host. phiward's ssh config sets `StdinNull yes` for the host (perhaps only under `Match command`), and phiward does not override it for a push. Nothing was unpacked. | Ask the operator to change or remove that `StdinNull yes` in `[copy] ssh_config` (ssh uses the first value it finds), then push again. |
+| `run stopped: cancelled` (`copy` for a copy) | The client was interrupted (Ctrl-C). The command is stopped, or never starts if it still waited for a slot; a copy's next step does not start. | None. |
+| `run stopped: the broker stopped before the command finished` | The broker went away, or its heartbeat stayed old (over 10 s) for 10 s more. The client cancels the request: if the broker goes on, it stops the command, or never starts one that still waited. A `--remote` command is stopped on the host once the host's sshd sees its ssh go: at once after a cancel, later when the network dropped. | The operator restarts the broker, or reads its log. Before you run a `--remote` command again, check on the host that the first one ended. |
+| `run stopped: the broker ended before the command finished, and a new one started; the command may still run` | The broker was killed while the command ran, and the login service started a new one. A `--remote` command is stopped on the host once the host's sshd sees its ssh go, which can take long when the network dropped. | Run the command again once you know the first run ended: for a `--remote` command, check on the host (the operator can read the broker's log). |
+| `run refused: the broker cannot tell whether this request was cancelled` (or `run ended: ...`; `copy` for a copy) | The broker could not look up the request's cancel marker (an error other than "not found", given in brackets). It does not take that for "not cancelled": the command never starts, or is stopped (a copy's next step does not start either), and its result is not trusted (exit 3). | The operator checks the spool folder and its disk, and restarts the broker. |
+| `run: the command may still run: its cancel marker (...) could not be written` | The client left without a result, and the spool folder took no new file (a full disk). | The operator frees space on that disk and reads the broker's log. |
 
 ## Troubleshooting
 
@@ -461,10 +489,15 @@ anything: the broker's log has the reason.
   with a different `HOME`, `PHIWARD_CONFIG` or `XDG_*` variable. Start both from the same
   environment.
 - **`doctor` warns that the masking check failed, and `launch` refuses.** A value of
-  `[sanitize] examples` is not fully masked, or a made-up path below a root came out unmasked.
-  The warning names the entry, the rule or the root by number. Fix the rule (often an edit
-  that narrowed it), or the example if it is not in the rule's form; then restart the broker
-  ([configuration.md](configuration.md#sanitize)).
+  `[sanitize] examples` is not fully masked, or a made-up path below a root came out unmasked
+  or is not refused by the hook, or the `[network] limit` self-test failed. The warning names
+  the entry, the rule, the root or the host entry by number where there is one.
+  Fix the rule (often an edit that narrowed it), or the example if it is not in the rule's form;
+  then restart the broker ([configuration.md](configuration.md#sanitize)). When the hook is the
+  part that fails, write that root as it is on disk (its full path, no link); if it still fails,
+  report it privately ([SECURITY.md](https://github.com/msk-access/phiward/blob/main/SECURITY.md)): the hook would let a tool read below it.
+  The `[network] limit` self-test tests phiward's own code with your list: a failure there is
+  also a bug to report privately.
 - **`launch` refuses: `the project scan found <SUBJECT> in 3 files`.** A project file, or a
   file name, holds a subject or sample ID outside the protected roots. Run `phiward doctor
   --show-paths` in your own terminal: it lists the files (masked) and line numbers. Move the

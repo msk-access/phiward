@@ -16,9 +16,11 @@ It builds two things from the phiward config:
 
 Without `--write` it prints them. With `--write` it merges them into the settings file, shows the
 diff, and writes only after the operator says yes (on a terminal), or with `--yes` (the agent tool
-asks the operator before it runs that command). It keeps a backup. It adds entries and turns on
-what the guard needs; the only thing it removes is its own old gateway entries in
-`excludedCommands` (older versions wrote them), because any entry there now means the shell is not confined.
+asks the operator before it runs that command). It keeps the file from before phiward as a backup
+(`_keep_original`). It adds entries and turns on
+what the guard needs. Of the lists it removes only what older versions wrote: gateway entries in
+`excludedCommands` (any entry there now means the shell is not confined), and `denyWrite` entries
+inside phiward's own places (one for a missing file can stop Claude Code's sandbox).
 """
 
 import difflib
@@ -61,6 +63,49 @@ def _sandbox_paths(xs: List[str], home: str) -> List[str]:
             if v not in out:
                 out.append(v)
     return out
+
+
+def _sandbox_denied(project: bool = False) -> List[str]:
+    """`config.sandbox_denied`; for the committed project file, which is the same for every
+    writer, only the entries of `HOME` (those of another account home are in the user file)."""
+    return config.sandbox_denied(account_home=not project)
+
+
+def _denied_paths(home: str, project: bool = False) -> List[str]:
+    """`config.sandbox_denied` for denyWrite, without an entry inside another one (the launcher
+    link's target, `~/.local/share/claude/versions/<version>`, is in the install folder). The
+    committed project file names a link by its own path only, never where one writer's link
+    points: it is the same for every writer."""
+    denied = _sandbox_denied(project)
+    xs = ([_home_short(os.path.normpath(x), home) if os.path.islink(x) else _sandbox_path(x, home)
+           for x in denied] if project else _sandbox_paths(denied, home))
+    return _outermost(xs, home)
+
+
+def _outermost(items: List[str], home: str) -> List[str]:
+    """`items` (denyWrite entries) without repeats and without an entry inside another one: the
+    outer one already covers it, and bubblewrap cannot make the mount point of a file that is
+    missing in a folder it made read-only (then every Bash call fails)."""
+    items = _once(items)
+    inner = _inside_any(items, items, home)
+    return [x for x in items if x not in inner]
+
+
+def _inside_any(items: List[str], outer: List[str], home: str) -> Set[str]:
+    """The `items` that lie inside one of `outer` (denyWrite entries both), compared where they
+    are on disk: a linked home folder gives one place two spellings. Never a link (its own name
+    must be in the list: `claude_settings.shell_reason`) nor a wildcard entry (the hook looks for
+    it as written), and a wildcard entry in `outer` holds nothing here."""
+    from phiward.claude_settings import _wild
+
+    def full(x: str) -> str:
+        return os.path.join(home, x[2:]) if x.startswith("~/") else x
+
+    def real(x: str) -> str:  # "./..." (the committed project file) stays as written
+        return pathid.canon_new(full(x)) if full(x).startswith("/") else x
+    tops = tuple({real(y).rstrip("/") + "/" for y in outer if not _wild(y)})
+    return {x for x in items if not _wild(x) and not os.path.islink(full(x))
+            and real(x).startswith(tops)}
 
 
 def _sandbox_path(p: str, home: str) -> str:
@@ -237,11 +282,22 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
     from phiward import hidden
     home = pathid.home()
     sp = (lambda xs: _sandbox_paths(list(xs), home))  # ~/... under the home folder
-    secret = [h for h in hidden.paths(None, cfg, session=True) if h not in cfg.all_roots]
+    # the committed project file names no account home's entries (a job's own HOME): it is the
+    # same for every writer, and the account home may lie below HOME
+    secret = [h for h in hidden.paths(None, cfg, session=True, account=not project)
+              if h not in cfg.all_roots]
+    # and the login files of every other profile: the same wiring goes into each one's settings
+    secret += [h for h in hidden.profile_logins(dict(os.environ))
+               if h not in secret and h not in cfg.all_roots]
     if project:
         hook_cmd, note_cmd, prompt_cmd = ({"command": c} for c in (
             PROJECT_HOOK, PROJECT_NOTE, PROJECT_PROMPT_HOOK))
         secret = [h for h in secret if h.startswith(home.rstrip("/") + "/")]
+        # no profile's login files but the default ~/.claude's: this file is the same for
+        # every writer; the local file names this writer's own (_own_logins)
+        mine = _own_logins(home)
+        # sorted: the order must not depend on which profile this writer uses
+        secret = sorted(h for h in secret if h not in mine)
         rel, _other = _project_split(cfg, project_dir or os.getcwd())
         roots_sb, roots_rules = rel, [f"Read({r})" for r in rel] + [f"Read({r}/**)" for r in rel] \
             + [f"Edit({r})" for r in rel] + [f"Edit({r}/**)" for r in rel]
@@ -258,9 +314,13 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
         roots_sb = sp(cfg.all_roots)
         roots_rules = permission_rules(list(cfg.all_roots), home)
         guard = [g for g in config.guard_files() + config.command_paths(cfg) + config.listed_in_home(cfg) if g not in cfg.all_roots]
+        # every profile's own wiring: a session in one profile must not rewrite another's
+        from phiward import claude_settings as _cs
+        guard += [g for g in _cs.profile_settings(home) if g not in guard]
         allow = sp([config.spool_dir()])
-        # Kerberos caches made later with other names (sssd: krb5cc_<uid>_XXXX)
-        ticket_globs = list(hidden.KRB5_NAME_PATTERNS)  # the same list the hook refuses
+        # Kerberos caches made later with other names (sssd: krb5cc_<uid>_XXXX); on Linux only
+        # the operator's: the sandbox mounts every match (hidden.sandbox_ticket_globs)
+        ticket_globs = hidden.sandbox_ticket_globs()
     from phiward import claude_settings
     # the protected patterns, when this Claude Code reads wildcard entries as the hook does
     wild = bool(not project and version and version >= claude_settings.VERSION_PATTERNS)
@@ -287,7 +347,7 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                   "SessionStart": [{"hooks": [note]}],
                   "UserPromptSubmit": [{"hooks": [prompt]}]},
         "permissions": {"deny": _once(roots_rules + permission_rules(secret_sb, home)
-                                      + edit_rules(guard + config.sandbox_denied(), home))},
+                                      + edit_rules(guard + _sandbox_denied(project), home))},
         "sandbox": {
             "enabled": True,
             # without it, Claude Code runs commands unsandboxed when the sandbox cannot start
@@ -303,11 +363,11 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                 # and all of phiward's own folder (config.sandbox_denied)
                 # and what a shell runs before a command (the hook's own list): Claude Code's
                 # sandbox leaves some of it writable in a session opened in the home folder
-                "denyWrite": _once(roots_sb + pat_write + git_write + sp(guard) + sp(secret_sb)
-                                   + sp(config.sandbox_denied())
-                                   + ([] if project else sp(claude_settings.shell_code_paths(home)))
-                                   + ([f"./{f}" for f in claude_settings.PROJECT_FILES]
-                                      if project else [])),
+                "denyWrite": _outermost(roots_sb + pat_write + git_write + sp(guard) + sp(secret_sb)
+                                        + _denied_paths(home, project)
+                                        + ([] if project else sp(claude_settings.shell_code_paths(home)))
+                                        + ([f"./{f}" for f in claude_settings.PROJECT_FILES]
+                                           if project else []), home),
                 "allowWrite": allow,
             },
         },
@@ -505,6 +565,65 @@ def _isolated_import_problem() -> str:
     return ""
 
 
+def _claude_folder() -> str:
+    """The PATH folder of the first `claude` on PATH as the broker filters it, without the rule
+    that no other account may write it (that is what is to be fixed): never a relative entry,
+    the project's, one the agent's sandbox may write or a temp folder, so a `claude` the agent
+    planted cannot aim the change. "" when there is none."""
+    import shutil
+    from phiward import service
+    for e in service.path_entries(os.environ.get("PATH", ""), service.path_inputs(),
+                                  work_trees=False, judged=False):
+        if shutil.which("claude", path=e):
+            return e
+    return ""
+
+
+def claude_folder_lines() -> List[str]:
+    """The folder of `claude` on PATH and the folders above it inside the home folder, made
+    writable by the operator alone (`selfcheck.clear_down`): with umask 002 the installer left
+    `~/.local/bin` group-writable, so `claude --version` was not read there and the wiring left
+    out the protected patterns. What it says: one line when it changed something, one that names
+    what is still in the way."""
+    from phiward import selfcheck
+    try:
+        entry = _claude_folder()
+        if not entry:
+            return []
+        changed = selfcheck.clear_down(entry)
+        left = selfcheck._faults(entry)
+    except (OSError, ValueError):
+        return []
+    home = selfcheck._home()
+    out: List[str] = []
+    if changed:
+        shown = [selfcheck._shown(c, home) for c in reversed(changed)]
+        group = "your group"
+        try:
+            import grp
+            group = "group " + grp.getgrgid(os.stat(changed[-1]).st_gid).gr_name
+        except (ImportError, KeyError, OSError):
+            pass
+        listed = " and ".join([", ".join(shown[:-1]), shown[-1]] if len(shown) > 1 else shown)
+        out.append(f"made {listed} writable by you alone (others in {group} could change "
+                   "claude)")
+    if left:
+        why, place = left[-1]
+        at_home = bool(place) and os.path.realpath(place) == os.path.realpath(home or "/")
+        step = ("run `chmod go-w ~`" if at_home else
+                f"make {selfcheck._shown(place or entry, home)} writable by you alone, or "
+                "install claude in a folder only you can write")
+        out.append(f"the folder of claude ({selfcheck._shown(entry, home)}) is still in the way "
+                   f"({why}): phiward does not read `claude --version` there, so the protected "
+                   f"patterns stay out of the wiring. Next: {step}.")
+    return out
+
+
+# set while `phiward setup` runs the wiring: its config step said the no-paths note, and a chmod
+# is said in one short line (`phiward install` by hand keeps the list)
+UNDER_SETUP: List[bool] = []
+
+
 def fix_own_modes() -> None:
     """phiward's own Python, writable by the operator alone (`selfcheck.fix_modes`): with a
     shared group and umask 002 the installer left it group-writable, and the self-check (before
@@ -520,11 +639,15 @@ def fix_own_modes() -> None:
     except OSError:
         return
     if changed:
-        home = selfcheck._home()
-        shown = [selfcheck._shown(c, home) for c in changed]
-        more = f" and {len(shown) - 10} more" if len(shown) > 10 else ""
-        print("install: made phiward's own Python writable by you alone (a group others share "
-              f"could write it), in: {', '.join(shown[:10])}{more}")
+        if UNDER_SETUP:
+            print(f"install: made phiward's own Python writable by you alone in {len(changed)} "
+                  "place(s) (a group others share could write it).")
+        else:
+            home = selfcheck._home()
+            shown = [selfcheck._shown(c, home) for c in changed]
+            more = f" and {len(shown) - 10} more" if len(shown) > 10 else ""
+            print("install: made phiward's own Python writable by you alone (a group others "
+                  f"share could write it), in: {', '.join(shown[:10])}{more}")
     if left:
         print(f"install: phiward's own Python still fails its check ({left[0]}): "
               + selfcheck.fix_text(left, selfcheck._running_package()))
@@ -584,6 +707,14 @@ def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
     fs = sb.setdefault("filesystem", {})
     for key, values in want["sandbox"]["filesystem"].items():
         have = fs.setdefault(key, [])
+        if key == "denyWrite":
+            # what an older phiward wrote inside phiward's own places (`_outermost`): only
+            # there, so an entry of the operator's elsewhere stays
+            home = pathid.home()
+            own = _sandbox_paths(config.guard_files() + _sandbox_denied(), home)
+            old = _inside_any([v for v in have if isinstance(v, str)],
+                              [v for v in values if v in own], home)
+            have[:] = [v for v in have if not (isinstance(v, str) and v in old)]
         for v in values:
             if v not in have:
                 have.append(v)
@@ -628,6 +759,35 @@ def user_wiring_current(cfg: config.Config, home: str) -> bool:
     return merge(current, wiring(cfg, version=version)) == current
 
 
+def _own_profiles(home: str) -> List[str]:
+    """This writer's Claude Code profile folders other than the default `~/.claude`, in each
+    spelling (as named, and where it leads): its CLAUDE_CONFIG_DIR, its recorded folders, the
+    account home's. Not one that is the home folder or above it (only its login files are
+    hidden then, and they are the default's)."""
+    from phiward import claude_settings
+    default = os.path.normpath(os.path.join(home, ".claude"))
+    default_real = os.path.realpath(default)
+    out: List[str] = []
+    for c in claude_settings.profile_dirs(home):
+        n, r = os.path.normpath(c), os.path.realpath(c)
+        if pathid.inside(os.path.realpath(home), r):
+            continue
+        out += [x for x in (n, r) if x not in (default, default_real) and x not in out]
+    return out
+
+
+def _own_logins(home: str) -> Set[str]:
+    """What the hidden list names only for this writer's own profiles (`_own_profiles`): each
+    folder and the login files inside it. Not the standard entries that happen to be inside
+    one (a CLAUDE_CONFIG_DIR of ~/.config holds ~/.config/gh): every writer has those."""
+    from phiward import hidden
+    out: Set[str] = set()
+    for m in _own_profiles(home):
+        out.add(m)
+        out.update(x for x in hidden._logins(m, home) if pathid.inside(x, m))
+    return out
+
+
 def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     """What `--project` writes into `.claude/settings.local.json` (personal, not committed):
     everything the committed file leaves out: the user's own protected roots (and repo roots
@@ -638,19 +798,26 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     home = pathid.home()
     sp = (lambda xs: _sandbox_paths(list(xs), home))
     _rel, roots = _project_split(cfg, project_dir or os.getcwd())
-    machine = [h for h in hidden.paths(None, cfg, session=True)
-               if h not in cfg.all_roots and not h.startswith(home.rstrip("/") + "/")]
+    # and this writer's own profiles under the home folder, which the committed file leaves out
+    mine = _own_logins(home)
+    # and the account home's entries (a job's own HOME), which the committed file leaves out even
+    # when that home lies below HOME
+    every = hidden.paths(None, cfg, session=True)
+    mine |= set(every) - set(hidden.paths(None, cfg, session=True, account=False))
+    machine = [h for h in dict.fromkeys(every + hidden.profile_logins(dict(os.environ)))
+               if h not in cfg.all_roots and (not h.startswith(home.rstrip("/") + "/")
+                                              or h in mine)]
     guard = [g for g in config.guard_files() + config.command_paths(cfg) + config.listed_in_home(cfg) if g not in cfg.all_roots]
-    globs = ["/tmp/krb5cc*", "/private/tmp/krb5cc*", "/var/tmp/krb5cc*"]
+    globs = hidden.sandbox_ticket_globs()
     spool = config.spool_dir()
     allow = [] if os.path.normpath(spool) == config.default_spool(home) else sp([spool])
     return {
         "hooks": {"PreToolUse": []},
         "permissions": {"deny": permission_rules(roots + hidden.for_sandbox(machine, cfg), home)},
         "sandbox": {"filesystem": {"denyRead": sp(roots) + sp(hidden.for_sandbox(machine, cfg)) + globs,
-                                   "denyWrite": _once(sp(roots) + sp(guard) + sp(hidden.for_sandbox(machine, cfg))
-                                                      + sp(config.sandbox_denied())
-                                                      + sp(claude_settings.shell_code_paths(home))),
+                                   "denyWrite": _outermost(sp(roots) + sp(guard) + sp(hidden.for_sandbox(machine, cfg))
+                                                           + _denied_paths(home)
+                                                           + sp(claude_settings.shell_code_paths(home)), home),
                                    "allowWrite": allow}},
     }
 
@@ -735,35 +902,504 @@ def _network_notes(current: Dict[str, Any], after: Dict[str, Any]) -> List[str]:
             "allowed_domains)" for h in dict.fromkeys(hosts(current)) if h not in keep]
 
 
-def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str]) -> int:
-    """Merge `want` into `target` after a yes. Read and written never through a link (a project's
-    `.claude` folder is one the agent can write): the target is read only as a regular file, and
-    the backup and the target are written through fresh names (`safeio.write_new`)."""
+# `_write_shown`'s answer when the file is no longer the one the operator was shown: nothing written
+CHANGED = 4
+
+
+class _Dup(ValueError):
+    """A JSON object names a key twice: what Claude Code keeps of it is not sure."""
+
+
+def _no_dup(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise _Dup(k)
+        out[k] = v
+    return out
+
+
+def _read(target: str) -> "Tuple[int, str, Dict[str, Any], bool]":
+    """(0, the text, the object, a key named twice) of the settings file; a missing file is
+    empty. (3, ...) after the refusal is printed: a link, or not a JSON object. A key named twice
+    is read as `json` reads it (the last one wins)."""
     from phiward import safeio
     try:
-        before_text = safeio.read_text(target)
-        current = json.loads(before_text) if before_text.strip() else {}
+        text = safeio.read_text(target)
+        current = json.loads(text) if text.strip() else {}
         if not isinstance(current, dict):
             raise ValueError("not an object")
     except FileNotFoundError:
-        before_text, current = "", {}
+        return 0, "", {}, False
     except safeio.UnsafeFile as exc:
         print(f"install refused: {target}: {exc}; make it a plain file, then run install again",
               file=sys.stderr)
-        return 3
+        return 3, "", {}, False
     except (OSError, ValueError) as exc:
         print(f"install refused: {target} cannot be read as JSON ({type(exc).__name__})",
               file=sys.stderr)
-        return 3
+        return 3, "", {}, False
+    try:
+        json.loads(text, object_pairs_hook=_no_dup) if text.strip() else None
+        dup = False
+    except _Dup:
+        dup = True
+    return 0, text, current, dup
+
+
+def _other_problem(target: str) -> str:
+    """Why another profile's settings file cannot be merged (as `_read` refuses it: a link, not
+    a plain file, not a JSON object); "" when it can, or is missing."""
+    from phiward import safeio
+    try:
+        text = safeio.read_text(target)
+        if text.strip() and not isinstance(json.loads(text), dict):
+            return "it is not a JSON object"
+    except FileNotFoundError:
+        return ""
+    except safeio.UnsafeFile as exc:
+        return f"{exc}; make it a plain file"
+    except (OSError, ValueError) as exc:
+        return f"it cannot be read as JSON ({type(exc).__name__})"
+    return ""
+
+
+def _temporary(folder: str) -> bool:
+    """Whether `folder` is right inside a temporary folder (`mktemp -d`): a profile a script
+    makes for one run, whose settings are not written."""
+    import tempfile
+    temps = {os.path.realpath(t) for t in (tempfile.gettempdir(), "/tmp", "/var/tmp",
+                                          os.environ.get("TMPDIR", "")) if t.startswith("/")}
+    return any(os.path.realpath(os.path.dirname(f)) in temps
+               for f in (os.path.normpath(folder), os.path.realpath(folder)))
+
+
+def _other_targets(target: str, confs: List[str]) -> List[str]:
+    """The settings files of the other Claude Code profiles (`confs`: ~/.claude, then each
+    recorded folder) that get the same wiring: each folder that exists and that only you can
+    write, not one right inside a temporary folder. A skipped folder, or a settings file that
+    is a link or not JSON, is named."""
+    out: List[str] = []
+    seen = {os.path.realpath(target)}
+    temporary = 0
+    for c in confs:
+        t = os.path.join(c, "settings.json")
+        try:
+            if not os.path.isdir(c) or os.path.realpath(t) in seen:
+                continue
+            seen.add(os.path.realpath(t))
+            if c != confs[0] and _temporary(c):
+                temporary += 1
+                continue
+            st = os.stat(c)
+        except OSError:
+            continue  # gone meanwhile
+        why = ("the folder is not one only you can write"
+               if st.st_uid != os.getuid() or st.st_mode & 0o022 else
+               # recorded by its real path: one that became a link is not written through
+               "the folder is a link now" if os.path.islink(c) and c != confs[0] else
+               # the default folder of another HOME (a job's own): its wiring names that
+               # HOME's files, which only an install with that HOME knows
+               f"it may be the ~/.claude of another HOME: run install with HOME="
+               f"{os.path.dirname(c)}, or with CLAUDE_CONFIG_DIR={c} if you use it so"
+               if c != confs[0] and os.path.basename(c) == ".claude" else
+               _other_problem(t))
+        if why:
+            # the wiring names every protected path: never into a folder another can write;
+            # and a profile's own file problem does not stop this one's install
+            print(f"install: not written: {t}: {why}. Fix it, or if you no longer use that "
+                  "profile, remove its line from ~/.phiward/claude-config-dirs; then run "
+                  "install again.", file=sys.stderr)
+            continue
+        out.append(t)
+    if temporary:
+        print(f"install: not written: the settings of {temporary} profile(s) right inside a "
+              "temporary folder (a script's one run).", file=sys.stderr)
+    return out
+
+
+def _diff(target: str, before_text: str, after_text: str) -> List[str]:
+    return list(difflib.unified_diff(before_text.splitlines(True), after_text.splitlines(True),
+                                     fromfile=f"{target} (now)", tofile=f"{target} (new)"))
+
+
+def _text(data: Dict[str, Any]) -> str:
+    return json.dumps(data, indent=2) + "\n"
+
+
+_MISSING = object()
+
+
+def _canon(x: Any) -> str:
+    return json.dumps(x, sort_keys=True)
+
+
+def changes(current: Any, after: Any, path: Tuple[str, ...] = ()) -> List[Tuple[Tuple[str, ...], str, Any]]:
+    """Every change from `current` to `after`, walked generically: (path, op, value). An object
+    is walked key by key; a list item added ("+") or removed ("-") is one change, matched by its
+    canonical JSON (a count: the same item twice is two); any other difference is one "~" (the
+    new value, or `_MISSING` when the key goes)."""
+    a_obj = isinstance(current, dict) or current is _MISSING
+    b_obj = isinstance(after, dict) or after is _MISSING
+    if (isinstance(current, dict) or isinstance(after, dict)) and a_obj and b_obj:
+        a = current if isinstance(current, dict) else {}
+        b = after if isinstance(after, dict) else {}
+        out: List[Tuple[Tuple[str, ...], str, Any]] = []
+        for k in dict.fromkeys(list(a) + list(b)):
+            x, y = a.get(k, _MISSING), b.get(k, _MISSING)
+            out += ([(path + (k,), "~", y)] if _empty_gone(x, y) else
+                    changes(x, y, path + (k,)))
+        return out
+    a_list = isinstance(current, list) or current is _MISSING
+    b_list = isinstance(after, list) or after is _MISSING
+    if (isinstance(current, list) or isinstance(after, list)) and a_list and b_list:
+        a_items = current if isinstance(current, list) else []
+        b_items = after if isinstance(after, list) else []
+        left = [_canon(x) for x in a_items]
+        out = []
+        for x in b_items:
+            c = _canon(x)
+            if c in left:
+                left.remove(c)
+            else:
+                out.append((path, "+", x))
+        out += [(path, "-", json.loads(c)) for c in left]
+        if not out and [_canon(x) for x in a_items] != [_canon(x) for x in b_items]:
+            out.append((path, "~", after))  # the same items in another order
+        return out
+    if current is _MISSING and after is _MISSING:
+        return []
+    if current is not _MISSING and after is not _MISSING and _canon(current) == _canon(after):
+        return []
+    return [(path, "~", after)]
+
+
+def _empty_gone(current: Any, after: Any) -> bool:
+    """A key whose value is an empty list or object, added or removed: the walk above sees no
+    item in it, so it is one "~" change of its own."""
+    one = current if after is _MISSING else after if current is _MISSING else None
+    return isinstance(one, (list, dict)) and not one
+
+
+# the sandbox switches the wiring sets, as the screen names them
+_SWITCHES = {("sandbox", "enabled"), ("sandbox", "failIfUnavailable"),
+             ("sandbox", "allowUnsandboxedCommands"), ("sandbox", "network", "strictAllowlist")}
+
+
+def _list_kind(path: Tuple[str, ...]) -> str:
+    """The screen line of a list the wiring adds to or removes from; "" for any other path."""
+    if len(path) == 2 and path[0] == "hooks":
+        return "hooks"
+    if path == ("permissions", "deny"):
+        return "deny"
+    if len(path) == 3 and path[:2] == ("sandbox", "filesystem"):
+        return "paths"
+    if path == ("sandbox", "excludedCommands"):
+        return "excluded"
+    if path == ("sandbox", "network", "allowedDomains"):
+        return "hosts"
+    return ""
+
+
+def claim(change: Tuple[Tuple[str, ...], str, Any]) -> str:
+    """The line of the screen that names `change`; "" when no line does (the screen then shows
+    the full diff: fail-closed)."""
+    path, op, v = change
+    kind = _list_kind(path)
+    # an item added or removed; or the list itself, empty, added or removed (`_empty_gone`).
+    # Excluded commands only go: the wiring never adds one
+    if kind and (op in "+-" or (op == "~" and (v == [] or v is _MISSING))):
+        return "" if kind == "excluded" and (op == "+" or v == []) else kind
+    if len(path) == 2 and path[0] == "permissions" and path[1] != "deny" and op == "~":
+        return "permissions"
+    if path in _SWITCHES and op == "~":
+        return "sandbox"
+    if len(path) == 2 and path[0] == "env" and op == "~":
+        return "env"
+    return ""
+
+
+def _on(v: Any) -> str:
+    return "gone" if v is _MISSING else "on" if v is True else "off" if v is False else repr(v)
+
+
+def summary(current: Dict[str, Any], after: Dict[str, Any]) -> Optional[List[str]]:
+    """What the merge changes, in a few lines ("+" added, "-" removed, "~" changed). None when a
+    change is one no line names: the caller shows the full diff."""
+    got: Dict[str, List[Tuple[Tuple[str, ...], str, Any]]] = {}
+    for c in changes(current, after):
+        key = claim(c)
+        if not key:
+            return None
+        got.setdefault(key, []).append(c)
+    lines: List[str] = []
+
+    def counted(key: str, one: str, many: str, by: int = 0) -> None:
+        for op in "+-":
+            cs = [c for c in got.get(key, []) if c[1] == op]
+            if cs:
+                names = list(dict.fromkeys(c[0][by] for c in cs)) if by else []
+                lines.append(f"{op} {len(cs)} {one if len(cs) == 1 else many}"
+                             + (f" ({', '.join(names)})" if names else ""))
+    counted("hooks", "hook", "hooks", by=1)
+    counted("deny", "deny rule", "deny rules")
+    counted("paths", "sandbox path", "sandbox paths", by=2)
+    counted("excluded", "sandbox.excludedCommands entry", "sandbox.excludedCommands entries")
+    counted("hosts", "network host", "network hosts")
+    for key in ("hooks", "deny", "paths", "excluded", "hosts"):
+        for c in got.get(key, []):
+            if c[1] != "~":
+                continue
+            if key == "hosts" and c[2] == []:
+                lines.append("~ network: no host allowed (sandbox.network.allowedDomains is empty)")
+            else:
+                lines.append(("+ " if c[2] == [] else "- ") + ".".join(c[0]) + " (an empty list)")
+    if got.get("sandbox"):
+        lines.append("~ sandbox: " + ", ".join(f"{'.'.join(c[0][1:])} {_on(c[2])}"
+                                               for c in got["sandbox"]))
+    if got.get("permissions"):
+        lines.append("~ permissions: " + ", ".join(f"{c[0][1]} {_on(c[2])}"
+                                                   for c in got["permissions"]))
+    if got.get("env"):
+        lines.append("~ env: " + ", ".join(c[0][1] + (" removed" if c[2] is _MISSING else " set")
+                                           for c in got["env"]))
+    return lines
+
+
+def _at(data: Any, path: Tuple[str, ...]) -> Any:
+    for k in path:
+        if not isinstance(data, dict) or k not in data:
+            return _MISSING
+        data = data[k]
+    return data
+
+
+def _own_notes(current: Dict[str, Any], after: Dict[str, Any]) -> List[str]:
+    """Each value the operator set that the merge replaces or removes (a "~" change of a key the
+    file had), but those `_env_notes` names with its reason."""
+    told = {("env", "CLAUDE_CODE_SHELL"), ("env", MENTIONS_OFF)}
+    out = []
+    for path, op, new in changes(current, after):
+        old = _at(current, path)
+        if op != "~" or old is _MISSING or path in told:
+            continue
+        name = ".".join(path)
+        out.append(f"your {name} was {json.dumps(old)}; it is removed" if new is _MISSING else
+                   f"your {name} was {json.dumps(old)}; it becomes {json.dumps(new)}")
+    return out
+
+
+class Prepared:
+    """What `--write` would write, after every check: the targets (path, want), the notes, and
+    the notes the screen keeps (the protected patterns left out). Nothing is written yet."""
+
+    def __init__(self, targets: List[Tuple[str, Dict[str, Any]]], notes: List[str],
+                 project: bool, kept: List[str]):
+        self.targets, self.notes, self.project, self.kept = targets, notes, project, kept
+
+
+class Preview:
+    """The user target as the wiring would change it: the text it was read with (`_write_shown`
+    writes only while the file still holds it), the summary lines (None: the full diff is shown
+    instead), the notes of the operator's own values it overwrites, and the full diff."""
+
+    def __init__(self, target: str, want: Dict[str, Any], before_text: str,
+                 lines: Optional[List[str]], warn: List[str], diff: List[str], notes: List[str],
+                 others: Optional[List[str]] = None):
+        self.target, self.want, self.before_text = target, want, before_text
+        self.lines, self.warn, self.diff, self.notes = lines, warn, diff, notes
+        self.unchanged = not diff
+        # the settings of the other Claude Code profiles: the same wiring, with the same yes
+        self.others = others or []
+        self.others_text: Dict[str, str] = {}  # what each of them held when it was shown
+
+
+def preview(p: Prepared) -> "Preview | int":
+    """The first target of `p` as it would change; the refusal's code when it cannot be read."""
+    target, want = p.targets[0]
+    code, before_text, current, dup = _read(target)
+    if code:
+        return code
     after = merge(current, want)
-    after_text = json.dumps(after, indent=2) + "\n"
+    after_text = _text(after)
+    same = after_text == before_text or after == current
+    warn = _env_notes(current, after) + _own_notes(current, after) + _network_notes(current, after)
+    diff = [] if same else _diff(target, before_text, after_text)
+    lines = None if dup else summary(current, after)
+    if diff and not lines:
+        lines = None  # a change with no line: the full diff (fail-closed)
+    # the other profiles' files: their notes on the screen, their diffs in the full diff, so
+    # the yes covers what is written there too
+    others: List[str] = []
+    shown: Dict[str, str] = {}
+    for t, w in ([] if p.project else p.targets[1:]):
+        c, bt, cur, _d = _read(t)
+        aft = None if c else _merged(t, cur, w)
+        if aft is None:  # changed since prepare looked, or cannot be merged: named, skipped
+            continue
+        warn += [f"{t}: {n}" for n in _env_notes(cur, aft) + _own_notes(cur, aft)
+                 + _network_notes(cur, aft)]
+        if aft != cur:
+            diff += _diff(t, bt, _text(aft))
+        others.append(t)
+        shown[t] = bt
+    pv = Preview(target, want, before_text, lines, warn + p.kept, diff,
+                 [n for n in p.notes if n not in p.kept], others)
+    pv.unchanged = same  # of the first file: the others are written by write_others
+    pv.others_text = shown
+    return pv
+
+
+def write_others(pv: Preview) -> int:
+    """setup, after the yes for `pv`: merge the same wiring into the other profiles' settings
+    (`Preview.others`), each only while it holds what was shown."""
+    code = 0
+    for t in pv.others:
+        c, before_text, current, _dup = _read(t)
+        if not c and before_text != pv.others_text.get(t):
+            print(f"install: {t} changed after it was shown; not written. Run "
+                  "`(cd ~ && phiward install claude --user --write)` for that profile.")
+            continue
+        after = (_merged(t, current, pv.want) if not c else current)
+        if after is None:
+            c = 3
+        elif not c and after != current:
+            c = _put(t, before_text, _text(after))
+        if c:
+            print(f"install: {t} was not written; run "
+                  "`(cd ~ && phiward install claude --user --write)` to write it.")
+        code = code or c
+    return code
+
+
+def _merged(target: str, current: Dict[str, Any],
+            want: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """`merge(current, want)`, or None after the refusal is printed: a settings object whose
+    parts have another shape than Claude Code's (`"hooks": []`) cannot take the wiring."""
+    try:
+        return merge(current, want)
+    except (AttributeError, TypeError, KeyError, IndexError) as exc:
+        print(f"install: not written: {target}: its settings have a part of another shape than "
+              f"Claude Code's ({type(exc).__name__}). Fix it, then run install again.",
+              file=sys.stderr)
+        return None
+
+
+def _write_shown(target: str, want: Dict[str, Any], before_text: str) -> int:
+    """Merge `want` into `target`, only while the file still holds `before_text`, the text the
+    operator was shown (else CHANGED, nothing written). Read and written never through a link (a
+    project's `.claude` folder is one the agent can write): the target is read only as a regular
+    file, and the backup and the target are written through fresh names (`safeio.write_new`)."""
+    code, now_text, current, _dup = _read(target)
+    if code:
+        return code
+    if now_text != before_text:
+        print(f"install: {target} changed after it was shown; nothing was written.")
+        return CHANGED
+    after = _merged(target, current, want)
+    return 3 if after is None else _put(target, before_text, _text(after))
+
+
+# what only phiward's wiring holds, in any release's form: a hook that runs phiward, and its own
+# folders in the sandbox's lists and the deny rules
+_OWN_HOOK = re.compile(r"(?:phiward|agent-guards) (?:hook|session-note|prompt-scan) claude")
+_OWN_PLACE = re.compile(r"/\.(?:phiward|phiward-spool|agent-guards)(?:[/)]|$)")
+
+
+def _holds_wiring(data: Dict[str, Any]) -> bool:
+    """Whether a settings object holds any part of phiward's wiring. An allow rule or a plugin
+    that names phiward is the user's own, and does not count."""
+    def items(x: Any) -> List[Any]:
+        return x if isinstance(x, list) else []
+
+    def part(x: Any, key: str) -> Any:
+        return x.get(key) if isinstance(x, dict) else None
+    hooks, fs = data.get("hooks"), part(data.get("sandbox"), "filesystem")
+    places = [p for v in (fs.values() if isinstance(fs, dict) else []) for p in items(v)]
+    places += items(part(data.get("permissions"), "deny"))
+    return any(isinstance(h, dict) and _OWN_HOOK.search(_entry_text(h))
+               for groups in (hooks.values() if isinstance(hooks, dict) else [])
+               for g in items(groups) for h in items(part(g, "hooks"))) or \
+        any(isinstance(p, str) and _OWN_PLACE.search(p) for p in places)
+
+
+def _keep_original(target: str, before_text: str) -> str:
+    """Keep the user's settings from before phiward in `<target>.phiward.bak`: `before_text`
+    when it holds no phiward entries, never a file phiward already wrote. An older backup that
+    may be the user's too moves to `.phiward.bak.1` (or the next free number). What to say."""
+    from phiward import safeio
+    bak = target + ".phiward.bak"
+    name = os.path.basename(bak)
+    there = os.path.lexists(bak)
+    text, wired = "", None  # None: cannot be read as settings
+    if there:
+        try:
+            text = safeio.read_text(bak)
+            data = json.loads(text)
+            wired = _holds_wiring(data) if isinstance(data, dict) else None
+        except (safeio.UnsafeFile, OSError, ValueError, RecursionError):
+            pass
+    if before_text and not _holds_wiring(json.loads(before_text) if before_text.strip() else {}):
+        moved = ""
+        if there and not wired and text != before_text:
+            n = 1
+            while os.path.lexists(f"{bak}.{n}"):
+                n += 1
+            os.rename(bak, f"{bak}.{n}")
+            moved = f"; the older backup is now {name}.{n}"
+        safeio.write_new(bak, before_text, mode=0o600)
+        return f" (backup: {name}, the file from before phiward{moved})"
+    if not there:
+        return " (no backup: the file already held phiward entries)" if before_text else ""
+    if wired is None:
+        return f" (the existing backup, {name}, was left as it is; it cannot be read as settings)"
+    if wired:
+        return (f" (the existing backup, {name}, was left as it is; it holds phiward entries, so "
+                "it is not the file from before phiward)")
+    return f" (kept the existing backup, {name}, which holds no phiward entries)"
+
+
+def _put(target: str, before_text: str, after_text: str) -> int:
+    """Write `after_text` to `target`, only while it still holds `before_text`, the text it was
+    read with (else CHANGED: another program's edit since is kept); the user's file from before
+    phiward stays as its backup (`_keep_original`)."""
+    from phiward import safeio
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    try:
+        seen = before_text.encode("utf-8") if before_text else safeio.snapshot(target)
+        # read as empty or missing: still so, else another program wrote it; a stale read
+        # leaves the backup as it is
+        if seen and (not before_text or safeio.snapshot(target) != seen):
+            raise safeio.Changed(f"{target} changed since it was read")
+        said = _keep_original(target, before_text)
+        # a private file stays private: its own bits, never more than 0644
+        mode = stat.S_IMODE(os.lstat(target).st_mode) & 0o644 if seen is not None else 0o644
+        safeio.replace_checked(target, seen, after_text, mode=mode)
+    except safeio.Changed:
+        print(f"install: {target} changed after it was read; nothing was written. Run install "
+              "again to see its changes.", file=sys.stderr)
+        return CHANGED
+    except OSError as exc:
+        print(f"install refused: {target} cannot be written ({exc})", file=sys.stderr)
+        return 3
+    print(f"install: wrote {target}{said}")
+    return 0
+
+
+def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str]) -> int:
+    """`install --write` by hand: the full diff and the notes, then the question (or --yes)."""
+    code, before_text, current, _dup = _read(target)
+    if code:
+        return code
+    after = _merged(target, current, want)
+    if after is None:
+        return 3
+    after_text = _text(after)
     if after_text == before_text or after == current:
         print(f"{target} already has the phiward wiring.")
         return 0
     notes = notes + _env_notes(current, after) + _network_notes(current, after)
-    diff = difflib.unified_diff(before_text.splitlines(True), after_text.splitlines(True),
-                                fromfile=f"{target} (now)", tofile=f"{target} (new)")
-    sys.stdout.writelines(diff)
+    sys.stdout.writelines(_diff(target, before_text, after_text))
     for n in notes:
         print(f"Note: {n}")
     if "--yes" not in argv:
@@ -774,16 +1410,32 @@ def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str])
         if answer not in ("y", "yes"):
             print("install: not written.")
             return 1
-    os.makedirs(os.path.dirname(target), exist_ok=True)
-    try:
-        if before_text:
-            safeio.write_new(target + ".phiward.bak", before_text, mode=0o600)
-        safeio.write_new(target, after_text, mode=0o644)
-    except OSError as exc:
-        print(f"install refused: {target} cannot be written ({exc})", file=sys.stderr)
-        return 3
-    print(f"install: wrote {target}" + (" (backup: .phiward.bak)" if before_text else ""))
-    return 0
+    return _put(target, before_text, after_text)
+
+
+def after_write(project: bool) -> int:
+    """What a user wiring's write does next: the `--settings` file, phiward's own files made
+    writable by you alone, and the folders the sandbox now protects (made now, so bubblewrap
+    covers them from the first session on: it protects only paths that exist)."""
+    if project:
+        return 0
+    code = _write_launch_settings()
+    if code == 0:
+        fix_own_modes()
+        config.make_state_dirs(pathid.home())
+        from phiward import hidden
+        try:
+            # the folder this wiring went to, for the gateway (hidden.recorded)
+            hidden.record_config_dir(dict(os.environ))
+        except hidden.RecordError as exc:
+            print(f"install: {exc}", file=sys.stderr)
+            return 1
+    return code
+
+
+# the one patterns note that leaves nothing out of the sandbox (setup's screen keeps the others)
+PATTERNS_IN_FULL = ("Protected patterns are added to denyRead and denyWrite (with /** for what is "
+                    "inside).")
 
 
 def _patterns_note(project: bool, version: Optional[Tuple[int, int, int]]) -> str:
@@ -802,7 +1454,7 @@ def _patterns_note(project: bool, version: Optional[Tuple[int, int, int]]) -> st
                 "deny writes to a wildcard path, and a match made while a command runs is "
                 "readable in it, so the shell does not count as confined and the hook refuses "
                 "shell commands; protect plain folders (roots) instead, or use `phiward run`.")
-    return "Protected patterns are added to denyRead and denyWrite (with /** for what is inside)."
+    return PATTERNS_IN_FULL
 
 
 def _read_blocking(version: Optional[Tuple[int, int, int]]) -> Dict[str, bool]:
@@ -822,7 +1474,13 @@ USAGE = ("usage: phiward install claude [--user|--project] [--no-hooks] "
 HELP = USAGE + """
 
 Options:
-  --user       the user settings, ~/.claude/settings.json (the default)
+  --user       the user settings, ~/.claude/settings.json (the default), or the one in
+               $CLAUDE_CONFIG_DIR; also those of each Claude Code config folder phiward
+               recorded (~/.phiward/claude-config-dirs) and of ~/.claude, when they exist
+               and only you can write them (not one right inside a temporary folder, which
+               it counts, nor another folder named .claude: run install with that HOME,
+               or with CLAUDE_CONFIG_DIR set to it); it names a folder it skips, and a
+               settings file that is a link or not JSON
   --project    the project settings: .claude/settings.json for what every contributor
                shares, and .claude/settings.local.json for this machine's own entries
   --no-hooks   write only the sandbox and permission settings, not the hooks (the hooks
@@ -833,7 +1491,8 @@ Options:
                and permissions.denyInsteadOfPrompting (2.1.319 or newer: a call that would
                wait on a prompt is refused). Defence in depth around the project
   --write      merge the wiring into the settings file, show the difference, and write it
-               after a yes on a terminal. A backup is kept as .phiward.bak.
+               after a yes on a terminal. The file from before phiward is kept as
+               .phiward.bak; a later install does not replace it with a wired file.
   --yes        with --write: write without the question
   --json       print the user wiring as one JSON object and change nothing: for an Agent SDK
                app (its `settings` option) or `claude -p --settings FILE`, so the session is
@@ -850,7 +1509,8 @@ XDG_CONFIG_HOME or XDG_CACHE_HOME is set.
 On Linux, --write first checks this machine: can the bubblewrap Claude Code's sandbox runs hide
 a socket? When it cannot, every shell command of a session would fail, so install writes
 nothing and names the step for this machine: on x86_64, `phiward setup` (it offers
-~/claude-env, about a minute); on aarch64, `phiward setup` (it offers `[shell] old_bubblewrap`),
+~/claude-env, a minute or two); on aarch64, and where Claude Code 2.1.346 or newer finds an old
+system bubblewrap (it runs that one, whatever is on PATH), `phiward setup` (it offers `[shell] old_bubblewrap`),
 `phiward run --remote` from your laptop, or the admins' `dnf update bubblewrap`; elsewhere
 `phiward run --remote` or the admins' update. With `[shell] old_bubblewrap` in your user config
 (x86_64 and aarch64) it writes anyway. When the check cannot tell, it writes and
@@ -860,9 +1520,10 @@ says what to do.
 # install's refusal where the bubblewrap cannot hide a socket; and where ~/claude-env is made but
 # this shell's PATH does not have it yet
 SETUP_STEP = ("run `phiward setup` in your own terminal: it offers ~/claude-env with a "
-              "bubblewrap that hides a socket (about a minute)")
+              "bubblewrap that hides a socket (a minute or two)")
 # aarch64: setup makes no ~/claude-env there (x86_64 only), and old_bubblewrap counts there (it
-# counts on x86_64 and aarch64: hidden.sockets_blocked)
+# counts on x86_64 and aarch64: hidden.sockets_blocked). Also where Claude Code runs the system's
+# bubblewrap, which ~/claude-env does not change (machine.NO_STEP_ARM)
 ARM_STEP = ("run `phiward setup` in your own terminal: it offers [shell] old_bubblewrap, the last "
             "resort. Or run the agent on your laptop and use `phiward run --remote`, or ask the "
             "admins to run `dnf update bubblewrap`")
@@ -898,6 +1559,8 @@ def machine_check(cfg: config.Config, project: str, home: str) -> int:
         on_path = [os.path.normpath(d) for d in os.environ.get("PATH", "").split(":") if d]
         step = NEW_SHELL_STEP if (os.path.isfile(os.path.join(sb, "bwrap"))
                                   and os.path.normpath(sb) not in on_path) else _refusal_step()
+        if row.step == machine.NO_STEP_ARM:  # the bwrap in ~/claude-env would not run
+            step = ARM_STEP
         print(f"install refused: {row.text}: wired, every shell command of a Claude Code session "
               f"would fail. Next: {step}. Nothing was written.", file=sys.stderr)
         return 2
@@ -909,6 +1572,32 @@ def main(argv: List[str]) -> int:
     if "-h" in argv or "--help" in argv:  # also after `claude`: help prints no wiring
         print(HELP, end="")
         return 0
+    p = prepare(argv)
+    if not isinstance(p, Prepared):
+        return p
+    if "--write" not in argv:
+        for t, w in p.targets:
+            print(f"// Merge this into {t}")
+            for n in p.notes:
+                print(f"// {n}")
+            print(json.dumps(w, indent=2))
+        return 0
+    (t0, w0), others = p.targets[0], p.targets[1:]
+    code = _write(t0, w0, p.notes, argv)
+    for t, w in ([] if code else others):
+        # another profile's file: declined or not writable, it does not stop this one's install
+        code_other = _write(t, w, p.notes, argv)
+        if code_other and not p.project:
+            print(f"install: {t} was not written; run install again to write it.")
+        if p.project:
+            code = code or code_other
+    return code or after_write(p.project)
+
+
+def prepare(argv: List[str]) -> "Prepared | int":
+    """Every check and the wiring `argv` asks for, with nothing written to a settings file (with
+    --write, the folder of `claude` is fixed first: `claude_folder_lines`). The code to exit with
+    when it stops (a refusal, printed; --json printed), else what to write."""
     if argv[:1] != ["claude"]:
         print(f"install: phiward wires Claude Code only (`claude`), not {argv[0]!r}: "
               "`(cd ~ && phiward install claude --user --write)`" if argv else
@@ -921,13 +1610,6 @@ def main(argv: List[str]) -> int:
     if why:
         print(f"install refused: {why}", file=sys.stderr)
         return 2
-    spool = os.path.normpath(config.spool_dir())
-    for d in config.sandbox_denied():
-        if spool == d or spool.startswith(d.rstrip("/") + "/"):
-            print(f"install refused: PHIWARD_SPOOL ({spool}) is inside {d}, which the sandbox "
-                  "denies in full, so the agent could not write its requests; choose a spool "
-                  "outside it (the default is ~/.phiward-spool)", file=sys.stderr)
-            return 2
     # the user wiring is for every session: from the user config only, never from the repo
     # config of the folder it happens to run in (its roots would land in the user settings)
     cfg = config.load(cwd if "--project" in argv else "/")
@@ -935,13 +1617,19 @@ def main(argv: List[str]) -> int:
         print(f"install refused: the phiward config cannot be used: {cfg.problem}",
               file=sys.stderr)
         return 3
+    why = config.spool_problem(cfg)  # the sandbox's allowWrite would hold it: as launch checks it
+    if why:
+        from phiward import wholetool  # it imports this module
+        print("install refused: " + wholetool.SPOOL_STEP.format(config.spool_dir(), why),
+              file=sys.stderr)
+        return 2
     if "--write" not in argv and not sys.stdin.isatty():
         # the wiring names every protected root: printed, it is for the operator's own eyes
         print("install refused: printing the wiring shows your protected paths, so it runs "
               "only in your own terminal (or use --write, which writes it without printing it "
               "here)", file=sys.stderr)
         return 2
-    if not cfg.has_protected_paths:
+    if not cfg.has_protected_paths and not UNDER_SETUP:  # setup says it in its config step
         print("Note: no protected paths are configured; the guards will do nothing yet.",
               file=sys.stderr)
     home = pathid.home()
@@ -950,6 +1638,10 @@ def main(argv: List[str]) -> int:
     # the user settings where Claude Code reads them (CLAUDE_CONFIG_DIR too), as doctor does
     target = (os.path.join(cwd, ".claude", "settings.json") if project else
               os.path.join(claude_settings.user_dir(home), "settings.json"))
+    if "--write" in argv and not project:
+        # before the version is read: the fix may make the folder of `claude` one phiward reads
+        for line in claude_folder_lines():
+            print(f"install: {line}")
     version = claude_settings.claude_version()
     block_reads = "--block-outside-reads" in argv
     if block_reads and (project or not _read_blocking(version)):
@@ -987,8 +1679,11 @@ def main(argv: List[str]) -> int:
     elif cfg.network_limit and project:
         notes.append("[network] limit is written only by `install claude --user`: Claude Code "
                      "ignores it in a project's settings.")
+    kept: List[str] = []
     if cfg.patterns:
         notes.append(_patterns_note(project, version))
+        if notes[-1] != PATTERNS_IN_FULL:
+            kept.append(notes[-1])  # left out of the sandbox, in part or in full
     if "--no-hooks" in argv:
         # only when the operator says so: a project file can turn a plugin off, so the user
         # wiring keeps its own full-path hooks unless told otherwise
@@ -1023,24 +1718,23 @@ def main(argv: List[str]) -> int:
         if code:
             return code
     targets = [(target, want)]
+    if not project:
+        # every Claude Code profile phiward knows gets the same wiring: each session hides the
+        # token file of every recorded folder (hidden.credentials), so a profile whose settings
+        # lack one would have its shell refused as not confined. The record after_write adds
+        # this folder to: one that cannot be read refuses now, before a settings file is
+        # written (also with no CLAUDE_CONFIG_DIR set); printing writes nothing, so it prints
+        # this profile's wiring
+        from phiward import hidden
+        try:
+            confs = [os.path.join(home, ".claude")] + hidden.recorded(dict(os.environ))
+        except hidden.RecordError as exc:
+            if "--write" in argv:
+                print(f"install refused: {exc}. No settings file was written.", file=sys.stderr)
+                return 3
+            confs = []
+        targets += [(t, want) for t in _other_targets(target, confs)]
     if project:
         # this machine's entries go to the personal file, which is not committed
         targets.append((os.path.join(cwd, ".claude", "settings.local.json"), local_wiring(cfg, cwd)))
-    if "--write" not in argv:
-        for t, w in targets:
-            print(f"// Merge this into {t}")
-            for n in notes:
-                print(f"// {n}")
-            print(json.dumps(w, indent=2))
-        return 0
-    code = 0
-    for t, w in targets:
-        code = code or _write(t, w, notes, argv)
-    if code == 0 and not project:
-        code = _write_launch_settings()
-    if code == 0 and not project:
-        fix_own_modes()
-        # the folders the sandbox now protects: made now, so bubblewrap covers them from the
-        # first session on (it protects only paths that exist)
-        config.make_state_dirs(pathid.home())
-    return code
+    return Prepared(targets, notes, project, kept)

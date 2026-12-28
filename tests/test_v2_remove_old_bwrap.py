@@ -270,6 +270,16 @@ def test_install_names_a_new_shell_when_the_env_is_made_but_not_on_path(tree, li
     assert not _settings(tree).exists()
 
 
+def test_install_never_sends_to_the_env_where_the_systems_bubblewrap_runs(tree, lin, monkeypatch,
+                                                                            capsys):
+    _row(monkeypatch, "no", machine.NO_STEP_ARM)
+    _prog(tree / "home" / "claude-env" / "sandbox-bin", "bwrap", GOOD_BWRAP)
+    assert _install(tree, monkeypatch) == 2
+    err = capsys.readouterr().err
+    assert "old_bubblewrap" in err and "dnf update bubblewrap" in err, err
+    assert "exec $SHELL" not in err and "claude-env" not in err, err
+
+
 def test_install_writes_with_old_bubblewrap_on(tree, lin, monkeypatch):
     _user_config(tree, "[shell]\nold_bubblewrap = true\n")
     _row(monkeypatch, "no", machine.NO_STEP)
@@ -416,13 +426,14 @@ def _keepable(tree):
     _user_config(tree, '[broker]\ncommands = ["@counts"]\n')
 
 
-def _dialogue(tree, answers, monkeypatch):
+def _dialogue(tree, answers, monkeypatch, socat=lambda: "yes"):
+    from helpers import stub_wiring
     wired = []
-    monkeypatch.setattr(setup_cmd, "wire", lambda sandbox_bin="": wired.append(True) or True)
+    stub_wiring(monkeypatch, wired)  # a made-up screen; each write (a yes) is recorded
     monkeypatch.setattr(machine, "gateway", lambda: machine.Row(machine.GATEWAY, "yes", "", ""))
     monkeypatch.setattr(machine, "launchers", lambda: machine.Row(machine.LAUNCHERS, "yes", "",
                                                                   ""))
-    monkeypatch.setattr(machine, "socat", lambda p, h, a: machine.Row(machine.SOCAT, "yes", "",
+    monkeypatch.setattr(machine, "socat", lambda p, h, a: machine.Row(machine.SOCAT, socat(), "",
                                                                       ""))
     out = io.StringIO()
     ask = setup_cmd.Ask(io.StringIO("\n".join(answers) + "\n"), out)
@@ -445,21 +456,77 @@ def test_setup_offers_one_screen_for_group_write_and_writes_the_acceptance(tree,
         return (machine.Row(machine.MODE_A, "yes", "", "") if r is None else
                 machine.Row(machine.MODE_A, "unknown", r.text, r.step, r.groups))
     monkeypatch.setattr(machine, "mode_a", mode_a)
-    text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)
+    text, wired = _dialogue(tree, ["3", "y", "y", "y"], monkeypatch)  # ...; y: the wiring
     cfg = config.load(str(tree / "repo"))
     assert not cfg.problem, cfg.problem
     assert f"{g}:{os.path.realpath(lin)}" in cfg.shell_group_writable_ok, text
     assert wired, text
 
 
+def _probe_runs(tree, monkeypatch):
+    """Each run of the accepted bubblewrap (the probe), with whether the user config held the
+    acceptance at that moment. The judgement is the real one (`machine.mode_a`)."""
+    runs = []
+
+    def probe(bwrap, home, run=None, sysctl=""):
+        runs.append("group_writable_ok" in (tree / "home" / "phiward.toml").read_text())
+        return "yes", "FAKE-probe", ""
+    monkeypatch.setattr(machine, "own_socket_probe", probe)
+    return runs
+
+
+def test_the_accepted_bubblewrap_runs_only_after_the_write_is_confirmed(tree, lin, monkeypatch):
+    _keepable(tree)
+    (lin / "bin").chmod(0o775)
+    runs = _probe_runs(tree, monkeypatch)
+    # accept, keep, write; then y at the wiring (its default is No now)
+    text, wired = _dialogue(tree, ["3", "y", "y", "y"], monkeypatch)
+    assert runs and all(runs), (runs, text)  # checked, and only once the write was confirmed
+    assert wired, text
+
+
+def test_a_declined_write_never_runs_the_accepted_bubblewrap(tree, lin, monkeypatch):
+    _keepable(tree)
+    (lin / "bin").chmod(0o775)
+    runs = _probe_runs(tree, monkeypatch)
+    text, wired = _dialogue(tree, ["3", "y", "n"], monkeypatch)  # accept, keep, no write
+    assert runs == [], text
+    assert "group_writable_ok" not in (tree / "home" / "phiward.toml").read_text()
+
+
 def test_setup_offers_old_bubblewrap_after_the_env_is_declined(tree, lin, monkeypatch):
     _keepable(tree)
     monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
         machine.MODE_A, "no", "FAKE-cannot hide", machine.NO_STEP))
-    text, wired = _dialogue(tree, ["n", "y", "y", "y"], monkeypatch)
+    text, wired = _dialogue(tree, ["n", "y", "y", "y", "y"], monkeypatch)  # ...; y: the wiring
     cfg = config.load(str(tree / "repo"))
     assert cfg.shell_old_bubblewrap, text
     assert wired, text  # written before the wiring, which then counts it
+
+
+@pytest.mark.parametrize("socat, answers", [("yes", ["y", "y", "y", "y"]),
+                                            ("no", ["y", "y", "y", "y", "y", "y"])])
+def test_setup_ends_wired_in_one_run_where_the_systems_bubblewrap_runs(tree, lin, monkeypatch,
+                                                                       socat, answers):
+    # Claude Code runs the system's old bubblewrap: no full env (it would not run), socat alone
+    # when it is missing, then old_bubblewrap, then the wiring
+    from phiward import claude_env
+    _keepable(tree)
+    made = []
+
+    def make(h, only_socat=False):
+        made.append(only_socat)
+        return claude_env.Result(True, "Made FAKE-env")
+    monkeypatch.setattr(claude_env, "make", make)
+    monkeypatch.setattr(claude_env, "add_path_line", lambda *a: (True, "Added FAKE-line"))
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, "no", "FAKE-cannot hide", machine.NO_STEP_ARM))
+    text, wired = _dialogue(tree, answers, monkeypatch, socat=lambda: "yes" if made else socat)
+    assert "Fix it now?" not in text, text
+    assert made == ([] if socat == "yes" else [True]), text
+    assert "on a node with internet" not in text, text
+    assert config.load(str(tree / "repo")).shell_old_bubblewrap, text
+    assert wired, text
 
 
 def test_setup_never_offers_old_bubblewrap_without_a_bubblewrap(tree, lin, monkeypatch):
@@ -479,6 +546,31 @@ def test_setup_offers_to_remove_old_bubblewrap_where_the_probe_says_yes(tree, li
         machine.MODE_A, "yes", "", ""))
     text, _wired = _dialogue(tree, ["y", "y", "y"], monkeypatch)
     assert not config.load(str(tree / "repo")).shell_old_bubblewrap, text
+
+
+def test_the_key_is_kept_while_the_systems_bubblewrap_still_needs_it(tree, lin, monkeypatch):
+    # yes only through ~/claude-env and an older Claude Code: its next update needs the key
+    _keepable(tree)
+    _user_config(tree, "[shell]\nold_bubblewrap = true\n")
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, "yes", "FAKE", "FAKE-after-an-update"))
+    text, _wired = _dialogue(tree, ["y", "y", "y"], monkeypatch)
+    assert "Remove [shell] old_bubblewrap?" not in text, text
+    assert config.load(str(tree / "repo")).shell_old_bubblewrap, text
+    out = "\n".join(doctor.mode_report(str(tree / "repo"), str(tree / "home"),
+                                       config.load(str(tree / "repo"))))
+    assert "FAKE-after-an-update" in out and "remove old_bubblewrap" not in out, out
+
+
+def test_setup_repairs_the_folder_of_claude_before_the_first_check(tree, lin, monkeypatch):
+    # the first check may read `claude --version`, which needs that folder repaired
+    _keepable(tree)
+    order = []
+    monkeypatch.setattr(install, "claude_folder_lines", lambda: order.append("folder") or [])
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: order.append("check") or
+                        machine.Row(machine.MODE_A, "yes", "", ""))
+    _dialogue(tree, ["y", "y"], monkeypatch)
+    assert order[0] == "folder" and "check" in order, order
 
 
 # --- 7. the session note, from the settings alone ---------------------------------------------
@@ -585,35 +677,43 @@ def test_setup_accepts_the_group_of_a_lib_whose_group_is_not_the_prefixs(tree, l
     _stat_as(monkeypatch, lib, st_gid=other, st_mode=st.st_mode | 0o020)
     want = f"{claude_settings.group_name(other)}:{os.path.realpath(lin)}"
     monkeypatch.setattr(machine, "mode_a", _judging_mode_a(tree, lin))
-    text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)
+    text, wired = _dialogue(tree, ["3", "y", "y", "y"], monkeypatch)  # ...; y: the wiring
     assert want in config.load(str(tree / "repo")).shell_group_writable_ok, text
     assert text.count("Choose 1, 2 or 3") == 1 and wired, text
 
 
-def test_after_the_acceptance_setup_checks_again_and_offers_the_env_then_old_bubblewrap(
+def test_after_the_acceptance_mode_a_is_checked_after_the_write_and_the_next_run_offers_the_env(
         tree, lin, monkeypatch):
     _keepable(tree)
     (lin / "bin").chmod(0o775)
     monkeypatch.setattr(machine, "mode_a", _judging_mode_a(tree, lin, "no", machine.NO_STEP))
-    text, wired = _dialogue(tree, ["3", "n", "y", "y", "y"], monkeypatch)
-    assert "Checked again" in text and "Fix it now?" in text, text
+    text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)  # accept, keep, write
+    # the check that runs the accepted bubblewrap comes after the write, so no offer in between
+    assert "Fix it now?" not in text and "Checked again after the fix" not in text, text
+    assert "Checked now that your config holds the acceptance" in text, text
+    assert config.load(str(tree / "repo")).shell_group_writable_ok, text
+    assert not wired and "Not wired" in text, text  # Mode A is no after the write
+    # the next run counts the written acceptance: the env, then old_bubblewrap
+    text, wired = _dialogue(tree, ["n", "y", "y", "y", "y"], monkeypatch)  # ...; y: the wiring
+    assert "Fix it now?" in text, text
     cfg = config.load(str(tree / "repo"))
     assert cfg.shell_old_bubblewrap and cfg.shell_group_writable_ok, text
     assert wired, text
 
 
-def test_when_the_env_of_the_group_screen_fails_the_other_ways_and_old_bubblewrap_follow(
-        tree, lin, monkeypatch):
+def test_when_the_env_of_the_group_screen_fails_the_other_ways_follow(tree, lin, monkeypatch):
     from phiward import claude_env
     _keepable(tree)
     (lin / "bin").chmod(0o775)
     monkeypatch.setattr(claude_env, "make", lambda h, only_socat=False: claude_env.Result(
         False, "FAKE: the env could not be made"))
     monkeypatch.setattr(machine, "mode_a", _judging_mode_a(tree, lin, "no", machine.NO_STEP))
-    text, _wired = _dialogue(tree, ["1", "3", "y", "y", "y"], monkeypatch)
+    text, _wired = _dialogue(tree, ["1", "3", "y", "y"], monkeypatch)
     assert "Choose 2 or 3, or n for none" in text, text   # the screen again, without the env
     assert "Fix it now?" not in text, text                 # not offered again
-    assert config.load(str(tree / "repo")).shell_old_bubblewrap, text
+    # old_bubblewrap needs the probe's no, and the probe runs only after the write
+    assert "old_bubblewrap" not in text.split("Written:")[0], text
+    assert config.load(str(tree / "repo")).shell_group_writable_ok, text
 
 
 def test_a_root_owned_group_writable_item_stays_refused_even_when_listed(tree, lin, monkeypatch):
@@ -779,7 +879,7 @@ def test_setup_accepts_every_group_the_check_names(tree, lin, monkeypatch):
     _stat_as(monkeypatch, lin / "lib", st_gid=b, st_mode=os.stat(lin / "lib").st_mode | 0o020)
     rows = []
     monkeypatch.setattr(machine, "mode_a", _recording_mode_a(tree, lin, rows))
-    text, wired = _dialogue(tree, ["3", "y", "y"], monkeypatch)
+    text, wired = _dialogue(tree, ["3", "y", "y", "y"], monkeypatch)  # ...; y: the wiring
     got = config.load(str(tree / "repo")).shell_group_writable_ok
     for g in (a, b):
         assert f"{claude_settings.group_name(g)}:{os.path.realpath(lin)}" in got, text
@@ -802,5 +902,33 @@ def test_a_declined_write_checks_the_machine_again_without_the_acceptance(tree, 
     rows = []
     monkeypatch.setattr(machine, "mode_a", _recording_mode_a(tree, lin, rows))
     text, _wired = _dialogue(tree, ["3", "y", "n"], monkeypatch)
-    assert "Nothing was written." in text, text
+    # was "Nothing was written.": false once the Machine step wrote (a chmod, ~/claude-env)
+    assert "The config was not written." in text, text
     assert rows[-1].answer == "unknown", (rows, text)
+
+
+def test_a_home_another_account_may_write_gets_no_probe_folder(tree, monkeypatch):
+    # a group that may write the home folder could put a folder of its own in place of
+    # ~/.phiward between the check and the probe's folder: the probe is then unknown
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(machine, "SHM", str(tree / "FAKE-no-shm"), raising=False)
+    home = tree / "home"
+    home.chmod(0o775)
+    with pytest.raises(OSError):
+        REAL_PROBE_PARENT(str(home))
+    home.chmod(0o755)
+    assert REAL_PROBE_PARENT(str(home)) == str(home / ".phiward")
+
+
+def test_setup_never_offers_old_bubblewrap_once_the_env_is_made(tree, lin, monkeypatch):
+    # the env is there; only the PATH line was declined: the clean fix is one line away
+    from phiward import claude_env
+    _keepable(tree)
+    monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))
+    monkeypatch.setattr(machine, "mode_a", lambda p, h, **k: machine.Row(
+        machine.MODE_A, "no", "FAKE-cannot hide", machine.NO_STEP))
+    monkeypatch.setattr(claude_env, "make", lambda h, only_socat=False: claude_env.Result(
+        True, "Made FAKE-env"))
+    text, _wired = _dialogue(tree, ["y", "n", "y", "y", "y"], monkeypatch)
+    assert "Before you start Claude Code" in text, text
+    assert "old_bubblewrap" not in text, text

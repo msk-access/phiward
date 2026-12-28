@@ -174,11 +174,13 @@ def test_only_config_placeholders_are_counted(tree):
     assert note(out) == "[placeholders in the lines shown: 1 <SUBJECT>]", out
 
 
+@needs_confine
 def test_remote_run_reports_counts(tree, monkeypatch):
     user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["wc"]\nroots = ["/data/protected"]\n'
              "use_shared_connection = false\n")
     fake = tree / "pub" / "fake-ssh"
-    fake.write_text("#!/bin/sh\necho '42 /data/protected/x.bam'\n")
+    fake.write_text("#!/bin/sh\ncase \" $* \" in *\" -G \"*) echo hostname hpc-test; exit 0;; esac\n"
+                    "echo '42 /data/protected/x.bam'\n")
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(copying, "system_program", lambda name: str(fake))
     out = io.StringIO()

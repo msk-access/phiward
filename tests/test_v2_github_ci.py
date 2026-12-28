@@ -126,14 +126,16 @@ def _low_recursion_limit(headroom=150):
 
 
 def test_a_deep_scratch_folder_is_removed_at_the_broker_start(tmp_path, monkeypatch):
-    from phiward import run
+    from phiward import config, run
     _no_recursive_rmtree(monkeypatch)
     cache = tmp_path / "cache"
-    scratch = cache / (run.SCRATCH_PREFIXES[0] + "left")
+    owned = cache / f"b-{config.host_word()}-{'0' * 16}"  # a killed broker's of this host
+    scratch = owned / (run.SCRATCH_PREFIXES[0] + "left")
     _deep(scratch)
+    (owned / run.OWNER_LOCK).write_text("")
     with _low_recursion_limit():
         assert run.sweep_scratch(str(cache)) == 1
-    assert not scratch.exists()
+    assert not owned.exists()
 
 
 def test_remove_tree_takes_any_depth_and_never_follows_a_link(tmp_path):

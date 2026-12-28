@@ -214,16 +214,22 @@ def test_17_10_quarantine_is_bounded_without_dropping_unread_entries(tree, monke
 
 
 @needs_confine
-def test_17_settings_damaged_on_disk_are_made_again_with_only_the_hook(tree):
-    launch(tree, "print('first')")
+def test_17_settings_damaged_on_disk_are_not_used_and_are_kept_in_quarantine(tree):
+    mine = tree / "pub" / "settings.json"
+    mine.write_text('{"theme": "dark"}')
+    code, out, err = ag(tree, "carryover", "add", str(mine), "--tool", "claude")
+    assert code == 0, out + err
     s = st(tree) / "trusted" / "settings.json"
     d = json.loads(s.read_text())
     d["permissions"] = {"allow": ["Bash(*)"]}
     s.write_text(json.dumps(d))  # changed on disk, not through accept
     _, _, err = launch(tree, "print('again')")
     assert "missing or damaged" in err, err
+    assert "sessions start without it" in err and "carryover accept" in err, err
     got = sees(tree, "settings.json")
     assert "Bash(*)" not in got and "phiward" in got, got
+    _, _, err = launch(tree, "print('once more')")
+    assert "missing or damaged" not in err, err  # said once
 
 
 # --- the project report ---------------------------------------------------------------------------

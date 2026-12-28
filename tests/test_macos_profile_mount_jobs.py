@@ -18,7 +18,7 @@ from phiward import confine, config, wholetool
 DENIES = ("(deny file-mount)", "(deny job-creation)")
 ci_macos = pytest.mark.skipif(
     sys.platform != "darwin" or not os.environ.get("GITHUB_ACTIONS"),
-    reason="macOS on GitHub Actions only: a mount or a launchd job is not tried on a "
+    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a mount or a launchd job is not tried on a "
            "maintainer's machine (its security tooling may flag it, a failed cleanup would "
            "leave one behind)")
 

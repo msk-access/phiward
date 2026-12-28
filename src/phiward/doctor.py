@@ -11,7 +11,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from phiward import __version__, claude_settings, config, confine, install, pathid
+from phiward import __version__, claude_settings, config, confine, decisionlog, install, pathid
 
 
 def _hook_words(h: Dict[str, Any]) -> List[str]:
@@ -628,12 +628,23 @@ def path_risk_lines(project: str, home: str) -> List[str]:
     return lines
 
 
+def path_lines(project: str, home: str, cfg: "config.Config") -> List[str]:
+    """doctor's line for Claude Code's PATH as the hook judges it (`claude_settings.path_reason`,
+    every platform): the refusal, naming the entry and where it comes from, with its step."""
+    r = claude_settings.path_reason(project, home, cfg.write_to)
+    if r is None:
+        return []
+    return [f"  WARNING: the hook refuses every Bash call, gateway calls too: {r.text}. "
+            f"Next: {r.step}"]
+
+
 def sandbox_program_lines(project: str, home: str, path: str, src: str = "") -> List[str]:
     """doctor's lines for the bwrap and socat Claude Code's sandbox finds on `path` (from settings
     `src`, or "" for Claude Code's own; Linux): the hook's refusal with its step, or a warning
     for each thing a group may write (accepted in `[shell] group_writable_ok`, else refused).
-    doctor walks every file in the prefix's `bin/` and `lib/`; the hook, only the prefix, those
-    two folders and the program."""
+    The judgment (`_sandbox_program`) covers the prefix, the program, and the libraries in its
+    lib folders (`lib_dirs`: `lib/` and `lib64/`; their top-level entries, their links, and the
+    loader's own folders). doctor also walks every file under the prefix's `bin/` and `lib/`."""
     out: List[str] = []
     accepted = claude_settings.group_writable_ok()
     for name in claude_settings.SANDBOX_PROGRAMS:
@@ -709,9 +720,9 @@ def mode_report(project: str, home: str, cfg: "config.Config") -> List[str]:
                      "of this home, and only Claude Code's seccomp filter keeps a shell command "
                      "from them. Check it once: ask the agent to run `python3 -c 'import socket; "
                      "socket.socket(socket.AF_UNIX)'` in Bash; it must fail with \"Operation not "
-                     "permitted\". The way out: `dnf update bubblewrap` by the admins, or "
-                     "~/claude-env (`phiward setup`)")
-        if row is not None and row.answer == "yes":
+                     "permitted\". The way out: `dnf update bubblewrap` by the admins (or, on a "
+                     "node with no system bubblewrap, ~/claude-env: `phiward setup`)")
+        if row is not None and row.answer == "yes" and not row.step:  # a step: until an update
             lines.append("  NOTE: this node's bubblewrap hides a socket: once every node you use "
                          "with this home does, remove old_bubblewrap from [shell] in your user "
                          "config (`phiward setup` offers it)")
@@ -734,6 +745,7 @@ def mode_report(project: str, home: str, cfg: "config.Config") -> List[str]:
     for why in mcp_config.problems(project, home):
         lines.append(f"  WARNING: an MCP config file cannot be read strictly, so its servers count "
                      f"as bare: {why}")
+    lines += path_lines(project, home, cfg)
     lines += path_risk_lines(project, home)
     if sys.platform.startswith("linux"):
         for path, src in claude_settings.sandbox_paths(project, home):
@@ -780,15 +792,17 @@ HELP = USAGE + """
 Options:
   --verbose, -v  every check on its own line (by default, before Claude Code is wired, its
                  parts are one next step), and the detail counts
-  --show-paths   also print the protected paths (by default only their counts), and the
-                 project files the project scan found (masked, with line numbers)
+  --show-paths   also print the protected paths and the recorded Claude Code config
+                 folders (by default only their counts), and the project files the project
+                 scan found (masked, with line numbers)
   --headless     a short check before an unattended run (`claude -p`, an Agent SDK app, a
                  scheduled agent): exit 0 when the session would be guarded, 1 with the
                  reasons when not (docs/unattended.md); a NOTE (for example: no rule masks
                  subject identifiers) does not change the exit status
-  --json         the same checks as one JSON object, for a script or a status page: counts,
-                 yes/no and fixed words, never a path or a name from your data; a field doctor
-                 cannot decide says "unknown"; the exit status is doctor's (docs/cli.md)
+  --json         the same checks as one JSON object, phiward's configuration report for a
+                 reviewer, a script or a status page: counts, yes/no and fixed words, never a
+                 path or a name from your data; a field doctor cannot decide says "unknown";
+                 the exit status is doctor's (docs/cli.md)
   -h, --help     show this help
 
 Show the config in force and whether it loads, and what may turn the guards off: the
@@ -829,7 +843,7 @@ def _after_install(project: str, home: str, cfg: config.Config,
         want = install.merge(claude_settings._read(path) or {},
                              install.wiring(cfg, version=version))
         return claude_settings.confinement_reason(project, home, cfg.all_roots, cfg.patterns,
-                                                  config.guard_files(), hidden=hidden,
+                                                  claude_settings.hook_guard(project, home, cfg), hidden=hidden,
                                                   user_data=want, version=version)
     except Exception as exc:  # noqa: BLE001 - doctor reports; a failure here only unfolds a line
         return claude_settings.Reason(f"cannot tell ({type(exc).__name__})",
@@ -845,7 +859,7 @@ def _confinement(project: str, home: str, cfg: config.Config
                   if os.path.lexists(h)]
     version = _pattern_version(cfg)
     return claude_settings.confinement_reason(
-        project, home, cfg.all_roots, cfg.patterns, config.guard_files(), hidden=hidden_now,
+        project, home, cfg.all_roots, cfg.patterns, claude_settings.hook_guard(project, home, cfg), hidden=hidden_now,
         version=version), hidden_now, version
 
 
@@ -857,6 +871,40 @@ _FOLDED = ("  WARNING: no Claude Code settings file runs phiward", "  mode: none
            "  shell startup files in the sandbox:",
            "  WARNING: sandbox confines the shell: NO", "  NOTE: Claude Code's shell is not pinned",
            "  NOTE: no `--settings` file yet", "  WARNING: env.CLAUDE_CODE_DISABLE_FILE_MENTIONS is not")
+
+
+def _ssh_includes(cfg: config.Config, aliases: List[str], show: bool) -> None:
+    """A warning for each file ssh reads besides [copy] ssh_config itself (an Include, also one
+    that matches no file yet) that someone other than the operator could change or make:
+    phiward protects its ssh config from sessions, not the files it includes, and they decide
+    which account a copy or a remote run reaches and can run commands as the operator. What ssh
+    prints can come from a `Match exec` of such a file: names only with --show-paths."""
+    from phiward import remote
+    mine = os.path.realpath(cfg.ssh_config)
+    bases = ["~/.ssh"]
+    if not os.environ.get("PHIWARD_CONFIG"):  # its folder is guarded only then
+        bases.append(os.path.dirname(config.user_config_path()))
+    seen: List[str] = []
+    for host in aliases:
+        files = remote.files_read(cfg.ssh_config, host)
+        if files is None:
+            print(f"WARNING: could not ask ssh which files it reads for {host} (`ssh -G -v`, "
+                  "in the gateway), so the files your ssh config includes were not checked. "
+                  "Run `ssh -G -v HOST` in your terminal to see why.")
+            continue
+        for f in files:
+            if os.path.realpath(f) == mine or f in seen:
+                continue
+            seen.append(f)
+            why = remote.private_file_problem(f, [os.path.expanduser(b) for b in bases])
+            if why:
+                what = f"{f}, and {why}" if show else (
+                    "a file someone other than you could change or make (`phiward doctor "
+                    "--show-paths` in your terminal names it)")
+                print(f"WARNING: phiward's ssh config includes {what}: a change there "
+                      "can run commands as you and send copies and remote runs to another "
+                      "account. Move it under ~/.ssh (mode 600) and change the Include line, or "
+                      "remove the Include.")
 
 
 def main(argv: List[str]) -> int:
@@ -873,6 +921,11 @@ def main(argv: List[str]) -> int:
             sys.stderr.write("doctor: --json takes no other option\n" + HELP)
             return 2
         return json_main()
+    try:
+        pathid.claude_config_dir()
+    except pathid.RelativeConfigDir as exc:  # which Claude Code config is read is unknown
+        print(f"PROBLEM: {exc}")
+        return 1
     if "--headless" in argv:
         return headless(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(),
                         pathid.home())
@@ -890,10 +943,26 @@ def main(argv: List[str]) -> int:
     from phiward import __version__
     print(f"phiward doctor (phiward {__version__})")
     print(f"config files: {', '.join(cfg.files) if cfg.files else 'none'}")
+    from phiward import hidden as _hid
+    record_bad = False
+    try:
+        confs = _hid.recorded(dict(os.environ))
+        if confs:  # what `launch` and the gateway hide besides the CLAUDE_CONFIG_DIR of their env
+            print(f"Claude Code config folders phiward recorded: {len(confs)}")
+            if show:
+                for c in confs:
+                    print(f"  {c}")
+    except OSError as exc:  # hidden.RecordError: launch and the gateway refuse until it is fixed
+        print(f"PROBLEM: {exc}")
+        record_bad = True
     if cfg.problem:
         print(f"PROBLEM: {cfg.problem}")
         if show and cfg.problem_detail:
             print(f"  detail: {cfg.problem_detail}")
+        if show:
+            from phiward import pin
+            for f, why in pin.pins_why()[1].items():
+                print(f"  cannot be read: {pin._shown_path(f)} ({pin._shown_path(why)})")
         print("Every guarded action is refused until this is fixed.")
         return 1
     if cfg.ignored:
@@ -908,10 +977,15 @@ def main(argv: List[str]) -> int:
     if any(r.endswith(("/.git", ".git")) for r in cfg.derived_roots):
         print("NOTE: a protected root sits in a git work tree; its .git is protected too, so the "
               "agent cannot use git in that repository.")
-    from phiward import confine
-    why = confine.self_test()
-    print(("" if why is None else "WARNING: ") + f"confinement: {confine.backend() or 'none'}: "
-          + ("ok" if why is None else f"NOT WORKING: {why}"))
+    from phiward import confine, machine
+    gw = machine.gateway()  # confine.self_test(); an error is an answer, not a stop
+    ok = gw.answer == "yes"
+    print(("" if ok else "WARNING: ") + f"confinement: {confine.backend() or 'none'}: "
+          + ("ok" if ok else f"NOT WORKING: {gw.text}"))
+    why = config.spool_problem(cfg)
+    if why:  # install refuses it, and launch does not start; also before setup, which installs
+        print(f"PROBLEM: PHIWARD_SPOOL{f' ({config.spool_dir()})' if show else ''}: {why}; unset "
+              "it (the default is ~/.phiward-spool) or name a folder of its own")
     if not cfg.has_protected_paths:
         # nothing is set up yet: the one step is setup (it writes the config, wires Claude Code
         # and starts the broker); the wiring and broker lines would point the other way
@@ -919,12 +993,14 @@ def main(argv: List[str]) -> int:
               "`(cd ~ && phiward setup)` (it writes the config, wires Claude Code and starts the "
               "broker); then run `phiward doctor` again.")
         from phiward import broker as _broker
-        if not _broker.read_status(config.spool_dir()):
+        if not _broker.running(config.spool_dir()):
             # setup cannot fix phiward's own install: its WARNINGs still show
             for line in install_lines() + plugin_version_lines(
                     os.environ.get("CLAUDE_PROJECT_DIR") or cwd, home):
                 print(line)
             return 1  # nothing else applies yet; a running broker is reported below
+    for line in where_lines(os.environ.get("CLAUDE_PROJECT_DIR") or cwd, home):
+        print(line)
     from phiward.sanitize import Sanitizer, SanitizerError
     try:
         Sanitizer.from_config(cfg)
@@ -953,10 +1029,11 @@ def main(argv: List[str]) -> int:
           ("WARNING: broker: NOT RUNNING: gateway calls (phiward run|copy) fail until the operator "
                         "starts `phiward broker` in a terminal outside the agent, or its login "
                         "service (`(cd ~ && phiward broker --service --write)`)"))
-    elsewhere = None if broker._alive(spool) else broker.other_spool(spool)
-    if elsewhere:
+    for elsewhere in ([] if broker._alive(spool) else broker.other_spools(spool)):
         print(f"WARNING: a broker is running with the spool {elsewhere}; this shell uses {spool} "
-              "(check PHIWARD_SPOOL on both sides)")
+              "(check PHIWARD_SPOOL on both sides)" if show else
+              "WARNING: a broker is running with another spool than this shell's (check "
+              "PHIWARD_SPOOL on both sides; `--show-paths` in your own terminal names them)")
     from phiward import service
     dropped = service.dropped_path_entries(os.environ.get("PATH", ""))
     if dropped:
@@ -984,25 +1061,40 @@ def main(argv: List[str]) -> int:
     old = broker.version_problem(st) if where else ""
     if old:
         print(f"WARNING: {old}")
-    for line in broker_path_lines(cfg, st):
+    state = broker.config_state(st, where) if where else ""
+    if state in broker.CONFIG_PROBLEM:
+        print(("WARNING: " if state == "changed" else "NOTE: ") + broker.CONFIG_PROBLEM[state])
+    for line in broker_path_lines(cfg) + scratch_lines(cfg, show) + decisionlog.doctor_lines():
         print(line)
     from phiward import fsinfo, pin
     if cfg.has_protected_paths:
         pinned = set(pin.read_pins())
         found = set(pin.pinnable(cfg))
-        if not os.path.exists(pin.pins_path()):
+        # a pins file that cannot be read is a config problem (config.load): reported above
+        stray = pin.stray_pins()
+        if stray:
+            print(f"NOTE: {len(stray)} name(s) in the pins folder are not a node's pins "
+                  "file, so they are never read (doctor --show-paths names them)")
+            if show:
+                for f in stray:
+                    print(f"  not a node's pins file, never read: {f}")
+        if pin.pins_state() == "none":
             print("NOTE: no derived protected folders are pinned yet; run `phiward pin` in "
                   "your own terminal (it records the git folders, snapshots and other mounts "
                   "found now, so a file the agent plants later cannot hide them)")
-        elif not pin.pins_readable():
-            print("WARNING: pinned.toml cannot be read; nothing is pinned (run phiward pin)")
         else:
             if found - pinned:
                 print(f"WARNING: {len(found - pinned)} derived protected folder(s) are found now "
                       "but not pinned; check them (doctor --show-paths) and run `phiward pin`")
             if pinned - found:
                 print(f"WARNING: {len(pinned - found)} folder(s) are pinned but not found now; "
-                      "check them (doctor --show-paths) and drop wrong ones with `phiward pin`")
+                      "check them (doctor --show-paths) and drop wrong ones with `phiward pin` "
+                      "on the node that pinned them")
+                old = (pinned - found) & set(pin.legacy_pins())
+                if old:
+                    print(f"  {len(old)} of them are in the pinned.toml from before 0.2.0 (next "
+                          "to your config), which pin never writes: drop a wrong one there by "
+                          "hand")
             if show:
                 for d in sorted(found - pinned):
                     print(f"  found, not pinned: {d}")
@@ -1034,14 +1126,27 @@ def main(argv: List[str]) -> int:
           + (f" (skipped: {cfg.write_to_claude} that hold a .claude folder)"
              if cfg.write_to_claude else "")
           + f", network: {'yes' if cfg.net else 'no'}, copy remotes: {len(cfg.remotes)}")
-    folders = [os.path.normpath(r.split(":", 1)[-1]) for r in cfg.remotes]
-    bare = [f for f in folders if not any(
-        f == x or f.startswith(x.rstrip("/") + "/") for x in cfg.remote_roots)]
+    bare = [r for r in cfg.remotes if ":" in r and not config.remote_root_for(
+        cfg, r.split(":", 1)[0], os.path.normpath(r.split(":", 1)[1]))]
     if bare:
         print(f"WARNING: {len(bare)} copy remote(s) are not entirely under [remote] roots: a push "
               "goes only under a remote root (what lands there is masked in remote output), so a "
               "push to the rest of such a remote is refused. Add the folder to [remote] roots of "
               "your user config (`(cd ~ && phiward setup)` does it for a new remote).")
+    aliases = sorted(set(cfg.remote_hosts) | {r.split(":", 1)[0] for r in cfg.remotes
+                                              if ":" in r})
+    shared = [r for h, r in cfg.remote_root_hosts if not h]
+    if len(aliases) > 1 and shared:
+        print(f"WARNING: {len(shared)} [remote] roots entry(ies) name no alias, so each applies "
+              f"to every alias ({', '.join(aliases)}): a run or a push to one cluster passes on "
+              "a folder meant for another. In [remote] roots of your user config, write each "
+              f"as ALIAS:/path, for example \"{aliases[0]}:{shared[0] if show else '/path'}\".")
+    if cfg.ssh_config and aliases:
+        _ssh_includes(cfg, aliases, show)
+    if cfg.remote_hosts and cfg.remote_commands and not cfg.remote_roots:
+        print("WARNING: [remote] hosts is set but [remote] roots is empty: every remote run "
+              "(`phiward run --remote`) is refused, since no remote path would be masked. Add "
+              "the protected folders on the host to [remote] roots of your user config.")
     if show:
         for p in cfg.write_to:
             print(f"  write_to: {p}")
@@ -1068,8 +1173,15 @@ def main(argv: List[str]) -> int:
     if cfg.command_lists:
         from phiward import pin
         bad = [line for line in pin.describe(cfg) if line.endswith(")")]
-        if pin.unapproved(cfg):
-            print(f"WARNING: {len(pin.unapproved(cfg))} listed program(s) are not approved as "
+        todo = pin.unapproved(cfg)  # it reads every listed program: once
+        if todo and machine.gateway_cannot_run(gw):
+            # setup skipped the gateway's questions here: a step that changes nothing now
+            print(f"NOTE: {len(todo)} listed program(s) are not approved as the "
+                  "broker finds them, but the gateway cannot run here (confinement above), so "
+                  "nothing runs them now. Where the gateway runs: check them and run `phiward "
+                  "pin` in your own terminal, then restart the broker")
+        elif todo:
+            print(f"WARNING: {len(todo)} listed program(s) are not approved as "
                   "the broker finds them: gateway commands are refused until you check them "
                   "and run `phiward pin` in your own terminal, then restart the broker:")
             for line in bad[:20]:
@@ -1090,9 +1202,14 @@ def main(argv: List[str]) -> int:
     for line in no_phi_lines(cfg, project, home, cwd):
         print(line)
     SELFCHECK.clear()  # filled by the self-check: the launch section asks no second time
-    for line in install_lines() + plugin_version_lines(project, home):
+    shown = install_lines() + plugin_version_lines(project, home)
+    for line in shown:
         print(line)
     claude_ver = claude_settings.claude_version()  # read once, for mentions and launch
+    for why, step in hook_layer_warnings(project, home, claude_ver):
+        line = f"WARNING: {why}. Next: {step}"
+        if line not in shown:  # the plugin's own line (plugin_version_lines) says the same
+            print(line)
     show_paths = show  # `show` is a printer further down
     print("Claude Code:")
     # before Claude Code is wired, each part's fix is the same command: one next step (each
@@ -1153,7 +1270,7 @@ def main(argv: List[str]) -> int:
         # not confined only by excludedCommands: the hook text-checks every call (b1), as its
         # own reading (`shell_reason`) says
         where = "" if ok or claude_settings.shell_reason(
-            project, home, cfg.all_roots, cfg.patterns, config.guard_files(),
+            project, home, cfg.all_roots, cfg.patterns, claude_settings.hook_guard(project, home, cfg),
             hidden=hidden_now) is not None else claude_settings.excluded_step(project, home)[0]
         show("  sandbox confines the shell: yes" if ok else
              f"  WARNING: sandbox confines the shell: NO ({why_not})" +
@@ -1199,7 +1316,41 @@ def main(argv: List[str]) -> int:
     for line in launch_report(cwd, home, cfg, version=claude_ver,
                               installed=SELFCHECK.get("installed"), show=show_paths):
         print(line)
-    return 0
+    return 1 if record_bad else 0
+
+
+def where_lines(cwd: str, home: str) -> List[str]:
+    """NOTEs on what the checks below read: a session started in the home folder (or above it),
+    where install and setup leave the operator, and this shell's PATH when the start file gives
+    a new shell ~/claude-env/sandbox-bin (setup's checks read that PATH)."""
+    from phiward import claude_env
+    out = []
+    here, mine = pathid.canon(cwd), pathid.canon(home)
+    if here == mine or mine.startswith(here.rstrip("/") + "/"):
+        out.append("NOTE: this is your home folder (or above it). The checks below are for a "
+                   "Claude Code session started here, which phiward cannot guard well. Start "
+                   "sessions in a project folder, and run `phiward doctor` there.")
+    account = claude_env.account_home()
+    f = claude_env.path_line_file(account, os.environ.get("SHELL", ""), os.environ)
+    sbin = claude_env.sandbox_bin(account)
+    if f and sbin not in os.environ.get("PATH", "").split(os.pathsep):
+        cmd, note = claude_env.new_shell(f, os.environ.get("SHELL", ""))
+        if pathid.canon(home) != pathid.canon(account):
+            # a new shell reads its start files from HOME, and the line names $HOME/claude-env
+            step = (f"HOME ({home}) is not your account's home folder ({account}): a new shell "
+                    "reads its start files from HOME, so it does not get this line. Open a "
+                    f"shell whose HOME is {account} and run `phiward doctor` again.")
+        elif cmd == "exec bash -i":
+            step = ("Open a shell that reads it (`exec bash -i`) and run `phiward doctor` again."
+                    + (" " + note).rstrip())
+        elif cmd:
+            step = f"Open a new shell (`{cmd}`) and run `phiward doctor` again."
+        else:
+            step = "Open a new terminal and run `phiward doctor` again."
+        out.append(f"NOTE: your start file {f} puts ~/claude-env/sandbox-bin first on PATH, but "
+                   "this shell does not have it yet; the checks below read this shell's PATH. "
+                   + step)
+    return out
 
 
 def relation_line(rel: str) -> str:
@@ -1212,13 +1363,37 @@ def relation_line(rel: str) -> str:
              "no protected folder." if rel == paths.ABOVE else ""))
 
 
-def broker_path_lines(cfg: config.Config, status: Dict[str, Any]) -> List[str]:
-    """A WARNING for the bare names of `[broker] commands` that the running broker's PATH (its
-    status file) does not find: `phiward run` refuses them as "not on the broker's PATH"."""
-    if not status or not cfg.command_lists or not isinstance(status.get("path"), str):
+def scratch_lines(cfg: config.Config, show: bool = False) -> List[str]:
+    """Scratch folders in the cache that no broker start removes (an older phiward's, another
+    host's broker's, a start that did not finish) or that wait for the next start here. They
+    may hold copies of protected data; doctor never removes them, it says how. Their paths only
+    with `show` (--show-paths): by default how many, and where they came from."""
+    from phiward import run
+    left = run.left_scratch(cfg.cache_dir)
+    if not left:
         return []
+    out = [f"NOTE: {len(left)} scratch folder(s) in the cache are no running broker's of this "
+           "host (they may hold copies of protected data). Once no broker that uses this "
+           "cache runs where each came from, remove it with `rm -rf FOLDER`" + (
+               ":" if show else " (`phiward doctor --show-paths` in your own terminal lists "
+               "them):")]
+    if show:
+        return out + [f"  {path}: {why}" for path, why in left]
+    whys: Dict[str, int] = {}
+    for _path, why in left:
+        whys[why] = whys.get(why, 0) + 1
+    return out + [f"  {n}: {why}" for why, n in whys.items()]
+
+
+def broker_path_lines(cfg: config.Config) -> List[str]:
+    """A WARNING for the bare names of `[broker] commands` that the PATH of the broker running
+    here (`broker.broker_path`) does not find: `phiward run` refuses them as "not on the
+    broker's PATH"."""
     from phiward import broker
-    missing = sorted({p[len("missing:"):] for p in broker.listed_programs(cfg, status["path"])
+    path, source = broker.broker_path() if cfg.command_lists else ("", "")
+    if source != "here":
+        return []
+    missing = sorted({p[len("missing:"):] for p in broker.listed_programs(cfg, path)
                       if p.startswith("missing:")})
     if not missing:
         return []
@@ -1247,8 +1422,9 @@ def package_cache_lines() -> List[str]:
 RUNS_LATER_NOTE = (
     "NOTE: in a launch session the files other tools run later are read-only, at any depth: "
     ".claude, .vscode, .idea, .Rprofile, .Renviron, .mcp.json and the like (a write gets "
-    "'Operation not permitted'). Edit them in a plain terminal, or `phiward carryover add` for "
-    "Claude Code's own files; run renv::init() once outside launch.")
+    "'Operation not permitted' on macOS, 'Read-only file system' on Linux; after a file "
+    "tool's write the agent is told the step). Edit them in a plain terminal, or `phiward "
+    "carryover add` for Claude Code's own files; run renv::init() once outside launch.")
 
 
 def launch_report(project: str, home: str, cfg: config.Config,
@@ -1262,6 +1438,7 @@ def launch_report(project: str, home: str, cfg: config.Config,
     phiward is installed is `installed` (doctor's self-check; None: not known, no line). A PATH
     entry is named relative to the project unless `show`."""
     import shutil
+    from phiward import carryover
     from phiward import wholetool as wt
     env = dict(os.environ) if env is None else env
     real = os.path.realpath(project)
@@ -1275,15 +1452,28 @@ def launch_report(project: str, home: str, cfg: config.Config,
     # the project folder: launch's own checks, and its step for each
     kind, what = wt._folder_checks(real, cfg, env)
     if kind:
+        # named relative to the project; a `..` entry that leads out of it: not named at all
         shown = what if kind != "path" or show or not os.path.isabs(what) else \
-            os.path.relpath(os.path.realpath(what), real)
+            os.path.relpath(os.path.realpath(what), real) \
+            if pathid.inside(os.path.realpath(what), real) else "an entry"
         refused(wt.folder_step(kind, what, env, shown))
     # [launch] write_to: launch's own start check of each entry
     listed, missing, _dropped, cannot = wt._sort_write_to(cfg, env, real)
     for entry, why in cannot:
         refused(wt.WRITE_TO_STEP.format(entry, why))
+    why = wt.gateway_program_place(real, listed, env, cfg)
+    if why:
+        refused(why)
+    elif wt.gateway_note(cfg):
+        out.append(f"  NOTE: {wt.gateway_note(cfg)}")
     for m in missing:
         out.append(f"  NOTE: {wt.WRITE_TO_MISSING.format(m)}.")
+    # the git folders: launch's own check of their links and second names, and its step
+    try:
+        wt.git_folders([real] + list(listed), wt.write_places(real, env, extra=listed),
+                       wt._real_home(env), platform=platform)
+    except wt.LaunchError as exc:
+        refused(str(exc))
     if cfg.launch_write_to:
         out.append(f"  launch writes also: {len(listed)} folder(s) ([launch] write_to)"
                    + (f" (skipped: {len(missing)} that do not exist)" if missing else ""))
@@ -1307,7 +1497,17 @@ def launch_report(project: str, home: str, cfg: config.Config,
         why = wt.base_url_refusal(env["ANTHROPIC_BASE_URL"], cfg.launch_private_networks)
         if why:
             refused(why)
+    store = carryover.Store("claude", os.path.realpath(home))
+    if os.access(store.dir, os.R_OK | os.X_OK):  # hidden from a session: then only launch can tell
+        try:
+            store.check_start()
+        except (carryover.CarryoverError, OSError) as exc:
+            refused(f"--tool claude: {exc}")
     if platform.startswith("linux"):
+        # launch checks the folder and PATH first, and stops there
+        why = "" if kind or cannot else wt.commondir_effect(real, wt.git_dirs_in(real))
+        if why:
+            refused(why)
         abi = wt.landlock_abi()
         if abi >= wt.UNIX_ABI:
             out.append(f"  launch on Linux: Landlock ABI {abi}: a session reaches only the unix "
@@ -1384,6 +1584,7 @@ def headless_problems(project: str, home: str) -> List[str]:
     out += [GIT_REDIRECT.format(r) for r in claude_settings.git_redirects(project, home)]
     wiring = wiring_state(project, home)
     out += wiring.problems
+    out += [f"{why} (to fix it: {step})" for why, step in hook_layer_warnings(project, home)]
     out += [ln.strip()[len("WARNING: "):] for ln in code_root_lines(project, home)]
     out += [ln.strip()[len("WARNING: "):] for ln in settings_script_lines(project, home)
             if ln.strip().startswith("WARNING: ")]
@@ -1399,7 +1600,7 @@ def headless_problems(project: str, home: str) -> List[str]:
         out.append(f"{len(missing)} permission deny rule(s) for protected and hidden paths are "
                    "missing (the file tools' second check)")
     reason = claude_settings.confinement_reason(project, home, cfg.all_roots, cfg.patterns,
-                                                config.guard_files(),
+                                                claude_settings.hook_guard(project, home, cfg),
                                                 hidden=hidden.for_sandbox(secret, cfg),
                                                 version=_pattern_version(cfg))
     if reason is not None:
@@ -1418,8 +1619,11 @@ def headless_problems(project: str, home: str) -> List[str]:
         out.append("the broker is not running (gateway calls would fail)")
     else:
         # a reason, not a note: its old code may lack this version's fixes to the masking
-        old = broker.version_problem(broker.read_status(config.spool_dir()))
+        st = broker.read_status(config.spool_dir())
+        old = broker.version_problem(st)
         out += [old] if old else []
+        if broker.config_state(st, broker.running(config.spool_dir())) == "changed":
+            out.append(broker.CONFIG_PROBLEM["changed"])
     from phiward import phicheck
     out += [f"masking check: {f}" for f in phicheck.check(cfg, project).failed]
     out += project_scan_problems(cfg, project)
@@ -1482,7 +1686,10 @@ def project_scan_lines(cfg: config.Config, project: str, show: bool) -> List[str
     masked path, line number and kinds of each file found. A finding or an error is a WARNING,
     and does not change doctor's exit status."""
     from phiward import projectscan
-    why = projectscan.place_problem(cfg, project)
+    try:
+        why = projectscan.place_problem(cfg, project)
+    except OSError as exc:  # hidden.RecordError: the record of config folders cannot be read
+        return [f"WARNING: project scan: {exc}."]
     if why:
         return ["project scan: skipped (not a project folder)"]
     r = projectscan.scan(cfg, project)
@@ -1507,8 +1714,11 @@ def project_scan_problems(cfg: config.Config, project: str) -> List[str]:
     """`--headless`: the project scan within launch's time budget; a finding or an error is a
     problem (counts and kinds only), a scan that stops at the budget is not."""
     from phiward import projectscan
-    if projectscan.place_problem(cfg, project):
-        return []
+    try:
+        if projectscan.place_problem(cfg, project):
+            return []
+    except OSError as exc:  # hidden.RecordError
+        return [f"project scan: {exc}"]
     r = projectscan.scan(cfg, project, projectscan.deadline())
     if r.error:
         return [r.error + " (run phiward doctor)"]
@@ -1532,12 +1742,17 @@ def _subjects_unmasked(cfg: config.Config) -> bool:
 
 def headless_notes(project: str) -> List[str]:
     """What an unattended run should know but that does not stop it."""
+    from phiward import broker
+    notes = []
+    where = broker.running(config.spool_dir())
+    if where and broker.config_state(broker.read_status(config.spool_dir()), where) == "unknown":
+        notes.append("NOTE: " + broker.CONFIG_PROBLEM["unknown"])
     cfg = config.load(project)
     if cfg.problem or not _subjects_unmasked(cfg):
-        return []
-    return ["NOTE: your user config enables no pack that masks subject or sample identifiers "
-            "inside files; `phiward doctor` says how to add one, or record [sanitize] subjects = "
-            "\"none\". It does not stop the run."]
+        return notes
+    return notes + ["NOTE: your user config enables no pack that masks subject or sample "
+                    "identifiers inside files; `phiward doctor` says how to add one, or record "
+                    "[sanitize] subjects = \"none\". It does not stop the run."]
 
 
 def headless(project: str, home: str) -> int:
@@ -1810,6 +2025,11 @@ def plugin_step(project: str, home: str) -> str:
             "(docs/plugins.md)")
 
 
+NO_COPY_WHY = ("the phiward plugin is enabled but has no installed copy that applies here (or "
+               "its install record cannot be read), so its hooks do not run and doctor cannot "
+               "tell its version")
+
+
 def plugin_check(project: str, home: str) -> Tuple[Optional[str], str, str, str]:
     """(release, cause, why, step) of the phiward plugin here: `release` and `cause` as
     `_plugin_release`; `why` and `step` empty when there is nothing to do, else the reason and
@@ -1822,9 +2042,7 @@ def plugin_check(project: str, home: str) -> Tuple[Optional[str], str, str, str]
                    "cannot be read (the text doctor names it)"), (
                    "make that settings file valid JSON, then run `phiward doctor` again")
     if cause == "no_copy":
-        return v, cause, ("doctor cannot tell the phiward plugin's version: the plugin is enabled, but "
-                   "no installed copy of it applies here (or its install record cannot be "
-                   "read)"), (
+        return v, cause, NO_COPY_WHY, (
                    "install the plugin in your own terminal: `claude plugin marketplace add "
                    f"{_REPO}#v{__version__}` (when the marketplace is not added yet), then "
                    "`claude plugin install phiward@phiward` (docs/plugins.md)")
@@ -1844,6 +2062,31 @@ def plugin_version_lines(project: str, home: str) -> List[str]:
         return [f"WARNING: doctor cannot tell the phiward plugin's version "
                 f"({type(exc).__name__}): run `phiward doctor` again"]
     return [f"WARNING: {why}. Next: {step}"] if why else []
+
+
+ONFAILURE_STEP = "update Claude Code to 2.1.295 or newer"
+
+
+def hook_layer_warnings(project: str, home: str, version: Any = _UNREAD,
+                        check: Any = _UNREAD) -> List[Tuple[str, str]]:
+    """[(why, step)]: what keeps the hook layer from being on beyond the wiring itself, for the
+    text doctor, `--headless` and `--json` alike: the phiward plugin is enabled with no installed
+    copy, or Claude Code is older than MENTIONS_PROBLEM_BELOW (no `onFailure`: a hook that fails
+    lets the call run). `version` and `check` (`plugin_check`) are the caller's, when it has
+    read them; a version doctor cannot read gives no warning."""
+    if check is _UNREAD:
+        check = _field(lambda: plugin_check(project, home))
+    if version is _UNREAD:
+        version = _field(claude_settings.claude_version)
+    out: List[Tuple[str, str]] = []
+    if isinstance(check, tuple) and check[1] == "no_copy":
+        out.append((check[2], check[3]))
+    if isinstance(version, tuple) and version < MENTIONS_PROBLEM_BELOW:
+        out.append((f"Claude Code {claude_settings.version_text(version)} is older than "
+                    f"{claude_settings.version_text(MENTIONS_PROBLEM_BELOW)} and has no "
+                    "`onFailure` for hooks: a hook that fails to start lets the tool call run",
+                    ONFAILURE_STEP))
+    return out
 
 
 # `doctor --json`: the format a later configuration report reuses. A breaking change (a key
@@ -1871,6 +2114,83 @@ def _version_text(v: Any) -> str:
         all(isinstance(x, int) for x in v) else UNKNOWN
 
 
+def _platform() -> str:
+    if sys.platform.startswith("linux"):
+        return "linux"
+    return "macos" if sys.platform == "darwin" else "other"
+
+
+def machine_answers(project: str, home: str) -> Dict[str, Any]:
+    """What this machine can do, as setup's first screen says it (`machine`'s rows): each row's
+    answer only (its text and step can name a path); None where the row does not exist here.
+    A part that fails is "unknown", that part alone."""
+    from phiward import machine, wholetool
+
+    def answer(fn: Any) -> Any:
+        row = _field(fn)
+        if row is None:
+            return None
+        # fixed words only: anything else is not an answer doctor can give
+        return row.answer if isinstance(row, machine.Row) and \
+            row.answer in ("yes", "no", UNKNOWN) else UNKNOWN
+    gw, la = _field(machine.gateway), _field(machine.launchers)
+    ma = _field(lambda: machine.mode_a(project, home))
+    out: Dict[str, Any] = {
+        "mode_a": answer(lambda: ma),
+        "socat": answer(lambda: machine.socat(
+            project, home, ma.answer if isinstance(ma, machine.Row) else None)),
+        "gateway": answer(lambda: gw),
+        "mode_b": answer(lambda: machine.mode_b(gw, la)),
+        "launchers": answer(lambda: la)}
+    # Mode B's inner mode: unix sockets rest on Claude Code's own sandbox (machine._mode_b)
+    out["mode_b_inner"] = (_field(lambda: wholetool.landlock_abi() < wholetool.UNIX_ABI)
+                           if out["mode_b"] == "yes" else None)
+    return out
+
+
+def mcp_counts(project: str, home: str) -> Any:
+    """The MCP servers by name (merged across scopes, as `bare_split`): wrapped, remote, not
+    wrapped (`phiward mcp wrap` can wrap it) or cannot be wrapped. "unknown" when a config file
+    cannot be read: it may name a server that runs with the operator's rights."""
+    from phiward import mcp_config
+    found = mcp_config.servers(project, home)
+    if any(n.startswith("\0") for n in found):
+        return UNKNOWN
+    states = mcp_config.name_states(project, home)
+    out = dict.fromkeys(("servers", "wrapped", "remote", "not_wrapped", "cannot_wrap"), 0)
+    for s in found.values():
+        out["servers"] += 1
+        if s.remote:
+            out["remote"] += 1
+        elif s.wrapped:
+            out["wrapped"] += 1
+        elif mcp_config.cannot_wrap_why(states.get(s.name, set())):
+            out["cannot_wrap"] += 1
+        else:
+            out["not_wrapped"] += 1
+    return out
+
+
+def _approved_programs(pins: str) -> Tuple[Any, Any]:
+    """(how many distinct approved records carry a content hash, one sha256 over the distinct
+    approved records of this node): with no pins file, (0, None); else this node's approvals
+    (`pin.this_node_approvals`): ones that cannot be read are unknown, never "none" (another
+    node's file that cannot be read does not make them unknown)."""
+    import hashlib
+    import re
+    from phiward import pin
+    if pins == "none":
+        return 0, None
+    records = pin.this_node_approvals()  # this node's: each node has its own
+    if records is None:
+        return UNKNOWN, UNKNOWN
+    records = sorted(set(records))
+    if not records:
+        return 0, None
+    hashed = sum(1 for r in records if re.fullmatch(r"[0-9a-f]{64}", r.split("  ", 1)[0]))
+    return hashed, "sha256:" + hashlib.sha256(json.dumps(records).encode()).hexdigest()
+
+
 def report(project: str, home: str, cfg: config.Config, text: str, code: int) -> Dict[str, Any]:
     """`doctor --json`'s object from the text doctor's run (`text`, `code`) and the same checks.
     Only counts, yes/no, release numbers and fixed words: never a path or a name from the
@@ -1884,8 +2204,18 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
     out["versions"] = {"phiward": __version__,
                        "plugin": check[0] if isinstance(check, tuple) else UNKNOWN,
                        "claude_code": _version_text(claude_ver)}
+    def broker_config() -> Any:
+        where = broker.running(config.spool_dir())
+        return broker.config_state(broker.read_status(config.spool_dir()), where) if where \
+            else None
+    out["broker_config"] = _field(broker_config)
     rest = ("protected", "mode", "layers", "packs", "pinned_programs", "network_limit", "grants",
             "weakenings")
+    # the configuration report's parts that do not need phiward's config to load: filled with a
+    # problem too (Mode A's row may still read it, as its check does)
+    out["platform"] = _platform()
+    out["machine"] = _field(lambda: machine_answers(project, home))
+    out["mcp"] = _field(lambda: mcp_counts(project, home))
     if cfg.problem:
         out["config"] = "problem"
         out.update(dict.fromkeys(rest, UNKNOWN))
@@ -1902,16 +2232,17 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         # on only when it works: wired with a problem (disableAllHooks, a project's env.PATH,
         # ...) is "problem", never on
         no_copy = isinstance(check, tuple) and check[1] == "no_copy"
+        hook_warnings = hook_layer_warnings(project, home, claude_ver, check)
         if wiring == UNKNOWN:
             hook: Any = UNKNOWN
         elif not wiring.wired:
             hook = False
-        elif wiring.problems or no_copy:
+        elif wiring.problems or hook_warnings:
             hook = "problem"
         elif not isinstance(claude_ver, tuple):
             hook = UNKNOWN  # below MENTIONS_PROBLEM_BELOW a hook that fails lets the tool run
         else:
-            hook = "problem" if claude_ver < MENTIONS_PROBLEM_BELOW else True
+            hook = True
 
         def through_hook(on: Any) -> Any:
             """A layer that runs through phiward's hook: on only when the hook is."""
@@ -1953,21 +2284,19 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         out["packs"] = _field(packs)
 
         def pinned() -> Dict[str, Any]:
-            if not os.path.exists(pin.pins_path()):
-                pins = "none"
-            elif not pin.pins_readable():
-                pins = "unreadable"
-            else:
-                pins = "ok"
+            pins = pin.pins_state()  # only no file at all is "none": any other failure unreadable
             if pins == "ok" and cfg.has_protected_paths:
                 have, found = set(pin.read_pins()), set(pin.pinnable(cfg))
                 fnp, pnf = len(found - have), len(have - found)
             else:
                 fnp = pnf = UNKNOWN
+            got = _field(lambda: _approved_programs(pins))
+            approved, fingerprint = got if isinstance(got, tuple) else (UNKNOWN, UNKNOWN)
             return {"listed": min(len(x) for x in cfg.command_lists) if cfg.command_lists
                     else "any",
                     "not_approved": len(pin.unapproved(cfg)) if cfg.command_lists else 0,
-                    "pins": pins, "found_not_pinned": fnp, "pinned_not_found": pnf}
+                    "pins": pins, "found_not_pinned": fnp, "pinned_not_found": pnf,
+                    "approved": approved, "fingerprint": fingerprint}
         out["pinned_programs"] = _field(pinned)
 
         def network() -> Dict[str, Any]:
@@ -1997,9 +2326,18 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
     else:
         if out["layers"]["hook"] is False:
             steps.append(f"run `{_INSTALL}` in your own terminal")
+        steps += [step for _why, step in hook_layer_warnings(project, home, claude_ver, check)
+                  if step not in steps]
         if out["layers"]["broker"] == "not_running":
             steps.append("start the broker: `(cd ~ && phiward broker --service --write)` in your "
                          "own terminal, or `phiward broker` in a terminal outside the agent")
+    if isinstance(out["mcp"], dict) and out["mcp"]["not_wrapped"]:
+        steps.append("wrap the MCP servers that run with your full rights, in your own "
+                     "terminal, in the project folder: `phiward mcp wrap --all`")
+    if out["broker_config"] in ("changed", "unknown"):
+        steps.append("restart the broker, so it uses the current config: `(cd ~ && phiward "
+                     "broker --service --write)` in your own terminal, or stop and start "
+                     "`phiward broker`")
     if not isinstance(check, tuple):
         steps.append(UNKNOWN)
     elif check[3]:
@@ -2015,8 +2353,8 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
 def _unknown_report(code: int) -> Dict[str, Any]:
     """`doctor --json`'s object when doctor could not finish: every field UNKNOWN; `versions`
     and `report` stay objects (their values UNKNOWN, but phiward's own release)."""
-    keys = ("config", "protected", "mode", "layers", "packs", "pinned_programs",
-            "network_limit", "grants", "weakenings")
+    keys = ("config", "broker_config", "platform", "machine", "mcp", "protected", "mode", "layers",
+            "packs", "pinned_programs", "network_limit", "grants", "weakenings")
     return dict({"schema": SCHEMA, "kind": "doctor", "exit": code,
                  "versions": {"phiward": __version__, "plugin": UNKNOWN,
                               "claude_code": UNKNOWN}},
@@ -2030,6 +2368,13 @@ def json_main() -> int:
     and one JSON object is printed instead."""
     import contextlib
     import io
+    try:
+        pathid.claude_config_dir()
+    except pathid.RelativeConfigDir as exc:  # every other step would be refused for this cause
+        data = _unknown_report(1)
+        data["steps"] = [str(exc)]
+        print(json.dumps(data, indent=2))
+        return 1
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):

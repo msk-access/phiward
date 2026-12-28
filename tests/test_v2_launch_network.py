@@ -215,8 +215,8 @@ def ask(proxy, authority, token=TOKEN, extra=b"", method="CONNECT", read_more=Fa
             head += _auth(token) + "\r\n"
         c.sendall(head.encode() + b"\r\n" + extra)
         data = b""
-        deadline = time.time() + 5
-        while time.time() < deadline:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
             try:
                 d = c.recv(4096)
             except (socket.timeout, ConnectionResetError):  # a reset is a refusal too
@@ -414,6 +414,34 @@ def test_d2_an_exception_from_the_user_config_opens_only_its_private_range():
     # loopback and this host's own addresses stay refused, whatever a list says
     assert np.address_problem("127.0.0.1", set(), [ipaddress.ip_network("127.0.0.0/8")])
     assert np.address_problem("10.20.1.2", {ipaddress.ip_address("10.20.1.2")}, allow)
+
+
+# the special-purpose blocks (IANA's IPv4 and IPv6 registries): refused on every Python release,
+# whatever its `is_global` says for the block (3.10.12 calls 192.0.0.8 and 3fff::1 global)
+SPECIAL = ["0.1.2.3", "192.0.0.8", "192.0.0.9", "192.0.0.170", "192.0.2.1", "192.88.99.1",
+           "198.18.0.1", "198.51.100.1", "203.0.113.1", "240.0.0.1", "255.255.255.255",
+           "100::1", "100:0:0:1::1", "2001::1", "2001:1::1", "2001:2::1", "2001:4:112::1",
+           "2001:20::1", "2001:db8::1", "2002:808:808::1", "3fff::1", "5f00::1", "fec0::1"]
+
+
+@pytest.mark.parametrize("addr", SPECIAL)
+def test_d2_special_purpose_blocks_are_refused_on_every_python(addr):
+    import ipaddress
+    np = _np()
+    assert np.address_problem(addr, set(), ()) == "not a public address", addr
+    # and the user config cannot open one: it is no private range
+    assert np.private_network_problem(str(ipaddress.ip_network(addr))), addr
+
+
+@pytest.mark.parametrize("answer", ["192.0.0.8", "5f00::1", "::ffff:192.0.0.8"])
+def test_d2_a_lookup_that_answers_a_special_purpose_address_is_refused(make_proxy, answer):
+    dial, res = Dial(), Resolver({"looks-public.example": [answer]})
+    p = make_proxy(dial=dial, resolver=res)
+    try:
+        line, _ = ask(p, "looks-public.example:443")
+    finally:
+        dial.close()
+    assert _status(line) == 403 and not dial.calls, (answer, line)
 
 
 @pytest.mark.parametrize("bad", ["127.0.0.0/8", "8.8.8.0/24", "10.0.0.1/8", "x", "169.254.0.0/16",
@@ -931,14 +959,16 @@ def _inner(args):
     return (f"import subprocess, os\n"
             f"p = subprocess.run([{PY!r}, '-m', 'phiward', 'launch'] + {list(args)!r}, "
             f"stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, "
-            f"env=dict(os.environ, PYTHONPATH={SRC!r}))\nprint(p.stdout)\n")
+            f"env=dict(os.environ, PYTHONPATH={SRC!r} + ':' + os.environ.get('PYTHONPATH', '')))"
+            f"\nprint(p.stdout)\n")
 
 
 # macOS: a launch inside a session uses the account's home, which only a CI runner may give a test
 # (as in test_v2_nested_launch)
-_NESTED = pytest.param("nested", marks=pytest.mark.skipif(
+_NESTED = pytest.param("nested", marks=[pytest.mark.skipif(
     sys.platform == "darwin" and not os.environ.get("GITHUB_ACTIONS"),
-    reason="macOS on GitHub Actions only: a launch inside a session uses the account's home"))
+    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a launch inside a session uses the account's home"),
+    pytest.mark.real_home])
 
 
 @needs_confine
@@ -1152,16 +1182,10 @@ def test_13_carry_over_finishes_while_64_tunnels_are_held(tree):
 # --- 5, 15: Linux -------------------------------------------------------------------------------
 
 @linux
-def test_5_the_session_settings_keep_bash_inside_the_inner_sandbox(tmp_path):
+def test_5_the_session_settings_keep_bash_inside_the_inner_sandbox():
     from phiward import wholetool
-    d = tmp_path / "cfg"
-    d.mkdir()
-    fd = os.open(str(d), os.O_RDONLY)
-    try:
-        wholetool.ADAPTERS["claude"].turn_own_sandbox_off(fd)
-    finally:
-        os.close(fd)
-    data = json.loads((d / "settings.json").read_text())
+    data = {}
+    wholetool.ADAPTERS["claude"].turn_own_sandbox_off(data)
     assert data["sandbox"]["allowUnsandboxedCommands"] is False, data
 
 
@@ -1425,6 +1449,180 @@ def test_17_a_failed_fd_pass_refuses_the_connection_and_dials_nothing(server):
     assert "RELAY b''" in out or "RELAY-FAILED" in out, out
     assert answered == [b"c"], answered
     assert server.got == [], server.got
+
+
+class _Relay:
+    """The helper's relay on its own (outside bwrap), its tool waiting on stdin. The launcher's
+    end answers each request with a new pair (`y`), as the proxy does; `ends` holds the proxy's
+    end of each, `asked` one entry for each request."""
+
+    def __init__(self):
+        from phiward import wholetool
+        self.mine, theirs = socket.socketpair()
+        with socket.socket() as probe:  # the kernel's pick, as in the test above
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.asked, self.ends, self.held = [], [], []
+        threading.Thread(target=self._launcher, daemon=True).start()
+        env = dict(os.environ, PHIWARD_PROXY_RELAY=f"{self.port}:{theirs.fileno()}")
+        chk = records_fd()
+        self.tool = subprocess.Popen(
+            [PY, "-I", "-S", "-c", wholetool.HELPER, str(chk), "none", "0", PY, "-c",
+             "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
+            pass_fds=[theirs.fileno(), chk], env=env)
+        os.close(chk)
+        theirs.close()
+        try:
+            self.until(self._first, "the relay did not start")
+        except BaseException:
+            try:
+                self.close()
+            except Exception:
+                pass  # the first error is the one to see
+            raise
+
+    def _launcher(self):
+        try:
+            while True:
+                b = self.mine.recv(1)
+                if not b:
+                    return
+                ours, sent = socket.socketpair()
+                self.ends.append(ours)
+                socket.send_fds(self.mine, [b"y"], [sent.fileno()])
+                sent.close()
+                self.asked.append(b)
+        except OSError:
+            pass
+
+    def _first(self):
+        try:
+            self.dial()
+            return True
+        except ConnectionRefusedError:
+            return False
+
+    def dial(self):
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        self.held.append(s)
+        return s
+
+    def fill(self, n):
+        """Dial until n connections are served, one at a time: held[i] and ends[i] are the two
+        ends of one connection."""
+        self.until(lambda: len(self.ends) == len(self.held), "the relay did not serve")
+        while len(self.held) < n:
+            self.dial()
+            self.until(lambda: len(self.ends) == len(self.held), "the relay did not serve")
+
+    @staticmethod
+    def until(cond, what):
+        deadline = time.monotonic() + 30
+        while not cond():
+            assert time.monotonic() < deadline, what
+            time.sleep(0.01)
+
+    @staticmethod
+    def ended(s, wait):
+        s.settimeout(wait)
+        try:
+            return s.recv(1) == b""
+        except socket.timeout:
+            return False
+        except ConnectionResetError:
+            return True
+
+    def served_again(self):
+        """A new connection is served (a release may come a moment after an end is seen)."""
+        n = len(self.asked)
+
+        def once():
+            if self.ended(self.dial(), 0.5):
+                self.held.pop().close()
+                return False
+            return True
+        self.until(once, "a slot did not come back when its connection ended")
+        self.until(lambda: len(self.asked) == n + 1, "the new connection was not served")
+
+    def close(self):
+        """Every step runs; the first error is raised at the end. The tool is ended: terminate,
+        wait, then kill."""
+        first = []
+
+        def step(f, *a):
+            try:
+                f(*a)
+            except Exception as e:
+                first.append(e)
+        for s in self.held + self.ends:
+            step(s.close)
+        step(self.tool.stdin.close)
+        step(self.tool.terminate)
+        try:
+            self.tool.wait(timeout=10)
+        except Exception as e:
+            first.append(e)
+            step(self.tool.kill)
+            step(self.tool.wait)
+        step(self.mine.close)
+        if first:
+            raise first[0]
+
+
+@linux
+def test_17_the_relay_refuses_one_connection_more_than_the_proxys_limit():
+    """The relay serves at most MAX_CONNECTIONS connections at once, as the proxy does. One more
+    is closed at once, not queued; a slot comes back when its connection ends."""
+    from phiward import netproxy
+    limit = netproxy.MAX_CONNECTIONS
+    r = _Relay()
+    try:
+        r.fill(limit)
+        extra = socket.create_connection(("127.0.0.1", r.port), timeout=10)
+        assert r.ended(extra, 10), "one connection more than the limit was not refused"
+        extra.close()
+        assert len(r.asked) == limit, len(r.asked)  # refused at the relay: the proxy was not asked
+        assert not r.ended(r.held[-1], 0.5), "a connection within the limit was closed"
+        for s in r.held:  # every connection ends: its slot comes back
+            s.close()
+        for p in r.ends:
+            assert r.ended(p, 10)
+            p.close()
+        r.held.clear()
+        r.ends.clear()
+        r.served_again()
+    finally:
+        r.close()
+
+
+@linux
+def test_17_a_relay_slot_comes_back_when_the_proxy_closes_its_end():
+    """The proxy ends a tunnel (idle, or done): its slot in the relay comes back even when the
+    tool keeps its socket open, after the tool has its data. A half-close from the proxy keeps
+    the tunnel: the tool can still send."""
+    from phiward import netproxy
+    limit = netproxy.MAX_CONNECTIONS
+    r = _Relay()
+    try:
+        r.fill(limit)
+        # one tunnel half-closed by the proxy: the tool still sends through it
+        half_tool, half_proxy = r.held[0], r.ends[0]
+        half_proxy.shutdown(socket.SHUT_WR)
+        assert r.ended(half_tool, 10)
+        half_tool.sendall(b"FAKE-PT-0001")
+        half_proxy.settimeout(10)
+        assert half_proxy.recv(64) == b"FAKE-PT-0001"
+        # every other tunnel: the proxy sends its last data and closes; the tool reads, then
+        # keeps its socket open
+        for p in r.ends[1:]:
+            p.sendall(b"last")
+            p.close()
+        for s in r.held[1:]:
+            s.settimeout(10)
+            assert s.recv(16) == b"last"
+        r.served_again()
+    finally:
+        r.close()
 
 
 # --- 16: macOS: no Mach service that makes connections outside the profile ----------------------

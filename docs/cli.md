@@ -25,6 +25,7 @@ Guide: [Set up](quickstart.md#2-set-it-up). Detail: [setup.md](setup.md#3-the-us
 ```text
 usage: phiward setup [--from TEAM.toml]
        phiward setup --first-run --root PATH [--root PATH]... [--remote HOST:/PATH]...
+       phiward setup --bubblewrap-bundle FILE | --bubblewrap-from FILE
 ```
 
 | Option | What it does |
@@ -33,11 +34,19 @@ usage: phiward setup [--from TEAM.toml]
 | `--first-run` | Write the first user config without questions. Only when none exists. |
 | `--root PATH` | With `--first-run`: a protected root. |
 | `--remote HOST:/PATH` | With `--first-run`: a copy remote. |
+| `--bubblewrap-bundle FILE` | On x86_64 Linux with internet: make `~/claude-env`'s bubblewrap and socat into a bundle file, and print its code ([hpc.md](hpc.md#no-internet-on-the-node-the-bundle)). |
+| `--bubblewrap-from FILE` | On a node with no internet: make `~/claude-env` from the bundle, after you type its code. |
 | `-h`, `--help` | Show the help. |
 
 ### phiward pin
 
-Approve the programs of `[broker] commands`, and record the derived protected folders.
+Approve the programs of your user config's `[broker] commands` on this node (a project's
+`.phiward.toml` list only narrows what runs, so it is not approved), and record the derived protected
+folders, in this node's own pins file (`pinned/<node>.toml` next to the config). Nodes that
+share your home folder each keep their own ([hpc.md](hpc.md#claude-code-on-the-login-node)).
+A pin holds a lock while it writes, on the node's own disk (`/tmp/phiward-<uid>/`); when it
+cannot get the lock (another pin on this node still writes after 30 s, or no lock can be had),
+it refuses.
 Guide: [Run a script the agent wrote](daily-use.md#run-a-script-the-agent-wrote).
 
 ```text
@@ -86,7 +95,7 @@ usage: phiward carryover status [--tool NAME]
 | Command or option | What it does |
 |---|---|
 | `status` | Show the size of each carry-over folder, and what it costs to delete it. |
-| `add PATH` | Put an instruction file or folder of your own into the trusted copy. |
+| `add PATH` | Put an instruction file or folder of your own into the trusted copy. A `settings.json` that launch cannot use is refused, with the place in it. |
 | `show` | List the changes in quarantine, each with its ID and items. |
 | `accept ID [ITEM...]` | Keep a change from quarantine, all of it or the named items. |
 | `reset` | Make the record again from the trusted copy, when it cannot be read. |
@@ -176,14 +185,29 @@ usage: phiward doctor [--verbose] [--show-paths | --headless]
 | Option | What it does |
 |---|---|
 | `--verbose`, `-v` | Every check on its own line, and the detail counts. |
-| `--show-paths` | Also print the protected paths (by default only their counts), and the project files the project scan found (masked, with line numbers). |
+| `--show-paths` | Also print the protected paths and the recorded Claude Code config folders (by default only their counts), and the project files the project scan found (masked, with line numbers). |
 | `--headless` | A short check before an unattended run: exit 0 when the session would be guarded. See [unattended.md](unattended.md). |
-| `--json` | The same checks as one JSON object, for a script or a status page (below). It takes no other option. |
+| `--json` | The same checks as one JSON object: the configuration report, for a reviewer, a script or a status page (below). It takes no other option. |
 | `-h`, `--help` | Show the help. |
+
+Before the sanitizer line, doctor prints two NOTEs when they apply (both need protected paths,
+or a running broker). In the home folder
+or above it: the checks are for a Claude Code session started there; run doctor in a project
+folder. On Linux, when your start file gives a new shell `~/claude-env/sandbox-bin` (setup put it
+there, and setup's checks read that PATH) but this shell lacks it: open a shell that reads that
+file and run doctor again. For `.bashrc` that is `exec bash -i`, because a login shell reads
+`.bashrc` only when bash's login file (`.bash_profile`, `.bash_login` or `.profile`) reads it.
+When that file is there and does not read it, the NOTE says so, as setup does. For another
+start file it is
+`exec $SHELL -l`, and with no `SHELL` set, a new terminal. When `HOME` is not your account's
+home folder, the NOTE says that a new shell reads its start files from `HOME`, so it does not
+get the line, and names a shell whose `HOME` is your account's. The WARNINGs below stay as they
+are.
 
 After the sanitizer line, doctor prints the masking check: `masking check: ok (...)`, or a
 WARNING for each value of `[sanitize] examples` that is not fully masked and each root whose
-made-up path came out unmasked, and a NOTE for each of your rules that no example tests
+made-up path came out unmasked or is not refused by the hook, each `[network] limit` host the
+self-test decides wrongly, and a NOTE for each of your rules that no example tests
 ([configuration.md](configuration.md#sanitize)). It names index numbers only. A failure does
 not change the exit status; `--headless` lists it as a reason.
 
@@ -192,8 +216,15 @@ limit: `project scan: ok (N files)`, or `WARNING: project scan: found <SUBJECT> 
 <SAMPLEID> in 1 file name; ...`. With `--show-paths`, it lists each file as
 `data/<SUBJECT>.csv: line 2: <SUBJECT>` (the path masked, at most 50 files). A NOTE counts
 what it did not read. In `/`, the home folder or above it, it says `project scan: skipped (not
-a project folder)`; with no rule for subject IDs, `project scan: off`. A finding does not
+a project folder)` (an activated `.venv`, on `PATH` or with phiward installed in it, does not
+skip it); with no rule for subject IDs, `project scan: off`. A finding does not
 change the exit status; `--headless` lists it as a reason (it scans for 2 s at most).
+
+Before the `Claude Code:` section, doctor warns when the hook layer cannot be on for a reason
+outside the wiring: the phiward plugin is enabled but has no installed copy, or Claude Code is
+older than 2.1.295 (no `onFailure`, so a hook that fails to start lets the tool call run). Each
+WARNING names one step. `--headless` lists each as a reason. With phiward wired, `--json`
+reports `layers.hook` as `"problem"` and gives the same step in `steps`.
 
 #### The object of `doctor --json`
 
@@ -201,24 +232,36 @@ change the exit status; `--headless` lists it as a reason (it scans for 2 s at m
 doctor's. It holds counts, yes or no, release numbers and fixed words, and never a path, a
 server name, a host or another value from your data. A field doctor cannot decide says
 `"unknown"`. A layer reads as on (`true`) only when doctor confirms it works. A new key may
-appear; a key that goes or changes its meaning raises `schema`.
+appear, also inside an object; a key that goes or changes its meaning raises `schema`.
+
+The object is also phiward's configuration report: what is on, what is protected (as counts),
+which programs are approved, how the MCP servers run and what this machine can do. To file it
+with an IRB or a security review, run it in the project folder:
+`phiward doctor --json > phiward-report.json`. Which [known limits](threat-model.md#known-limits)
+apply depends on `platform`, `mode` and `machine`.
 
 When doctor itself cannot finish, the exit status is 1. When doctor finishes but the object
 cannot be built, the exit status is doctor's. In both cases `config` and every field after it
-are `"unknown"`, and `steps` is the step to run `phiward doctor`. `versions` and `report` stay
-objects in every case: their values are `"unknown"` then (but `versions.phiward`).
+are `"unknown"`, and `steps` is the step to run `phiward doctor`. A relative
+`$CLAUDE_CONFIG_DIR` (or one with a `..` part) gives the same object with exit 1, and `steps` is
+the one step that fixes it: set it to an absolute path with no `..` part. `versions` and `report` stay objects in every case: their values
+are `"unknown"` then (but `versions.phiward`).
 
 | Key | What it holds |
 |---|---|
 | `schema`, `kind`, `exit` | `1`, `"doctor"`, and doctor's exit status. |
 | `versions` | `phiward`; `plugin` (the phiward plugin's release here, `null` when it is off, `"unknown"` when doctor cannot tell); `claude_code`. |
-| `config` | `"ok"`, `"problem"`, `"no_protected_paths"`, or `"unknown"` (the object could not be built, above). With `"problem"`, these fields are the string `"unknown"`: `protected`, `mode`, `layers`, `packs`, `pinned_programs`, `network_limit`, `grants`, `weakenings`. When a Claude Code settings file cannot be read, what the settings decide (`mode`, `hook`, `isolated_hook`, `plugin`, `shell_sandboxed`, `file_mentions_off`, `network_limit`) is `"unknown"`. |
+| `config` | `"ok"`, `"problem"`, `"no_protected_paths"`, or `"unknown"` (the object could not be built, above). With `"problem"`, these fields are the string `"unknown"`: `protected`, `mode`, `layers`, `packs`, `pinned_programs`, `network_limit`, `grants`, `weakenings` (`platform`, `machine` and `mcp` stay filled; `machine`'s Mode A answer may still read phiward's config, as Mode A's check does). When a Claude Code settings file cannot be read, what the settings decide (`mode`, `hook`, `isolated_hook`, `plugin`, `shell_sandboxed`, `file_mentions_off`, `network_limit`) is `"unknown"`. |
+| `broker_config` | Whether the running broker uses the current config: `"current"`, `"changed"` (it refuses every request until it restarts), `"unknown"` (an older broker, a broker on another host, or doctor cannot compute it), or `null` when no broker runs. With `"changed"` or `"unknown"`, a step says to restart the broker. |
+| `platform` | `"linux"`, `"macos"` or `"other"`. |
+| `machine` | What this machine can do, as `phiward setup`'s first screen says it: `mode_a`, `socat`, `gateway`, `mode_b`, `launchers`, each `"yes"`, `"no"` or `"unknown"`, or `null` where the check does not exist on this platform (`mode_a`, `socat` and `mode_b` are Linux only). `mode_b_inner` is yes when Mode B runs in its inner mode (a Landlock without unix-socket rules: for Claude Code, launch relies on Claude Code's own sandbox to block unix sockets), `null` when `mode_b` is not yes. `gateway` is `"unknown"` when the confinement test did not finish, where `layers.confinement_works` says no. |
+| `mcp` | The MCP servers of `.claude.json` (in `$CLAUDE_CONFIG_DIR` when that is set, else the home folder; also this project's entry; a relative `$CLAUDE_CONFIG_DIR`, or one with a `..` part, is refused, as said above) and the project's `.mcp.json`, by name (a name defined in two places counts once): `servers`, and how many are `wrapped`, `remote`, `not_wrapped` (`phiward mcp wrap` can wrap them) and `cannot_wrap` (they run with your rights and phiward cannot wrap them). `"unknown"` when one of those files cannot be read. Servers from plugins, managed settings and claude.ai connectors are not counted. The counts are the config files as they are now: a Claude Code session started before a change runs its servers as they were until it starts again. With `not_wrapped` above 0, a step says to run `phiward mcp wrap --all` in the project folder. |
 | `protected` | How many protected `roots` and `patterns`. |
 | `mode` | `"A"` (a Claude Code session wired by phiward), `"B"` (`phiward launch`), `"none"`, or `"problem"` (`hook` is `"problem"`). |
 | `layers` | Which layers are on: `hook`, `isolated_hook`, `plugin`, `shell_sandboxed`, `file_mentions_off` (yes or no); `confinement` (`"seatbelt"`, `"bwrap"` or `"none"`) and `confinement_works`; `broker` (`"running"` or `"not_running"`). `hook` is `"problem"` when phiward is wired but the hook may not run or may let a tool run: doctor reports a problem with the wiring (for example `disableAllHooks`, or a project's `env.PATH` with a hook that runs `phiward` by name), the phiward plugin is enabled with no installed copy, or Claude Code is older than 2.1.295 (no `onFailure`). It is `"unknown"` when doctor cannot read Claude Code's version. `isolated_hook` and `plugin` follow `hook` when they would be on. `plugin` is yes when the plugin is enabled and installed, also when its release is `"unknown"`. `file_mentions_off` is yes only with a Claude Code that knows the setting (2.1.299 on); `"unknown"` when doctor cannot read Claude Code's version. |
 | `packs` | The built-in packs in use (`builtin`), and how many others (`other`: pack files). |
-| `pinned_programs` | `listed` (how many programs `[broker] commands` lists, or `"any"`), `not_approved`, `pins` (`"ok"`, `"none"` or `"unreadable"`), `found_not_pinned`, `pinned_not_found`. |
-| `network_limit` | `shell` (`"allowlist"` or `"open"`), `hosts` (how many; `null` when open), `configured` (`[network] limit`). |
+| `pinned_programs` | `listed` (how many programs `[broker] commands` lists, or `"any"`), `not_approved`, `pins` (`"ok"`, `"none"` or `"unreadable"`), `found_not_pinned`, `pinned_not_found`; `approved` (how many of this node's approved programs carry a content hash) and `fingerprint` (`"sha256:"` and one hash over every approved record, each a program's content hash and path; `null` when the approved list is empty; both `"unknown"` when this node's approvals cannot be read). The same approved programs at the same paths give the same fingerprint, so a reviewer can tell that the stored approvals are the ones reviewed. Whether the broker enforces them is `listed` and `not_approved`: with `listed` `"any"` (no `[broker] commands`), approvals are not used. The hash confirms a list a reader already has; it does not reveal one. `pins` is `"none"` only when there is no pins file at all (no `pinned.toml`, and no node's file in `pinned/`); any pins file that cannot be looked at, read or followed (a link that leads nowhere), a node's file that is a link, and one with a key phiward does not write or a `[pinned] derived` that is not a list of folders (each starting with /) is `"unreadable"`. With protected paths, such a file makes the config unusable: `config` is then `"problem"` and this field `"unknown"`. |
+| `network_limit` | The shell's limit (Mode A): `shell` (`"allowlist"` or `"open"`), `hosts` (how many; `null` when open), `configured` (`[network] limit`). |
 | `grants` | `write_to` (how many `[broker] write_to` folders), `network` (the network grant, yes or no), `copy_remotes` (how many), `launch_write_to` (how many `[launch] write_to` folders). |
 | `weakenings` | `shell_best_effort` and `old_bubblewrap` (yes or no). |
 | `report` | How many `problems`, `warnings` and `notes` the text doctor prints, and `folded` (the Claude Code parts shown as one step). |
@@ -295,7 +338,7 @@ usage: phiward launch [--tool NAME] [--memory] [--report FILE] [--entry ID] [--]
 |---|---|
 | `--tool NAME` | The agent tool: `claude`, or `generic` (the default). |
 | `--memory` | Turn Claude Code's auto memory on. |
-| `--report FILE` | Write a JSON report there when launch ends, for a run with nobody watching. |
+| `--report FILE` | Write a JSON report there when launch ends, for a run with nobody watching. Remove FILE before each run: some ends write none, such as a refusal before launch checks its place ([unattended.md](unattended.md#mode-b-with-nobody-watching)). |
 | `--entry ID` | Written by `phiward mcp wrap` into a wrapped server's entry. Not for you to type. |
 | `--` | End the options. PROGRAM and its arguments follow. |
 | `-h`, `--help` | Show the help. |

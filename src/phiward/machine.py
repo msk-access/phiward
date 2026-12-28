@@ -8,8 +8,8 @@ own mount namespace. No other bwrap is run (no `--version`). socat's row: is the
 the PATH Mode A's row reads. The gateway's row is `confine.self_test()`. Mode B's row is what
 `phiward launch` refuses on this machine, whatever the project; the launchers row is launch's
 self-check of phiward's own files. The answers pick a message, setup skips the gateway's
-questions when its answer is "no" (never "unknown"; a skipped question is never looser than
-its Enter), and `install claude --write` refuses only where the probe says no (the bubblewrap
+questions only where the gateway cannot run on this machine (`gateway_cannot_run`, doctor's
+rule; another "no" and "unknown" never skip; a skipped question is never looser than its Enter), and `install claude --write` refuses only where the probe says no (the bubblewrap
 cannot hide a socket: `is_no_step`); for a "no" because there is no bwrap, it writes, with a note.
 No guard, hook decision, wiring or launch reads them: only doctor, setup, install's check and
 the session note import this module (a test checks it). No sandbox list reads the answer.
@@ -44,6 +44,8 @@ REMOTE = "run the agent on your laptop and use `phiward run --remote` to reach t
 NO_STEP = ("the operator runs `phiward setup` in their own terminal: it offers to make "
            "~/claude-env with a bubblewrap from conda-forge that can hide a socket, "
            "without admin rights. Or run the agent on your laptop and use `phiward run --remote`")
+# also the step where Claude Code runs the system's bubblewrap (`_system_step`): the one in
+# ~/claude-env would not run
 NO_STEP_ARM = ("the operator runs `phiward setup` in their own terminal: it offers [shell] "
                "old_bubblewrap, the last resort. Or run the agent on your laptop and use "
                "`phiward run --remote`, or ask the admins to run `dnf update bubblewrap`")
@@ -77,6 +79,8 @@ SOCAT_SELF_STEP = ("the operator installs socat with the system's package manage
                    "conda-forge in a folder below their home (docs/hpc.md), and puts its folder "
                    "first on PATH before they start Claude Code")
 CANNOT_RUN = "bwrap --unshare-net cannot run"  # confine.net_namespace_problem's own words
+
+NOTE_WAIT = 3.0  # the session note's wait for `claude --version`: its hook has 10 s in all
 
 _clock = time.monotonic
 
@@ -181,7 +185,8 @@ def _probe_parent(home: str) -> str:
     lets others write it (the probe's own mkdtemp folder there is 0700); else `~/.phiward`
     (made 0700 when missing). `~/.phiward` is often on NFS: whether a bubblewrap hides a socket
     there as it does on a tmpfs is not measured. OSError when `~/.phiward` is not a folder of
-    the user's own that no one else may write."""
+    the user's own that no one else may write, or when another account can change the home
+    folder or a folder above it (`selfcheck.safe_path`)."""
     xdg = os.environ.get("XDG_RUNTIME_DIR", "")
     if xdg.startswith("/"):
         try:
@@ -194,6 +199,10 @@ def _probe_parent(home: str) -> str:
             return SHM
     except OSError:
         pass
+    from phiward import selfcheck
+    why = selfcheck.safe_path(home)  # else another account could put its folder there
+    if why:
+        raise OSError(1, why, home)
     d = os.path.join(home, ".phiward")
     if not os.path.lexists(d):
         os.mkdir(d, 0o700)
@@ -252,7 +261,21 @@ def _first(name: str, path: str) -> str:
     return ""
 
 
-def mode_a(project: str, home: str, run=None, sysctl: str = "") -> Optional[Row]:
+def system_bwrap() -> Optional[str]:
+    from phiward import confine
+    return confine.system_bwrap()
+
+
+def _runs_system(wait: float) -> Optional[bool]:
+    """Whether the installed Claude Code runs the system's bwrap when there is one
+    (VERSION_SYSTEM_BWRAP), None when it gives no version."""
+    from phiward import claude_settings
+    v = claude_settings.claude_version(timeout=wait)
+    return None if v is None else v >= claude_settings.VERSION_SYSTEM_BWRAP
+
+
+def mode_a(project: str, home: str, run=None, sysctl: str = "", wait: float = 20.0
+           ) -> Optional[Row]:
     """Mode A's row on Linux (None elsewhere): a judgement refusal (group write among them) is
     unknown and runs nothing; no bwrap is no; else the control run, and the probe on a socket of
     its own (`own_socket_probe`). `project` is the one the hook judges ("" for none: setup).
@@ -260,13 +283,30 @@ def mode_a(project: str, home: str, run=None, sysctl: str = "") -> Optional[Row]
     if not sys.platform.startswith("linux"):
         return None
     try:
-        return _mode_a(project, home, run, sysctl)
+        return _mode_a(project, home, run, sysctl, wait)
     except Exception as exc:  # noqa: BLE001 - a message: setup and doctor must not stop here
         return Row(MODE_A, "unknown", f"phiward could not check it ({type(exc).__name__})",
                    config.DOCTOR_STEP)
 
 
-def _mode_a(project: str, home: str, run, sysctl: str) -> Row:
+def _managed_program(key: str, project: str, home: str) -> Optional[Tuple[str, str]]:
+    """(why, step) when the managed settings name a program for the sandbox (`sandbox.<key>`),
+    which phiward does not check, or one of them cannot be read; else None."""
+    from phiward import claude_settings
+    for lvl, p, data in claude_settings.levels(project, home):
+        if lvl != "managed":
+            continue
+        if data is None and os.path.lexists(p):  # it may name one: no answer
+            return (f"phiward cannot read the managed settings {p}",
+                    f"ask the admins whether they set sandbox.{key}")
+        named = claude_settings._at(data, ("sandbox", key))
+        if named is not None:
+            return (f"the managed settings set sandbox.{key} ({named}), which phiward does not "
+                    "check", f"ask the admins whether that {key[:-4]} is there and runs")
+    return None
+
+
+def _mode_a(project: str, home: str, run, sysctl: str, wait: float) -> Row:
     from phiward import claude_settings
     r = claude_settings.sandbox_programs_reason(project, home)
     if r is not None:
@@ -277,11 +317,47 @@ def _mode_a(project: str, home: str, run, sysctl: str) -> Row:
                                                                       home, src)
     if r is not None:
         return Row(MODE_A, "unknown", r.text, r.step, r.groups)
-    found = _first("bwrap", path)
-    if not found:
+    managed = _managed_program("bwrapPath", project, home)
+    if managed is not None:
+        return Row(MODE_A, "unknown", *managed)
+    first, own = _first("bwrap", path), system_bwrap() or ""
+    if not first and not own:
         return Row(MODE_A, "no", NO_BWRAP, NEEDS_STEP)
-    answer, reason, step = own_socket_probe(found, home, run=run, sysctl=sysctl)
-    return Row(MODE_A, answer, reason or "it hides a socket, as the sandbox's lists need", step)
+
+    def probe(bwrap: str) -> Tuple[str, str, str]:
+        return own_socket_probe(bwrap, home, run=run, sysctl=sysctl)
+    good = "it hides a socket, as the sandbox's lists need"
+    if not own or (first and os.path.realpath(own) == os.path.realpath(first)):
+        answer, reason, step = probe(first)
+        if own and answer == "no":  # ~/claude-env helps only a Claude Code that would run it
+            step = step if _runs_system(wait) is False else _system_step()
+        return Row(MODE_A, answer, reason or good, step)
+    # two bubblewraps: which one runs is a matter of Claude Code's version
+    since = claude_settings.version_text(claude_settings.VERSION_SYSTEM_BWRAP)
+    runs = _runs_system(wait)
+    if runs is False and first:
+        answer, reason, step = probe(first)
+        if answer == "yes":
+            step = (f"after an update to Claude Code {since} or newer, run `phiward doctor`: it "
+                    f"then runs the system's bubblewrap ({own}), not this one")
+        return Row(MODE_A, answer, reason or good, step)
+    answer, reason, step = probe(own)
+    if runs is None and first and probe(first)[0] != answer:
+        return Row(MODE_A, "unknown", f"{first} and {own} do not both hide a socket, and phiward "
+                   f"cannot read Claude Code's version (from {since} on it runs {own})",
+                   "run `claude --version`; `phiward doctor` says why phiward cannot, or asks "
+                   "again")
+    if answer == "no":
+        reason += f"; Claude Code {since} and newer runs the system's ({own}), whatever is on PATH"
+        step = _system_step()
+    return Row(MODE_A, answer, reason or good, step)
+
+
+def _system_step() -> str:
+    """The step where the system's bubblewrap runs and cannot hide a socket: never the one that
+    makes ~/claude-env, which Claude Code would not run."""
+    from phiward import hidden
+    return NO_STEP_ARM if hidden.arch() == "x86_64" else no_step()
 
 
 def socat(project: str, home: str, mode_a_answer: Optional[str]) -> Optional[Row]:
@@ -301,24 +377,20 @@ def socat(project: str, home: str, mode_a_answer: Optional[str]) -> Optional[Row
 
 
 def _socat(project: str, home: str, mode_a_answer: Optional[str]) -> Row:
-    from phiward import claude_settings
-    for lvl, p, data in claude_settings.levels(project, home):
-        if lvl != "managed":
-            continue
-        if data is None and os.path.lexists(p):  # it may name a socat: no answer
-            return Row(SOCAT, "unknown", f"phiward cannot read the managed settings {p}",
-                       "ask the admins whether they set sandbox.socatPath")
-        named = claude_settings._at(data, ("sandbox", "socatPath"))
-        if named is not None:
-            return Row(SOCAT, "unknown", f"the managed settings set sandbox.socatPath ({named}), "
-                       "which phiward does not check",
-                       "ask the admins whether that socat is there and runs")
+    from phiward import claude_settings, hidden
+    managed = _managed_program("socatPath", project, home)
+    if managed is not None:
+        return Row(SOCAT, "unknown", *managed)
     paths = claude_settings.sandbox_paths(project, home)
     path, _src = paths[0] if paths else (os.environ.get("PATH", ""), "")
     dirs = [d for d in path.split(":") if d.startswith("/")]
     found = _first("socat", ":".join(dirs)) if dirs else ""  # "" would be the current folder
     if found:
         return Row(SOCAT, "yes", f"Claude Code's sandbox runs {found}", "")
+    # with a system bubblewrap, setup may make no env for Mode A: socat has a step of its own
+    # (setup's socat env is for x86_64 only)
+    if mode_a_answer == "no" and system_bwrap():
+        mode_a_answer = "yes" if hidden.arch() == "x86_64" else ""
     step = {"yes": SOCAT_STEP, "no": SOCAT_FIX_STEP}.get(mode_a_answer or "", SOCAT_SELF_STEP)
     return Row(SOCAT, "no", NO_SOCAT, step)
 
@@ -336,6 +408,17 @@ def gateway() -> Row:
     if why.startswith(confine.BACKEND_FAILED):  # the test did not finish: no answer
         return Row(GATEWAY, "unknown", why, config.DOCTOR_STEP)
     return Row(GATEWAY, "no", why, REMOTE)
+
+
+def gateway_cannot_run(row: Row) -> bool:
+    """Whether the gateway's row is a definite "no" for this machine: no confinement backend, or
+    a kernel with no Landlock (the gateway's helper says so at its start). Only these two: any
+    other "no" may be about this process or a folder (inside another sandbox, a mode to fix).
+    It picks a message only; the broker refuses unapproved programs either way."""
+    from phiward import confine
+    landlock = confine.LANDLOCK_TOO_OLD.split("%s")[0]
+    return row.part == GATEWAY and row.answer == "no" and (
+        row.text == confine.NO_BACKEND or landlock in row.text)
 
 
 def launchers() -> Row:
@@ -437,7 +520,7 @@ def note_line(project: str, home: str, run=None, sysctl: str = "") -> str:
     from phiward import wholetool
     if wholetool.already_confined(dict(os.environ)):
         return ""
-    row = mode_a(project, home, run=run, sysctl=sysctl)
+    row = mode_a(project, home, run=run, sysctl=sysctl, wait=NOTE_WAIT)
     # no bwrap at all: doctor's sandbox check says it to the operator, not the agent
     if row is None or row.answer == "yes" or row.text == NO_BWRAP:
         return ""

@@ -38,6 +38,9 @@ simplicity, surgical changes, verifiable goals):
   `PHIWARD_REQUIRE_CONFINE=1`, so there a missing backend fails the run.
 - Experiments that plant git commands, hooks or other files that run later belong in a Linux
   container, never on a maintainer's own machine.
+- One test per behaviour, parametrized over inputs; extend an existing test before you add
+  one; test public behaviour only. Each PR lists the tests added, modified and deleted. The
+  rules and the test audit: [.agents/rules/testing.md](.agents/rules/testing.md).
 
 ## Docs
 

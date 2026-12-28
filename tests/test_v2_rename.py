@@ -1,11 +1,16 @@
-"""The rename from agent-guards to phiward (v0.2.0b1): the old program name is an alias, so every
-check that looks for the program covers both; the old config files are refused, never ignored."""
+"""The rename from agent-guards to phiward (v0.2.0b1). The betas also installed the old command;
+0.2.0 does not. An old copy may still be on the machine, so the checks that refuse or protect the
+program cover both names, and nothing trusts the old one; the old config files are refused, never
+ignored."""
 
 import os
+import re
+from pathlib import Path
 
 import pytest
 
-from phiward import config, gateway, hidden
+from phiward import config, gateway, hidden, mcp_config
+from helpers import installed_site
 
 
 @pytest.mark.parametrize("cmd", [
@@ -42,7 +47,33 @@ def test_sessions_cannot_read_the_old_state_folder():
     assert ".agent-guards" in hidden.CREDENTIALS
 
 
-def test_the_alias_launcher_is_a_guard_file(tree):
+def test_phiward_is_the_only_command_installed():
+    text = (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    scripts = re.search(r"^\[project\.scripts\]\n(.*?)^\[", text, re.M | re.S)
+    assert re.findall(r"^([\w-]+) *=", scripts.group(1), re.M) == ["phiward"]
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_the_old_command_is_not_the_launcher(tree, monkeypatch, recorded):
+    # a server entry that starts an old copy does not count as wrapped, whether the install
+    # record names the launcher or PATH does (a source checkout); its program is still known, so
+    # `wrap` writes it again with phiward
+    from phiward import selfcheck
+    record, pkg, exe = installed_site(tree, scripts=("phiward", "agent-guards"))
+    old = os.path.join(os.path.dirname(exe), "agent-guards")
+    got = selfcheck.launcher_scripts(record, pkg) if recorded else None
+    monkeypatch.setattr(selfcheck, "launcher_scripts", lambda *a, **k: got)
+    monkeypatch.setenv("PATH", os.path.dirname(exe))
+    mcp_config._launcher_exes.cache_clear()
+    args = ["launch", "--entry", "00000000000000c1", "--", "npx", "-y", "some-server"]
+    assert mcp_config.entry_state({"command": exe, "args": args}) == "wrapped"
+    assert mcp_config.entry_state({"command": old, "args": args}) == "bare"
+    assert "not the installed launcher" in mcp_config.launcher_problem(
+        {"command": old, "args": args})
+    mcp_config._launcher_exes.cache_clear()
+
+
+def test_an_old_command_left_on_path_is_a_guard_file(tree):
     bin_ = tree / "bin"
     bin_.mkdir()
     for n in ("phiward", "agent-guards"):

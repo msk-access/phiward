@@ -37,8 +37,10 @@ sequenceDiagram
 
 The easy way: `phiward setup`, answer yes to the HPC question, and give the cluster's short
 name, login host, your user name and your work folder. It writes phiward's ssh config and the
-`[copy]` and `[remote]` settings, and prints the lines for your `~/.ssh/config`. Then do step 4
-below. The steps by hand, which do the same:
+`[copy]` and `[remote]` settings, and prints the lines for your `~/.ssh/config`. When phiward's
+ssh config sends that name to another host or user than your answers, setup says so and
+offers to fix its own file ([setup.md](setup.md#the-hpc-questions)). Then do step 4 below.
+The steps by hand, which do the same:
 
 Use one host name everywhere below (here `hpc`).
 
@@ -73,7 +75,7 @@ Use one host name everywhere below (here `hpc`).
    [remote]
    hosts = ["hpc"]
    commands = ["squeue", "sacct", "sinfo"]
-   roots = ["/data/protected"]
+   roots = ["hpc:/data/protected"]
    ```
 
    Then run `phiward doctor`: a mistake in the file shows as a `PROBLEM`. If the broker runs
@@ -99,9 +101,10 @@ The sections below explain what each part does and allows.
 
 ## What the session can never use
 
-- your Kerberos ticket caches **that are files**: the file `KRB5CCNAME` names, `krb5cc*` files in
-  `/tmp`, `/var/tmp` and the macOS per-user temp folder, and `/run/user/<uid>` on Linux. A cache
-  kept by the macOS credential service (`API:`, the default when `KRB5CCNAME` is not set) or by
+- your Kerberos ticket caches **that are files**: the file `KRB5CCNAME` names, on Linux
+  your `krb5cc_<uid>`, `krb5cc_<uid>_*` and `krb5cc_<uid>.*` files in `/tmp`, `/var/tmp` and
+  `/dev/shm`, on macOS any `krb5cc*` file in `/tmp`, `/var/tmp` and the per-user temp folder,
+  and `/run/user/<uid>` on Linux. A cache kept by the macOS credential service (`API:`, the default when `KRB5CCNAME` is not set) or by
   the Linux keyring or KCM is not a file; Mode B blocks the Linux keyring, and `doctor` warns
   when your cache is not a file ([modes.md](modes.md));
 - `~/.ssh` (keys, config, known hosts), the SSH agent, and the socket of your shared connection
@@ -145,8 +148,11 @@ the paths, but a bug in ssh or rsync that the other end exploits could then reac
 
 `phiward copy SRC... DST` copies without printing names. The destination must be inside one
 of your protected roots (by its real path, with no link on the way, and not a pattern match or a
-`.claude` folder), or under a remote you approved in the user config. A `.claude` folder is
-never copied:
+`.claude` or `.git` folder), or under a remote you approved in the user config. What Claude Code
+or git reads from a folder (a `.claude` folder, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
+`.mcp.json`, `.git`) is not copied to this machine: a local copy whose source is or holds one is
+refused (copy without it), and a pull skips them. A push refuses a source that is or is inside
+one of them (`proj/.git/`, `proj/.claude`, a link to one) and skips them inside what it sends:
 
 ```toml
 [copy]
@@ -186,16 +192,27 @@ resolves it once, opens it without following links, and sends what it reads as a
   counted, at any depth: `.ssh`, `.bashrc`, `.profile`, `.zshrc`, `.gitconfig`, `.envrc`,
   `.config`, `.local`, `.ipython`, `.Rprofile` and similar; and every name that starts with `.`
   at the top of the destination. Copy them yourself if you need them there;
+- what Claude Code or git reads from a folder (`.claude`, `CLAUDE.md`, `CLAUDE.local.md`,
+  `AGENTS.md`, `.mcp.json`, `.git`) is skipped and counted at any depth. These names and the
+  login files are compared in any letter case (`.GIT`, `.RPROFILE`). A source that is or is
+  inside one of them is refused, as a local copy refuses it; the `.claude` that holds Claude
+  Code's worktrees (`.claude/worktrees/NAME`) does not count for a source in one. Names cannot tell a folder that is laid
+  out as a git repository under another name (`HEAD`, `config`, `objects`): read what an agent
+  pushed before you run git there;
 - the remote side cannot ask for anything: the stream goes one way;
 - `src` lands as `DEST/src`, `src/` and `src/.` land as its contents; the destination is a
-  folder;
+  folder. A login folder given as its contents (`sub/.ssh/`, `sub/.config/.`) is refused, since
+  its files would land without its name: push the files you need by name, or copy them into a
+  folder with another name first. The rules above still apply to what you send that way: a file
+  of the list (`.envrc`) is skipped at any depth, and one whose name starts with `.` is skipped
+  when it lands at the top. Only the folder named counts: `~/.julia/dev/PKG/` is pushed;
 - every push sends everything named (no resume), but **files that exist on the cluster are
   kept, never replaced**, and pushed files arrive without the executable bit (`0644`; folders
   `0755`): an agent cannot replace a job script you run later. To update a file there, delete
   it yourself first, or `chmod +x` a script you pushed;
 - over `push_limit_gib`, the push is refused: copy it yourself.
 
-The result is counts (`copy sent: files=N folders=N skipped=N`) and whatever the remote side
+The result is counts (`copy sent: files=N folders=N skipped=N`, then what `skipped` covers) and whatever the remote side
 prints, masked like `run --remote` output (your `[remote] roots` included).
 
 **A pull** (remote sources to a protected folder) does not use rsync either: `tar -c` on the
@@ -209,6 +226,17 @@ that cannot be made or written in full there (no permission, no space) fails the
 partly written file is removed, and the rest is still written. A stream that ends early (a
 dropped connection, a killed remote tar) stops the pull and fails it: the file being written
 is removed, and the files that arrived whole before it stay.
+
+Each file is written under a hidden name of its own (`.phiward-part-` and a random suffix) and
+gets its real name only once it is whole. So a pull that is killed partway (a cancel, a broker
+stop) leaves no partial file under the real name, and the next pull writes that file again. It
+leaves the hidden file, which no later pull removes: delete it yourself when no pull runs.
+Until you do, a push or a copy of that folder sends the hidden file too. A pull killed just as
+a file got its name can leave that file with the hidden name as a second name: a push skips it
+and counts it with the files that have a second name, until the hidden file is deleted. The
+protected folder must be on a file system with hard links: on one that refuses them (exFAT,
+for one), each file fails. A share that a Mac mounts over SMB may refuse them too: pull into a
+folder on the Mac's own disk, then copy the files to the share.
 
 A remote path may hold only letters, digits and `. _ + - /`, so it is one plain word for the
 remote shell. An argument with a `:` before its first `/` is remote, as rsync reads it: write a
@@ -224,14 +252,15 @@ Your broker runs CMD on the host through your shared connection, and masks what 
 [remote]
 hosts = ["cluster"]                     # hosts the agent may name
 commands = ["squeue", "sacct", "sinfo", "wc", "du"]   # programs it may run there; empty = none
-roots = ["/data/protected"]                # protected paths on the host, masked in the output
+roots = ["cluster:/data/protected"]        # protected paths on the host, masked in the output
 ```
 
 ```bash
 phiward run --remote cluster -- squeue -u yourname
 ```
 
-- Only hosts in `[remote] hosts` and programs in `[remote] commands` are allowed. These keys
+- Only hosts in `[remote] hosts` and programs in `[remote] commands` are allowed, and only
+  when `[remote] roots` names at least one folder for that host. These keys
   come from your user config only; a repo config cannot set them. The program is one bare name.
   Every word reaches the remote shell quoted, so `;`, `$()` and the like are plain text there.
   A word with `!`, a newline or another control character is refused: a csh or tcsh login
@@ -250,18 +279,86 @@ phiward run --remote cluster -- squeue -u yourname
   printed without its path (`ls /data/protected`, `find -printf %f`) passes unless a pack, a
   pattern or a names file catches it. Do not list commands such as `ls` or `find` in
   `[remote] commands` for protected folders.
-- It uses the system `ssh` with `-F` your `[copy] ssh_config`, through the shared connection's
-  socket, with `BatchMode=yes`, no proxy or local command, no forwarding, no terminal.
+- It uses the system `ssh` through the shared connection's socket with no ssh config
+  (`-F /dev/null`: the socket is all it needs), or, with `use_shared_connection = false`, with
+  `-F` your `[copy] ssh_config`. Either way with `BatchMode=yes`, no proxy or local command, no
+  forwarding, no terminal.
+- **A run that stops early stops on the host too.** Without a terminal, sshd sends a remote
+  command no signal when ssh goes, so phiward starts a small `sh` watchdog beside it: when the
+  host's sshd closes the session (Ctrl-C, the broker stops), the command and what it started get
+  SIGTERM, then SIGKILL a second later. When the network drops, sshd closes the session only once
+  it notices the connection is gone, which can take long: check on the host before you run the
+  command again. At the normal end of a run, the watchdog also ends a background process the
+  command left behind in its process group (`nohup x &`). A process that starts a session or a
+  process group of its own (`setsid`, `tmux`, a job `sbatch` submits, a shell with job control)
+  is not ended. Your login shell still runs the command, so its functions (`module`, say) work
+  as before, and the command's stdin is empty, as before. Your login files do not get that
+  empty stdin: a line in them that reads stdin (`read`, a tool that asks) waits until Ctrl-C.
+  Without the shared connection, ssh reads your ssh config: phiward passes `StdinNull=no` to a
+  remote run's ssh that knows it, so a `StdinNull yes` there does not end the run at once. A
+  push keeps that setting. Its stream starts with a fixed line, and the host refuses a push
+  whose first line does not arrive, so a `StdinNull yes` that applies to a push (also under
+  `Match command`) makes it fail, never look sent.
 - **Tested against a real cluster** from macOS: remote runs, a push, a pull into a protected
   folder, a refused push of `~/.ssh`, the session's own `ssh` failing, and a refusal with the
   shared connection stopped.
+
+### Remote roots and hosts
+
+A `[remote] roots` entry is `HOST:/path` (it applies to that host only) or `/path` (it applies
+to every host). `phiward setup` writes the `HOST:/path` form. A run on a host, and a push to it,
+need a root for that host. Remote output is masked by every root, whatever host it names.
+Two short names for one cluster (a login and a transfer node) are two hosts: give a root for
+each. When the config reaches two or more hosts, `phiward doctor` warns about a `/path` entry
+and names the `HOST:/path` edit. An older phiward refuses the `HOST:/path` form: update phiward
+on every machine that reads your home.
+
+### When the ssh config changes
+
+The broker refuses every request after `[copy] ssh_config` changes, and a request to a host
+that ssh now sends to another account (for example through an `Include`), or for which ssh
+cannot say which account it reaches, until you restart it.
+A shared connection that is still open keeps the account it logged in with. Close it before you
+change the host or the user (`ssh -O exit HOST`), then log in again. With `ControlPath
+~/.ssh/cm-%C` (or `%h`, `%r`) the socket's name follows the host and the user, so after the
+change `ssh -O exit HOST` looks for a new name: close the old one by its socket
+(`ssh -S OLD-SOCKET -O exit HOST`; `ls ~/.ssh` shows it, and `ssh -G HOST | grep controlpath`
+before the change names it). `setup`, `doctor` and the
+broker ask ssh with `ssh -G`, which also runs the `Match exec` commands of your ssh config. The
+broker and `doctor` run it in the gateway: no network, no unix socket (no SSH agent or shared
+connection), and no write outside a scratch folder. ssh's answer goes to files the gateway
+cannot write. On Linux, ssh there reads your user name from a passwd file phiward writes for
+it. A `Match localnetwork` sees no network there: the broker cannot tell which account it would
+choose on your real network. Do not use it to choose the account of a host phiward reaches.
+`setup` runs it in your terminal, as your own `ssh` does. A request through the shared
+connection gives ssh no config at all: the socket is all it needs. Each `ssh -G` of the
+broker runs in a process group of its own: when it does not answer in 10 s, on a Ctrl-C, or
+when the broker stops, ssh and what its `Match exec` started end together. In `doctor` and
+`setup` it runs in your terminal's process group, as your own `ssh` does: a Ctrl-C or a closed
+terminal ends ssh and what its `Match exec` started. After 10 s with no answer, only ssh ends
+(on Linux, doctor's gateway ends with it, and so does what its `Match exec` started).
+When the broker's `ssh -G` ends, a process its `Match exec` left in the background in ssh's
+process group ends with it. In `doctor` and `setup`, as with your own `ssh`, such a process
+runs on in your terminal's group (on Linux, doctor's gateway ends it when ssh ends).
+
+phiward protects `[copy] ssh_config` from sessions, but not a file it includes. `phiward doctor`
+asks ssh which files it reads for each host (`ssh -G -v`). It warns about an included file, or
+one an `Include` names that does not exist yet, that is not under `~/.ssh` or the folder of
+your user config (when `PHIWARD_CONFIG` is not set), that is reached through a link, or that
+another account or group can change. Such a file can run commands as you and send copies to
+another account. Move it under `~/.ssh` (mode 600) and change the `Include` line, or remove
+the `Include`. The warning names the file only with `--show-paths`, in your own terminal.
+This check is best effort against a config that runs code: a `Match exec` writes into the
+same messages of ssh that `doctor` reads. A whole line it adds only adds a file to check. When
+a line looks cut or changed, or ssh names a file that is not ASCII (it escapes the name),
+`doctor` warns that it could not check, and never takes that as fine.
 
 ## Claude Code on the login node
 
 You can also run Claude Code on the HPC login node itself, as one user without admin rights.
 Its sandbox then confines the shell there (Mode A), with phiward's hook. The gateway works there
-only on a kernel with Landlock (see below). Check first that your site allows interactive tools on
-its login nodes.
+only on a kernel with Landlock (see below). **Check first that your centre allows it:** many allow
+agents only on compute nodes, inside a job ([your centre's rules](hpc-rules.md)).
 
 | Your node (`uname -r`, `bwrap --version`) | The hook and Claude Code's sandbox (Mode A) | The gateway (`phiward run`, `copy`) |
 |---|---|---|
@@ -281,12 +378,23 @@ What the node needs:
   9.0-9.6's 0.4.1 and later RHEL 9 builds are not measured; phiward checks the machine itself. The version number does not tell, so
   phiward asks the bubblewrap itself: setup's first screen, `phiward doctor` and
   `install claude --write` run the bubblewrap Claude Code runs on a socket phiward makes for
-  it. Where it cannot, install writes nothing and names `phiward setup`. Your ways, best first:
+  it. Where it cannot, install writes nothing and names `phiward setup`.
+
+  Claude Code 2.1.346 and newer runs the system's bubblewrap when there is one, whatever is first
+  on PATH (measured on RHEL 8). So where the system has an old one, way 2 helps only Claude Code
+  2.1.345 and older. An update of Claude Code can turn a "yes" into a "no": run `phiward doctor`
+  after one. setup and install read your Claude Code's version, and offer only what works with it.
+
+  Your ways, best first:
+
   1. the admins run `dnf update bubblewrap`;
-  2. `phiward setup` makes `~/claude-env` with a newer bubblewrap from conda-forge, without
-     admin rights, on x86_64 only (about a minute; [setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
-     One `~/claude-env` serves every node that shares the home folder;
-  3. the last resort, when neither works (no internet, for one): setup offers `[shell]
+  2. for Claude Code 2.1.345 and older, or a node with no system bubblewrap: `phiward setup`
+     makes `~/claude-env` with a newer bubblewrap from conda-forge, without
+     admin rights, on x86_64 only (a minute or two; it downloads the pinned micromamba itself
+     when it is missing; [setup.md](setup.md#setup-can-fix-mode-a-linux-no-admin-rights)).
+     One `~/claude-env` serves every node that shares the home folder. A node with no
+     internet gets it from a bundle ([below](#no-internet-on-the-node-the-bundle));
+  3. the last resort, when neither works: setup offers `[shell]
      old_bubblewrap` in your user config ([configuration.md](configuration.md#shell)). The
      sockets then leave the sandbox's lists and the permission rules on every Linux node of
      this home (the hook still refuses a file tool that names them), and only Claude Code's
@@ -296,19 +404,72 @@ What the node needs:
      "Operation not permitted"; if it works, do not use Mode A on that node. On a node whose
      bubblewrap hides a socket, doctor says when the key is no longer needed, and setup offers
      to remove it.
+- **`claude` in a folder only you can write.** With umask 002, `~/.local/bin` is
+  group-writable, and phiward does not read `claude --version` there (the wiring would leave out
+  the protected patterns). `phiward setup` and `install claude --user --write` make it and
+  `~/.local` writable by you alone, and say so; a home folder others can write stays as it is
+  (`chmod go-w ~`).
 - **socat on the PATH.** Without admin rights, `phiward setup` offers to make `~/claude-env`
   with socat when Mode A works and socat is missing ([setup.md](setup.md)), and the env it makes
   for the bubblewrap holds socat too. (`sandbox.socatPath` would name it too, but Claude Code
   reads it only from managed settings.) For the release check below, the folder must pass
   phiward's rule for a PATH folder (no other account can write it or a folder above it), for
-  example `~/phiward-sbx/tools/bin`.
+  example `~/claude-env/sandbox-bin` or `~/phiward-sbx/tools/bin`.
 - **Claude Code 2.1.295 or newer**, as everywhere. It tells the hook which MCP server each tool
   belongs to. `bash tools/check-claude-mcp-source.sh` (from a phiward
   checkout) shows what yours sends.
 
-Then, in your own terminal on the node:
+### Install on the node
 
-1. `(cd ~ && phiward setup)`: protect the data folders as roots. On Linux, protected patterns make the
+In your own terminal on the node (bash, the usual login shell), one line installs phiward and
+starts `phiward setup`:
+
+```bash
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"
+```
+
+It asks once before it writes. It runs with umask 022, so the folders it makes are writable
+by you alone, also where your umask is 002. It downloads uv's release archive and refuses it
+unless its sha256 is the one the script pins (it needs `sha256sum` or `shasum`). uv then
+installs phiward with a Python of its own, and setup starts in your home folder. uv takes
+phiward from PyPI and checks it by TLS only (no pinned sha256). When it says that uv's bin
+folder is not on your PATH, open a new terminal (`exec $SHELL -l`) after setup, before the
+steps below. It needs internet. The [bundle](#no-internet-on-the-node-the-bundle) carries
+only the sandbox tools, for a node where phiward is already installed. If `/tmp` is mounted noexec, it says so:
+run it again with `TMPDIR` set to a folder of your own. It refuses a bin folder that others
+could change (through a folder or link on its path), before its question. It names the first
+folder that fails and a step that works: `chmod go-w` on a folder of yours; for a folder of
+another account (a root-owned `/scratch` that its group may write, for one), run it with your
+account's own home folder as `HOME`, or ask the admins to remove group and other write.
+
+In tcsh, which has no `$(...)`, run it through bash:
+
+```bash
+bash -c 'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"'
+```
+
+To read the script before it runs, download it, compare its sha256 with the one in the
+release notes of that version, then run it:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh
+```
+
+```bash
+sha256sum install.sh
+```
+
+```bash
+sh install.sh
+```
+
+Without the installer, the steps are those of the [quick start](quickstart.md#1-install-phiward).
+
+Then, in your own terminal on the node, open a new terminal (`exec $SHELL -l`), so that the bare
+`phiward` below is found. Then:
+
+1. `(cd ~ && phiward setup)` (the installer has started it already): protect the data folders as
+   roots. On Linux, protected patterns make the
    hook refuse shell commands, so use roots.
 2. `(cd ~ && phiward install claude --user --write)`. It writes the hooks and sandbox entries into
    `~/.claude/settings.json`, and the file for `claude --settings`.
@@ -317,6 +478,68 @@ Then, in your own terminal on the node:
    sandbox is admin-required without admin rights: a repository's settings cannot turn it off,
    exclude commands or add writable folders.
 4. Start the broker in a terminal of its own on the node, and run `phiward doctor`.
+
+Brokers on several nodes may share your home folder and its cache. Each uses a scratch folder
+and a status file of its own, and removes only its own. `doctor` reads only the status of this
+node's broker: a broker that serves the spool from another node shows as "running (on another
+host)", and doctor cannot check its version or config there (`doctor --headless` is not ready
+on that node). Run the agent, and `phiward pin`, on the broker's node: elsewhere pin cannot see
+the broker's PATH and finds the programs on the shell's own. Containers with one host name and
+one home folder each keep a status file of their own too: on Linux its name has the container's
+PID namespace. A known limit: two brokers in one PID namespace with the same host name, home
+folder and spool path but different spool folders share one status file and write it in turn
+every 2 s, so doctor there shows each one's status in turn, and `phiward pin` may approve the
+programs on the other broker's PATH. This is rare, and safe: each broker checks every request
+against its own config and approvals, so after such a pin this broker refuses requests (once it
+restarts) until you run `phiward pin` again. A broker that was killed leaves its
+scratch folder: the next broker on that node removes it. `doctor` counts the scratch folders of
+brokers on other nodes (`doctor --show-paths` names them); remove one by hand only when no broker runs on that node any more.
+The broker holds its scratch folder by a lock (`flock`), so the cache must be on a file system
+that takes one (Lustre: mounted with `-o flock`); where it cannot, the broker does not start and
+says why. Point `XDG_CACHE_HOME` at a local folder of the node if needed. Where a folder's lock
+cannot be checked, the broker leaves the folder, and `doctor` lists it too.
+
+Login nodes that share your home folder each keep their own pins file, named by the node's host
+name: `pinned/<node>.toml` next to your config. The name is in lower case, as host names do not
+tell case apart: two names that differ only in case are one node. On a Mac the name is the local
+host name (System Settings > General > Sharing); a Mac with none pins nothing until one is set.
+`phiward pin` on a node writes only that node's file, with the programs as that node finds them
+and the protected folders it finds, so two nodes that pin at the same moment never undo each
+other, and a running broker on another node goes on. Two pins on one node (from two repos, or
+setup) take turns: each holds a lock while it writes. The lock is on the node's own disk, in
+`/tmp/phiward-<uid>/`, because a home folder on NFS or Lustre may not lock at all. It is the
+same folder for every shell, whatever `TMPDIR` says. Pins take turns only where they see the
+same `/tmp`: run `phiward pin` on the login node, not in a SLURM job with a private `/tmp`. A
+pin that waits more than 30 s for the lock, or cannot lock there, refuses and writes nothing. So
+does a pin whose `/tmp/phiward-<uid>` is a link, is open to other users, or belongs to another
+user: the message says who can remove it. Every node protects the folders that any node pinned.
+So run `phiward pin` on each node where a broker runs, also after you change a listed program:
+until then, that node keeps the version it approved. A folder pinned on another node is dropped
+there, not here; one in the `pinned.toml` from before is dropped by editing that file by hand
+(`doctor` says which ones are there). That file stays as it is, read but never written: its
+folders stay pinned, and a node with no file of its own uses its approvals until it pins. So
+never remove a node's file: its approvals from before would count again. A pin on another node
+that adds a folder (one only that node has, a mount of its own) makes this node's broker ask to
+be restarted too. For a node that no longer runs a broker, replace its file with an empty one by
+hand. Containers with one host name and one home folder share one file: give each its own host
+name (`--hostname`) or home folder. Upgrade every node of a shared home together: an older
+phiward does not know `pinned/`, so its hook does not keep the agent from writing there, and its
+`pin` and `setup` write `pinned.toml`, which a node with a file of its own no longer reads for
+approvals. An older phiward reads only `pinned.toml`: before a rollback, copy the folders under
+`[pinned] derived` in each `pinned/<node>.toml` into the same list in `pinned.toml`, keeping
+what is there (it does not find again a folder only a node's file held). After the rollback, run
+`phiward pin` on each node to approve its programs again. A pins file that cannot be read makes
+the config unusable: every guarded action is refused until you repair it (`doctor --show-paths`
+names it; an editor shows what it holds). Only if it cannot be repaired, replace it with an
+empty file, add the folders you know it pinned to a `[pinned] derived` list there by hand
+(`phiward pin` adds back only the folders it finds now), then run `phiward pin` on its node at
+once: until then that node approves nothing. A node's file that is a link, a key phiward does
+not write (a misspelt table), or a `[pinned] derived` that is not a list of folders, each
+starting with /, counts as a file that cannot be read; `doctor --show-paths` says why for each.
+A `pinned/` that cannot be listed makes the config unusable too: make it a folder you can read,
+never a file. Another name in `pinned/` (an editor's backup) is never read and blocks nothing;
+`doctor` names it. A pin also refuses, and leaves its file as it is, when the file would grow
+past what phiward reads (1 MiB).
 
 A probe of Claude Code's sandbox engine (`@anthropic-ai/sandbox-runtime` 0.0.81) on a RHEL 8
 login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:
@@ -330,17 +553,22 @@ login node (kernel 4.18, bubblewrap 0.4.0) passed all 21 tests:
 
 A home folder on NFS was not part of that probe. The release check with the real Claude Code
 (`scripts/sandbox-check/check.sh`, [releasing.md](releasing.md)) runs on Linux too. On a RHEL 8
-compute node (2026-11-25, with 0.2.0b2) every Mode A line passed; the gateway refused there (no
-Landlock), as documented, so the check's verdict was INCONCLUSIVE for the gateway and for
-doctor's Landlock warning. Since 0.2.0b3, `install` refuses a bubblewrap that cannot hide a
-socket, such as RHEL 8's 0.4.0, so on such a node the check stops at `install`. It cannot use
-the bubblewrap of `~/claude-env` yet: SBX_TOOLS may hold only socat. To run it there, as an
-interactive job:
+compute node (2026-12-25, with the bubblewrap of `~/claude-env` and Claude Code 2.1.340) every
+Mode A line passed; the gateway refused there (no Landlock), as documented, so the check's
+verdict was INCONCLUSIVE, for doctor's Landlock warning. `install` refuses a bubblewrap that
+cannot hide a socket, such as RHEL 8's 0.4.0, so on such a node give the check the bubblewrap of
+`~/claude-env`, and a Claude Code of 2.1.345 or older (a newer one runs the node's own
+bubblewrap, so `install` refuses there): SBX_TOOLS may hold `bwrap` and `socat`, and `~/claude-env/sandbox-bin` holds
+both. `install` and the sessions then find that bwrap first, as in your own shell. To run it,
+as an interactive job:
 
-1. Make a folder for it below your home folder, `~/phiward-sbx/run` (SBX_BASE), and one for
-   socat, `~/phiward-sbx/tools/bin` (SBX_TOOLS), with socat built into it and nothing else.
-   Run `chmod go-w ~`, and `chmod go-w` on both folders, the folders between, and socat (and
-   what it links to): the check refuses a tools folder or a socat another account could write.
+1. Make a folder for it below your home folder, `~/phiward-sbx/run` (SBX_BASE). For SBX_TOOLS,
+   use `~/claude-env/sandbox-bin`: run `(cd ~ && phiward setup)` first if you have no
+   `~/claude-env`. (Where the node's own bubblewrap hides a socket, a folder with socat alone
+   will do, such as `~/phiward-sbx/tools/bin`.) Run `chmod go-w ~`, and `chmod go-w` on
+   SBX_BASE, SBX_TOOLS, the folders between them and your home folder, and SBX_TOOLS's socat
+   and bwrap (and what they link to): the check
+   refuses a tools folder, a socat or a bwrap another account could write.
 2. Get the token first: `claude setup-token`, with your `~/.claude` where it is. Keep the
    token for step 4.
 3. Move away any `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude`, `.git`, `.mcp.json`,
@@ -361,16 +589,60 @@ interactive job:
    `~/phiward-sbx/src`, run
    `srun --pty --job-name auto-sbx-check env PATH=$HOME/phiward-sbx/bin:/usr/bin:/bin MODES=A
    SBX_SRC=$HOME/phiward-sbx/src SBX_BASE=$HOME/phiward-sbx/run
-   SBX_TOOLS=$HOME/phiward-sbx/tools/bin SBX_WHEEL=$HOME/phiward-sbx/wheel/phiward-VERSION-py3-none-any.whl
+   SBX_TOOLS=$HOME/claude-env/sandbox-bin SBX_WHEEL=$HOME/phiward-sbx/wheel/phiward-VERSION-py3-none-any.whl
    SBX_WHEEL_SHA256=SHA256 sh scripts/sandbox-check/check.sh PYTHON`, with `sh`, not `bash`,
    and your site's partition options, and paste the token when it asks (`--pty` gives it the
-   terminal it needs). It takes none from the environment. With the wheel, the node
+   terminal it needs). It takes none from the environment. Its output names the bwrap on
+   `install`'s PATH (`bwrap: .../claude-env/sandbox-bin/bwrap`). With the wheel, the node
    needs no package index, only `api.anthropic.com`. The check starts itself again under an
    empty environment, which drops proxy and CA variables on purpose (`HTTPS_PROXY`, `NO_PROXY`,
    `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and the like), so run it on a node that reaches
    `api.anthropic.com` directly. There is no SBX_ variable for a proxy yet. Without SBX_WHEEL
    the check builds the wheel itself and needs a package index too.
 5. Put the names back.
+
+### No internet on the node: the bundle
+
+The clinical nodes have no public internet and do not share the home folder with the research
+cluster, so setup cannot fetch `~/claude-env` there. Make it once where there is internet, carry
+it over, and install it:
+
+1. On an x86_64 Linux machine with internet (a research node, or an x86_64 Linux container on
+   your laptop), with phiward installed, in your own terminal:
+
+   ```bash
+   phiward setup --bubblewrap-bundle ~/claude-env.tar.gz
+   ```
+
+   It makes the same env as setup's online fix (the pinned micromamba and packages; here it
+   prints the three commands that fetch micromamba when it is missing), packs it
+   into one file of regular files and folders (about 17 MB), and prints a code of 24
+   characters, in groups of four. Write the code down. It never writes over a file, or into a place a session can
+   write.
+2. Copy the file to your home folder on the node, your usual way (for example one `scp`).
+3. On the node, in your own terminal:
+
+   ```bash
+   phiward setup --bubblewrap-from ~/claude-env.tar.gz
+   ```
+
+   Type the code when it asks. setup reads the file once and checks the code against what it
+   read. It then makes `~/claude-env` from it, as the online fix does: it checks and probes the
+   new bubblewrap before it moves it into place, and writes the same record. It offers the
+   PATH line. Then run `phiward setup` again to wire Claude Code.
+
+   setup puts the PATH line in the start file of your login shell (`$SHELL`) and names it. If
+   your `.bashrc` starts another shell (for example `exec zsh`), add the two lines to that
+   shell's start file too. A start file with a second name (a hard link, common with dotfile
+   managers), or one others in your group can change, is not written: setup says why and prints
+   the two lines. A line that is already there counts once setup can read it in a file nobody
+   else can change.
+
+setup refuses a bundle in a place a session can write (a project, a temp folder) or that
+another account can change: copy it to a folder only you can write, such as your home folder.
+It refuses a wrong code, and a bundle that holds anything but regular files and folders under
+`claude-env/` (a link, a `..`, a setuid bit), or more than `bwrap` and `socat` in
+`claude-env/sandbox-bin`. It never writes over a `~/claude-env` with something in it.
 
 ## Rules for the operator
 
@@ -379,7 +651,8 @@ interactive job:
   (Claude Code asks you before it runs a command, unless you allowed it). This is your habit, not
   a phiward feature: phiward itself never asks at run time; your config decides.
 - Keep `[remote] commands` short. Prefer commands that print counts and states, with small counts hidden ([Small counts](daily-use.md#small-counts)).
-- The HPC side's own rules (partitions, job names, where clinical data may be read) still apply.
+- The HPC side's own rules (partitions, job names, where clinical data may be read, where an agent
+  may run) still apply: [your centre's rules](hpc-rules.md).
 - The release check's remote probes (`REMOTE`, `REMOTE_DIR`) use an ssh config of their own that
   can only join the shared connection you start for them (no key, no ticket). Give a new, empty
   folder: the check writes only under it, and deletes nothing. Remove it yourself afterwards.

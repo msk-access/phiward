@@ -161,7 +161,7 @@ def test_a_line_with_fixed_code_in_it_gets_no_prefix_regex():
     assert "exact" in text and "hash" in text, "the page says how to match those lines"
 
 
-SSH_FIXED = "/usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none"
+SSH_FIXED = " -o BatchMode=yes -o ProxyCommand=none"  # after `-F <ssh-config>` or `-F /dev/null`
 
 
 def test_a_line_with_phiwards_fixed_ssh_options_gets_no_regex():

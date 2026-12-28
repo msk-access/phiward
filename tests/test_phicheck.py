@@ -164,8 +164,10 @@ def test_a_relative_remote_root_is_refused_when_the_config_loads(tree):
 
 def test_an_absolute_remote_root_the_sanitizer_cannot_match_still_fails(tree):
     user_cfg('[remote]\nroots = ["/"]\n')  # absolute, but its pattern has no parts: matches nothing
+    # the config refuses it when it loads, so the check cannot build a sanitizer and fails
+    assert "[remote] roots entry 1" in config.load(str(tree / "repo")).problem
     r = check(tree)
-    assert r.failed == ["a made-up path below remote root 1 came out unmasked"], r
+    assert r.failed == ["the check could not run (the sanitizer cannot be built)"], r
 
 
 def test_a_root_written_in_nfd_is_masked_in_both_forms(tree):

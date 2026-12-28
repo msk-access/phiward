@@ -33,7 +33,8 @@ python3 -m phiward doctor
 - Never run `setup`, `install`, `pin`, `carryover` or `broker --service` against your real
   home. Never run the real `claude` in an experiment.
 - `python3 -m phiward broker` in this terminal is a scratch broker. A second terminal, with the
-  same `SCRATCH` and the same exports, can then send it `python3 -m phiward run -- CMD`. Do not
+  same `SCRATCH` and the same exports, can then send it `python3 -m phiward run -- CMD`. Restart
+  it after each edit of the source: it refuses once its code changed. Do not
   type a bare `phiward` here: that is your installed release, not the checkout. `launch` refuses
   a checkout unless `PHIWARD_DEV=1` is set.
 
@@ -72,7 +73,7 @@ payload has no `$CLAUDE_PROJECT_DIR`, and no settings in the scratch home confin
 
 | The agent controls (never trusted) | Trusted (the operator's) |
 |---|---|
-| the hook payload, its `cwd` included | the user config, and `pinned.toml` next to it |
+| the hook payload, its `cwd` included | the user config, and the pins next to it (`pinned.toml`, `pinned/`) |
 | the project folder, and a repo `.phiward.toml` in it | the other guard files (`config.guard_files`): the broker's status file, phiward's own install |
 | the temp folders | the broker, and the environment it builds for a command |
 | every file in the spool | the operating system's sandbox |
@@ -135,13 +136,16 @@ sequenceDiagram
 5. **`claude.main`** writes the reply of the table above.
 
 Under `phiward launch` (Mode B) the kernel decides. The hook there is a quick first layer
-(`fasthook.py`).
+(`fasthook.py`). A second hook in the same file, `hook claude --launched --failed`, runs after a
+call the kernel refused (`PostToolUseFailure`). It refuses nothing: for a write to a file that
+runs later, it adds the step beside the error.
 
 A prompt goes through another hook, before Claude Code sends it: `phiward prompt-scan claude`
 (`promptscan.py`). It builds the sanitizer from the user config's packs and patterns, without
 the detail rules, positions, names and entries (`Sanitizer.from_config(identifiers_only=True)`),
 and refuses the prompt when the sanitizer would change a line of it, or the absolute form of a
-path-like word in it. `hook claude` and `fasthook` refuse any event but `PreToolUse`.
+path-like word in it. `hook claude` and the fast hook refuse any event but `PreToolUse`; the `--failed` hook answers
+`PostToolUseFailure` only, and is silent for any other event.
 
 ## One gateway request
 
@@ -198,9 +202,9 @@ flowchart TD
 - Which test files cover which feature: [tests/README.md][tests].
 - Ideas that were turned down already: [decisions.md][decisions].
 
-[contributing]: https://github.com/msk-access/phiward/blob/v0.2.0b3/CONTRIBUTING.md
-[agents]: https://github.com/msk-access/phiward/blob/v0.2.0b3/AGENTS.md
-[rounds]: https://github.com/msk-access/phiward/blob/v0.2.0b3/.agents/rules/review-rounds.md
-[arch]: https://github.com/msk-access/phiward/blob/v0.2.0b3/.agents/rules/architecture.md
-[tests]: https://github.com/msk-access/phiward/blob/v0.2.0b3/tests/README.md
-[decisions]: https://github.com/msk-access/phiward/blob/v0.2.0b3/.agents/decisions.md
+[contributing]: https://github.com/msk-access/phiward/blob/v0.2.0/CONTRIBUTING.md
+[agents]: https://github.com/msk-access/phiward/blob/v0.2.0/AGENTS.md
+[rounds]: https://github.com/msk-access/phiward/blob/v0.2.0/.agents/rules/review-rounds.md
+[arch]: https://github.com/msk-access/phiward/blob/v0.2.0/.agents/rules/architecture.md
+[tests]: https://github.com/msk-access/phiward/blob/v0.2.0/tests/README.md
+[decisions]: https://github.com/msk-access/phiward/blob/v0.2.0/.agents/decisions.md

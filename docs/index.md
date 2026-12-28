@@ -5,10 +5,10 @@ agent sends to its model provider. The agent's tools send their output to the pr
 output can hold file contents, sample identifiers or file names. With phiward, the agent works on
 protected data only through a **gateway** that masks names and identifiers.
 
-- **Status:** v0.2.0b3, a beta. See the [release notes](release-notes/v0.2.0b3.md).
+- **Status:** v0.2.0. See the [release notes](release-notes/v0.2.0.md).
 - **Needs:** macOS or Linux, and Claude Code 2.1.295 or newer; 2.1.299 or newer for `@`
   mentions off.
-- **Install:** `uv tool install --python-preference only-managed phiward==0.2.0b3`, then the
+- **Install:** `(umask 022; uv tool install --python-preference only-managed phiward==0.2.0)`, then the
   [quick start](quickstart.md).
 
 ## How it works
@@ -31,7 +31,8 @@ summaries, not records.
 
 | You want to | Read |
 |---|---|
-| Set phiward up | [Quick start](quickstart.md), then [daily use](daily-use.md) |
-| Work on an HPC cluster | [HPC](hpc.md) |
+| Set phiward up | [Quick start](quickstart.md), then [daily use](daily-use.md); [your first week](first-week.md) day by day |
+| Work on an HPC cluster | [HPC](hpc.md), and [your centre's rules for AI agents](hpc-rules.md) |
 | Decide whether it is enough for your data | [Why phiward](why.md), [the two modes](modes.md), [the threat model](threat-model.md), [for IT and security teams](endpoint-security.md) |
+| Review a project that uses it (IRB, compliance) | [For reviewers](reviewers.md) |
 | Change phiward's code | [For contributors](developer.md) |

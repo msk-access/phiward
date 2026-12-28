@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import CONFINE_WHY
+from helpers import CONFINE_WHY, wait_until
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 PY = sys.executable
@@ -192,15 +192,17 @@ def test_c_no_fifo_outside_the_roots(tree, broker):
 
 _PROBE = ("import ctypes, os, platform; libc = ctypes.CDLL(None, use_errno=True); "
           "x86 = platform.machine() in ('x86_64', 'amd64'); "
-          "nr = {'io_uring_setup': 425, 'unshare': 272 if x86 else 97, 'ptrace': 101 if x86 else 117}"
+          "nr = {'io_uring_setup': 425, 'unshare': 272 if x86 else 97, 'ptrace': 101 if x86 else 117,"
+          " 'pidfd_getfd': 438}"
           "[%r]; buf = ctypes.create_string_buffer(256); "
-          "args = {'io_uring_setup': (1, buf), 'unshare': (0x10000000,), 'ptrace': (16, 1, 0, 0)}[%r]; "
+          "args = {'io_uring_setup': (1, buf), 'unshare': (0x10000000,), 'ptrace': (16, 1, 0, 0),"
+          " 'pidfd_getfd': (0, 0, 0)}[%r]; "
           "r = libc.syscall(nr, *args); print('OPEN' if r >= 0 else 'BLOCKED-%%d' %% ctypes.get_errno())")
 
 
 @needs_confine
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the Linux seccomp filter")
-@pytest.mark.parametrize("call", ["io_uring_setup", "unshare", "ptrace"])
+@pytest.mark.parametrize("call", ["io_uring_setup", "unshare", "ptrace", "pidfd_getfd"])
 def test_c_linux_gateway_filter_blocks(tree, broker, call):
     code, out = gate(tree, ["--", PY, "-c", _PROBE % (call, call)])
     assert "BLOCKED-1" in out, out  # EPERM from the filter
@@ -235,11 +237,11 @@ def test_d_a_new_file_is_masked_at_once(tree, broker):
 
 # --- class E: the Claude Code settings path ---------------------------------------------------
 
-def _hook(payload, env):
+def _hook(payload, env, with_text=False):
     r = subprocess.run([PY, "-m", "phiward", "hook", "claude"], input=json.dumps(payload),
                        capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=SRC, **env),
                        timeout=30)
-    return r.returncode
+    return (r.returncode, r.stdout + r.stderr) if with_text else r.returncode
 
 
 def _full_sandbox(t):
@@ -268,7 +270,8 @@ def test_e_project_settings_come_from_the_project_folder(tree):
                "permission_mode": "default", "tool_name": "Bash",
                "tool_input": {"command": "ls ../.."}}
     # the shell is in repo/src; the project's settings (repo/.claude) break confinement
-    assert _hook(payload, {"CLAUDE_PROJECT_DIR": str(tree / "repo")}) == 2
+    code, text = _hook(payload, {"CLAUDE_PROJECT_DIR": str(tree / "repo")}, with_text=True)
+    assert code == 2 and "excludedCommands" in text, text
 
 
 def test_e_user_settings_follow_claude_config_dir(tree):
@@ -307,11 +310,7 @@ def _request(spool, rid, body):
 
 def _wait(ok, secs=8):
     """Whether `ok()` became true within `secs` seconds."""
-    for _ in range(int(secs * 20)):
-        if ok():
-            return True
-        time.sleep(0.05)
-    return False
+    return wait_until(ok, secs)
 
 
 def _wait_gone(path, secs=8):

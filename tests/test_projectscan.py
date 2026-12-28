@@ -410,8 +410,28 @@ def test_a_wrapped_server_is_not_scanned(tree):
 
 # --- 6. doctor and the session note -------------------------------------------------------------
 
-def test_doctor_warns_with_counts_and_kinds_and_keeps_its_exit_status(tree):
+# an activated `.venv` puts a folder of the project on PATH, and one that phiward is installed
+# in holds its launcher (which the test finds on PATH): launch refuses to start there, but the
+# scan still runs (where a session may write is launch's question; a scan only reads)
+VENV = pytest.mark.parametrize("venv", ["", "venv", "phiward"],
+                               ids=["plain", "activated-venv", "venv-with-phiward"])
+
+
+def _activate(tree, monkeypatch, venv):
+    if venv:
+        bin_ = tree / "repo" / ".venv" / "bin"
+        bin_.mkdir(parents=True)
+        monkeypatch.setenv("VIRTUAL_ENV", str(tree / "repo" / ".venv"))
+        monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    if venv == "phiward":
+        (bin_ / "phiward").write_text("#!/bin/sh\n")
+        (bin_ / "phiward").chmod(0o755)
+
+
+@VENV
+def test_doctor_warns_with_counts_and_kinds_and_keeps_its_exit_status(tree, monkeypatch, venv):
     scan_cfg()
+    _activate(tree, monkeypatch, venv)
     code0, out0 = ag(["doctor"], tree / "repo")
     assert "project scan: ok (" in out0, out0
     _plant(tree)
@@ -450,8 +470,10 @@ def test_doctor_show_paths_lists_masked_paths_and_line_numbers(tree, capsys, mon
     never_shown("\n".join(listed), IDS)
 
 
-def test_headless_lists_the_finding(tree):
+@VENV
+def test_headless_lists_the_finding(tree, monkeypatch, venv):
     scan_cfg()
+    _activate(tree, monkeypatch, venv)
     _plant(tree)
     code, out = ag(["doctor", "--headless"], tree / "repo")
     assert code == 1, out
@@ -473,8 +495,10 @@ def _note(tree, capsys, monkeypatch):
     return json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
 
 
-def test_the_session_note_warns_with_counts_only(tree, capsys, monkeypatch):
+@VENV
+def test_the_session_note_warns_with_counts_only(tree, capsys, monkeypatch, venv):
     scan_cfg()
+    _activate(tree, monkeypatch, venv)
     _plant(tree)
     ctx = _note(tree, capsys, monkeypatch)
     assert "phiward's project scan found <SUBJECT> in 1 file, <SUBJECT> in 1 file name" in ctx
@@ -570,7 +594,7 @@ def test_where_the_time_goes(tree):
           f"{per_line(lambda: [s.kinds(x) for x in lines]):.2f}")
 
 
-def test_a_large_made_up_project_keeps_the_launch_budget(tree):
+def test_a_large_made_up_project_keeps_the_launch_budget(tree, monkeypatch):
     scan_cfg()
     repo = tree / "repo"
     for i in range(5000):
@@ -583,9 +607,17 @@ def test_a_large_made_up_project_keeps_the_launch_budget(tree):
     for i in range(10):
         (data / f"table{i}.csv").write_text(row * (2 * 1024 * 1024 // len(row)))
     cfg = config.load(str(repo))
+    read = []  # (rank, size) of each file whose content the full scan reads, in its order
+    content = projectscan._Scan.content
+
+    def recorded(self, path, rel, rank):
+        read.append((rank, os.path.getsize(path)))
+        return content(self, path, rel, rank)
+    monkeypatch.setattr(projectscan._Scan, "content", recorded)
     start = time.monotonic()
     full = projectscan.scan(cfg, str(repo))
     took_full = time.monotonic() - start
+    monkeypatch.setattr(projectscan._Scan, "content", content)
     start = time.monotonic()
     r = projectscan.scan(cfg, str(repo), projectscan.deadline())
     took = time.monotonic() - start
@@ -594,11 +626,25 @@ def test_a_large_made_up_project_keeps_the_launch_budget(tree):
     assert full.complete and full.hits == [] and full.files == 5000 + 10 + 2, full.files
     assert took <= projectscan.BUDGET + 0.5, took
     assert r.complete or r.files < full.files
-    # the small files come first: most of the project is read within the budget. How much fits
-    # depends on the machine: this tree is read whole on a laptop. GitHub's macOS runners vary:
-    # the same code read 62 to 77% of it when the full scan took 4.4 to 5.1 s, and 32 to 47%
-    # when it took 6.0 to 8.0 s. So CI scales by the machine: the share of the files read is at
-    # least the share of the full scan's time that the budget allows (1.3 to 1.7 times it in
-    # those runs)
-    share = min(0.9, projectscan.BUDGET / took_full) if os.environ.get("CI") else 0.9
-    assert r.files >= share * full.files, (r.files, full.files, took_full)
+    # the small files come first (after the instruction files), so most of the project is read
+    # within the budget. How much fits depends on the machine and its load, not on the code (a
+    # laptop reads this tree whole; under load it read half), so the test checks the order: a
+    # budget that stops the scan anywhere has read the smallest files
+    assert len(read) == full.files and read == sorted(read), read[:5]
+    assert [size for _rank, size in read[-10:]] == [(data / "table0.csv").stat().st_size] * 10
+
+
+def test_a_scan_that_cannot_run_in_a_listed_folder_names_it(tree, monkeypatch):
+    # as a finding there does: the operator learns which folder to look at
+    from phiward import projectscan
+    listed = str(tree / "pub")
+    cfg = config.load(str(tree / "repo"))
+
+    def scan(c, top, until=None, part=""):
+        if top == listed:
+            return projectscan.Result([], {}, 0, False, "the project scan could not run")
+        return projectscan.Result([], {}, 0, True, "")
+    monkeypatch.setattr(projectscan, "scan", scan)
+    with pytest.raises(wholetool.LaunchError) as exc:
+        wholetool._scan_tops(cfg, str(tree / "repo"), [listed])
+    assert listed in str(exc.value), exc.value

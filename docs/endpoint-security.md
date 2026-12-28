@@ -28,11 +28,14 @@ All of it is in the user's home folder, written by the user's own account:
   of running commands (`profiles/`, one file per command, removed when it ends), records of
   running launchers, the broker's status and backups.
 - **The spool** `~/.phiward-spool/`: requests from the agent to the broker, and their output.
-- **Scratch folders** in `~/.cache/phiward/`: one per gateway command, removed when it ends.
+- **Scratch folders** in `~/.cache/phiward/`: one per gateway command, removed when it ends,
+  inside one folder per running broker, removed when the broker stops.
 - **The user config** `~/.config/phiward/config.toml`, and `~/.config/phiward/claude-settings.json`.
 - **Claude Code's settings** `~/.claude/settings.json`: the hook entries and the sandbox settings.
 - **The login service** `~/Library/LaunchAgents/org.phiward.broker.plist`, if the user sets it up,
   and its log `~/Library/Logs/phiward/broker.log`.
+- **The decision log** `~/Library/Logs/phiward/decisions.jsonl`: one line for each refusal
+  ([the decision log](decision-log.md)).
 - **In a repository, on request:** `.claude/settings.json` (`install --project`) and the git
   hooks `.git/hooks/pre-commit` and `pre-push` (`phiward init`).
 - **The Claude Code plugin**, if the user installs it: Claude Code copies it into its own plugin
@@ -55,12 +58,12 @@ exceptions:
 | G2 | `phiward doctor` | `/usr/bin/sandbox-exec` | each `doctor` | the gateway's self-test: `/usr/bin/true` in the profile |
 | C1 | the broker | `/usr/bin/sandbox-exec` | each local `phiward copy` | makes the destination folder (`/bin/mkdir`) |
 | C2 | the broker | `/usr/bin/sandbox-exec` | each local `phiward copy` | copies the files (`/usr/bin/rsync`) |
-| C3 | the broker | `/usr/bin/sandbox-exec` | each copy from a remote host | runs `/usr/bin/ssh` through the user's shared connection; the remote host runs `tar -c` |
-| C7 | the broker | `/usr/bin/sandbox-exec` | each copy to a remote host | runs `/usr/bin/ssh` through the shared connection; the remote host runs a fixed script that makes the folder and unpacks with `tar -x` |
-| C8 | the broker | `/usr/bin/sandbox-exec` | each copy from a remote host, with `[remote] use_shared_connection = false` | as C3, but ssh logs in itself |
+| C3 | the broker | `/usr/bin/sandbox-exec` | each copy from a remote host | runs `/usr/bin/ssh` through the user's shared connection (it reads no ssh config); the remote host runs `tar -c` |
+| C7 | the broker | `/usr/bin/sandbox-exec` | each copy to a remote host | runs `/usr/bin/ssh` through the shared connection (it reads no ssh config); the remote host runs a fixed script that makes the folder and unpacks with `tar -x` |
+| C8 | the broker | `/usr/bin/sandbox-exec` | each copy from a remote host, with `[remote] use_shared_connection = false` | as C3, but ssh reads the ssh config and logs in itself |
 | C4 | the broker | `/usr/bin/sandbox-exec` | each copy from a remote host | unpacks what ssh receives, with a file in the package |
-| C5 | the broker | `/usr/bin/ssh` | each request to a remote host | reads the ssh config (no network) |
-| C6 | the broker | `/usr/bin/ssh` | each request to a remote host | checks that the shared connection is up |
+| C5 | the broker (`doctor` too, with `-v`) | `/usr/bin/sandbox-exec`, then `/usr/bin/ssh` | each request to a remote host | reads the ssh config, in the gateway (no network, no write) |
+| C6 | the broker | `/usr/bin/ssh` | each request to a remote host | checks that the shared connection is up (reads no ssh config) |
 | H1 | Claude Code | `/bin/sh` | each tool call, prompt and session start | the hook's script: clears the Python and loader variables, then runs phiward |
 | H2 | the H1 script | `/usr/bin/awk` | with each H1 | lists the variables to clear, from a file in the package |
 | H3 | the H1 script (exec) | the Python | with each H1 | the hook itself: decides the tool call, checks the prompt, or writes the session note |
@@ -70,7 +73,7 @@ exceptions:
 | P4 | Claude Code | the Python | once per session, with the plugin | phiward's MCP server (the gateway's tools) |
 | L1 | `phiward launch` | `/usr/bin/sandbox-exec` | once per launched session or wrapped MCP server | runs the agent tool, or the server, in the tool's profile |
 | L2 | `phiward launch` | `/usr/bin/getconf` | each launch | asks for the per-user temp folder |
-| L3 | Claude Code, under `launch` | the Python | each tool call and prompt | the hook in a launched session |
+| L3 | Claude Code, under `launch` | the Python | each tool call and prompt, and each refused file write | the hook in a launched session |
 | L4 | `launch`, a wrapped server, `doctor`, the session note | the Python | each start | phiward checks its own installed files, in a separate Python |
 | L5 | `launch --tool claude`, `install`, `doctor` | Claude Code | each start | asks Claude Code its version (`--version`, from `/`) |
 | M1 | Claude Code | the Python | once per session, per wrapped MCP server | starts a wrapped MCP server under `phiward launch` |
@@ -94,10 +97,10 @@ The user also starts phiward in a terminal (`phiward launch -- claude`, `phiward
 `phiward setup`). Those command lines are the user's own words after `<python> <launcher>`.
 
 Rarer forms, not in the list: a local copy without rsync runs `/bin/cp -R -n -- SOURCE...
-DEST`; a dry run runs `/usr/bin/true`; a git hook without `phiward` on `PATH` runs `python3 -m
-phiward git-hook NAME`; `phiward run --remote` runs `/usr/bin/sandbox-exec -f <profile>
-/usr/bin/ssh ... HOST -- WORDS` (the C3 or C8 ssh words), where WORDS are the agent's own,
-quoted for the remote shell.
+DEST`; a dry run runs `/usr/bin/true`; a git hook that 0.2.0b3 or older wrote, without `phiward`
+on `PATH`, runs `python3 -m phiward git-hook NAME`; `phiward run --remote` runs `/usr/bin/sandbox-exec -f <profile>
+/usr/bin/ssh ... HOST -- WORDS` (the C3 or C8 ssh words; without the shared connection, with
+`-o StdinNull=no` after `-T` on OpenSSH 8.7 and later), where WORDS are the agent's own, quoted for the remote shell.
 
 G1 and L1 match any command under any file in `~/.phiward/profiles`. The account that runs
 phiward can write that folder, so a process of that account could start `sandbox-exec` there
@@ -131,6 +134,10 @@ Each entry gives the command line as the kernel shows it (`argv`), and a regex f
 A path with a space in it shows as more than one word, so `[^ ]+` does not match it. Use `.+`
 there if your users have such paths.
 
+These command lines can change from one release to the next: compare your matchers with this
+list when you upgrade. Since 0.2.0, a local copy's rsync (C2) has more
+`--exclude` arguments: update the C2 matcher when you upgrade, or local copies are blocked.
+
 <!-- argv-shapes: tests/test_docs_endpoint_security.py and tests/test_macos_processes.py read this block -->
 ```text
 G1 argv  /usr/bin/sandbox-exec -f <profile> <command> ...
@@ -139,20 +146,21 @@ G2 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/true
 G2 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/true$
 C1 argv  /usr/bin/sandbox-exec -f <profile> /bin/mkdir -p -- <path>
 C1 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /bin/mkdir -p -- /
-C2 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/rsync -rt --ignore-existing --exclude=.claude/ -- <source> ... <dest>
-C2 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/rsync -rt --ignore-existing --exclude=\.claude/ -- [^ ]
-C3 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S <socket> <host> -- <remote-pull>
+C2 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/rsync -rt --ignore-existing --exclude=.claude/ --exclude=CLAUDE.md --exclude=CLAUDE.local.md --exclude=AGENTS.md --exclude=.mcp.json --exclude=.git -- <source> ... <dest>
+C2 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/rsync -rt --ignore-existing --exclude=\.claude/ --exclude=CLAUDE\.md --exclude=CLAUDE\.local\.md --exclude=AGENTS\.md --exclude=\.mcp\.json --exclude=\.git -- [^ ]
+C3 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F /dev/null -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S <socket> <host> -- <remote-pull>
 C3 regex -
-C7 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S <socket> <host> -- <remote-push>
+C7 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F /dev/null -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T -o ControlMaster=no -S <socket> <host> -- <remote-push>
 C7 regex -
 C8 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -F <ssh-config> -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no -o RequestTTY=no -T <host> -- <remote-pull>
 C8 regex -
 C4 argv  /usr/bin/sandbox-exec -f <profile> <python> -I <PKG>/phiward/tar_extract.py <path>
 C4 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb [^ ]+/bin/python[0-9.]* -I [^ ]+/site-packages/phiward/tar_extract\.py /
-C5 argv  /usr/bin/ssh -G -F <ssh-config> -- <host>
-C5 regex ^/usr/bin/ssh -G -F [^ ]+ -- [^ ]+$
-C6 argv  /usr/bin/ssh -F <ssh-config> -S <socket> -O check -- <host>
-C6 regex ^/usr/bin/ssh -F [^ ]+ -S [^ ]+ -O check -- [^ ]+$
+C5 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -G -F <ssh-config> -- <host>
+C5 argv  /usr/bin/sandbox-exec -f <profile> /usr/bin/ssh -G -v -F <ssh-config> -- <host>
+C5 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /usr/bin/ssh -G( -v)? -F [^ ]+ -- [^ ]+$
+C6 argv  /usr/bin/ssh -F /dev/null -S <socket> -O check -- <host>
+C6 regex ^/usr/bin/ssh -F /dev/null -S [^ ]+ -O check -- [^ ]+$
 H1 argv  /bin/sh <PKG>/phiward/data/clean-exec.sh <python> -I -m phiward hook claude
 H1 argv  /bin/sh <PKG>/phiward/data/clean-exec.sh <python> -I -m phiward prompt-scan claude
 H1 argv  /bin/sh <PKG>/phiward/data/clean-exec.sh <python> -I -m phiward session-note claude
@@ -180,8 +188,9 @@ L1 regex ^/usr/bin/sandbox-exec -f [^ ]+/\.phiward/profiles/[0-9a-f]{32}\.sb /[^
 L2 argv  /usr/bin/getconf DARWIN_USER_TEMP_DIR
 L2 regex ^/usr/bin/getconf DARWIN_USER_TEMP_DIR$
 L3 argv  <python> -I -S <PKG>/phiward/entry.py hook claude --launched
+L3 argv  <python> -I -S <PKG>/phiward/entry.py hook claude --launched --failed
 L3 argv  <python> -I -S <PKG>/phiward/entry.py prompt-scan claude
-L3 regex ^[^ ]+/bin/python[0-9.]* -I -S [^ ]+/site-packages/phiward/entry\.py (hook claude --launched|prompt-scan claude)$
+L3 regex ^[^ ]+/bin/python[0-9.]* -I -S [^ ]+/site-packages/phiward/entry\.py (hook claude --launched( --failed)?|prompt-scan claude)$
 L4 argv  <python> -I -S -B -X pycache_prefix=/dev/null/phiward <PKG>/phiward/selfcheck.py <record>
 L4 argv  <python> -I -S -B -X pycache_prefix=/dev/null/phiward <PKG>/phiward/selfcheck.py --full <record> <python>
 L4 regex ^[^ ]+/bin/python[0-9.]* -I -S -B -X pycache_prefix=/dev/null/phiward [^ ]+/site-packages/phiward/selfcheck\.py [^ ]
@@ -247,7 +256,8 @@ the session starts can still listen on any address (see the threat model).
 platform binaries. The Python is the one the user installed, signed by whoever built it (the
 python.org installer's is signed with its Developer ID). `git` is Apple's, or the one the user
 installed (Homebrew, for example). phiward itself is not signed code: it is Python
-source that the Python reads.
+source that the Python reads. Its releases on PyPI carry an attestation you can check
+([setup.md](setup.md#check-the-release-optional)).
 
 ## What the agent runs is not phiward's
 
@@ -286,6 +296,12 @@ gateway's profile, and says what is missing. It starts G2, D2, L4 and L5.
   the first value it sees). Match these rows on the image path `/usr/bin/ssh` with its parent
   `/usr/bin/sandbox-exec`, and on the fixed options exactly, in the order the shape gives them;
   the profile file, the ssh config, the socket, the host and the paths vary.
+  A remote run's ssh without the shared connection (`phiward run --remote`, above the list)
+  carries `-o StdinNull=no` after `-T`: it reads the ssh config, which may set `StdinNull yes`,
+  and without stdin a remote run would end at once.
+  An ssh older than OpenSSH 8.7 does not know the option, and there it is left out. A copy's ssh
+  (C3, C7, C8) does not carry it. A push's stream starts with a fixed line, and its remote
+  command (C7) fails when that line does not arrive.
 - R1, R2 and C7 have no regex. Their full text is longer than 256 characters, and a regex for
   its first part would also admit that text with any command after it. If you need an
   exception for them, match the exact command line instead: R1 and R2 are the same on every

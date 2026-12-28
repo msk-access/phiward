@@ -270,7 +270,7 @@ def test_install_writes_hooks(ctx: Env) -> None:
         text = p.read_text()
         assert text.startswith("#!/bin/sh\n")
         assert 'exec phiward git-hook %s "$@"' % name in text
-        assert 'python3 -m phiward git-hook %s "$@"' % name in text
+        assert "python3" not in text  # no other way in: a planted package could be imported
         assert p.stat().st_mode & stat.S_IXUSR
         assert str(p) in r.stdout
     # again: our own hooks are replaced without --force
@@ -319,8 +319,43 @@ def test_install_respects_core_hooks_path(ctx: Env) -> None:
     assert not (hooks_dir(ctx) / "pre-commit").exists()
 
 
-@pytest.mark.skipif(shutil.which("python3") is None, reason="python3 not on PATH")
-def test_installed_hook_blocks_a_real_commit(ctx: Env) -> None:
+def _path_with(ctx: Env, monkeypatch, phiward: bool) -> None:
+    """PATH as git's hooks see it: git and the system's tools, with this checkout's phiward or
+    with none (after `uv tool uninstall phiward`)."""
+    b = ctx.root / "bin"
+    b.mkdir()
+    os.symlink(shutil.which("git"), b / "git")
+    if phiward:
+        (b / "phiward").write_text('#!/bin/sh\nexec "%s" -m phiward "$@"\n' % sys.executable)
+        (b / "phiward").chmod(0o755)
+    monkeypatch.setenv("PATH", "%s:/usr/bin:/bin" % b)
+
+
+@pytest.mark.parametrize("name", ["pre-commit", "pre-push"])
+def test_a_hook_left_after_an_uninstall_refuses_with_the_steps(ctx: Env, monkeypatch,
+                                                               name) -> None:
+    _path_with(ctx, monkeypatch, phiward=False)
+    assert ctx.hook("install").returncode == 0
+    ctx.write("a.txt", "plain prose only\n")
+    ctx.stage("a.txt")
+    if name == "pre-commit":
+        r = ctx.git("commit", "-q", "-m", "x", check=False)
+        assert ctx.git("rev-parse", "-q", "--verify", "HEAD", check=False).returncode != 0
+    else:
+        r = subprocess.run([str(hooks_dir(ctx) / name)], cwd=str(ctx.repo), env=ctx.env(),
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           input=push_line("feature"))
+    assert r.returncode == 1, r.stdout
+    text = " ".join(r.stdout.split())
+    assert "phiward is not installed" in text and "PATH" in text, text
+    assert "install it again" in text and "docs/setup.md" in text, text
+    assert "`git rev-parse --git-path hooks`" in text and "# phiward managed hook" in text, text
+    assert "the human" in text and "No module" not in text, text
+    assert str(ctx.root) not in text, text
+
+
+def test_installed_hook_blocks_a_real_commit(ctx: Env, monkeypatch) -> None:
+    _path_with(ctx, monkeypatch, phiward=True)
     use_msk_pack(ctx)
     assert ctx.hook("install").returncode == 0
     ctx.write("leak.txt", "row %s\n" % FAKE_ID)

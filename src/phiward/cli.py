@@ -49,6 +49,11 @@ Called by tools (you rarely run these yourself):
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args == ["hook", "claude", "--launched", "--failed"]:
+        # written only by `launch`: after a call the kernel refused, the step for a file that
+        # runs later, as context; it never refuses, so no variable is needed to choose it
+        from phiward import fasthook
+        return fasthook.failed()
     if args[:3] == ["hook", "claude", "--launched"]:
         # written only by `launch` into the tool's own settings: the kernel decides, this is a
         # fast first layer; without the roots it is the full hook (a variable alone never
@@ -65,6 +70,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(USAGE, end="")
         return 0 if args else 2
     cmd, rest = args[0], args[1:]
+    if cmd != "doctor":  # doctor reports it itself (a PROBLEM line; `--json`: "unknown")
+        from phiward import pathid
+        try:
+            pathid.claude_config_dir()
+        except pathid.RelativeConfigDir as exc:  # which Claude Code config is read is unknown
+            print(f"phiward: {exc}", file=sys.stderr)
+            return 2
     if cmd == "hook":
         from phiward.adapters import run_hook
         return run_hook(rest)

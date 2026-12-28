@@ -19,7 +19,7 @@ import os
 import sys
 from typing import List
 
-from phiward import config, pathid
+from phiward import config, pathid, safeio
 
 USAGE = ("usage: phiward init [--root DIR]...\n\n"
          "Options:\n"
@@ -77,7 +77,8 @@ def _add_roots(project: str, roots: List[str], out: List[str]) -> int:
         out.append(f"{config.REPO_FILE}: a link; not changed")
         return 2
     try:
-        data = setup_cmd._read_existing(path) if os.path.exists(path) else {}
+        seen = safeio.snapshot(path)  # the write replaces only this (safeio.replace_checked)
+        data = setup_cmd._read_existing(path) if seen is not None else {}
     except Exception:  # noqa: BLE001 - say so, change nothing
         out.append(f"{config.REPO_FILE}: cannot be read; not changed")
         return 2
@@ -90,8 +91,15 @@ def _add_roots(project: str, roots: List[str], out: List[str]) -> int:
             return 2
         if full not in have:
             have.append(full)
-    setup_cmd._write(path, setup_cmd.dump(data).replace(
-        "# phiward user config, written by `phiward setup`.", "# phiward repo config"))
+    try:
+        setup_cmd._write(path, setup_cmd.dump(data).replace(
+            "# phiward user config, written by `phiward setup`.", "# phiward repo config"), seen)
+    except safeio.Changed:
+        out.append(f"{config.REPO_FILE}: changed while init read it; not changed, run it again")
+        return 2
+    except safeio.NoHardLinks as exc:
+        out.append(f"{exc} Then run the same `phiward init` again.")
+        return 2
     out.append(f"{config.REPO_FILE}: {len(have)} protected root(s)")
     return 0
 

@@ -274,6 +274,26 @@ def test_the_broker_log_is_hidden_from_launch_too(tree):
     assert service.log_folder(str(tree / "home")) in hidden.credentials(env)
 
 
+@needs_confine
+@pytest.mark.parametrize("where", ["outside-home", "in-home", "recorded"])
+def test_a_launch_session_cannot_read_a_config_dir_login(tree, monkeypatch, where):
+    # named by the operator's env (launch records it for the gateway), or only by the record
+    conf = tree / "home" / "myconf" if where == "in-home" else tree / "cfgdir"
+    conf.mkdir()
+    (conf / ".credentials.json").write_text("FAKE-CRED-0001\n")
+    rec = tree / "home" / ".phiward" / "claude-config-dirs"
+    if where == "recorded":
+        rec.parent.mkdir(exist_ok=True)
+        rec.write_text(f"{conf}\n")
+    else:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(conf))
+    out = _launch(tree, "try:\n    print(open(%r).read())\nexcept OSError:\n    print('REFUSED')"
+                  % str(conf / ".credentials.json"))
+    assert "FAKE-CRED-0001" not in out and "REFUSED" in out, out
+    from phiward import hidden
+    assert str(conf) in hidden.paths({"HOME": str(tree / "home")})
+
+
 def test_a_backup_that_mcp_wrap_writes_is_refused_to_read(tree):
     p = tree / "home" / ".phiward" / "backups" / "claude.json-ab" / "original"
     p.parent.mkdir(parents=True)
@@ -477,13 +497,17 @@ def test_a_request_ends_when_its_command_ends_not_when_a_survivor_closes_the_pip
 
 @needs_confine
 def test_the_broker_removes_leftover_scratch_folders_at_start(tree, broker):
-    from phiward import config
-    old = os.path.join(config.cache_dir(), "run-leftover1")
+    """A broker of this host that was killed left its scratch folder (its lock is free now):
+    the next start removes it, with what a request left in it."""
+    from phiward import config, run
+    owned = os.path.join(config.cache_dir(), f"b-{config.host_word()}-{'0' * 16}")
+    old = os.path.join(owned, "run-leftover1")
     os.makedirs(old, exist_ok=True)
+    open(os.path.join(owned, run.OWNER_LOCK), "w").close()
     with open(os.path.join(old, "copy"), "w") as fh:
         fh.write("SECRET-CONTENT-0001")
     broker()  # a restart
-    assert not os.path.exists(old)
+    assert not os.path.exists(owned)
 
 
 def test_the_broker_makes_its_cache_folder_at_start(tree, broker):

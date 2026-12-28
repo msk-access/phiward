@@ -144,11 +144,45 @@ def test_the_launch_section_reuses_the_version_doctor_read(tree, native, monkeyp
     _launch(tree, PATH=native, version=None)
 
 
-def test_doctor_warns_about_a_linked_settings_folder(tree):
+@pytest.mark.parametrize("case", ["settings", "git-hooks-linux", "git-hooks-darwin",
+                                  "git-hook-chain", "git-hook-missing-linux",
+                                  "git-hook-missing-darwin"])
+def test_doctor_warns_about_a_linked_settings_or_git_folder(tree, case):
+    """A linked settings folder; a git `hooks` folder that is a link, which launch refuses on
+    Linux only (macOS keeps the link itself by name); a hook that leads through a link in the
+    project, which launch refuses on both; a hook link to a file that does not exist in the
+    project, which launch refuses on Linux only (a bind needs the file)."""
     (tree / "dotfiles").mkdir()
-    os.symlink(tree / "dotfiles", tree / "repo" / ".vscode")
-    out = _text(_launch(tree))
-    assert "WARNING" in out and ".vscode in the project is a link" in out, out
+    if case == "settings":
+        os.symlink(tree / "dotfiles", tree / "repo" / ".vscode")
+        out = _text(_launch(tree))
+        assert "WARNING" in out and ".vscode in the project is a link" in out, out
+        return
+    gd = tree / "repo" / ".git"
+    (gd / "objects").mkdir(parents=True)
+    (gd / "HEAD").write_text("ref: refs/heads/main\n")
+    if case == "git-hook-chain":
+        (tree / "repo" / "scripts").mkdir()
+        (tree / "repo" / "scripts" / "pre-commit").write_text("#!/bin/sh\n")
+        os.symlink("scripts", tree / "repo" / "l")
+        (gd / "hooks").mkdir()
+        os.symlink("../../l/pre-commit", gd / "hooks" / "pre-commit")
+        out = _text(_launch(tree))
+        assert f"{tree / 'repo' / 'l'}, a link in a place the session writes" in out, out
+        assert "ln -sfn" in out, out
+        return
+    platform = case.rsplit("-", 1)[1]
+    if case.startswith("git-hook-missing"):
+        (gd / "hooks").mkdir()
+        os.symlink("../../scripts/nothere", gd / "hooks" / "pre-commit")
+        out = _text(_launch(tree, platform=platform))
+        assert ("which does not exist" in out) == (platform == "linux"), out
+        return
+    os.symlink(tree / "dotfiles", gd / "hooks")
+    out = _text(_launch(tree, platform=platform))
+    linux = platform == "linux"
+    assert (f"{gd / 'hooks'} is a link" in out) == linux, out
+    assert ("cp -a" in out) == linux, out
 
 
 def test_doctor_warns_when_the_folder_is_inside_a_protected_path(tree):
@@ -268,17 +302,20 @@ def test_doctor_says_grep_and_glob_need_a_subfolder_above_a_root():
     assert "Grep and Glob" not in doctor.relation_line(paths.INSIDE)
 
 
-def test_doctor_warns_about_a_listed_program_not_on_the_brokers_path(tree):
+def test_doctor_warns_about_a_listed_program_not_on_the_brokers_path(tree, monkeypatch):
     (tree / "home" / "phiward.toml").write_text(
         (tree / "home" / "phiward.toml").read_text()
         + '[broker]\ncommands = ["sh", "fake-tool-not-here"]\n')
     cfg = config.load(str(tree / "repo"))
-    out = _text(doctor.broker_path_lines(cfg, {"path": "/usr/bin:/bin"}))
+    from phiward import broker
+    monkeypatch.setattr(broker, "broker_path", lambda: ("/usr/bin:/bin", "here"))
+    out = _text(doctor.broker_path_lines(cfg))
     assert "WARNING" in out and "fake-tool-not-here" in out and "conda activate" in out, out
     assert "`sh`" not in out, out
     # a program the user does not use (setup's @genomics lists several): the step is to remove it
     assert "removes the ones they do not use from [broker] commands" in out, out
-    assert doctor.broker_path_lines(cfg, {}) == []
+    monkeypatch.setattr(broker, "broker_path", lambda: ("/usr/bin:/bin", "shell"))
+    assert doctor.broker_path_lines(cfg) == []  # no broker runs here: nothing to warn about
 
 
 # --- P6: refusals that named no step, and quiet failures ----------------------------------------
@@ -327,6 +364,50 @@ def test_the_session_note_says_when_the_project_scan_could_not_run(tree, monkeyp
     monkeypatch.setattr(projectscan, "scan", lambda *a, **k: projectscan.Result(
         [], {}, 1, True, ""))
     assert "project scan" not in session_note.note(cfg, str(tree / "repo"))
+
+
+def test_an_extractor_killed_partway_leaves_no_file_the_next_pull_keeps(tree):
+    """The extractor is killed (SIGKILL: a cancel, a broker stop) while it writes a file: no
+    cleanup of its own runs. Nothing stays under that file's name, so the next pull writes the
+    whole file instead of keeping a partial one as if it were whole."""
+    import io
+    import signal
+    import subprocess
+    import sys
+    import tarfile
+    import time
+    from phiward import remote
+    dest = tree / "phi" / "pulled"
+    dest.mkdir()
+    data = os.urandom(3 * 1024 * 1024)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        info = tarfile.TarInfo("FAKE-PT-0001.bin")
+        info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
+    stream = buf.getvalue()
+    p = subprocess.Popen([sys.executable, "-I", remote.EXTRACTOR, str(dest)],
+                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    try:
+        p.stdin.write(stream[:2 * 1024 * 1024])  # the rest never comes: the stream stalls
+        p.stdin.flush()
+        until = time.monotonic() + 20
+        while time.monotonic() < until and \
+                not any(e.stat().st_size for e in os.scandir(dest) if e.is_file()):
+            time.sleep(0.05)
+        assert any(e.stat().st_size for e in os.scandir(dest)), "nothing was written"
+    finally:
+        p.send_signal(signal.SIGKILL)
+        p.wait(10)
+        p.stdin.close()
+    assert not (dest / "FAKE-PT-0001.bin").exists(), "a partial file stays under its name"
+    again = _extract(dest, [("FAKE-PT-0001.bin", data)])
+    assert again.returncode == 0 and b"kept 0 existing" in again.stdout, again
+    assert (dest / "FAKE-PT-0001.bin").read_bytes() == data
+    # what the killed pull left is only its hidden file
+    left = [n for n in os.listdir(dest) if n != "FAKE-PT-0001.bin"]
+    assert len(left) == 1 and left[0].startswith(".phiward-part-"), left
 
 
 def _extract(dest, members, max_file=None, cut=None):

@@ -8,8 +8,8 @@
 
 | Step | Where | What you type | You see |
 |---|---|---|---|
-| 1. Install | Terminal | `uv tool install ... phiward==0.2.0b3` | `phiward --version` prints the version |
-| 2. Set up | Terminal (or the plugin) | `cd ~ && phiward setup` | its questions, then the config it wrote |
+| 1. Install | Terminal | `sh -c "$(curl -fsSL .../install.sh)"` | what it will do, one question, then step 2 starts |
+| 2. Set up | Terminal (or the plugin) | `cd ~ && phiward setup` (the installer starts it) | its questions, then the config it wrote |
 | 3. Check | the project folder | `phiward init`, then `phiward doctor` | no `PROBLEM` or `WARNING` line |
 
 phiward keeps protected data (for example patient data) and your credentials out of what an AI
@@ -28,7 +28,8 @@ people. The stronger **Mode B**
 ## 1. Install phiward
 
 **On Linux, first** install bubblewrap and socat (phiward's kernel profile and Claude Code's
-sandbox need them), with your package manager, for example `sudo apt install bubblewrap socat`.
+sandbox need them) and rsync (`phiward copy` needs it to copy a folder on this machine), with
+your package manager, for example `sudo apt install bubblewrap socat rsync`.
 Without admin rights, see [hpc.md](hpc.md#claude-code-on-the-login-node). On Ubuntu 24.04,
 AppArmor can block bubblewrap: see [setup.md](setup.md#1-requirements).
 
@@ -38,14 +39,34 @@ cluster with `phiward run --remote` ([hpc.md](hpc.md#remote-run)), or run
 Claude Code on the node with the hook and its sandbox only, no gateway
 ([hpc.md](hpc.md#claude-code-on-the-login-node)).
 
-In Terminal:
+In Terminal, one line installs phiward and starts its setup (step 2, "By hand"):
+
+```bash
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"
+```
+
+It shows what it will do and asks once; nothing is written before your yes. It downloads `uv`,
+a Python installer that needs no admin rights, and checks it against the sha256 the script
+pins. uv then installs phiward with a Python of its own. When `~/.local/bin` is not on your
+`PATH` (macOS), `uv tool update-shell` adds it: then open a new Terminal (`exec $SHELL -l`)
+before you type `phiward` yourself. When setup does not finish (you said no to its write, for
+one), the installer says that phiward is installed, keeps setup's exit status, and setup's last
+lines name the next step. In tcsh, run the line through bash:
+
+```bash
+bash -c 'sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/v0.2.0/install.sh)"'
+```
+
+To read the script before it runs, see [hpc.md](hpc.md#install-on-the-node).
+
+**Or step by step**, in Terminal:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 ```bash
-uv tool install --python-preference only-managed phiward==0.2.0b3
+(umask 022; uv tool install --python-preference only-managed phiward==0.2.0)
 ```
 
 ```bash
@@ -58,10 +79,11 @@ uv downloads once (not Xcode's, conda's or the system's, which another account o
 change). The last command puts `~/.local/bin`, where `phiward`
 now is, on your `PATH`.
 
-**On a cluster, or with conda**, make sure no other account can write the programs phiward
-trusts, before step 2. On many clusters new folders are group-writable (umask 002), and phiward
-refuses a program in such a folder. Run `chmod go-w ~/.local ~/.local/bin`. Use the `uv` from
-the installer above, not a conda one: `command -v uv` shows which one runs.
+**On a cluster, or with conda**, use the `uv` from the installer above, not a conda one:
+`command -v uv` shows which one runs. On many clusters new folders are group-writable (umask
+002), and phiward trusts no program in a folder that others can write. Setup (and `install`)
+makes `~/.local/bin` and `~/.local`, where `claude` and `phiward` are, writable by you alone,
+and says so in one line.
 
 Then **open a new Terminal**, and **quit and reopen the Claude Code desktop app** (Cmd-Q on
 macOS), so that both find `phiward`. In the new Terminal, `phiward --version` prints the version.
@@ -82,7 +104,7 @@ Choose one way. Both do the same steps.
 In a Claude Code session, type these two commands:
 
 ```
-/plugin marketplace add msk-access/phiward#v0.2.0b3
+/plugin marketplace add msk-access/phiward#v0.2.0
 ```
 
 ```
@@ -133,22 +155,28 @@ safe defaults for you:
 - if you use an HPC cluster: its short name, login host, your user name and work folder.
   `setup` writes phiward's ssh config and prints the lines to add to your `~/.ssh/config`.
 
-At the end it shows the whole config. Nothing is written until you say yes; then it writes the
-config and records the folders it protects with your roots (`phiward pin`). Then it asks three
-more questions:
+It goes in 5 steps (Machine on Linux, Config, Wiring, Broker, Summary), and each says what it
+changes before it does. At the end of step 2 it shows the whole config; after your yes it writes
+the config and records the folders it protects with your roots (`phiward pin`). If you stop it
+(Ctrl-C), it lists what it wrote so far. Then it asks three more questions:
 
 1. **"Approve these N program(s) as they are now?"** It first lists each program of your
    program list with its path. The broker runs only the programs you approve. On a first run,
    with nothing marked, Enter says yes. When a program is marked `(changed)`, or a program in
    your home folder hides a system program of the same name (`(shadows /usr/bin/NAME)`), the
    default is No: read those lines first.
-2. **Wire Claude Code for every session?** One yes: it shows the change to your user settings
-   (a long list: every protected path and credential, twice) and writes it (`(cd ~ && phiward install claude --user --write)`).
+2. **Write these changes? (? shows the full diff)** Step 3, the Wiring, first shows in a few
+   lines what it adds to your user settings (hooks, deny rules, sandbox paths), and each value
+   of your own it replaces (a `!` line). `?` shows the whole change. Here Enter says **No**:
+   type `y` to write it (as `(cd ~ && phiward install claude --user --write)` would).
 3. **Start the broker at every login?** (A system without a service manager for your login,
-   such as a container or WSL without systemd, cannot: `setup` says so, and you run
+   such as a container, WSL without systemd or an HPC login node, cannot: `setup` says so in one
+   line, asks nothing, and you run
    `phiward broker` yourself in a terminal that stays open.)
 
-Say yes to each. The wiring ends with an `alias claude='claude --settings ...'` line. Add it to
+Say yes to each (type `y` at the wiring). The summary marks each step done, skipped or failed, with its next step, and
+ends with a `Next:` line that opens a new shell (`exec $SHELL -l`, or `exec bash -i` when your
+start file is `.bashrc`): run it, so your shell reads the new settings. The wiring ends with an `alias claude='claude --settings ...'` line. Add it to
 your shell startup file (for example `~/.zshrc`) yourself, if you start `claude` in Terminal:
 then a repository's settings cannot turn the sandbox off. Without it phiward still works; the
 hook checks the project's settings itself ([setup.md](setup.md#claude-code)).

@@ -1,6 +1,6 @@
 #!/bin/sh
 # A new user's install on macOS, without touching your own setup: a home folder of its own
-# under /private/tmp, a copy of a Python (uv's or Homebrew's, given as PYTHON) so phiward's own
+# under /Users/Shared, a copy of a Python (uv's or Homebrew's, given as PYTHON) so phiward's own
 # install changes nothing of yours, `uv tool install` of the wheel, the user config written as
 # `setup` writes it, `install claude --user --write`, the broker in the background (no login
 # service: nothing is registered with launchd), `doctor`, `mcp wrap` of a tiny server, the
@@ -17,7 +17,8 @@ wheel=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 python=$2
 here=$(cd "$(dirname "$0")" && pwd)
 uv=$(command -v uv)
-H=$(mktemp -d /private/tmp/phiward-mac-XXXXXX)
+# not under /private/tmp: the agent can write there, so doctor refuses a PATH folder in it
+H=$(mktemp -d /Users/Shared/phiward-mac-XXXXXX)
 broker=""
 cleanup() { [ -n "$broker" ] && kill "$broker" 2>/dev/null; [ -n "$KEEP" ] || rm -rf "$H"; }
 trap cleanup EXIT

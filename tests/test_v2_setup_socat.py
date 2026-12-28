@@ -18,6 +18,7 @@ import sys
 import pytest
 
 from phiward import claude_env, claude_settings, config, hidden, machine, setup_cmd
+from helpers import stub_wiring
 
 
 def never(*a, **k):
@@ -28,7 +29,7 @@ def never(*a, **k):
 def lin(tree, home, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(hidden, "_platform", lambda: ("linux", "x86_64"))  # an x86_64 node
-    monkeypatch.setattr(setup_cmd, "wire", lambda b="": True)  # never the real install
+    stub_wiring(monkeypatch)  # never the real install
     monkeypatch.setattr(claude_settings, "MANAGED", [str(tree / "FAKE-etc" / "managed.json")])
     monkeypatch.setattr(claude_env, "account_home", lambda: str(home))
     return home

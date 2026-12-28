@@ -17,9 +17,10 @@ operator's own terminal it then loads the service, or restarts it when it runs a
 """
 
 import os
+import re
 import shutil
 import sys
-from typing import List, Tuple
+from typing import List, Mapping, Optional, Tuple
 
 from phiward import pathid
 
@@ -91,12 +92,13 @@ def _safe_path_entries(path: str) -> List[str]:
 
 
 def path_entries(path: str, inputs: Tuple[str, str, Tuple[str, ...], Tuple[str, ...]],
-                 work_trees: bool = True) -> List[str]:
+                 work_trees: bool = True, judged: bool = True) -> List[str]:
     """PATH entries the broker may search outside every sandbox: absolute, existing folders that
     pass `selfcheck.safe_path`, are not a project's, and are not ones the agent's sandbox may
     write (`claude_settings.agent_writable_anywhere`, a temp folder outside the home folder): a
     relative entry, or one the agent or another account can write, would let it choose the
-    program the broker runs. `inputs`: `path_inputs()`."""
+    program the broker runs. `inputs`: `path_inputs()`. `judged=False` leaves out only the
+    `safe_path` rule (install's fix of the folder that holds `claude`: what it is to fix)."""
     out: List[str] = []
     home, here, writable, temps = inputs
     # the current folder counts as a project unless it is the home folder or above it (run
@@ -122,7 +124,7 @@ def path_entries(path: str, inputs: Tuple[str, str, Tuple[str, ...], Tuple[str, 
         if not os.path.isdir(e):
             continue
         from phiward import selfcheck
-        if selfcheck.safe_path(e) is not None:
+        if judged and selfcheck.safe_path(e) is not None:
             # the one rule (selfcheck.safe_path): the folder and each folder above it are the
             # operator's or root's and no group or other account can write them (Homebrew's
             # admin-group folders on macOS are its one exception)
@@ -153,6 +155,34 @@ def _in_work_tree(folder: str, home: str) -> bool:
             return True
         d = os.path.dirname(d)
     return False
+
+
+def recorded_path(home: str = "") -> Optional[str]:
+    """The PATH the login service's file records (`_env`), or None when there is no service
+    file. OSError when the file is there but cannot be read; ValueError when it cannot be
+    parsed or records no PATH (what the service will search is then unknown)."""
+    try:
+        with open(service_file(home), "rb") as fh:
+            data = fh.read((1 << 20) + 1)
+    except FileNotFoundError:
+        return None
+    if len(data) > 1 << 20:  # what lies past the part read is unknown
+        raise ValueError(f"{service_file(home)} is too large to be read as a service file")
+    p = None
+    try:
+        if sys.platform == "darwin":
+            import plistlib
+            p = plistlib.loads(data).get("EnvironmentVariables", {}).get("PATH")
+        else:
+            for line in data.decode("utf-8").splitlines():
+                m = re.fullmatch(r'Environment="PATH=((?:[^"\\]|\\.)*)"', line.strip())
+                if m:
+                    p = re.sub(r"\\(.)", r"\1", m.group(1)).replace("%%", "%")
+    except Exception as e:  # noqa: BLE001 - any parse failure (plistlib raises several kinds)
+        raise ValueError(f"{service_file(home)} cannot be read as a service file") from e
+    if not isinstance(p, str):
+        raise ValueError(f"{service_file(home)} records no PATH")
+    return p
 
 
 def _systemd(s: str) -> str:
@@ -236,14 +266,32 @@ def _manager() -> str:
     return "launchctl" if sys.platform == "darwin" else "systemctl"
 
 
+def user_bus(env: Mapping[str, str]) -> bool:
+    """True when `systemctl --user` can reach a user service manager: $XDG_RUNTIME_DIR names an
+    absolute folder that holds the user bus or systemd's private socket. An HPC login node often
+    has systemctl but no user manager (no XDG_RUNTIME_DIR, not lingering)."""
+    run = env.get("XDG_RUNTIME_DIR", "")
+    if not os.path.isabs(run):
+        return False
+    return any(os.path.exists(os.path.join(run, f)) for f in ("bus", "systemd/private"))
+
+
+def _has_user_bus() -> bool:
+    return user_bus(os.environ)
+
+
 def no_manager_text() -> str:
     """What to say when this system has no service manager to start the broker at login (a
     container, WSL without systemd, an HPC node); "" when it has one."""
-    if shutil.which(_manager()):
-        return ""
-    return (f"This system has no {_manager()} (no service manager for your login), so the broker "
-            "cannot start by itself. Start it yourself in a terminal that stays open: `phiward "
-            "broker`.\n")
+    if not shutil.which(_manager()):
+        return (f"This system has no {_manager()} (no service manager for your login), so the "
+                "broker cannot start by itself. Start it yourself in a terminal that stays open: "
+                "`phiward broker`.\n")
+    if sys.platform != "darwin" and not _has_user_bus():
+        return ("`systemctl --user` reaches no service manager here (as on many HPC login "
+                "nodes), so the broker cannot start by itself. Start it yourself in a terminal "
+                "that stays open: `phiward broker`.\n")
+    return ""
 
 
 def load_commands(path: str) -> List[str]:
@@ -299,6 +347,7 @@ def main(argv: List[str]) -> int:
     from phiward import safeio
     safeio.write_new(path, text, mode=0o644)  # through a fresh name, never a link
     sys.stdout.write(f"phiward broker --service: wrote {path}\n")
+    loaded = True  # or there is nothing to load here (it says so)
     missing = no_manager_text()
     if missing:
         sys.stdout.write(missing)
@@ -310,6 +359,7 @@ def main(argv: List[str]) -> int:
             sys.stdout.write("It could not be loaded here. Load it yourself:\n")
             for c in load_commands(path):
                 sys.stdout.write(f"  {c}\n")
+            loaded = False
     else:
         sys.stdout.write("Load it now (and at every login it starts by itself):\n")
         for c in load_commands(path):
@@ -318,4 +368,4 @@ def main(argv: List[str]) -> int:
     for c in unload_commands(path):
         sys.stdout.write(f"  {c}\n")
     sys.stdout.write(f"  rm {path}\n")
-    return 0
+    return 0 if loaded else 1  # 1: written, but it could not be loaded in your terminal

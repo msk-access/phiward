@@ -7,7 +7,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -171,10 +170,28 @@ def test_many_small_folders_shrink_the_view_quickly(tree):
     for i in range(1200):
         (runs / f"r{i:04d}" / "panel").mkdir(parents=True)
         (runs / f"r{i:04d}" / "public").mkdir()
-    start = time.monotonic()
-    ops, _split, whole = wholetool.hidden_view([], [str(runs) + "/*/panel"], (), limit=5000)
-    assert time.monotonic() - start < 20
-    assert sum(wholetool._OP_ARGS[o[0]] for o in ops) <= 5000
+    # quickly: a count of steps, not the clock (a loaded runner is slow, not wrong). Each folder
+    # costs a few path steps; a scan of every split folder for each one shown whole cost
+    # hundreds per folder here (2400 folders)
+    # the limit is below the view's unshrunk cost, which holds the folders above the tree
+    # (/private/tmp, /) too: a fixed limit had no slack for them
+    full, _s, unshrunk = wholetool.hidden_view([], [str(runs) + "/*/panel"], (), limit=10 ** 9)
+    assert not unshrunk
+    limit = sum(wholetool._OP_ARGS[o[0]] for o in full) * 3 // 4
+    steps = [0]
+    dirname = os.path.dirname
+
+    def counted(p):
+        steps[0] += 1
+        return dirname(p)
+    os.path.dirname = counted
+    try:
+        ops, _split, whole = wholetool.hidden_view([], [str(runs) + "/*/panel"], (), limit=limit)
+    finally:
+        os.path.dirname = dirname
+    folders = 2 * 1200
+    assert steps[0] < 20 * folders, steps[0]
+    assert sum(wholetool._OP_ARGS[o[0]] for o in ops) <= limit
     assert whole
 
 
@@ -191,6 +208,53 @@ def test_a_folder_shown_whole_masks_its_hidden_entry_by_the_name_on_disk(tree):
     assert "panel" in masked, ops
     if sys.platform != "darwin":  # case-sensitive: the name on disk, not the one written
         assert ("mask", str(runs / "r1" / "PANEL")) in ops, ops
+
+
+@pytest.mark.parametrize("above", range(4))
+@pytest.mark.parametrize("change", ["added", "removed"])
+def test_a_folder_that_changes_while_the_view_is_made_never_breaks_the_limit(tree, monkeypatch,
+                                                                            change, above):
+    """Another process changes a folder above a protected path after each time phiward lists
+    it (as other programs do in /tmp): it adds an entry to a folder that is never shown whole
+    (`tree` holds a protected root), or removes one from a folder the shrink shows whole
+    (`crowd`, the one in the tree that saves the most). The view's cost is the one the shrink counted, so
+    it fits a limit that is a stopping point of the shrink, or 1 to 3 above one (the 4 places
+    in a 4-argument step); an entry made after the first listing is not in the view."""
+    runs, crowd = tree / "many", tree / "crowd"
+    for i in range(300):
+        (runs / f"r{i:03d}" / "panel").mkdir(parents=True)
+        (runs / f"r{i:03d}" / "public").mkdir()
+    (crowd / "zz").mkdir(parents=True)
+    for i in range(400):
+        (crowd / f"f{i:03d}").write_text("")
+    # a made-up hidden name in each folder above the tree keeps those folders from being shown
+    # whole: the shrink works on the tree's own folders, whatever /tmp and the basetemp hold
+    above_tree = [str(a / "FAKE-not-here") for a in tree.parents if str(a) != "/"]
+    view = ([str(tree / "phi")] + above_tree,
+            [str(runs) + "/*/panel", str(crowd) + "/zz/panel"], ())
+    full, _s, _w = wholetool.hidden_view(*view, limit=10 ** 9)
+    # crowd (about 1200 arguments) and some of the run folders (4 each) shown whole
+    stop = _cost(wholetool.hidden_view(*view, limit=_cost(full) - 1500)[0])
+    real, late = os.listdir, []
+
+    def listdir(d="."):
+        got = real(d)
+        if change == "added" and os.fspath(d) == str(tree):
+            late.append(tree / f"late{len(late)}")
+            late[-1].write_text("")
+        if change == "removed" and os.fspath(d) == str(crowd):
+            late.append(crowd / f"f{len(late):03d}")
+            late[-1].unlink()
+        return got
+    monkeypatch.setattr(os, "listdir", listdir)
+    ops, _split, whole = wholetool.hidden_view(*view, limit=stop + above)
+    assert _cost(ops) <= stop + above
+    assert late and not [o for o in ops if o[-1] in {str(x) for x in late}], ops
+    assert change == "added" or str(crowd) in whole, whole
+
+
+def _cost(ops):
+    return sum(wholetool._OP_ARGS[o[0]] for o in ops)
 
 
 # --- L2, L4: the whole bwrap command line, and binds that cannot be opened ----------------------

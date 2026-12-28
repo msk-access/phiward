@@ -59,7 +59,13 @@ phiward launch --tool claude
 - `--memory`: turn Claude Code's auto memory on. It then lives in the session's folder, and its
   changes go to quarantine like any other instruction.
 - `launch` refuses to start in `/`, your home, a folder above or inside protected data, a dot
-  folder, `~/Library` (macOS), a folder on your `PATH`, or a phiward folder. On Linux it also
+  folder, `~/Library` (macOS), a folder on your `PATH`, or a phiward folder. It also refuses to
+  start when a place the session writes (the project, a `[launch] write_to` folder, the spool,
+  phiward's tool folder, the macOS per-user temp folder) holds or is inside a script or folder
+  that `[broker] commands` names, or holds a program the gateway runs, a link on its way, or a
+  folder of the broker's `PATH` (docs/refusals.md). When the broker that answers runs on
+  another host, launch cannot see that `PATH`: it starts with a NOTE, and you run `phiward
+  doctor` on that host, or start the broker here. On Linux it also
   refuses `/tmp` itself (as the project or the spool): the session's own `/tmp` would be the shared
   one. A folder below `/tmp` works.
 - **Python environments:** an activated `.venv` puts a folder of the project on your `PATH`, so
@@ -68,15 +74,16 @@ phiward launch --tool claude
   it off PATH), then start again`. Run `deactivate` before `launch`; inside the session, use
   `.venv/bin/python` or `uv run`. For another entry (direnv), take it off `PATH` (`direnv deny`).
   An empty entry (a leading or trailing `:`, or `::`), `.` or another relative entry is refused
-  too: it names the folder your shell is in, the project or a folder of it. Remove it from
-  `PATH`, then start again.
+  too: it names the folder your shell is in, the project or a folder of it. So is an entry with a
+  `..` part (a link on the way decides where it leads). Remove it from `PATH` (or write a `..`
+  entry as the folder it leads to, when that is outside the project), then start again.
 - `--resume` and `-c` find this project's earlier `launch` sessions
   ([When a session ends](#when-a-session-ends)).
 - `launch` refuses to start when the masking check fails: `the masking check failed: ...; run
   phiward doctor`. A value of `[sanitize] examples` is not fully masked by your own rules, or a
-  made-up path below a root came out unmasked
-  ([configuration.md](configuration.md#sanitize)). Fix the rule, the example or the root, then
-  start again. A wrapped MCP server (`--entry`) is not checked.
+  made-up path below a root came out unmasked or is not refused by the hook, or the
+  `[network] limit` self-test failed ([configuration.md](configuration.md#sanitize)). Fix the
+  rule, the example or the root, then start again. A wrapped MCP server (`--entry`) is not checked.
 - `launch` refuses to start when the project scan finds a subject or sample ID in a project
   file or a file name ([The project scan](#the-project-scan)).
 - Several `launch` sessions may run side by side, also in one project (see limit L8 of the
@@ -90,7 +97,9 @@ phiward launch --tool claude
   names the cause (inside another sandbox, or a profile that does not compile).
 - The hooks `launch` writes into the session's settings (the fast hook and the prompt check)
   run from a file in phiward's package, `<python> -I -S <package>/phiward/entry.py ...`, with
-  `onFailure: "block"`. So `launch --tool claude` refuses, on macOS and Linux, a Claude Code
+  `onFailure: "block"`. A third hook runs after a call the kernel refused
+  (`PostToolUseFailure`): it only adds the step for a file that runs later, so it has no
+  `onFailure`. So `launch --tool claude` refuses, on macOS and Linux, a Claude Code
   older than 2.1.295, which would not honour them. It never starts a program inside the
   project or the session's folders to learn the version. It asks the native binary
   `TOOL --version`, from `/`. It never starts a script (the npm build): the script's
@@ -140,7 +149,8 @@ So, before the tool starts, `launch` reads the project for subject and sample ID
   refuses. `phiward doctor` scans with no limit. A scan that finished but left part of the
   project unread (files past their head, long lines, folders over the entry cap, files it
   cannot open) starts with one NOTE of those counts.
-- **A scan that cannot run** refuses: `the project scan could not run; run phiward doctor`.
+- **A scan that cannot run** refuses: `the project scan could not run; run phiward doctor`. In a
+  `[launch] write_to` folder, the line names the folder.
 - **`[launch] write_to` folders** are scanned too, in the same 2 s, the instruction files of
   every folder first ([More folders to write](#more-folders-to-write)).
 - A wrapped MCP server (`--entry`) is not scanned: its folder is not the agent's project.
@@ -153,11 +163,41 @@ So, before the tool starts, `launch` reads the project for subject and sample ID
 
 | | Can | Cannot |
 |---|---|---|
-| Files | read and write the project and the [`[launch] write_to`](#more-folders-to-write) folders (user config); write its own session folder and the spool | read protected roots, patterns or derived folders (`.git`, snapshots, and on Linux other mounts of the same data); read credentials (`~/.ssh`, `~/.aws`, `~/.claude`, other agent tools' logins, browser profiles, Kerberos tickets and keytabs, SSH keys your SSH config names, research-data and registry logins), shell histories, the Trash, or the gateway's `write_to` folders; write anywhere else |
-| Files that run later | | write, at any depth in the project and in each `[launch] write_to` folder, the `.claude`, `.vscode`, `.idea`, `.cursor`, `.gemini` and `.codex` folders (each as a whole), `.mcp.json`, `.gitmodules`, `.ripgreprc`, `.Rprofile` or `.Renviron`, or what a link inside them leads to; or git control files (hooks, config). On Linux `launch` makes `.claude`, `.vscode` and `.idea` in the project if there are none and `.mcp.json` as a `{}` placeholder; the others, a git control file missing at the start (`commondir`), and one of these made in a subfolder during the session can be made there, and the report at the end names them. In a `[launch] write_to` folder launch makes nothing; one missing at the start can be made there, and the report at the end names it. A wrapped MCP server (`--entry`) has the same profile, and cannot write the project's `.git` folders at all (on macOS also a new `.git`) |
+| Files | read and write the project and the [`[launch] write_to`](#more-folders-to-write) folders (user config); write its own session folder and the spool | read protected roots, patterns or derived folders (`.git`, snapshots, and on Linux other mounts of the same data); read credentials (`~/.ssh`, `~/.aws`, `~/.claude` or `$CLAUDE_CONFIG_DIR`, other agent tools' logins, browser profiles, Kerberos tickets and keytabs, SSH keys your SSH config names, research-data and registry logins), shell histories, the Trash, or the gateway's `write_to` folders; write anywhere else |
+| Files that run later | | write, at any depth in the project and in each `[launch] write_to` folder, the `.claude`, `.vscode`, `.idea`, `.cursor`, `.gemini` and `.codex` folders (each as a whole), `.mcp.json`, `.gitmodules`, `.ripgreprc`, `.Rprofile` or `.Renviron`, or what a link inside them leads to; or git control files (hooks, config), where a link among them leads, and the git folder a `.git` file names (also through a link above the project). Where a session could reach a git folder's control files another way (a `.git` that is a link, a hook with a second name, a link above a control entry, on Linux a control entry that is itself a link), the start is refused with a step ([refusals.md](refusals.md)). Nor can a session move aside, remove or swap a folder on the way to where such a link leads, a git folder a `.git` file names, or on macOS the project or a `[launch] write_to` folder itself (ordinary work inside them goes on). On Linux `launch` makes `.claude`, `.vscode` and `.idea` in the project if there are none and `.mcp.json` as a `{}` placeholder. In each git folder it finds at the start it also makes a missing `commondir` (holding `.`, git's own folder), `config.worktree` (empty) and `hooks` (an empty folder), so a session cannot plant them for a `git status` you run during the session (on a file system that refuses an unnamed file or a hard link, `commondir` is not made). They stay in `.git` after the session. In some repositories `commondir` would change what git does: there `launch` does not start, and says where to start instead ([below](#what-commondir-changes-in-git)). Do not remove them while a session runs: that session could then plant its own. You need not remove them before going back to an older phiward: in a submodule's git folder, `launch` pads `commondir` with newlines, so that an older phiward takes it as missing and still hides the main `.git`. Two cases need a step, with no session running. (1) A `commondir` in the git folder of a submodule or worktree (under `modules` or `worktrees` in the main git folder) that holds only `.` and one newline or none was not made there by `launch` (`git submodule absorbgitdirs` can move one there); an older phiward then does not hide the main `.git`, so remove that file. (2) The `doctor` of 0.2.0b1 warns about `.git/commondir` and says to remove the file and the folder it names. That folder is your `.git`: never remove it. Remove only the file, or ignore the warning. Not covered: a nested repository the session makes and stages into the index; git can still run what its config names. The others, and one of these made in a subfolder during the session, can be made there, and the report at the end names them. So can an entry under `.git/worktrees` when that folder is missing at the start; your own git in the project runs nothing from it, only git run in that worktree's folder does. In a `[launch] write_to` folder launch makes nothing; one missing at the start can be made there, and the report at the end names it. This holds also for a git folder in a `[launch] write_to` folder that the project's `.git` file names: its control files that exist are read-only, and on Linux one that is missing (`commondir`, say) can be made during the session; launch does not block it, and the report at the end names it. The report looks at the git control files launch looks at, never a submodule's object, LFS or annex store, up to 50,000 entries for each git folder; where it stops at that limit, it says so and names the git folder. In a submodule's or a worktree's git folder it does not look at the files outside that list (`HEAD`, `refs`, `logs`, and the older `remotes` and `branches` files, which can name where a fetch or push of a remote not in the config goes); none of them makes git run a program. A wrapped MCP server (`--entry`) has the same profile, and cannot write the project's `.git` folders at all (on macOS also a new `.git`) |
 | Processes | run any program in the profile | read other terminals, signal processes outside, inject keystrokes, open or script other apps; on macOS also mount file systems or create launchd jobs |
-| Network | tunnels (CONNECT) to public addresses, through phiward's proxy ([below](#the-network)) | reach this machine's own services, its link or private ranges; use plain HTTP, UDP, or tools that ignore the proxy variables; reach outside unix sockets (the SSH agent, your shared SSH connection, docker); on Linux before 7.1, see Limits for what stays outside Claude Code's sandbox |
+| Network | tunnels (CONNECT) to public addresses, through phiward's proxy; with `[network] limit`, only to the listed hosts ([below](#the-network)) | reach this machine's own services, its link or private ranges; use plain HTTP, UDP, or tools that ignore the proxy variables; reach outside unix sockets (the SSH agent, your shared SSH connection, docker); on Linux before 7.1, see Limits for what stays outside Claude Code's sandbox |
 | Protected data | `phiward run -- CMD` (masked output), `phiward copy` (no names printed) | anything else |
+
+## What `commondir` changes in git
+
+On Linux, `launch` leaves a `commondir` in each git folder of the project. git then takes that folder
+as a linked worktree's. `launch` does not start where that matters, and names a place where it does
+([refusals.md](refusals.md#phiward-launch-mode-b)); `phiward doctor` says so before:
+
+- the config sets `core.bare = true`, or a `core.worktree` that names another folder: git can ignore
+  it, and a commit could record the wrong files (git 2.20 or newer honours it where
+  `extensions.worktreeConfig` is on; `launch` refuses there too, and
+  [refusals.md](refusals.md#phiward-launch-mode-b) says how to move the setting);
+- the refs are in the reftable format: git cannot commit;
+- phiward cannot be certain what git reads in the config, mostly a file edited by hand. `launch`
+  reads it itself and runs no git; the message names the line and the step.
+
+It also refuses these where the file system takes no `commondir` (some network shares).
+
+About 110 git commands were run with and without it (git 2.47; those for submodules also with git
+2.56), in ordinary and shallow repositories, with a submodule and with linked worktrees. These
+differences were found, and `launch` starts all the same:
+
+- `git rev-parse --git-common-dir` and `--git-path` print absolute paths;
+- `git count-objects -v` warns that the folders of `.git` are garbage: they are not, so do not remove
+  them;
+- git that is told to use a git folder whose config sets `core.worktree` (each submodule's does)
+  from another folder (`git --git-dir=.git/modules/sub status`), or that runs inside that folder,
+  does not find its files: run git in the repository's own folder;
+- in a project folder entered through a link, `git reflog expire --all` keeps the reflogs of the
+  branches, and `git log -g --all` lists those of `HEAD` twice. To clear all reflogs, use the folder's
+  real path.
 
 ## More folders to write
 
@@ -176,8 +216,18 @@ write_to = ["~/work/shared-results", "/data/me/scratch"]
   - inside or above a protected root, a derived folder or a pattern match;
   - `/`, the home folder or above it, a dot-folder of the home folder (`~/.config`,
     `~/.claude`, `~/.phiward`), in `~/Library`, or a folder that is, holds or is inside a
-    `PATH` folder (files there run later, outside launch);
+    `PATH` folder (files there run later, outside launch; your home folder on `PATH` makes that
+    every folder in it, and an empty, relative or `..` `PATH` entry refuses every folder);
   - a folder that holds a phiward file (the config, its code) or is the spool;
+  - a folder that holds, or is inside, a script or folder that `[broker] commands` of the user
+    config names; or that holds a program the gateway runs from such a folder or by its name, a
+    link on its way, or a folder of the broker's `PATH` or what a link there leads to (the
+    gateway runs it on protected data); launch
+    refuses such a project, spool or temp folder too, with the step to keep your scripts apart.
+    A broker on another host gets a NOTE instead: launch cannot see its `PATH` (run `phiward
+    doctor` on that host, or start the broker here);
+  - inside Claude Code's config folder (`CLAUDE_CONFIG_DIR`; the project too), which no session
+    can read;
   - a `[broker] write_to` folder, or one that holds or is inside one, or a credential;
   - `/tmp` (Linux): it holds the default Kerberos ticket cache, a credential.
 
@@ -231,8 +281,25 @@ this session only; `NO_PROXY` is empty. Claude Code, git, pip, npm and curl use 
 - **Only public addresses.** The proxy looks the name up once, checks every address it gets
   back, and connects to the checked addresses in turn (so broken IPv6 falls back to IPv4). It refuses this machine (`localhost`,
   `127.0.0.1` in any spelling, `[::1]`, this machine's names and addresses, which it reads again
-  for each connection), the local link (`169.254.x`, `fe80::`) and the private ranges (`10.x`,
-  `172.16-31.x`, `192.168.x`, `100.64.x`, `fc00::/7`).
+  for each connection), the local link (`169.254.x`, `fe80::`), the private ranges (`10.x`,
+  `172.16-31.x`, `192.168.x`, `100.64.x`, `fc00::/7`) and special-purpose blocks of IANA's
+  registries: documentation, benchmarking, reserved and relay ranges (`198.18.x`, `240.x`,
+  `2002::/16`, `3fff::/20`), and the whole of `192.0.0.x` and `2001::/23`, with the few anycast
+  services in them. One refused address refuses the name.
+- **Only the hosts you list, with `[network] limit`.** When your user config sets `[network]
+  limit = true`, the proxy also refuses every host that `[network] allowed_domains` does not
+  list. It reads each entry as Mode A does: `github.com` (that name only, any case),
+  `*.pypi.org` (every name below it, not `pypi.org` itself), `github.com:443` (one port), and an
+  IP address only when it is listed (`203.0.113.5`, `[2001:db8::1]`). A name that is not listed
+  is not even looked up. For `--tool claude` the model provider's host is allowed too:
+  `ANTHROPIC_BASE_URL`'s host and port, else `api.anthropic.com:443`. `launch` reads
+  `ANTHROPIC_BASE_URL` from the terminal it starts in, not from Claude Code's settings. Other
+  hosts Claude Code uses (the login and token refresh of a subscription login, update checks,
+  Bedrock or Vertex) are refused until you list them; with `CLAUDE_CODE_OAUTH_TOKEN` no
+  refresh is needed. The
+  address rules above still apply to a listed host. A refusal reads `other.example.org:443 is not
+  in [network] allowed_domains; the operator adds it to [network] allowed_domains (user
+  config)`. Without `limit`, the proxy allows every public host.
 - **Private ranges you need** (an HPC web service, an internal Git server): list them in
   `[launch] private_networks` in your user config ([configuration.md](configuration.md#launch)).
   A project's `.phiward.toml` cannot.
@@ -324,9 +391,17 @@ What this breaks:
   Items you do not name stay in quarantine. `add ~/.claude.json` takes only its MCP servers,
   trust and allowed-tools keys, never the login or the history; an MCP server's `env` and
   header values there are readable by the agent.
+
+  When `launch` is killed, or the disk is full, while it ends a session, those changes and the
+  transcripts can be lost. The next start then names the session in a NOTE, once.
+
+  `launch` adds its own hooks to the session's copy of `settings.json` and never writes the
+  trusted copy. `add` and `accept` refuse a `settings.json` that launch cannot use, and a start
+  refuses one that is there already ([refusals.md](refusals.md)).
 - **The project report.** It lists every file the session changed that is read as instructions
   for models (`CLAUDE.md`, `AGENTS.md`, `.claude/`), every file that runs later (git control
-  files of any repository, hooks, build files, `.pth`, scripts, executables) and every settings
+  files of any repository, hooks, the to-do list of a paused rebase, build files, `.pth`,
+  scripts, executables) and every settings
   file. Other changed files are named when there are 10 or fewer, and otherwise only counted;
   code under `.venv` or `node_modules` is in that count. In a very large project it says so, and
   past its limit checks only the first three kinds (dot folders such as `.claude` first); past
@@ -404,9 +479,20 @@ when in doubt, reinstall: the step names the command for the tool that installed
 - **Files that other tools run later are read-only.** Skills, agents, commands, hooks and
   settings in the project's `.claude`, and editor and agent-tool settings (`.vscode`, `.idea`,
   `.cursor`, `.gemini`, `.codex`), cannot be written inside `launch`: edit them in your own
-  terminal, or bring them in with `phiward carryover add`. Claude Code's `--worktree` and agent worktrees
+  terminal, or bring them in with `phiward carryover add`. The write fails with "Operation not
+  permitted" on macOS and "Read-only file system" on Linux. After such a write by a file tool
+  (Write, Edit, MultiEdit, NotebookEdit), phiward's hook adds one line with this step beside the
+  error; a shell command, and a write to the folder a link leads to (`shared/skills` for
+  `.claude/skills -> ../shared/skills`), get the error alone ([refusals.md](refusals.md)). Claude Code's `--worktree` and agent worktrees
   (`isolation: worktree`; both write `.claude/worktrees/`) and `/loop` durable tasks (`.claude/scheduled_tasks.json`) do not work
-  inside `launch`. A folder that a link in them leads to (`.claude/skills -> ../.agents/skills`)
+  inside `launch`: `--worktree` stops with an error, and a durable task fails with an error (a
+  task for this session only works). A "don't ask again" answer (Claude Code writes it to
+  `.claude/settings.local.json`) holds for the rest of the session only, and Claude Code says it
+  could not save it. To keep it, add the rule yourself in your own terminal, to
+  `.claude/settings.local.json` at the repository's root (in a linked worktree, the main
+  checkout's root), for example `{"permissions": {"allow":
+  ["Bash(python3 *)"]}}`, and keep that file out of git (Claude Code ignores it in git only when
+  it made the file itself); `launch` reads it. A folder that a link in them leads to (`.claude/skills -> ../.agents/skills`)
   is read-only too; `launch` refuses to start when such a link leads to a folder that holds the
   project, to one that does not exist (Linux), or when one of these folders has more entries than
   it walks for links (50,000 in one tree; it names the folder). Trees of installed code
@@ -425,6 +511,12 @@ when in doubt, reinstall: the step names the command for the tool that installed
   record their settings: `git switch` still prints "set up to track" but does not); run them in
   your own terminal. A repository the session makes is not
   read-only, but its control files are listed in the exit report as files that run later.
+- **A paused `git rebase` or `cherry-pick` can run commands when you continue it.** A session can
+  rebase, so git's state files stay writable. When the exit report names
+  `rebase-merge/git-rebase-todo`, `rebase-merge/strategy` or `sequencer/opts` as new or changed,
+  read that file before you run `git rebase --continue` or `git cherry-pick --continue`. An
+  `exec` line you did not write, or a strategy you do not know: run `git rebase --abort` (or
+  `git cherry-pick --abort`).
 - **Linux: Claude Code's own sandbox runs inside launch.** phiward turns it off only on macOS.
   On Linux its bubblewrap starts inside phiward's, and where the host refuses a user namespace
   inside bubblewrap, Claude Code's Bash tool fails (visibly: the command is refused, nothing
@@ -492,12 +584,17 @@ when in doubt, reinstall: the step names the command for the tool that installed
 Read [threat-model.md](threat-model.md) (Mode B, [limits L1–L10](threat-model.md#l1)). In short:
 - **The network goes only to public addresses, through phiward's proxy** ([above](#the-network)).
   A session cannot read protected data, so it cannot send it. But it can carry out what it can
-  read, to any public host: gateway output (masked), the login token, the project.
+  read, to any public host (with `[network] limit`, to each listed host and the model
+  provider's): gateway output (masked), the login token, the project.
 - **macOS:** a process that leaves the tool's process tree keeps running after the session
   (L5). It can no longer change what a later session reads, but it can write the project, and
   it keeps its session's one allowed port after the proxy is gone. Close the terminal after a
   session.
 - **macOS:** the Keychain and the per-user temp folder are shared with your own tools.
+- **`@` mentions stay on** on macOS and on Linux 7.1 or newer: a mention sends a file outside
+  the roots with no hook check. To turn them off, set `CLAUDE_CODE_DISABLE_FILE_MENTIONS` in
+  managed settings or in a carry-over `settings.json`
+  ([threat-model.md](threat-model.md#known-file-mentions)).
 - **Masking covers names and identifiers, not content.** Through the gateway, print counts and
   summaries, not records, and hide small counts ([Small counts](daily-use.md#small-counts)) (rule 3 of the agent rules that `phiward init` adds to `AGENTS.md`). Dates can be masked with the `dates` pack.
 - `tmux`, `script` and other tools that open a new terminal do not work yet.

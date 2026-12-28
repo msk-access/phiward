@@ -5,6 +5,9 @@
 # namespace there): test_g3_an_overlay_whose_lower_links_to_the_root_is_an_alias.
 # The sandbox check's letter-case tests need a volume that ignores letter case (macOS).
 tests/test_confinement.py::test_gateway_network_grant
+tests/test_launch_write_to.py::test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start[a listed folder in it spelled in another case]
+tests/test_launch_write_to.py::test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start[a listed script in it spelled in another case]
+tests/test_launch_write_to.py::test_a_place_the_session_writes_that_holds_a_gateway_program_stops_the_start[in the per-user temp folder]
 tests/test_launch_write_to.py::test_on_macos_what_runs_later_cannot_be_made_in_a_listed_folder
 tests/test_macos_gateway_profile_file.py::test_a_launch_session_cannot_read_a_pending_profile
 tests/test_macos_launch_no_helper.py::test_ci_a_sandbox_that_only_tightens_is_not_a_session
@@ -31,6 +34,31 @@ tests/test_sandbox_check_judge.py::test_another_spelling_of_the_home_folder_is_r
 tests/test_v2_beta.py::test_l1_a_missing_claude_folder_cannot_be_made_a_link
 tests/test_v2_final_review.py::test_a_name_whose_case_folded_form_is_longer_is_masked_whole[phi_Stra\xdfe O'Brien Pat-Brien Pat]
 tests/test_v2_final_review.py::test_a_name_whose_case_folded_form_is_longer_is_masked_whole[phi_\u0130stanbul O'Neil-Neil]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_hard_link_to_one_cannot_be_made[.mcp.json]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_hard_link_to_one_cannot_be_made[AGENTS.md]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_hard_link_to_one_cannot_be_made[CLAUDE.local.md]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_hard_link_to_one_cannot_be_made[CLAUDE.md]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_git_cannot_be_made_at_any_depth[-.GIT]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_git_cannot_be_made_at_any_depth[-.Git]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_git_cannot_be_made_at_any_depth[-.git]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_git_cannot_be_made_at_any_depth[a/b/-.GIT]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_git_cannot_be_made_at_any_depth[a/b/-.Git]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_git_cannot_be_made_at_any_depth[a/b/-.git]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_one_cannot_be_made_at_any_depth[-.mcp.json]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_one_cannot_be_made_at_any_depth[-AGENTS.md]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_one_cannot_be_made_at_any_depth[-CLAUDE.local.md]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_one_cannot_be_made_at_any_depth[-CLAUDE.md]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_one_cannot_be_made_at_any_depth[a/b/-.mcp.json]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_one_cannot_be_made_at_any_depth[a/b/-AGENTS.md]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_one_cannot_be_made_at_any_depth[a/b/-CLAUDE.local.md]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_new_one_cannot_be_made_at_any_depth[a/b/-CLAUDE.md]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_spelling_the_volume_folds_to_the_name_is_refused[.mcp.j\u017fon-.mcp.json]
+tests/test_v2_gateway_instruction_files.py::test_macos_a_spelling_the_volume_folds_to_the_name_is_refused[AGENT\u017f.md-AGENTS.md]
+tests/test_v2_gateway_instruction_files.py::test_macos_another_letter_case_is_refused_too[.Claude/settings.json]
+tests/test_v2_gateway_instruction_files.py::test_macos_another_letter_case_is_refused_too[.MCP.json]
+tests/test_v2_gateway_instruction_files.py::test_macos_another_letter_case_is_refused_too[Claude.Local.md]
+tests/test_v2_gateway_instruction_files.py::test_macos_another_letter_case_is_refused_too[agents.MD]
+tests/test_v2_gateway_instruction_files.py::test_macos_another_letter_case_is_refused_too[claude.md]
 tests/test_v2_glob_cases.py::test_the_corpus[mac-r4-nfc-name-C]
 tests/test_v2_glob_cases.py::test_the_corpus[mac-r4-nfc-name-F]
 tests/test_v2_glob_cases.py::test_the_corpus[mac-r4-nfc-name-U]
@@ -73,7 +101,8 @@ tests/test_v2_part2.py::test_an_allow_read_beside_the_matches_keeps_confinement
 tests/test_v2_part2.py::test_an_allow_read_into_a_match_breaks_confinement[{t}/runs/*/x]
 tests/test_v2_part2.py::test_an_allow_read_into_a_match_breaks_confinement[{t}/runs/r1/panel/x]
 tests/test_v2_part2.py::test_an_allow_read_into_a_match_breaks_confinement[{t}/runs/r1/panel]
-tests/test_v2_part2.py::test_the_shell_with_patterns_counts_as_confined_on_macos
+tests/test_v2_part2.py::test_the_shell_with_patterns_counts_as_confined_on_macos[phi]
+tests/test_v2_part2.py::test_the_shell_with_patterns_counts_as_confined_on_macos[runs]
 tests/test_v2_part2.py::test_without_the_pattern_entries_the_shell_is_not_confined[None]
 tests/test_v2_part2.py::test_without_the_pattern_entries_the_shell_is_not_confined[version0]
 tests/test_v2_push.py::test_dev_spelled_in_another_case_is_refused

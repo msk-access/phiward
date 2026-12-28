@@ -11,7 +11,7 @@ import re
 import os
 from typing import Any, Dict, Iterable, List, Optional, TextIO, Tuple
 
-from phiward import pathid
+from phiward import decisionlog, pathid
 from phiward.core import (ASK, DENY, DOCTOR_STEP, FILE_READ, FILE_SEARCH, FILE_WRITE, OTHER,
                            REWIRE_STEP, SHELL, Action)
 
@@ -406,8 +406,24 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
             # a tool hook wired to another event: refuse, never judge it as a tool call
             ferr.write("phiward: `hook claude` is a PreToolUse hook; this event is refused: "
                        f"{REWIRE_STEP}.\n")
+            decisionlog.record("hook", DENY, "error")
             return 2
         action, camel = to_action(payload)
+        if int(os.environ.get("PHIWARD_LAUNCH_DEPTH", "0") or 0) == 0:
+            # Claude Code's config folder, for the gateway: a broker started from an older
+            # login service does not know it. Before every tool call, so before any gateway
+            # request (under launch the tool's folder is launch's own)
+            from phiward import hidden
+            try:
+                hidden.record_config_dir(dict(os.environ))
+            except hidden.RecordError as exc:
+                # a job's own HOME whose folder the account's record cannot take
+                acct = getattr(exc, "account_home", "")
+                step = (f" Or set HOME to your account's home folder ({acct}), or run Claude "
+                        "Code under `phiward launch`." if acct else "")
+                ferr.write(f"phiward: {exc}.{step}\n")
+                decisionlog.record("hook", DENY, "error")
+                return 2
         # Only Claude Code's own payload (it carries permission_mode) can be confined by Claude
         # Code's sandbox; Copilot runs the same hooks without it.
         # A call that asks to run outside the sandbox is judged as unconfined, whatever the
@@ -415,13 +431,15 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
         ti = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
         leaves = ti.get("dangerouslyDisableSandbox") not in (None, False)
         claude_code = not camel and "permission_mode" in payload
-        d = decide(action, claude_sandbox=claude_code and not leaves)
+        d = decide(action, claude_sandbox=claude_code and not leaves, claude_code=claude_code)
     except Exception as exc:  # noqa: BLE001 - fail closed
         ferr.write(f"phiward: the hook could not decide ({type(exc).__name__}), so the "
                    f"action is refused; {DOCTOR_STEP}.\n")
+        decisionlog.record("hook", DENY, "error")
         return 2
     if d.verdict == DENY:
         ferr.write(f"phiward [{d.guard}]: {d.reason}\n")
+        decisionlog.record("hook", DENY, d.guard)
         return 2
     if d.verdict == ASK:
         if camel:
@@ -431,4 +449,5 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
                                             "permissionDecision": "ask",
                                             "permissionDecisionReason": d.reason}}
         fout.write(json.dumps(reply) + "\n")
+        decisionlog.record("hook", ASK, d.guard)
     return 0

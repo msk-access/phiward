@@ -32,7 +32,8 @@ import stat
 import sys
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
+from itertools import accumulate
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple, Union
 
 from phiward import claude_settings, safeio
 
@@ -675,39 +676,165 @@ def _set(data: dict, path: Sequence[str], value: object) -> None:
 _MISSING = object()
 
 
-def _read_json(path: str) -> object:
-    """A JSON object; None when the file is missing; _MISSING when it cannot be read as one (a
-    file the tool may still read)."""
+class _Unreadable(CarryoverError):
+    """Why a JSON file cannot be used: a reason for a message, never the file's content."""
+
+
+def _read_file(path: str, any_size: bool = False) -> Optional[bytes]:
+    """A plain file with one name, of at most MAX_FILE bytes unless `any_size`; None when it is
+    missing."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return None
-    except OSError:
-        return _MISSING
+    except OSError as exc:
+        raise _Unreadable("it is a link" if exc.errno == errno.ELOOP
+                          else f"it cannot be opened ({type(exc).__name__})") from exc
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+        os.close(fd)
+        raise _Unreadable("it is not a plain file with one name (a folder, a hard link?)")
+    with os.fdopen(fd, "rb") as fh:
+        if any_size:
+            return fh.read()
+        raw = fh.read(MAX_FILE + 1) if st.st_size <= MAX_FILE else b""
+    if st.st_size > MAX_FILE or len(raw) > MAX_FILE:
+        raise _Unreadable(f"it is larger than {MAX_FILE >> 20} MiB")
+    return raw
+
+
+def _read_json(path: str) -> object:
+    """A JSON object; None when the file is missing; _MISSING when it cannot be read as one (a
+    file the tool may still read)."""
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1 or st.st_size > MAX_FILE:
-            os.close(fd)
-            return _MISSING
-        with os.fdopen(fd, "rb") as fh:
-            raw = fh.read(MAX_FILE + 1)
-        if len(raw) > MAX_FILE:
-            return _MISSING
+        raw = _read_file(path)
+        if raw is None:
+            return None
         d = json.loads(raw.decode("utf-8"))  # strict: what Python cannot read is not trusted
-    except (OSError, ValueError, RecursionError):
+    except (_Unreadable, OSError, ValueError, RecursionError):
         return _MISSING
     return d if isinstance(d, dict) else _MISSING
 
 
+SETTINGS = "settings.json"
+# the hook events launch adds its own entries to (wholetool.Adapter.turn_own_sandbox_off)
+LAUNCH_EVENTS = ("PreToolUse", "PostToolUseFailure", "UserPromptSubmit")
+
+
+# Python's own limit depends on its version, the stack and the caller; no real file comes near this
+MAX_NESTING = 100
+
+
+_BRACKETS = bytes.maketrans(b"[{]}", b"\1\1\0\0")
+_NOT_BRACKETS = bytes(set(range(256)) - set(b"[{]}"))
+_BLOCK = 1 << 20
+
+
+def _too_deep(raw: bytes) -> bool:
+    """Counted in the text, a block at a time: to parse a very deep one can take gigabytes
+    (Python 3.14, no limit on the stack)."""
+    raw = raw.replace(b"\\\\", b"").replace(b'\\"', b"")  # each quote left starts or ends a string
+    depth, inside = 0, b""  # inside: the quote of a string that goes on in the next block
+    for i in range(0, len(raw), _BLOCK):
+        text = inside + raw[i:i + _BLOCK]
+        inside = b'"' if text.count(b'"') % 2 else b""
+        text = re.sub(rb'"[^"]*"?', b"", text).translate(_BRACKETS, _NOT_BRACKETS)
+        levels = list(accumulate(map((-1, 1).__getitem__, text), initial=depth))
+        if max(levels) > MAX_NESTING:
+            return True
+        depth = levels[-1]
+    return False
+
+
+def _claude_object(path: str) -> dict:
+    """Claude Code's settings.json or .claude.json, as Claude Code reads it; `{}` when it is
+    missing or blank. One that cannot be read, or written again as JSON, raises _Unreadable: it
+    is never taken as empty."""
+    raw = _read_file(path) or b""
+    if _too_deep(raw):
+        raise _Unreadable(f"nested more than {MAX_NESTING} levels deep")
+    try:
+        data, why, _twice = claude_settings.parse_json(raw.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        data, why = None, claude_settings.json_reason(exc)
+    why = why or _unwritable(data)
+    if why.startswith("not valid JSON"):
+        why += "; Claude Code takes strict JSON: no comments, no trailing commas"
+    if data is None or why:
+        raise _Unreadable(why)
+    return data
+
+
+def _session_record(path: str) -> Tuple[Optional[dict], str]:
+    """A session's record, or None and why. Of any size: it holds that session's settings, and no
+    session can write it (all of ~/.phiward but its own run folder)."""
+    try:
+        raw = _read_file(path, any_size=True)
+        if raw is None:
+            return None, "it is missing"
+        d = json.loads(raw.decode("utf-8"))
+    except _Unreadable as exc:
+        return None, str(exc)
+    except (OSError, ValueError, RecursionError) as exc:
+        return None, claude_settings.json_reason(exc)
+    return (d, "") if isinstance(d, dict) else (None, "not a JSON object")
+
+
+def _unwritable(data: object) -> str:
+    """Why `data` cannot be written as JSON (`1e999` is read as a number JSON has no text for)."""
+    try:
+        json.dumps(data, allow_nan=False)
+    except (ValueError, RecursionError) as exc:
+        return claude_settings.json_reason(exc)
+    return ""
+
+
+def _settings_shape(data: dict) -> str:
+    """What launch adds its entries to must have the shape Claude Code reads, or be missing."""
+    for key in ("sandbox", "hooks"):
+        if not isinstance(data.get(key, {}), dict):
+            return f"`{key}` is not an object"
+    for event in LAUNCH_EVENTS:
+        if not isinstance(data.get("hooks", {}).get(event, []), list):
+            return f"`hooks.{event}` is not a list"
+    return ""
+
+
+def _claude_file(name: str, path: str) -> dict:
+    """The settings.json or .claude.json at `path` as a start reads it (`name` says which)."""
+    data = _claude_object(path)
+    why = _settings_shape(data) if name == SETTINGS else ""
+    if why:
+        raise _Unreadable(why)
+    return data
+
+
 def _write_json(path: str, data: object) -> None:
-    safeio.write_new(path, json.dumps(data, indent=2) + "\n")
+    # no indent: it grows with the square of the depth
+    safeio.write_new(path, json.dumps(data) + "\n")
 
 
 def _esc(s: str) -> str:
     return s.encode("unicode_escape").decode("ascii")
 
 
+def _lost_note(names: Sequence[str]) -> str:
+    return (f"the trusted copy of {', '.join(_esc(n) for n in names)} is missing or damaged; it is "
+            "not used (add or accept it again)")
+
+
 # -- the trusted state ------------------------------------------------------------------------------
+
+# what to do about a trusted settings.json, and a trusted .claude.json, that cannot be used (`add`
+# replaces the first whole and writes keys into the second)
+SETTINGS_STEP = ("In your own terminal, put a corrected copy in its place: `phiward carryover add "
+                 "FILE --as {name} --tool {tool}` (FILE is outside ~/.phiward)")
+MAIN_STEP = ("In your own terminal, first move that file to a folder outside ~/.phiward, then add "
+             "yours again: `phiward carryover add ~/{name} --tool {tool}`")
+
+CHANGED_STEP = ("{path} was changed on disk, so it is not used. Nothing was changed. In your own "
+                "terminal, move that file to a folder outside ~/.phiward, then run the same "
+                "command again. Read the moved file for keys you want back, and add them")
 
 RUNS, TRASH = "runs", "trash"
 OURS = {RUNS, TRASH}  # the tool folder's own entries; anything else is from an older layout
@@ -732,6 +859,9 @@ class Store:
         self.manifest_path = os.path.join(self.dir, "manifest.json")
         self._run_fd: Optional[int] = None
         self.run = ""
+        self.lost: List[str] = []  # trusted items the last command found missing or changed
+        self.begun_again = False  # .claude.json was missing, and was made with the new keys only
+        self.said: List[str] = []  # what `start` has to say, also when it raises
 
     # the record: {"version": 5, "paths": {name: sig|None}}; a session's record, in sessions/<id>:
     # {"config": path, "built": {name: sig}, "json_built": object}
@@ -781,15 +911,15 @@ class Store:
 
     def _record(self) -> Tuple[dict, List[str]]:
         """The trusted record, checked against the trusted copy: an item missing or changed on
-        disk is not used, and is reported (rule D)."""
+        disk is not used, and is reported (rule D). The caller saves it: a refused command
+        changes nothing."""
         msgs: List[str] = []
         m, kind = self._load()
         if kind != "ok" or m is None:
             m = self._resign()
             if kind == "missing" and m["paths"]:
-                msgs.append("phiward launch: the carry-over record was missing; it was made "
-                            "again from the trusted copy")
-            self._save(m)
+                msgs.append("phiward launch: the carry-over record was missing; the trusted "
+                            "copy is used as it is")
             return m, msgs
         bad = []
         for rel, sig in list(m["paths"].items()):
@@ -798,20 +928,51 @@ class Store:
             elif sig is not None and signature(os.path.join(self.trusted, rel)) != sig:
                 m["paths"][rel] = None
                 bad.append(rel)
+        self.lost = bad
         if bad:
-            msgs.append(f"phiward launch: the trusted copy of {', '.join(_esc(b) for b in bad)} "
-                        "is missing or damaged; it is not used (add or accept it again)")
+            msgs.append(f"phiward launch: {_lost_note(bad)}")
         return m, msgs
 
     # -- start ----------------------------------------------------------------------------------------
 
-    def start(self, base: str, run: str, memory: bool = False, edit=None,
-              transcripts: str = "") -> List[str]:
+    def _trusted_object(self, name: str, m: dict) -> dict:
+        """The trusted settings.json or .claude.json; `{}` when the record has none (missing, or
+        changed on disk: not used). One that cannot be used is refused, with the step."""
+        if m["paths"].get(name) is None:
+            return {}
+        path = os.path.join(self.trusted, name)
+        try:
+            return _claude_file(name, path)
+        except _Unreadable as exc:
+            step = SETTINGS_STEP if name == SETTINGS else MAIN_STEP
+            raise CarryoverError(f"{_esc(path)} cannot be used: {exc}. "
+                                 + step.format(name=name, tool=self.tool)) from exc
+
+    def check_start(self) -> None:
+        """Raises what the next start would refuse in the trusted settings. It writes nothing
+        (doctor asks it too). A file changed on disk is not refused: a start does not use it."""
+        if not self.spec.enabled:
+            return
+        m, kind = self._load()
+        if m is None or kind != "ok":
+            m = self._resign()
+        for name in (SETTINGS, self.spec.json_main):
+            sig = m["paths"].get(name)
+            if name in self.spec.trusted_names() and sig is not None and \
+                    signature(os.path.join(self.trusted, name)) == sig:
+                self._trusted_object(name, m)
+
+    def start(self, base: str, run: str, memory: bool = False,
+              edit: Optional[Callable[[dict], None]] = None, transcripts: str = "") -> List[str]:
         """Make and lock this session's run folder, finish any session whose launcher is gone,
-        and build `<run>/config` from the trusted copy. `transcripts`: this project's folder of
+        and build `<run>/config` from the trusted copy, which a start never writes. `edit` adds
+        the launcher's own entries to the session's settings. `transcripts`: this project's folder of
         kept transcripts (its 16 hex name), copied in now and kept again at the end; "" keeps
-        none."""
-        msgs = _layout(base)
+        none. Returns the messages; they are in `said` too, for a start that raises: what it says
+        of a session it finished, no later start can say."""
+        msgs = self.said = []
+        self.check_start()  # first: a refused start has moved and changed nothing
+        msgs += _layout(base)
         # made and locked under the lock of runs/, which every cleaner takes too, so no other
         # launcher can finish a folder between its making and its lock
         with _runs_lock(base) as rfd:
@@ -821,44 +982,78 @@ class Store:
         self.run = run
         config = os.path.join(run, "config")
         if not self.spec.enabled:
-            msgs += _clean_runs(base, run, lambda _n: [])
+            _clean_runs(base, run, lambda _n: [], msgs)
             os.makedirs(config, mode=0o700)
             return msgs
         self._prepare()
         msgs += self._move_legacy(base)
-        msgs += _clean_runs(base, run, lambda n: self._finish(base, n, "the last session did not "
-                                                                       "finish"))
+        _clean_runs(base, run, lambda n: self._finish(base, n, "the last session did not finish"),
+                    msgs)
         with self._locked():
+            save = self._load()[1] != "ok"  # made again
             m, warn = self._record()
             msgs += warn
             if edit is not None:
-                bad = os.path.join(self.trusted, "settings.json")
-                if m["paths"].get("settings.json") is None and os.path.lexists(bad):
-                    qid, qdir = self._new_qid()  # damaged: kept for the operator, made again
-                    _move(bad, os.path.join(qdir, "files", "settings.json"))
+                bad = os.path.join(self.trusted, SETTINGS)
+                if m["paths"].get(SETTINGS) is None and os.path.lexists(bad):
+                    qid, qdir = self._new_qid()  # damaged: kept for the operator
+                    _move(bad, os.path.join(qdir, "files", SETTINGS))
                     msgs += self._finish_entry(qid, qdir, "the trusted settings.json was changed on "
-                                               "disk; a new one was made with only the launcher's "
-                                               "hook", ["settings.json"], [], [], copied=["settings.json"])
-                os.makedirs(self.trusted, mode=0o700, exist_ok=True)
-                dfd = _opendir(self.trusted)
-                try:
-                    edit(dfd)  # the launcher's own hook entry, made on the trusted copy
-                finally:
-                    os.close(dfd)
-                m["paths"]["settings.json"] = signature(os.path.join(self.trusted, "settings.json"))
-                self._save(m)
+                                               "disk; sessions start without it until you add or "
+                                               "accept it", [SETTINGS], [], [], copied=[SETTINGS])
+                save = save or bool(warn)  # an item not used is said once
             try:
-                rec = self._build(config, m, memory)
+                rec = self._build(config, m, memory, edit)
             except OSError as exc:
                 if _nospace(exc):
                     raise CarryoverError("not enough disk space to start; see `phiward "
                                          f"carryover status --tool {self.tool}`")
                 raise
+            if save:  # only now: after a refused start, the next one says it again
+                self._save(m)
             if self.spec.transcripts and TRANSCRIPT_KEY.fullmatch(transcripts):
                 rec["transcripts"] = transcripts
                 msgs += self._bring_transcripts(config, transcripts)
         _write_json(os.path.join(self.sessions, os.path.basename(run) + ".json"), rec)
+        msgs += self._lost_sessions(base)
         return msgs
+
+    def _lost_sessions(self, base: str) -> List[str]:
+        """A session's record whose run folder is gone: its launcher was stopped after the move to
+        `trash/`, or the end failed there. Named once, and the record is removed; nothing else is.
+        A session that runs, or that another launcher ends right now, is never taken for one: a
+        run folder is there before its record, and _finish moves it from `runs/` to `trash/`, then
+        unlinks the record, then removes it. So the look is in that order, and an unlink that
+        finds no record means that it was ended meanwhile. What cannot be looked at is left."""
+        lost: List[str] = []
+        try:
+            names = sorted(n[:-5] for n in os.listdir(self.sessions) if n.endswith(".json"))
+        except OSError:
+            return []
+        for name in names:
+            try:
+                os.lstat(os.path.join(base, RUNS, name))
+                continue
+            except FileNotFoundError:
+                pass
+            except OSError:
+                continue
+            try:
+                if any(t.startswith(name + "-") for t in os.listdir(os.path.join(base, TRASH))):
+                    continue
+                os.unlink(os.path.join(self.sessions, name + ".json"))
+            except OSError:
+                continue
+            lost.append(name)
+        if not lost:
+            return []
+        shown = ", ".join(_esc(n) for n in lost[:10])
+        more = f" and {len(lost) - 10} more" if len(lost) > 10 else ""
+        return [f"phiward launch: NOTE: the changes of {len(lost)} earlier session(s) may not all have "
+                f"been kept ({shown}{more}): launch was stopped or failed before it had finished with "
+                "the session, or the session's folder was removed. These are the changes to the "
+                "tool's instructions and settings, and the transcripts. What was kept of the "
+                f"instructions and settings: phiward carryover show --tool {self.tool}"]
 
     # -- kept transcripts -----------------------------------------------------------------------------
 
@@ -883,7 +1078,7 @@ class Store:
             if os.path.lexists(dst):
                 _remove(dst)
             return [f"phiward launch: NOTE: this project's kept transcripts cannot be read "
-                    f"({_esc(str(exc))}); this session starts with no history"]
+                    f"({_esc(str(exc))}); they are not used"]
         return []
 
     def _keep_transcripts(self, t: str, rec: dict) -> List[str]:
@@ -965,29 +1160,28 @@ class Store:
                 f"read it, then: phiward carryover add PATH --tool {self.tool}. If a session of an "
                 "older phiward is still running, quit it."]
 
-    def _build(self, config: str, m: dict, memory: bool) -> dict:
+    def _build(self, config: str, m: dict, memory: bool,
+               edit: Optional[Callable[[dict], None]] = None) -> dict:
         """The run folder is new and no session runs in it yet: built by path."""
+        main_data = self._trusted_object(self.spec.json_main, m)
+        settings = self._trusted_object(SETTINGS, m)
         os.makedirs(config, mode=0o700)
         for rel, sig in sorted(m["paths"].items()):
             if sig is not None:
                 _copy(os.path.join(self.trusted, rel), os.path.join(config, rel))
         if self.spec.json_main and self.spec.json_defaults:
-            jp = os.path.join(config, self.spec.json_main)
-            data = _read_json(jp)
-            data = data if isinstance(data, dict) else {}
             for k, v in self.spec.json_defaults.items():
-                data.setdefault(k, v)
-            _write_json(jp, data)
+                main_data.setdefault(k, v)
+            _write_json(os.path.join(config, self.spec.json_main), main_data)
         if self.spec.memory_setting:
-            s = os.path.join(config, "settings.json")
-            data = _read_json(s)
-            data = data if isinstance(data, dict) else {}
+            if edit is not None:
+                edit(settings)
             if memory:
-                data[self.spec.memory_setting] = os.path.join(config, self.spec.memory_rel)
+                settings[self.spec.memory_setting] = os.path.join(config, self.spec.memory_rel)
                 os.makedirs(os.path.join(config, self.spec.memory_rel), mode=0o700, exist_ok=True)
             else:
-                data.pop(self.spec.memory_setting, None)
-            _write_json(s, data)
+                settings.pop(self.spec.memory_setting, None)
+            _write_json(os.path.join(config, SETTINGS), settings)
         main_json = _read_json(os.path.join(config, self.spec.json_main)) if self.spec.json_main else None
         built_json = {}
         for n in os.listdir(config):
@@ -1020,17 +1214,18 @@ class Store:
 
     def _finish(self, base: str, name: str, why: str) -> List[str]:
         rec_path = os.path.join(self.sessions, name + ".json")
-        rec = _read_json(rec_path)
+        rec, why_not = _session_record(rec_path)
         t = _to_trash(base, name)
         msgs: List[str] = []
         if not t:
             return msgs  # another launcher finished it, or it could not be moved (it stays)
-        if isinstance(rec, dict):
+        if rec is not None:
             msgs += self._compare(t, rec, why)
             msgs += self._keep_transcripts(t, rec)
         else:  # rule D: never lost without a word
-            msgs.append("phiward launch: a session's record was missing or could not be read "
-                        "(the carry-over folder may have been deleted); its changes were not kept")
+            msgs.append(f"phiward launch: the record of a session ({_esc(rec_path)}) cannot be "
+                        f"used: {why_not}. What that session changed in its instructions and "
+                        "settings, and its transcripts, were not kept")
         try:
             os.unlink(rec_path)
         except FileNotFoundError:
@@ -1161,9 +1356,13 @@ class Store:
                 out.append((q, c))
         return out
 
-    def _put_trusted(self, items: List[Tuple[str, str]], m: dict) -> None:
+    def _put_trusted(self, items: List[Tuple[str, Union[str, dict]]], m: dict,
+                     main_refused: str = "") -> None:
         """Copy each (name, source) into the trusted copy, all or nothing; links and hard links
-        are never trusted. A source of "" removes the name."""
+        are never trusted. A source of "" removes the name; a dict is written as JSON. The
+        staged settings.json and .claude.json are read here as a start reads them, so nothing is
+        let in that a start refuses. `main_refused`: the message for .claude.json, with the
+        step (`{why}` in it)."""
         for name, _src in items:
             if name not in self.spec.trusted_names():
                 raise CarryoverError(f"{_esc(name)} is not an instruction or settings name of "
@@ -1173,10 +1372,22 @@ class Store:
         try:
             for name, src in items:
                 tmp = ""
-                if src:
+                if src != "":
                     tmp = os.path.join(self.trusted, f".phiward-{secrets.token_hex(6)}")
                     staged.append((name, tmp))
-                    _copy(src, tmp)  # by descriptor; refuses hard links, special files, huge trees
+                    if not isinstance(src, dict):
+                        _copy(src, tmp)  # by descriptor; refuses hard links, special files, huge trees
+                    try:
+                        if isinstance(src, dict):
+                            _write_json(tmp, src)
+                        if name in (SETTINGS, self.spec.json_main):
+                            _claude_file(name, tmp)
+                    except (_Unreadable, RecursionError) as exc:
+                        why = str(exc) if isinstance(exc, _Unreadable) else claude_settings.json_reason(exc)
+                        raise CarryoverError(
+                            main_refused.replace("{why}", why) if isinstance(src, dict) else
+                            f"{_esc(src)} cannot be used as {name}: {why}. Nothing was changed. "
+                            "Correct that file, then run the same command again") from exc
                     sig = signature(tmp)
                     if _has_link(sig) or (sig and TOO_LARGE in sig):
                         raise CarryoverError(f"{_esc(name)} is or holds a link, or is too large; it "
@@ -1203,6 +1414,19 @@ class Store:
             if tmp:
                 os.rename(tmp, dst)
             m["paths"][name] = signature(dst) if tmp else None
+        put = {name for name, _ in items}
+        self.begun_again = self.spec.json_main in put and self.spec.json_main in self.lost
+        self.lost = [n for n in self.lost if n not in put]
+
+    def _merge_base(self, m: dict) -> dict:
+        """The trusted .claude.json, for `add` and `accept` to write keys into. One changed on
+        disk is refused: its keys are not trusted, and replacing it would lose the old ones."""
+        path = os.path.join(self.trusted, self.spec.json_main)
+        if m["paths"].get(self.spec.json_main) is None and os.path.lexists(path):
+            # named here, with the step that works
+            self.lost = [n for n in self.lost if n != self.spec.json_main]
+            raise CarryoverError(CHANGED_STEP.format(path=_esc(path)))
+        return self._trusted_object(self.spec.json_main, m)
 
     def accept(self, qid: str, only: Sequence[str] = ()) -> List[str]:
         """The operator keeps a quarantined change: it is written into the trusted copy (all or
@@ -1223,7 +1447,7 @@ class Store:
             rels = [r for r in c.get("paths", []) if isinstance(r, str) and r in self.spec.instructions
                     and (not only or r in only)]
             copied = set(c.get("copied", []))
-            items = []
+            items: List[Tuple[str, Union[str, dict]]] = []
             for r in rels:
                 f = os.path.join(qdir, "files", r)
                 if r in copied and os.path.lexists(f):
@@ -1242,18 +1466,14 @@ class Store:
             if unknown:
                 raise CarryoverError(f"not in this entry: {', '.join(_esc(u) for u in unknown)}")
             if changes:
-                obj = _read_json(os.path.join(self.trusted, self.spec.json_main))
-                obj = obj if isinstance(obj, dict) else {}
+                obj = self._merge_base(m)
                 for ch in changes:
                     _set(obj, ch["key"], ch.get("value"))
-                tmpj = os.path.join(self.dir, f".phiward-{secrets.token_hex(6)}.json")
-                _write_json(tmpj, obj)
-                items.append((self.spec.json_main, tmpj))
-            try:
-                self._put_trusted(items, m)
-            finally:
-                if changes and os.path.lexists(tmpj):
-                    os.unlink(tmpj)
+                items.append((self.spec.json_main, obj))
+            self._put_trusted(items, m, f"the {self.spec.json_main} keys of this entry cannot be "
+                              "kept: with them, the trusted file cannot be used ({why}). Nothing was "
+                              "changed. Accept the items you need by name, without the key that "
+                              "causes it")
             self._save(m)
         if only:  # what was not named stays in quarantine
             rest_paths = [r for r in c.get("paths", []) if r not in only]
@@ -1276,10 +1496,10 @@ class Store:
         whole: only its JSON_ADD keys (MCP servers, trust and allowed tools), merged into the
         trusted copy's; the return value then names the keys taken."""
         name = name or os.path.basename(os.path.normpath(src))
-        if self.spec.json_main and name == self.spec.json_main:
-            return self._add_json(src)
         if not os.path.lexists(src):
             raise CarryoverError(f"{_esc(src)} does not exist")
+        if self.spec.json_main and name == self.spec.json_main:
+            return self._add_json(src)
         ag_home = os.path.realpath(os.path.dirname(os.path.dirname(self.dir)))
         real = os.path.realpath(src)
         if real == ag_home or real.startswith(ag_home + os.sep) or ag_home.startswith(real + os.sep):
@@ -1291,13 +1511,15 @@ class Store:
         return name
 
     def _add_json(self, src: str) -> str:
-        data = _read_json(src)
-        if not isinstance(data, dict):
-            raise CarryoverError(f"{_esc(src)} cannot be read as a JSON object")
+        try:
+            data = _claude_object(src)
+        except _Unreadable as exc:
+            raise CarryoverError(f"{_esc(src)} cannot be used as {self.spec.json_main}: {exc}. "
+                                 "Nothing was changed. Correct that file, then run the same "
+                                 "command again") from exc
         with self._locked():
             m, _ = self._record()
-            obj = _read_json(os.path.join(self.trusted, self.spec.json_main))
-            obj = obj if isinstance(obj, dict) else {}
+            obj = self._merge_base(m)
             taken: List[str] = []
             for kp in self.spec.json_notable:
                 if kp[-1] in JSON_NOT_ADDED:
@@ -1307,13 +1529,14 @@ class Store:
                     if v is not None:
                         _set(obj, list(p), v)
                         taken.append(".".join(p))
-            tmpj = os.path.join(self.dir, f".phiward-{secrets.token_hex(6)}.json")
-            _write_json(tmpj, obj)
-            try:
-                self._put_trusted([(self.spec.json_main, tmpj)], m)
-            finally:
-                if os.path.lexists(tmpj):
-                    os.unlink(tmpj)
+            main = self.spec.json_main
+            self._put_trusted([(main, obj)], m,
+                              f"{_esc(src)} cannot be added to {main}: with its keys, the trusted "
+                              "file cannot be used ({why}). Nothing was changed. Take keys you do "
+                              "not need out of your file, or first move "
+                              f"{_esc(os.path.join(self.trusted, main))} to a folder outside "
+                              "~/.phiward (its keys are then no longer used); then run the same "
+                              "command again")
             self._save(m)
         return ", ".join(taken) or "nothing"
 
@@ -1321,8 +1544,12 @@ class Store:
         """What `carryover show` prints: each quarantine entry, its items, and for a change to
         the tool's JSON file the value `accept` would write (escaped, cut at SHOW_VALUE)."""
         out: List[str] = []
-        trusted = _read_json(os.path.join(self.trusted, self.spec.json_main)) \
-            if self.spec.json_main else None
+        trusted = None
+        if self.spec.json_main:
+            try:
+                trusted = _claude_object(os.path.join(self.trusted, self.spec.json_main))
+            except (_Unreadable, OSError):
+                pass  # shown without the old values
         for qid, c in self.entries():
             if qid.endswith(".accepted"):
                 continue
@@ -1395,8 +1622,10 @@ class Store:
                             stack.append(e.path)
             return n, b
         rows = [
-            (os.path.join(base, RUNS), "session folders; delete when no session runs: costs nothing"),
-            (os.path.join(base, TRASH), "being removed; delete when no session runs: costs nothing"),
+            (os.path.join(base, RUNS), "session folders; delete when no session runs: "
+             "you lose only the changes of a session that did not finish"),
+            (os.path.join(base, TRASH), "being removed; delete when no session runs: "
+             "you lose only the changes of a session that did not finish"),
             (self.qroot, "quarantine; delete: you lose copies you have not read"),
             (self.trusted, "the trusted copy; delete: sessions start with no instructions or settings "
                            "of yours, and you add or accept them again"),
@@ -1574,13 +1803,14 @@ def drop_record(base: str, run: str) -> List[str]:
     return _plain_finish(base, name)
 
 
-def _clean_runs(base: str, current: str, finish) -> List[str]:
+def _clean_runs(base: str, current: str, finish, msgs: Optional[List[str]] = None) -> List[str]:
     """Every run folder but the current one whose launcher no longer holds its lock is finished
     (`finish(name)`: read, then moved to trash and removed). A locked one is a live session and
     is left alone (parallel sessions). A session's record (RECORD) stays while its run folder
     does; when the folder is finished, the record is named in a NOTE and moved away. Trash is
-    emptied; what cannot be removed stays and is reported."""
-    msgs: List[str] = []
+    emptied; what cannot be removed stays and is reported. Messages are added to `msgs` as they
+    come, so none is lost when a later folder raises."""
+    msgs = [] if msgs is None else msgs
     runs = os.path.join(base, RUNS)
     with _runs_lock(base) as rfd:
         for n in sorted(os.listdir(rfd)):
@@ -1640,18 +1870,23 @@ def _clean_runs(base: str, current: str, finish) -> List[str]:
         os.close(tfd)
     if left:
         msgs.append(f"phiward launch: {left} old session folder(s) in {_esc(trash)} could not be "
-                    "removed (a file may be locked); remove them by hand")
+                    "removed (a file may be locked); remove them by hand. They can hold changes "
+                    "of a session that did not finish")
     return msgs
 
 
 # -- the project report -----------------------------------------------------------------------------
 
 SKIP = {".git"}  # objects are not walked; its control entries are (GIT_CONTROL_REPORT)
+# what git runs from when a paused rebase or cherry-pick goes on: `exec` lines, and a merge
+# strategy, which can name a program in the project. Reported, never read-only: a session's own
+# rebase writes them
+GIT_RUNS_LATER = ("rebase-merge/git-rebase-todo", "rebase-merge/strategy", "sequencer/opts")
 # the git control entries that run code or point git elsewhere: walked inside every `.git`, so a
 # repository the session made, or changed, is reported (a new
 # .git/config with core.fsmonitor runs when the operator's prompt calls `git status`)
 GIT_CONTROL_REPORT = ("config", "HEAD", "commondir", "gitdir", "hooks", "info", "modules",
-                      "worktrees")
+                      "worktrees") + GIT_RUNS_LATER
 INSTRUCTION_NAMES = {"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".cursorrules",
                      ".windsurfrules", "copilot-instructions.md"}
 RUNS_LATER_NAMES = {"Makefile", "makefile", "GNUmakefile", "package.json", "pyproject.toml",
@@ -1711,8 +1946,10 @@ def project_state(project: str, limit: int = 200_000, scan_limit: int = 2_000_00
                     else:
                         stack.append(r)
                 else:
+                    # GIT_RUNS_LATER are files, and the folder above one can be a link: never walked
                     stack += [f"{r}/{c}" for c in GIT_CONTROL_REPORT
-                              if os.path.isdir(os.path.join(project, r, c)) and
+                              if c not in GIT_RUNS_LATER and
+                              os.path.isdir(os.path.join(project, r, c)) and
                               not os.path.islink(os.path.join(project, r, c))]
                     for c in GIT_CONTROL_REPORT:
                         q = os.path.join(project, r, c)
@@ -1739,6 +1976,10 @@ def _rank(rel: str, entry: Optional[tuple] = None, project: str = "") -> int:
     if rel.startswith(".git/") or "/.git/" in rel or name == ".git":
         return 1  # git control files run code (hooks, fsmonitor) or point git elsewhere; a `.git`
         # file (`gitdir: ...`) points git at a folder the session chose
+    for g in GIT_RUNS_LATER:
+        if ("/" + rel).casefold().endswith("/" + g) and os.path.lexists(
+                os.path.join(project, rel[:-len(g)], "HEAD")):
+            return 1  # in a git folder of another name: each one has a HEAD
     if project and (name in ("config", "HEAD", "packed-refs", "commondir") or
                     rel.startswith("hooks/") or "/hooks/" in rel):
         if rel.startswith("hooks/"):
@@ -1857,7 +2098,8 @@ HELP = USAGE + """
 Commands:
   status            show the size of each carry-over folder (sessions, trash, quarantine,
                     the trusted copy, the kept transcripts) and what it costs to delete it
-  add PATH          put an instruction file or folder of your own into the trusted copy
+  add PATH          put an instruction file or folder of your own into the trusted copy (a
+                    settings.json that launch cannot use is refused, with the place in it)
   show              list the changes in quarantine, each with its ID and items
   accept ID [ITEM...]  keep a change from quarantine (all of it, or only the named items);
                     every later session starts with it
@@ -1874,6 +2116,15 @@ the tool's instructions or settings, the change goes to quarantine. Read it with
 keep it with `accept`. These commands are yours: run them in your own terminal, not through
 an agent tool.
 """
+
+
+def _say_lost(store: Store) -> None:
+    """`add` and `accept` save the record without these items, so no later start names them."""
+    if store.lost:
+        sys.stderr.write(f"phiward carryover: {_lost_note(store.lost)}\n")
+    if store.begun_again:
+        sys.stderr.write(f"phiward carryover: the trusted {store.spec.json_main} was missing: the "
+                         "keys you added to it before are gone. Add the ones you need again\n")
 
 
 def main(argv: List[str]) -> int:
@@ -1916,7 +2167,10 @@ def main(argv: List[str]) -> int:
             return 2
     try:
         if args[:1] == ["accept"] and len(args) >= 2:
-            done = store.accept(args[1], args[2:])
+            try:
+                done = store.accept(args[1], args[2:])
+            finally:  # also when a step after the record was saved fails
+                _say_lost(store)
             sys.stdout.write(f"accepted {len(done)} item(s); they are now the trusted state\n")
             return 0
         if args[:1] == ["add"] and len(args) in (2, 4) and (len(args) == 2 or args[2] == "--as"):
@@ -1933,6 +2187,7 @@ def main(argv: List[str]) -> int:
             # copied from the resolved path that was checked
             as_name = args[3] if len(args) == 4 else os.path.basename(src)
             name = store.add(os.path.realpath(src), as_name)
+            _say_lost(store)
             if store.spec.json_main and as_name == store.spec.json_main:
                 sys.stdout.write(f"added these keys of {as_name} to the trusted copy: {name}. "
                                  "Every later session starts with them; the `env` and header "

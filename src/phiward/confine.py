@@ -160,11 +160,22 @@ _USER_SERVICES = ("com.apple.system.opendirectoryd.libinfo",
                   "com.apple.system.opendirectoryd.membership")
 
 
+# what Claude Code reads from a folder, besides its settings folder: instructions (CLAUDE.md
+# and CLAUDE.local.md at launch and on demand below the working folder, AGENTS.md when there is
+# no CLAUDE.md) and project MCP servers. A gateway command may not write them in a write place
+CLAUDE_READS = (".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json")
+# and what git reads from a folder (a `.git` folder, or a `.git` file that names one): its config
+# and hooks run commands when git merely looks at the folder (`git status`, a shell prompt, an
+# editor). A gateway command may not write any of them; a copy or a pull delivers none
+GATEWAY_READ_ONLY = CLAUDE_READS + (".git",)
+
+
 def seatbelt_gateway_profile(writable: Sequence[str], patterns: Sequence[str], net: bool,
                              deny_read: Sequence[str] = (), socket: str = "",
-                             allow_read: Sequence[str] = ()) -> str:
+                             allow_read: Sequence[str] = (), lookups: bool = False) -> str:
     """`socket`: no network at all except a connection to that one unix socket (the operator's
-    shared SSH connection); `net` is then ignored."""
+    shared SSH connection); `net` is then ignored. `lookups`: no network at all, but user and
+    group lookups (`ssh -G` asked by the broker)."""
     # the places as resolved; a pattern rule matches the resolved path of each write, so a link
     # under a pattern does not carry a write elsewhere
     allow = [f"(subpath {_sb_str(w)})" for w in gateway_places(writable, [])]
@@ -172,9 +183,12 @@ def seatbelt_gateway_profile(writable: Sequence[str], patterns: Sequence[str], n
     allow += [f"(literal {_sb_str(d)})" for d in _DEVICES]
     profile = "(version 1)(allow default)"
     profile += "(deny file-write* (require-not (require-any " + " ".join(allow) + ")))"
-    # no write to any Claude Code settings, even inside a write place: a write place may hold a
-    # project, and its settings can turn the guards off
-    profile += '(deny file-write* (regex #"/\\.claude(/.*)?$"))'
+    # no write to Claude Code's settings, instructions or MCP servers, or to a `.git`, even
+    # inside a write place, at any depth, made before or not: a write place may hold a project,
+    # and Claude Code and git read them from a folder (settings can turn the guards off; git
+    # runs what its config and hooks name)
+    names = "|".join(re.escape(n) for n in GATEWAY_READ_ONLY)
+    profile += f'(deny file-write* (regex #"/({names})(/.*)?$"))'
     if deny_read:
         profile += "(deny file-read* file-write* " + " ".join(
             f"(subpath {_sb_str(p)})" for p in _spellings(list(deny_read))) + ")"
@@ -189,11 +203,14 @@ def seatbelt_gateway_profile(writable: Sequence[str], patterns: Sequence[str], n
     profile += "(deny file-mount)(deny job-creation)"
     profile += "(deny signal (require-not (target same-sandbox)))"
     profile += "(deny process-info* (require-not (target same-sandbox)))"
-    if socket:
-        # connecting needs only network-outbound: no file right on the socket, so a request
-        # cannot remove or replace the operator's socket
+    if socket or lookups:
         profile += "(allow mach-lookup " + " ".join(
             f"(global-name {_sb_str(m)})" for m in _USER_SERVICES) + ")"
+    if lookups:
+        profile += "(deny network*)"
+    elif socket:
+        # connecting needs only network-outbound: no file right on the socket, so a request
+        # cannot remove or replace the operator's socket
         profile += "(deny network*)"
         profile += "(allow network-outbound " + " ".join(
             f"(remote unix-socket (path-literal {_sb_str(p)}))" for p in _spellings([socket])) + ")"
@@ -254,13 +271,16 @@ def bwrap_gateway_args(writable: Sequence[str], patterns: Sequence[str], net: bo
                        deny_read: Sequence[str] = (), socket: str = "",
                        allow_read: Sequence[str] = (),
                        checks: Optional[List[Tuple[str, str, str, str]]] = None,
-                       places: Optional[Sequence[str]] = None) -> List[str]:
+                       places: Optional[Sequence[str]] = None,
+                       lookups: bool = False,
+                       binds: Sequence[Tuple[str, str]] = ()) -> List[str]:
     """`fds` maps each place to a descriptor from open_place; each place is bound from its
     descriptor (/proc/self/fd/N), never by its path. `places`: the places the caller listed
     (and opened), so they are listed once; else gateway_places. `checks`, when given, gets one
     (destination, kind, source, place) for each bind with a host source: kind `w` a place, `r`
-    read only; `place` is the place a `.claude` folder is in. The helper checks each one inside
-    before the command runs."""
+    read only; `place` is the place an entry of GATEWAY_READ_ONLY is in. The helper checks each one
+    inside before the command runs. `lookups`: no network and no unix socket at all (seccomp);
+    user lookups come from the files in `binds` ((source, destination) pairs, read only)."""
     found: List[Tuple[str, str, str, str]] = [] if checks is None else checks
     args = ["--ro-bind", "/", "/"] + _BWRAP_BASE + [
         "--unshare-ipc", "--new-session"]
@@ -283,13 +303,18 @@ def bwrap_gateway_args(writable: Sequence[str], patterns: Sequence[str], net: bo
         src = f"/proc/self/fd/{fds[w]}" if fds and w in fds else w
         args += ["--bind", src, w]
         found.append((w, "w", w, ""))
-    # Claude Code settings inside a write place stay read-only; a new one can
-    # still be made in a write place that has none (docs/threat-model.md)
+    # what Claude Code and git read from a folder, directly in a write place, stays read-only;
+    # a new one, or one deeper down, can still be made (docs/threat-model.md). A `.git` may be a
+    # folder or a file (`gitdir: ...`)
     for w in places:
-        c = os.path.join(w, ".claude")
-        if os.path.isdir(c) and not os.path.islink(c):
-            args += ["--ro-bind", c, c]
-            found.append((c, "r", c, w))
+        for name in GATEWAY_READ_ONLY:
+            c = os.path.join(w, name)
+            if os.path.islink(c):
+                continue
+            if (os.path.isdir(c) if name == ".claude" else
+                    os.path.isfile(c) or (name == ".git" and os.path.isdir(c))):
+                args += ["--ro-bind", c, c]
+                found.append((c, "r", c, w))
     # what the command may not read (credentials, traces): masked last, over every bind, each at
     # its real place (bubblewrap cannot make a mount point through a link: /var/run -> /run)
     masked: List[str] = []
@@ -310,6 +335,9 @@ def bwrap_gateway_args(writable: Sequence[str], patterns: Sequence[str], net: bo
         if os.path.isfile(real) and not any(real == h or real.startswith(h + "/") for h in hidden):
             args += ["--ro-bind", real, _mount_point(p)]
             found.append((_mount_point(p), "r", real, ""))
+    for src, dest in binds:
+        args += ["--ro-bind", src, dest]
+        found.append((dest, "r", src, ""))
     if socket:
         # every other socket that has a path (an SSH agent's, X11's, another shared
         # connection's) is masked: a read-only bind does not stop a connect;
@@ -320,7 +348,7 @@ def bwrap_gateway_args(writable: Sequence[str], patterns: Sequence[str], net: bo
                 args += ["--ro-bind", "/dev/null", s]
         args += ["--bind", socket, LINUX_SOCKET, "--unshare-net"]
         found.append((LINUX_SOCKET, "r", socket, ""))
-    elif not net:
+    elif lookups or not net:
         args.append("--unshare-net")
     return args
 
@@ -393,6 +421,8 @@ _DENY = {  # name: (x86_64, aarch64)
     "mount_setattr": (442, 442), "bpf": (321, 280), "perf_event_open": (298, 241),
     "userfaultfd": (323, 282), "keyctl": (250, 219), "add_key": (248, 217),
     "request_key": (249, 218),
+    # a copy of another process's descriptor (ssh's output, for a `Match exec` it runs)
+    "pidfd_getfd": (438, 438),
 }
 _SOCKET = (41, 198)
 _CLONE3 = (435, 435)
@@ -784,17 +814,21 @@ NO_BACKEND = ("no confinement backend on this system (needs macOS sandbox-exec, 
 
 def gateway_command(argv: Sequence[str], writable: Sequence[str], patterns: Sequence[str],
                     net: bool = False, deny_read: Sequence[str] = (),
-                    socket: str = "", allow_read: Sequence[str] = ()) -> Tuple[List[str], List[int]]:
+                    socket: str = "", allow_read: Sequence[str] = (),
+                    lookups: bool = False,
+                    binds: Sequence[Tuple[str, str]] = ()) -> Tuple[List[str], List[int]]:
     """`argv` wrapped so that it writes only to `writable` (and pattern matches), with no
     network unless `net`, and the file descriptors that must stay open for it (Linux: the
     seccomp program). The caller closes the descriptors after the process starts, and calls
     `release_profile` with the argv once the process has ended (macOS: the profile's file).
     `socket` is a resolved path (remote.shared_socket gives one): a link in it stops the
-    request."""
+    request. `lookups`: no network, but user and group lookups (`ssh -G` asked by the broker):
+    macOS asks the directory service; Linux allows no unix socket and reads the passwd, group
+    and nsswitch files in `binds` ((source, destination) pairs, bound read only)."""
     b = backend()
     if b == "seatbelt":
         path = write_profile(seatbelt_gateway_profile(writable, patterns, net, deny_read,
-                                                      socket, allow_read))
+                                                      socket, allow_read, lookups))
         return [SANDBOX_EXEC, "-f", path] + list(argv), []
     bwrap = system_bwrap() if b == "bwrap" else None
     if bwrap:
@@ -809,7 +843,7 @@ def gateway_command(argv: Sequence[str], writable: Sequence[str], patterns: Sequ
             for p in places:
                 fds[p] = open_place(p)
             bw = bwrap_gateway_args(writable, patterns, net, fds, deny_read, socket, allow_read,
-                                    checks, places)
+                                    checks, places, lookups, binds)
             entries = []
             for dest, kind, src, place in checks:
                 # each identity from the name bwrap binds, a link not followed

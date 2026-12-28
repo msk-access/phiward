@@ -224,7 +224,9 @@ def test_a_real_launcher_is_trusted_while_it_runs(t, monkeypatch):
     # the launcher as a file, as an installed phiward has it (Python with `-m phiward` never
     # counts: test_v2_attacks); the fixture's folder is on the PATH phiward trusts
     launcher = t / "bin" / "phiward"
-    launcher.write_text(f"#!/bin/sh\nPYTHONPATH={SRC} exec {sys.executable} -m phiward \"$@\"\n")
+    # PYTHONPATH keeps what it held: the test's child helper (conftest's CHILD_SITE)
+    launcher.write_text(f"#!/bin/sh\nPYTHONPATH={SRC}${{PYTHONPATH:+:$PYTHONPATH}} "
+                        f"exec {sys.executable} -m phiward \"$@\"\n")
     launcher.chmod(0o755)
     cmd = [str(launcher), "launch", "--entry", "0123456789abcdef", "--",
            sys.executable, "-I", SERVER]
@@ -243,8 +245,8 @@ def test_a_real_launcher_is_trusted_while_it_runs(t, monkeypatch):
     finally:
         p.stdin.close()
         p.wait(timeout=60)
-    deadline = time.time() + 10
-    while record.exists() and time.time() < deadline:
+    deadline = time.monotonic() + 10
+    while record.exists() and time.monotonic() < deadline:
         time.sleep(0.1)
     assert not record.exists()
     assert _hook(t)[0] == 2

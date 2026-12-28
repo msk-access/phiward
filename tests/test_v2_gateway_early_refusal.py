@@ -77,7 +77,7 @@ def test_a_code_refuses_the_request_at_claim(tree, tmp_path, monkeypatch, code, 
     folder = spool.path
     assert not os.path.exists(os.path.join(folder, f"job-{rid}.json"))
     with open(os.path.join(folder, f"done-{rid}.json"), encoding="utf-8") as fh:
-        assert json.load(fh) == {"exit": 3}
+        assert json.load(fh) == {"v": 1, "exit": 3}
     with open(os.path.join(folder, f"out-{rid}.log"), encoding="utf-8") as fh:
         line = fh.read()
     assert line.startswith("refused: the gateway cannot run on this host")

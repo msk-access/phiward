@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from phiward import config, pin, setup_cmd
+from helpers import stub_wiring
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 PACK = config.COMMAND_PRESETS["genomics"]
@@ -45,9 +46,9 @@ def _bin(home, names, name="tools"):
 def mac(tree, home, monkeypatch):
     """setup as on macOS (no machine rows), with the pin step and the wiring stubbed."""
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(setup_cmd, "wire", lambda b="": True)  # never the real install
-    monkeypatch.setattr(pin, "describe", lambda cfg, env: [])
-    monkeypatch.setattr(pin, "write_pins", lambda cfg, env=None, approve=True: None)
+    stub_wiring(monkeypatch)  # never the real install
+    monkeypatch.setattr(pin, "describe", lambda cfg, env, records=None: [])
+    monkeypatch.setattr(pin, "write_pins", lambda cfg, env=None, approve=True, programs=None, **k: None)
     return home
 
 
@@ -86,7 +87,8 @@ def test_setup_keeps_only_the_programs_it_finds_and_names_the_rest(mac, monkeypa
     assert "Written:" in text, text
     assert _commands(path) == [["wc", "ls"]], text  # in the pack's order
     assert "Left out of @genomics" in text and "samtools" in text, text
-    assert "the broker will not run them" in text and "Now: wc, ls" in text, text
+    flat = " ".join(text.split())  # setup wraps its text at 80 columns
+    assert "the broker will not run them" in flat and "Now: wc, ls" in text, text
 
 
 def test_setup_keeps_the_pack_name_when_every_program_is_found(mac, monkeypatch):
@@ -130,7 +132,7 @@ def test_a_program_in_a_folder_others_can_write_is_not_found(mac, monkeypatch, m
 def test_the_no_gateway_path_also_keeps_only_what_it_finds(tree, home, monkeypatch):
     from test_v2_setup_rows import _rows
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(setup_cmd, "wire", lambda b="": True)
+    stub_wiring(monkeypatch)  # never the real install
     _rows(monkeypatch, gateway="no")
     b = _bin(home, ["wc"])
     monkeypatch.setenv("PATH", str(b))
@@ -142,7 +144,7 @@ def test_the_no_gateway_path_also_keeps_only_what_it_finds(tree, home, monkeypat
 def _no_gateway_linux(home, monkeypatch, names):
     from test_v2_setup_rows import _rows
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(setup_cmd, "wire", lambda b="": True)
+    stub_wiring(monkeypatch)  # never the real install
     _rows(monkeypatch, gateway="no")
     monkeypatch.setenv("PATH", str(_bin(home, names)))
 
@@ -217,7 +219,7 @@ def test_the_running_brokers_path_decides(mac, monkeypatch):
     b = _bin(mac, ["wc"])
     other = _bin(mac, ["ls"], name="other")
     monkeypatch.setenv("PATH", str(other))  # this terminal has ls; the broker that runs has wc
-    monkeypatch.setattr(broker, "read_status", lambda spool=None: {"path": str(b)})
+    monkeypatch.setattr(broker, "_serving", lambda spool: ("here", {"path_written": str(b)}))
     text, path = _dialogue(mac, _real_data(mac))
     assert _commands(path) == [["wc"]], text
 

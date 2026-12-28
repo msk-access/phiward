@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -42,13 +43,39 @@ CONFINE_WHY = _self_test()
 # the Linux container have bubblewrap but no socat, so the socat offer (PR 6d) would add a
 # question there; it is tested in-process (test_v2_setup_socat). setup_cmd imports `machine`
 # inside its function, so the change is seen at call time.
-SETUP_LAUNCH = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
+# The child is a new interpreter, so conftest's patches do not reach it. It gets no download
+# here. As every child of a test, it sees the made-up HOME as the account's home folder
+# (conftest's `_children_never_see_the_real_home`) and a PATH with no `claude` on it
+# (conftest's `_without_real_claude`): it runs no real `claude` and changes no real folder.
+SETUP_LAUNCH = ("import os, sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
                 "import phiward.machine as m; m.socat = lambda *a, **k: None; "
+                "import phiward.claude_env as ce; "
+                "ce._urlopen = lambda *a, **k: (_ for _ in ()).throw(OSError('FAKE: no network')); "
                 "from phiward.cli import main; sys.exit(main())")
 # setup's fix-only question (PR 6e), asked on Linux when a user config exists: the pty drivers
 # answer "n" to it (they drive the whole dialogue); it is tested in-process
 # (test_v2_setup_fix_only)
-FIX_ONLY_Q = b"only fix this machine and wire Claude Code?"
+FIX_ONLY_Q = b"only fix this machine?"
+
+
+def stub_wiring(monkeypatch, seen=None, ok=True):
+    """setup's Wiring step without the real install: a made-up screen (one line) and a write
+    that says `ok`. `seen` gets, for each write (a yes), the sandbox-bin its screen was read
+    with. The question is real: a test answers it ("y" writes; Enter is No)."""
+    from phiward import install, setup_cmd
+    last = [""]
+
+    def preview(sandbox_bin=""):
+        last[0] = sandbox_bin
+        return install.Preview("/FAKE-home/.claude/settings.json", {}, "", ["+ 3 hooks (FAKE)"],
+                               [], ["--- FAKE (now)\n", "+++ FAKE (new)\n"], [])
+
+    def wire(pv):
+        if seen is not None:
+            seen.append(last[0])
+        return ok
+    monkeypatch.setattr(setup_cmd, "preview_wiring", preview)
+    monkeypatch.setattr(setup_cmd, "wire", wire)
 
 
 def answer(seen: bytes, left: list, fix_only_asked: int) -> "tuple":
@@ -146,7 +173,7 @@ def launcher_by_path(monkeypatch, module, exe):
     monkeypatch.setattr(module, "PHIWARD", str(exe), raising=False)  # for entries made in a test
 
 
-def installed_site(tree, scripts=("phiward", "agent-guards"), package=True):
+def installed_site(tree, scripts=("phiward",), package=True):
     """A made-up installed phiward: site-packages/phiward, its record (with package files, unless
     `package` is false: an editable install), and its bin/ scripts. (record, package, launcher)"""
     site = tree / "inst" / "lib" / "python3" / "site-packages"
@@ -175,12 +202,33 @@ def confinement(project, home, roots, patterns, guard=(), env=None, hidden=(), u
     return (True, "") if r is None else (False, f"{r.text}; to fix it: {r.step}")
 
 
+def write_denied(body, place):
+    """Whether a denyWrite entry of the wiring `body` is `place` or a folder above it (install
+    writes no entry inside another one), with `~/` read as the test's HOME."""
+    home = os.environ["HOME"]
+    deny = [os.path.join(home, x[2:]) if x.startswith("~/") else x
+            for x in body["sandbox"]["filesystem"]["denyWrite"]]
+    return any(place == d or place.startswith(d.rstrip("/") + "/") for d in deny)
+
+
 def write_file(p, mode=0o644, text="x = 1\n"):
     """A file at `p` (its folders made) with `text` and `mode`."""
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(text)
     os.chmod(p, mode)
     return p
+
+
+def wait_until(cond, seconds=60):
+    """Whether `cond()` holds within `seconds`, checked every 0.05 s. The deadline is on the
+    monotonic clock, which a change of the wall clock does not move, and `cond` is checked once
+    more after it: a wait that a sleep of the machine (a paused VM) outlasted still looks."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return bool(cond())
 
 
 def ready_line(proc, word="READY", seconds=60):

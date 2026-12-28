@@ -31,6 +31,7 @@ subject identifiers) does not change the exit status. It checks that:
 - the permission deny rules for protected and hidden paths are there;
 - Claude Code's sandbox confines the shell (on Linux, bubblewrap and socat are installed);
 - the broker is running, with the same phiward version as `doctor` (restart it after an upgrade).
+- the phiward plugin, when enabled, has an installed copy, and the Claude Code that doctor can read is 2.1.295 or newer.
 
 For a script or a status page, `phiward doctor --json` gives the same checks as one JSON object
 with the same exit status ([cli.md](cli.md#phiward-doctor)).
@@ -45,7 +46,7 @@ because the hook then refuses shell commands other than gateway calls.
 |---|---|---|
 | `claude -p` in a script, cron job or LaunchAgent, on your machine | `(cd ~ && phiward install claude --user --write)` and the broker service, as for interactive use. **Never `--bare`.** | The same as an interactive session (Mode A). A refusal holds in every permission mode, `bypassPermissions` and `dontAsk` included. |
 | An Agent SDK app (Python, TypeScript) on your machine | Leave `settingSources` at its default, or pass `settings` from `phiward install claude --json` (below). Add the callback below as a second check. | Mode A, as above. |
-| The agent reads untrusted input (web pages, other people's files) | Run it under Mode B: `phiward launch --tool claude --report ~/phiward-runs/run.json -- claude -p "..."`. Read the report. | The whole tool in phiward's kernel profile. |
+| The agent reads untrusted input (web pages, other people's files) | Run it under Mode B with a report ([Mode B with nobody watching](#mode-b-with-nobody-watching)). Read the report. | The whole tool in phiward's kernel profile. |
 | Subagents, an orchestrator with workers | Nothing extra. Hooks, the sandbox and deny rules apply to a subagent's tool calls too. | As for the session that started them. |
 | A scheduled agent that uses HPC | The shared SSH connection must be open, and your Kerberos ticket valid, when it runs. | `run --remote` is refused (fails closed) when they have expired. |
 
@@ -192,20 +193,29 @@ phiward: keep protected data out of them, or reach it through the gateway (`phiw
 ## Mode B with nobody watching
 
 ```bash
+rm -f ~/phiward-runs/run.json || exit 1
 phiward launch --tool claude --report ~/phiward-runs/run.json -- claude -p "count the reads per sample"
 ```
 
 `launch` passes the arguments after `--` to the tool and needs no terminal. Give the tool its login
 in `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` (the agent can read it).
 
-`--report` writes a JSON file whenever `launch` ends, also when nothing could run. A report that
-says `needs_review: true` is written before the tool starts, so a crash or a signal leaves one too.
+`--report` writes a JSON file when `launch` ends, also when nothing could run. Some ends write
+none: `launch` refuses before it can check the report's place (the place is refused, or
+`CLAUDE_CONFIG_DIR` is a relative path or has a `..` part; the exit status is 2), `launch` does
+not start, crashes or is killed before the tool starts, or the file cannot be written. A report
+an earlier run left at that path would then look like this run's. So remove it before each run, and stop when that fails
+(`rm -f ... || exit 1`, as above), or give each run a new path. Runs that may overlap each need a
+path of their own: removing the file does not keep two runs that share a path apart. No report
+after the run means this run wrote none: stop, and read what `launch` printed. A report that says
+`needs_review: true` is written before the tool starts, so a crash or a signal after that leaves one
+too.
 Give a file path outside every place the session can write (the project, the spool, the temp folder,
 `~/.phiward`, in any spelling). It must not be a file that controls the guards (phiward's config or
 code, Claude Code's settings, a hidden credential). Otherwise nothing runs. The file is written new
-and moved into place, so nothing the session left at that path is opened. When the place is refused,
-nothing is written. For `launch` inside `launch` it is written with `exit: null` before the tool
-takes over the process (the outer `launch` reports the run). It holds:
+and moved into place, so nothing the session left at that path is opened. For `launch` inside
+`launch` it is written with `exit: null` before the tool takes over the process (the outer `launch`
+reports the run). It holds:
 
 - `exit`: the tool's exit status;
 - `ran`: whether the tool started;
@@ -219,7 +229,9 @@ takes over the process (the outer `launch` reports the run). It holds:
 - `git_control_changed`: the git control files that changed (Linux);
 - `notes`: every line `launch` printed at the end.
 
-A script should stop, and a person should read the notes, when `needs_review` is true. Accept
+A script should stop, and a person should read the notes, when `launch` exits with a status other
+than 0 or when `needs_review` is true. A tool that fails without changing a flagged file leaves
+`needs_review: false`, so check the exit status too; the report still has the details. Accept
 nothing from quarantine without reading it (`phiward carryover show`).
 
 ## Risks that grow when nobody watches
@@ -231,8 +243,8 @@ nothing from quarantine without reading it (`phiward carryover show`).
   happen. phiward still keeps it from reading protected data, but what it can read it can send: the
   network is open by default. In Mode A, `[network] limit` keeps shell commands to the hosts you
   list ([configuration.md](configuration.md)); the WebFetch tool and MCP servers stay open. In
-  Mode B, `phiward launch`'s proxy refuses this machine and private addresses; public hosts stay
-  open.
+  Mode B, `phiward launch`'s proxy refuses this machine and private addresses, and with
+  `[network] limit` every host you have not listed; without it, public hosts stay open.
 - **Masked output is still content.** Gateway output hides names and identifiers, not other
   content. Write the gateway commands an agent may run so that they print counts and summaries,
   and limit them with `[broker] commands`.

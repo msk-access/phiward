@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import Callable, Dict, List, Optional, Sequence, TextIO, Tuple
 
-from phiward import config, paths, pathid, safeio
+from phiward import config, confine, paths, pathid, safeio
 from phiward.sanitize import Sanitizer, SanitizerError
 
 USAGE = "usage: phiward copy [--dry-run] SRC... DST\n"
@@ -87,8 +87,9 @@ def dest_place(dst: str, cwd: str, cfg: config.Config) -> "Tuple[str, str]":
     copy out of it), and not where your tools load code later or that holds a names, pack or
     phiward file."""
     d = os.path.normpath(os.path.join(cwd, os.path.expanduser(dst)))
-    if any(pathid.fold(c) == ".claude" or c.lower() == ".claude" for c in d.split("/")):
-        return d, "the destination is in a .claude folder (Claude Code loads settings from there)"
+    if any(_read_later(c) for c in d.split("/")):
+        return d, ("the destination is or is in a file or folder that Claude Code or git reads "
+                   "(.claude, CLAUDE.md, CLAUDE.local.md, AGENTS.md, .mcp.json, .git)")
     while not os.path.isdir(d) or os.path.islink(d):
         if os.path.islink(d):
             return d, "the destination is reached through a link; name the real folder"
@@ -125,28 +126,72 @@ def dest_place(dst: str, cwd: str, cfg: config.Config) -> "Tuple[str, str]":
     return real, ""
 
 
+# what Claude Code and git read from a folder (confine.GATEWAY_READ_ONLY), folded
+_READ_LATER = {n.casefold() for n in confine.GATEWAY_READ_ONLY}
+
+
+def _read_later(name: str) -> bool:
+    """Whether the entry name `name` is one of GATEWAY_READ_ONLY in any letter case, also as
+    the volume may fold it (APFS folds U+017F to s)."""
+    return name.casefold() in _READ_LATER or pathid.fold(name) in _READ_LATER
+
+
+READ_LATER_WHY = ("a source is or holds a file or folder that Claude Code or git reads (.claude, "
+                  "CLAUDE.md, CLAUDE.local.md, AGENTS.md, .mcp.json, .git); copy without it")
+
+
+def _judged_parts(path: str) -> List[str]:
+    """The parts of `path` that decide whether a copy source is what Claude Code or git reads:
+    all of them, except a `.claude` that holds Claude Code's worktrees (`.claude/worktrees/NAME`
+    and below: a project checked out there is not Claude Code's folder)."""
+    parts = path.split("/")
+    return [p for i, p in enumerate(parts)
+            if not (_read_later(p) and p.casefold() == ".claude" and i + 2 < len(parts)
+                    and parts[i + 1].casefold() == "worktrees")]
+
+
+def push_source_reads_later(spec: str, resolved: str, cwd: str) -> bool:
+    """Whether the push source `spec` (resolved, once, to `resolved`) is or is inside what Claude
+    Code or git reads, in any letter case: a part of its path as written or as resolved, except
+    the `.claude` above Claude Code's worktrees; or a `.git` anywhere (a folder inside one is
+    git's, never a project)."""
+    given = os.path.normpath(os.path.join(cwd, os.path.expanduser(spec)))
+    return any(_read_later(p) for p in _judged_parts(given) + _judged_parts(resolved)) or \
+        any(pathid.fold(p.casefold()) == ".git" for p in resolved.split("/"))
+
+
 def holds_claude(srcs: Sequence[str], cwd: str, limit: int = 200000) -> str:
-    """Why a copy source cannot be copied as it is, or "": it is or holds a `.claude` folder in
-    any letter case (rsync's exclude matches one spelling only), or it cannot be checked (a
-    folder that cannot be read, or one with more entries than `limit`)."""
+    """Why a copy source cannot be copied as it is, or "": it is or holds what Claude Code or
+    git reads from a folder (GATEWAY_READ_ONLY: `.claude`, CLAUDE.md, `.git`, ...) in any letter
+    case (rsync's exclude matches one spelling only), or is inside one, also when written as its
+    contents (`.git/.`) or reached through a link (the `.claude` above Claude Code's worktrees
+    does not count); or it cannot be checked (a folder that cannot be read, or one with more
+    entries than `limit`)."""
+    why = READ_LATER_WHY
     seen = 0
     for src in srcs:
-        stack = [os.path.join(cwd, os.path.expanduser(src))]
+        full = os.path.join(cwd, os.path.expanduser(src))
+        # every part of the path as given and as resolved (but the `.claude` above Claude
+        # Code's worktrees, as for a push): `.git/.` names the folder's contents, and a link
+        # with another name may lead into one
+        if any(_read_later(p) for x in (os.path.normpath(full), os.path.realpath(full))
+               for p in _judged_parts(x)):
+            return why
+        stack = [full]
         while stack:
             a = stack.pop()
             seen += 1
             if seen > limit:
                 return (f"a source holds more than {limit} entries, so it cannot be checked for "
-                        ".claude folders; copy smaller parts")
-            if os.path.basename(a.rstrip("/")).casefold() == ".claude":
-                return ("a source is or holds a .claude folder (Claude Code loads settings from "
-                        "it); copy without it")
+                        "files Claude Code or git reads; copy smaller parts")
+            if _read_later(os.path.basename(a.rstrip("/"))):
+                return why
             if os.path.isdir(a) and not os.path.islink(a):
                 try:
                     stack += [os.path.join(a, n) for n in os.listdir(a)]
                 except OSError:
                     return ("a source folder cannot be read, so it cannot be checked for "
-                            ".claude folders")
+                            "files Claude Code or git reads")
     return ""
 
 
@@ -268,10 +313,9 @@ def plan(args: Sequence[str], cwd: str, cfg: config.Config) -> Optional[str]:
     if _is_remote(dst):
         # what a push puts on the cluster is masked in remote output only under [remote] roots
         m = _REMOTE.fullmatch(dst)
-        where = os.path.normpath(m.group(2)) if m else ""
-        if not any(where == r or where.startswith(r.rstrip("/") + "/") for r in cfg.remote_roots):
-            return ("the destination is not under [remote] roots of the user config (what lands "
-                    "there would not be masked)")
+        if not m or not config.remote_root_for(cfg, m.group(1), os.path.normpath(m.group(2))):
+            return ("the destination is not under [remote] roots of the user config for that "
+                    "host (what lands there would not be masked)")
     return None
 
 
@@ -294,10 +338,13 @@ def rsync_command(args: Sequence[str], dry_run: bool) -> Optional[List[str]]:
     rsync = system_program("rsync")
     if rsync is None:
         return None
-    # a `.claude` folder is never copied: Claude Code loads settings and hooks from it
+    # what Claude Code or git reads from a folder is never copied (holds_claude refuses it
+    # first; these excludes match one spelling only)
     # existing files are kept, never replaced (an agent could replace a script the operator runs)
     # files, folders and times only: no modes (an existing folder's mode stays), no links
-    return [rsync, "-rt", "--ignore-existing", "--exclude=.claude/"] + \
+    return [rsync, "-rt", "--ignore-existing"] + \
+        [f"--exclude={n}/" if n == ".claude" else f"--exclude={n}"
+         for n in confine.GATEWAY_READ_ONLY] + \
         (["--dry-run"] if dry_run else []) + ["--"] + list(args)
 
 
@@ -344,7 +391,12 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
     if why:
         out.write(f"copy refused: {why}\n")
         return 2
-    why = plan(args, cwd, cfg)
+    from phiward import confine
+    try:
+        why = plan(args, cwd, cfg)
+    except confine.ConfineError as exc:  # the hidden list cannot be built (hidden.RecordError)
+        out.write(f"copy refused: {exc}\n")
+        return 3
     if why:
         out.write(f"copy refused: {why}\n")
         return 2
@@ -372,7 +424,7 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
         cmd = rsync_command(args, dry_run)
         if cmd is None:
             if any(os.path.isdir(os.path.join(cwd, os.path.expanduser(a))) for a in srcs):
-                # only rsync leaves `.claude` folders out
+                # a folder's entries are checked (holds_claude) and left out by rsync's excludes
                 out.write("copy refused: rsync is not installed; a folder is copied only with "
                           "rsync (install it, or copy single files)\n")
                 return 2
@@ -406,6 +458,9 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
         steps = ([(mkdir, "copy (make the folder)")] if mkdir else []) + \
             [(cmd, "copy (dry run, nothing copied)" if dry_run else "copy")]
         for step, label in steps:
+            if cancelled():  # cancelled while a step ran: the next one does not start
+                out.write("copy stopped: cancelled\n")
+                return 130
             code = run.run_confined(step, cfg, san, [place], False, out, label=label, env=env,
                                     cwd=cwd, cancelled=cancelled,
                                     deny_read=run.gateway_hidden(cfg))
@@ -418,6 +473,11 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
     except Exception as exc:  # noqa: BLE001 - never print a traceback (it can name paths)
         out.write(f"copy failed ({type(exc).__name__})\n")
         return 3
+
+
+# what the counts of a push leave out
+NOT_SENT = ("links, special files, files with a second name, login files, what Claude Code or "
+            "git reads, and names starting with . at the top are not sent")
 
 
 def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sanitizer,
@@ -433,6 +493,24 @@ def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sani
     # resolved once, here, and checked here: plan()'s check came earlier, and a link put on a
     # path since then must not change what is sent
     sources = rmt.resolve(srcs, cwd)
+    # judged on the path just resolved, which the push then opens without following a link: a
+    # source that is or is inside what Claude Code or git reads is refused, as a local copy
+    # refuses it; such names inside a folder are left out as it is sent (remote.never_sent)
+    if any(push_source_reads_later(spec, s.path, cwd) for spec, s in zip(srcs, sources)):
+        out.write(f"copy refused: {READ_LATER_WHY}\n")
+        return 2
+    # a folder given as its contents (`sub/.ssh/`) lands without its own name, so the name the
+    # walk would judge never reaches it: judge it here, as written and as resolved (a link named
+    # `.ssh`), and only it (`~/.julia/dev/PKG/` is pushed)
+    login = next((n for spec, s in zip(srcs, sources) if not s.top
+                  for n in (os.path.basename(os.path.normpath(
+                      os.path.join(cwd, os.path.expanduser(spec)))), os.path.basename(s.path))
+                  if rmt.never_sent(n)), "")
+    if login:
+        out.write(f"copy refused: a source is the login folder {login} given as its contents, so "
+                  "its files would land as that folder's own; push the "
+                  "files you need by name, or copy them into a folder with another name first\n")
+        return 2
     hidden = paths.ProtectedSet(run.gateway_hidden(cfg), [])
     if any(hidden.relation(s.path) in (paths.INSIDE, paths.ABOVE) for s in sources):
         out.write("copy refused: a source is or holds a credential or a trace that no copy may "
@@ -452,8 +530,7 @@ def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sani
         return 2
     if dry_run:
         out.write(f"copy (dry run): would send files={counts.files} folders={counts.folders} "
-                  f"skipped={counts.skipped} (links, special files and files with a second "
-                  "name are not sent)\n")
+                  f"skipped={counts.skipped} ({NOT_SENT})\n")
         return 0
     rt, why = rmt.route(cfg, host)
     if rt is None:
@@ -468,7 +545,7 @@ def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sani
                             stdin_feed=rmt.feeder(sources, limit, sent))
     if code == 0:
         out.write(f"copy sent: files={sent.files} folders={sent.folders} "
-                  f"skipped={sent.skipped}\n")
+                  f"skipped={sent.skipped} ({NOT_SENT})\n")
     else:
         out.write("copy failed: nothing is known to have arrived (see the line above)\n")
     return code
@@ -482,7 +559,6 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
     at its destination inside a protected path, reads no credential, and has no network at
     all. Only the system
     ssh touches the socket."""
-    import shutil
     import tempfile
     from phiward import confine, run, remote as rmt
     dest = os.path.normpath(os.path.join(cwd, os.path.expanduser(dst)))
@@ -498,12 +574,17 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
         out.write(f"copy refused: {why}\n")
         return 2
     run.add_remote_roots(san, cfg)
-    os.makedirs(cfg.cache_dir, mode=0o700, exist_ok=True)
     code = 0
     for spec in remote_srcs:
+        if cancelled():  # the client left: no next source is fetched
+            return 130
         m = _REMOTE.fullmatch(spec)
         assert m is not None
-        scratch = tempfile.mkdtemp(prefix="pull-", dir=cfg.cache_dir)
+        try:
+            scratch = tempfile.mkdtemp(prefix="pull-", dir=run.scratch_root())
+        except OSError:  # no broker's scratch folder: nothing starts
+            out.write("copy failed: the command could not start\n")
+            return 127
         argv: List[str] = []
         try:
             argv, fds = confine.gateway_command(
@@ -511,13 +592,12 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
                 [], rt.net, deny_read=rt.deny_read, socket=rt.socket, allow_read=rt.allow_read)
             errs: List[str] = []
             try:
-                ssh = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE, env=dict(env, TMPDIR=scratch),
-                                       cwd="/", start_new_session=True, close_fds=True,
-                                       pass_fds=fds)
-            finally:
-                for fd in fds:
-                    os.close(fd)
+                ssh = run.start(argv, [scratch], fds, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                env=dict(env, TMPDIR=scratch), cwd="/")
+            except OSError:  # also run.Stopping: the broker stops
+                out.write("copy failed: the command could not start\n")
+                return 127
 
             def read_errors(ssh: subprocess.Popen = ssh, errs: List[str] = errs) -> None:
                 assert ssh.stderr is not None
@@ -529,41 +609,40 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
             t = threading.Thread(target=read_errors, daemon=True)
             t.start()
 
-            # the stream, from ssh's output into the extractor
-            def relay(stdin, ssh: subprocess.Popen = ssh) -> None:
-                assert ssh.stdout is not None
-                shutil.copyfileobj(ssh.stdout, stdin, 1 << 20)
-
+            # the stream: ssh's output is the extractor's input, with no thread of the broker
+            # in between (one would wait on a remote that sends nothing, also after a cancel)
             extract = [sys.executable, "-I", rmt.EXTRACTOR, dest]
+            c: Optional[int] = None
             try:
                 c = run.run_confined(extract, cfg, san, [place], False, out, label="copy",
                                      env=dict(env, PATH="/usr/bin:/bin"), cwd=cwd,
                                      cancelled=cancelled, deny_read=run.gateway_hidden(cfg),
-                                     stdin_feed=relay, quiet=True)
+                                     stdin=ssh.stdout, quiet=True)
             finally:
-                # the extraction ended (done, refused a write, cancelled): ssh must not wait on
-                # a pipe nobody reads. It is our own child, in its own
-                # session: its process group is ours to end
+                # the extraction ended. Done: ssh ends on its own; else (refused a write,
+                # cancelled) nobody reads its output any more. It is our own child, in its own
+                # session, not reaped yet: its process group is ours to end
                 try:
-                    ssh.stdout.close()  # type: ignore[union-attr]
-                except OSError:
-                    pass
-                try:
-                    r = ssh.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    import signal
+                    if c == 0:
+                        run.exited(ssh, 5)
+                finally:  # also when that check fails: the copy then fails, and ssh ends
+                    run.end(ssh)  # what it left in its group ends too; it leaves the registry
                     try:
-                        os.killpg(ssh.pid, signal.SIGKILL)
+                        ssh.stdout.close()  # type: ignore[union-attr]
                     except OSError:
                         pass
-                    r = ssh.wait()
+                    try:
+                        r: Optional[int] = ssh.wait(timeout=5)
+                    except subprocess.TimeoutExpired:  # not reaped: a failure
+                        r = None
             t.join(timeout=10)
             if errs:
                 # the remote tar names members relative to the pulled folder; no count either
                 out.write("copy: message lines from the remote withheld (they can name files)\n")
             raw = code or c or r
             run._log(f"pull: exit {raw}")
-            code = 0 if raw == 0 else 1  # the agent sees success or failure only
+            # the agent sees success, failure or its own cancel only
+            code = 0 if raw == 0 else (130 if cancelled() else 1)
         finally:
             confine.release_profile(argv)
             safeio.remove_tree(scratch)

@@ -101,6 +101,142 @@ def test_a_pack_rule_fires_on_a_dash_or_digit_spelling(msk, spelling):
     assert "<SAMPLEID>" in out and re.fullmatch(r"x (?:<[A-Z]+>)+ y", out), out
 
 
+# invisible marks: format characters (Cf) and the other default-ignorable code points
+MARKS = ["​", "⁠", "­", "\U000E0041",
+         "️", "︀", "\U000E0100", "͏", "ㅤ", "ﾠ", "ᅟ", "ᅠ",
+         "᠋", "឴"]
+
+
+@pytest.mark.parametrize("mark", MARKS, ids=lambda m: f"U+{ord(m):04X}")
+def test_a_pack_rule_fires_on_an_id_with_an_invisible_mark(msk, mark):
+    assert msk.clean(f"x P-999{mark}0011-T01-IM6 y") == "x <SAMPLEID> y"
+
+
+@pytest.mark.parametrize("mark", MARKS, ids=lambda m: f"U+{ord(m):04X}")
+def test_a_genomics_rule_fires_on_a_number_with_an_invisible_mark(san, mark):
+    assert san.clean(f"x P-999{mark}0011-T01-IM6 y") == "x P-<NUM>-T01-IM6 y"
+
+
+def test_unfolded_drops_only_invisible_marks():
+    # every listed range, first and last code point
+    marks = "".join(chr(c) for c in (0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180D,
+                                     0x180F, 0x2065, 0x3164, 0xFE00, 0xFE0F, 0xFFA0, 0xFFF0,
+                                     0xFFF8, 0xE0000, 0xE0002, 0xE001F, 0xE0080, 0xE00FF,
+                                     0xE0100, 0xE01EF, 0xE01F0, 0xE0FFF))
+    assert inventory.unfolded("a" + marks + "b") == "ab"
+    # visible text around them stays, in order: letters, a Hangul syllable, emoji, CJK
+    seen = "x 가 é ❤ 東 ж"
+    assert inventory.unfolded(seen) == unicodedata.normalize("NFKC", seen)
+    assert inventory.unfolded("x ㅤ가️ é❤️ 東\U000E0100 ж") == "x 가 é❤ 東 ж"
+
+
+@pytest.mark.parametrize("mark", MARKS, ids=lambda m: f"U+{ord(m):04X}")
+def test_a_mark_before_an_accent_leaves_one_form(san, mark):
+    # the marks go before NFKC, so a second pass changes nothing and the line is not withheld
+    once = inventory.unfolded(f"Jose{mark}́")
+    assert once == "José" and inventory.unfolded(once) == once
+    assert san.clean(f"x Jose{mark}́ P-999{mark}0011 y") == "x José P-<NUM> y"
+    # an escaped space with a mark inside is a space at once (`ls -b`)
+    once = inventory.unfolded(f"a\\{mark} b")
+    assert once == "a b" and inventory.unfolded(once) == once
+    # also when NFKC makes the space or the backslash (ideographic space, full-width backslash)
+    for text in (f"a\\{mark}　b", f"a＼{mark} b", "a＼　b"):
+        once = inventory.unfolded(text)
+        assert once == "a b" and inventory.unfolded(once) == once, ascii(text)
+
+
+def test_nfkc_makes_no_invisible_mark_from_a_kept_character():
+    # unfolded drops the marks before NFKC: that is one form only if NFKC never makes one
+    import sys
+    for c in range(sys.maxunicode + 1):
+        if 0xD800 <= c <= 0xDFFF:
+            continue
+        ch = chr(c)
+        out = unicodedata.normalize("NFKC", ch)
+        if out != ch and inventory.drop_invisible(out) != out:
+            assert inventory.drop_invisible(ch) == "", hex(c)  # dropped before NFKC sees it
+
+
+@pytest.mark.parametrize("mark", MARKS, ids=lambda m: f"U+{ord(m):04X}")
+def test_a_name_long_enough_as_written_stays_masked_without_its_marks(mark):
+    # the length limit counts the name as written: a mark does not make it too short to mask
+    assert "zqx" in inventory._strings_of(f"Zqx{mark}", set())
+    assert "12345" in inventory._strings_of(f"12345{mark}", set())
+    assert "zqx" in inventory._strings_of(f"Zqx{mark}.bam", set())
+    # a stop word stays a stop word with a mark in it, and a short name stays short
+    assert inventory._strings_of(f"tumour{mark}", {"tumour"}) == []
+    assert inventory._strings_of("Zqx", set()) == []
+
+
+@pytest.mark.parametrize("mark", MARKS, ids=lambda m: f"U+{ord(m):04X}")
+@pytest.mark.parametrize("brk", ["\n", "\t"], ids=["lf", "tab"])
+def test_a_piece_of_a_split_name_counts_its_marks_as_written(mark, brk):
+    # a name with a line break or a tab is masked piece by piece; each piece is long enough as
+    # written, so its marks do not make it too short
+    got = inventory._strings_of(f"FAKE-PT-0001{brk}Zqx{mark}{brk}FAKE-PT-0002", set())
+    assert "zqx" in got, got
+    assert "zqx" in inventory._strings_of(f"FAKE-PT-0001{brk}Zqx{mark}.bam", set())
+
+
+def test_a_name_with_any_control_character_is_masked_piece_by_piece():
+    # `ls -q` prints a carriage return (or another control) as `?`, `ls -b` as `\r`: neither
+    # line holds the whole name, so each piece is masked too
+    for ctl in ("\r", "\x0b", "\x0c", "\x1b", "\x1f", "\x7f", "\x85"):
+        got = inventory._strings_of(f"FAKE{ctl}PT0001xyz", set())
+        assert "fake" in got and "pt0001xyz" in got, (ascii(ctl), got)
+    # a piece joined once a carriage return or an escape sequence is removed is masked too
+    for name in ("Zq\rPt\nFAKE-PT-0001", "Zq\x1b[1mPt\nFAKE-PT-0001"):
+        assert "zqpt" in inventory._strings_of(name, set()), ascii(name)
+
+
+def test_the_written_stem_ends_where_the_unfolded_stem_ends():
+    # a full-width dot (and other characters NFKC makes a dot) ends the stem as written too, so
+    # a stem too short both ways is not masked
+    for dot in ("\uff0e", "\ufe52", "\u2024"):
+        got = inventory._strings_of(f"Zq{dot}FAKE-PT-0001", set())
+        assert "zq" not in got, (ascii(dot), got)
+    # a stem long enough as written up to that dot stays masked
+    for mark in MARKS:
+        assert "zqx" in inventory._strings_of(f"Zqx{mark}\uff0ebam", set()), ascii(mark)
+    # a character NFKC makes into text and a dot (`⒈` is `1.`) keeps that text in the stem
+    assert "zq1" in inventory._strings_of("Zq\ufe0f\u2488txt", set())
+
+
+@pytest.mark.parametrize("name, stem", [
+    ("Z\x1b[.Aqx.txt", "zqx"),              # CSI: `.` is an intermediate byte, `A` the final
+    ("\x1b[1.mqx.txt", "qx"),
+    ("\x1b[ .Aqx.txt", "qx"),
+    ("Z\x9b.Aqx.txt", "zqx"),                # the one-byte CSI
+    ("Z\x1b]\uff0e\x07qx.txt", "zqx"),       # OSC ended by BEL
+    ("Z\x1b]0;.\x07qx.txt", "zqx"),
+    ("Z\x1b]0;.\x1b\\qx.txt", "zqx"),        # OSC ended by ST
+    ("Zq\x1b[1.2FAKE", "zq1"),               # a malformed CSI: unfolding keeps the dot, it cuts
+    # the shapes the fuzz of #155 explored: an escape before a character NFKC makes a dot
+    ("Zq\x1b[1m\u2488txt", "zq1"),           # `⒈` is `1.`: its text before the dot stays
+    ("Zq\x9b1m\u2488txt", "zq1"),
+    ("Zq\u200b\x1b[m\u2488txt", "zq1"),      # an invisible mark and an escape before it
+    ("Z\x1b[1mq\uff0ebam", "zq"),             # short unfolded; the escape counts as written
+    ("Z\x1b[0;1mq\ufe52x", "zq"),
+])
+def test_a_dot_inside_an_escape_sequence_does_not_end_the_written_stem(tmp_path, name, stem):
+    # the stem as written is cut where the unfolded stem is cut, so the escape sequence (whole,
+    # as the whole name holds it) counts toward its length and the stem stays masked
+    (tmp_path / "phi").mkdir()
+    (tmp_path / "phi" / name).write_text("")
+    assert stem in inventory.build([str(tmp_path / "phi")], [], 100, set())
+
+
+def test_a_quoted_name_with_a_backslash_before_a_space_is_not_released():
+    # JSON or Python quoting doubles the backslash of `FAKE\ Jane`; the escaped space is read
+    # again on the second look, so the line still holds the name (this is why `unfolded` is
+    # not idempotent for a backslash pair before a space)
+    from phiward import pseudonymize, sanitize
+    san = sanitize.Sanitizer(entries=sorted(set(inventory._strings_of("FAKE\\ Jane", set()))))
+    out = san.clean('x "FAKE\\\\ Jane" y')
+    assert "Jane" not in out, out
+    assert any("FAKE Jane" in f for f in pseudonymize._md_readings("FAKE\\\\ Jane"))
+
+
 # --- R5: controls that stay plain ---------------------------------------------------------------
 
 @pytest.mark.parametrize("line", [

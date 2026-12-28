@@ -13,7 +13,7 @@ import pytest
 
 from phiward import config, install, mcp_config, selfcheck
 from phiward.adapters import claude
-from helpers import Tty, installed_site, protect
+from helpers import Tty, installed_site, protect, write_denied
 
 ID = "0123456789abcdef"
 PROG = ["npx", "-y", "some-server"]
@@ -31,8 +31,7 @@ def _plant(folder):
 @pytest.fixture()
 def t(tree, monkeypatch, launchers):
     _record, _pkg, exe = installed_site(tree)
-    real = {os.path.realpath(exe), os.path.realpath(os.path.join(os.path.dirname(exe),
-                                                                 "agent-guards"))}
+    real = {os.path.realpath(exe)}
     monkeypatch.setattr(selfcheck, "launcher_scripts",
                         lambda record=None, package_dir=None: frozenset(real))
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
@@ -167,10 +166,7 @@ def test_a_backup_planted_beside_the_project_file_is_never_shown(t, capsys):
 def test_the_backups_folder_is_denied_to_the_sandboxed_shell(t):
     cfg = config.load(str(t / "repo"))
     backups = str(t / "home" / ".phiward" / "backups")
-    deny = install.wiring(cfg)["sandbox"]["filesystem"]["denyWrite"]
-    home = os.environ["HOME"]
-    full = [os.path.join(home, x[2:]) if x.startswith("~/") else x for x in deny]
-    assert backups in full or backups.replace(home, "~", 1) in deny, deny
+    assert write_denied(install.wiring(cfg), backups)
 
 
 # --- the launcher is a file, never Python with -m (review of 6997fb6) -------------------------

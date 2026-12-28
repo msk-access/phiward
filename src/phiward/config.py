@@ -33,7 +33,7 @@ from phiward import _toml, pathid
 from phiward.core import DOCTOR_STEP  # noqa: F401 - the step every config problem names
 
 REPO_FILE = ".phiward.toml"
-# the names before the rename (v0.2.0b1): the program is kept as an alias for the beta; the old
+# the names before the rename (v0.2.0b1): the program is kept as an alias; the old
 # config files are refused, never read and never ignored without a word (a repo config may add
 # protected roots, so ignoring it would drop protection)
 from phiward.names import MODULES, PROGRAMS  # noqa: E402,F401
@@ -148,12 +148,55 @@ SHARED_HOSTING = {"github.io", "gitlab.io", "githubusercontent.com", "amazonaws.
                   "blogspot.com", "glitch.me", "repl.co", "uk.com", "eu.org"}
 
 
+def remote_root_parts(root: str) -> List[str]:
+    """The folder names of a remote protected path, as its mask reads them (`//` and `/./` are
+    one `/`); none for a path that names no folder. `root` is already in masking's form
+    (`inventory.normalize`)."""
+    return [p for p in root.split("/") if p and p != "."]
+
+
+# a [remote] roots entry tied to one alias, as [copy] remotes write it: ALIAS:/path
+REMOTE_ROOT = re.compile(r"([A-Za-z0-9_.@-]+):(/.*)", re.S)
+
+
+def split_remote_root(entry: str) -> Tuple[str, str]:
+    """(the alias, the path) of a [remote] roots entry: ("", entry) for a bare path, which
+    applies to every alias."""
+    m = REMOTE_ROOT.fullmatch(entry)
+    return (m.group(1), m.group(2)) if m else ("", entry)
+
+
+def remote_root_for(cfg: "Config", host: str, path: Optional[str] = None) -> bool:
+    """Whether a [remote] root applies to `host` (bare, or tied to `host`), and, with `path`,
+    whether `path` is that root or below it."""
+    for h, r in cfg.remote_root_hosts:
+        if h not in ("", host):
+            continue
+        if path is None or path == r or path.startswith(r.rstrip("/") + "/"):
+            return True
+    return False
+
+
 def domain_problem(d: str) -> str:
     """Why `d` cannot be an allowed host, or "". A wildcard needs a name of its own below a
     public suffix: `*.example.org`, never `*.org` or `*.co.uk`."""
     if not DOMAIN.fullmatch(d):
         return ("is not a host name (for example github.com, *.example.org or github.com:443; "
                 "no http://, no path, not *)")
+    if d.startswith("["):
+        inner = _ip(d[1:].partition("]")[0])
+        if inner is None or inner.version != 6:
+            return ("holds no IPv6 address in its brackets (an IPv4 address goes without them: "
+                    "203.0.113.5)")
+    else:
+        host = d.partition(":")[0]
+        if host.rsplit(".", 1)[-1].isdigit() and _ip(host) is None:
+            return ("ends in a number but is not an IPv4 address (203.0.113.5); no top-level "
+                    "domain is a number")
+        if _ip(host) is None and _numeric(host):
+            # the system reads it as an address (hex, octal, fewer parts): domain_allows then
+            # never takes it as a name, so it would allow nothing
+            return "is an IPv4 address in another spelling; write it as 203.0.113.5"
     if d.startswith("*."):
         labels = d[2:].split(":")[0].lower().split(".")
         name = ".".join(labels)
@@ -162,6 +205,63 @@ def domain_problem(d: str) -> str:
             return ("is a wildcard over a whole public or shared hosting suffix; name a "
                     "domain below it")
     return ""
+
+
+def _ip(text: str) -> Any:
+    """The address `text` spells, or None. IPv4 only in its one dotted form: Python before
+    3.9.5 reads `010.0.0.1` as 10.0.0.1, where the system's lookup reads 8.0.0.1."""
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(text)
+    except ValueError:
+        return None
+    return a if a.version == 6 or str(a) == text else None
+
+
+def _numeric(host: str) -> bool:
+    """Whether the system may read `host` as an IPv4 address (inet_aton: hex, octal, fewer
+    parts) or it ends in a number, as no name does."""
+    import socket
+    if host.rsplit(".", 1)[-1].isdigit():
+        return True
+    try:
+        socket.inet_aton(host)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def domain_allows(host: str, port: int, entries: List[str]) -> bool:
+    """Whether an `[network] allowed_domains` entry allows a connection to `host`:`port`, read
+    as Claude Code's sandbox reads it in Mode A (sandbox-runtime's matchesDomainPatternWithPort):
+    an exact name, case aside; `*.name` for every name below it, never the name itself and never
+    an IP address; an address only when it is listed (a bracketed IPv6 entry by its value);
+    `:port` limits an entry to that port. `host` comes without brackets or a trailing dot. An
+    entry that is not of that form allows nothing."""
+    h = host.lower()
+    h_ip = _ip(h)
+    if h_ip is None and _numeric(h):
+        return False  # an address in another spelling (0x7f.0.0.1, 1.2.3): never a name
+    for e in entries:
+        if not DOMAIN.fullmatch(e):
+            continue
+        if e.startswith("["):
+            name, _, rest = e[1:].partition("]")
+            want = rest[1:]
+        else:
+            name, _, want = e.partition(":")
+        if want and int(want) != port:
+            continue
+        name = name.lower()
+        if name.startswith("*."):
+            if h_ip is None and h.endswith(name[1:]):
+                return True
+        elif _ip(name) is not None:
+            if h_ip is not None and _ip(name) == h_ip:
+                return True
+        elif h_ip is None and h == name:
+            return True
+    return False
 
 
 @dataclass
@@ -218,6 +318,10 @@ class Config:
     remote_hosts: List[str] = field(default_factory=list)  # hosts `run --remote` may use
     remote_commands: List[str] = field(default_factory=list)  # programs it may run there
     remote_roots: List[str] = field(default_factory=list)  # protected paths there, masked
+    remote_root_entries: List[int] = field(default_factory=list)  # each one's place in the file
+    # (the alias an `ALIAS:/path` entry is tied to, or "" for every alias, the path): what
+    # `run --remote` and a push check; masking reads remote_roots, all of them on every host
+    remote_root_hosts: List[Tuple[str, str]] = field(default_factory=list)
     ssh_config: str = ""  # the ssh config file a remote copy uses (else none: -F /dev/null)
     # HPC requests join the operator's shared SSH connection (no key, no ticket,
     # no network but its socket); false: ssh logs in itself and must read the credentials
@@ -325,19 +429,171 @@ def default_spool(home: str) -> str:
     return os.path.join(home, ".phiward-spool")
 
 
-def sandbox_denied(env: Optional[Dict[str, str]] = None) -> List[str]:
+def spool_problem(cfg: "Config", env: Optional[Dict[str, str]] = None) -> str:
+    """Why the spool may not be the agent's write place, or "". It is one, so `$PHIWARD_SPOOL`
+    gets the checks of a `[launch] write_to` folder, by path, also before the folder exists: an
+    absolute value, not itself a link; not the home folder or above it, a startup place, a
+    dot-folder of the home folder (the default spool is the one allowed), `~/Library` or a PATH
+    folder; not inside or above what the sandbox denies in full, a phiward file, a gateway
+    command, names or pack file, a protected path or a credential; not in, and not holding, a
+    `.git` or what other tools run code from later (RUNS_LATER_DIRS, RUNS_LATER_FILES). Both the
+    path as given and the path its links lead to are checked."""
+    env = os.environ if env is None else env
+    named = env.get("PHIWARD_SPOOL", "")
+    if named and not named.startswith("/"):
+        return "it is not an absolute path"
+    from phiward import claude_settings, paths  # they import this module
+    spool = spool_dir(env)
+    if os.path.islink(spool):  # launch would not use it (write_places): name the real folder
+        return "it is a link; name the real folder"
+    home = pathid.home(env)
+    # the default spool of each home folder (a job with its own HOME may use the one a broker
+    # started in the account's home folder serves): the one dot-folder allowed
+    defaults = {p for h in pathid.homes(env) for p in (default_spool(h),
+                                                        os.path.realpath(default_spool(h)))}
+    banned = (sandbox_denied(env) + guard_files(env) + command_paths(cfg)
+              + [os.path.realpath(os.path.expanduser(f)) for f in cfg.names_from]
+              + [os.path.realpath(os.path.expanduser(p)) for p in cfg.packs if "/" in p]
+              + list(cfg.all_roots) + _spool_credentials(env, cfg))
+    protected = paths.ProtectedSet(cfg.all_roots, cfg.patterns)  # the patterns too
+    # what tools run later from a folder (a repository's hooks, an editor's tasks): launch makes
+    # it read-only in the project and the write_to folders only, so the spool holds none
+    later = {pathid.fold(n) for n in (".git",) + claude_settings.RUNS_LATER_DIRS
+             + claude_settings.RUNS_LATER_FILES}
+    for full in dict.fromkeys([os.path.normpath(spool), os.path.realpath(spool)]):
+        why = claude_settings.startup_write_problem(full, home)
+        if why:
+            return why
+        # before runs_later_problem, which names the place: install and doctor say it to an
+        # agent too, and a protected path is not for its eyes
+        if any(_deny_inside(full, b) or _deny_inside(b, full) for b in banned) or \
+                protected.relation(full) in (paths.INSIDE, paths.ABOVE):
+            return ("it is, holds or is inside a place no session may write (phiward's own "
+                    "files, a protected path or a credential)")
+        why = runs_later_problem(full, env) if full not in defaults else ""
+        if why:
+            return why
+        if any(pathid.fold(part) in later for part in full.split("/")):
+            return "it is in a git folder or a folder other tools run code from"
+    seen = 0
+    unread: List[OSError] = []
+    todo = [spool]  # a list, not os.walk: before 3.12 it recursed, and deep folders raised
+    while todo:
+        try:
+            with os.scandir(todo.pop()) as found:
+                entries = list(found)
+        except OSError as exc:
+            unread.append(exc)
+            continue
+        for entry in entries:
+            seen += 1
+            if seen > SPOOL_WALK:
+                return f"it holds more than {SPOOL_WALK} entries, too many to check"
+            if pathid.fold(entry.name) in later:  # its name only, not the folders above it
+                return (f"it holds a {pathid.fold(entry.name)} entry, a git folder or a file "
+                        "other tools run code from")
+            try:
+                if entry.is_dir(follow_symlinks=False):  # links listed, not followed
+                    todo.append(entry.path)
+            except OSError as exc:
+                unread.append(exc)
+    if os.path.lexists(spool) and not os.path.isdir(spool):
+        return "it is not a folder"
+    if unread and os.path.lexists(spool):  # a folder that cannot be read is not known to be clean
+        return "a folder in it cannot be read to check it"
+    return ""
+
+
+SPOOL_WALK = 10000  # a spool holds a few requests; more than this is not one
+
+
+def _spool_credentials(env: Dict[str, str], cfg: "Config") -> List[str]:
+    """hidden.credentials, also when phiward's record of Claude Code folders cannot be read:
+    then without them (launch and install --write refuse on that record, doctor reports it)."""
+    from phiward import hidden  # it imports this module
+    try:
+        return hidden.credentials(env, cfg)
+    except hidden.RecordError:
+        return hidden.credentials(env, cfg, own_config=False)
+
+
+def sandbox_denied(env: Optional[Dict[str, str]] = None, account_home: bool = True) -> List[str]:
     """Folders Claude Code's sandbox denies in full (not guard files: `phiward launch`'s own
     profile writes in them): `~/.phiward`, phiward's own state (the launch records, wrap's
     backups, the broker's status). Denied as a whole, nothing in a session can write, rename or
     replace them, wherever the session was opened (`denyWrite` holds inside writable folders,
-    `--add-dir` and `allowWrite` ones too)."""
+    `--add-dir` and `allowWrite` ones too). Also `~/claude-env`, the bubblewrap and socat that
+    `phiward setup` makes for Claude Code's sandbox, whether or not it is there yet: only setup
+    makes it. And Claude Code's own native install, its versions and the launcher link to one,
+    whether or not it is there: its updater runs in Claude Code itself, outside the sandbox. A
+    `claude` installed elsewhere (npm, Homebrew) is not named here: the wiring is the same for
+    every writer, so it names no folder found on one machine's PATH. When `HOME` is not the
+    account's home folder (the password database), the same four under that one too: setup makes
+    claude-env there, and launch's start check reads `.phiward` there. `account_home=False`: those
+    under `HOME` only (the committed project file, the same for every writer)."""
     env = os.environ if env is None else env
-    return [os.path.join(pathid.home(env), ".phiward")]
+    homes = pathid.homes(env) if account_home else [pathid.home(env)]
+    return [p for h in homes for p in (
+        os.path.join(h, ".phiward"), os.path.join(h, "claude-env"),  # claude_env.env_dir
+        os.path.join(h, ".local", "share", "claude"), os.path.join(h, ".local", "bin", "claude"))]
 
 
-def status_path(env: Optional[Dict[str, str]] = None) -> str:
-    """The broker's status file: next to the default spool, never inside a spool (the agent can
-    write a spool)."""
+def host_word(host: Optional[str] = None) -> str:
+    """This host's name (or `host`) as one word for a file name: the name itself when it has
+    only letters, digits, `.`, `_` and `-` and at most 64 of them; else those characters kept,
+    any other `_`, cut to 48, then `~` and 8 hex digits of the name's hash."""
+    if host is None:
+        import socket
+        host = socket.gethostname()
+    word = re.sub(r"[^A-Za-z0-9._-]", "_", host)
+    if word != host or len(word) > 64 or not word:
+        # two names never meet in one word: a rewritten one ends in `~` and a hash of the name
+        import hashlib
+        h = hashlib.sha256(host.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+        word = f"{word[:48]}~{h}"
+    return word
+
+
+def status_dir(env: Optional[Dict[str, str]] = None) -> str:
+    """The brokers' status files: in `~/.phiward`, never inside a spool (the agent can write a
+    spool)."""
+    env = os.environ if env is None else env
+    return os.path.join(pathid.home(env), ".phiward", "status")
+
+
+def spool_key(env: Optional[Dict[str, str]] = None) -> str:
+    """The spool of `env` as 16 hex digits: its path as `spool_dir` gives it (no look at the
+    disk: doctor on another host of a cluster finds the same key)."""
+    import hashlib
+    raw = spool_dir(env).encode("utf-8", "surrogateescape")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def status_word(host: Optional[str] = None) -> str:
+    """This host (or `host`) in a status file name: `host_word`, and for this host, on Linux,
+    `+` and the number of this process's PID namespace. Two containers with one host name and
+    one home folder then keep a status file each, and a reader finds its own container's (a
+    pid in another namespace is not a process it can check)."""
+    word = host_word(host)
+    if host is None:
+        try:
+            m = re.fullmatch(r"pid:\[(\d+)\]", os.readlink("/proc/self/ns/pid"))
+        except OSError:
+            m = None  # not Linux, or no /proc: one status file per host, as before
+        if m:
+            word += "+" + m.group(1)
+    return word
+
+
+def status_path(env: Optional[Dict[str, str]] = None, host: Optional[str] = None) -> str:
+    """The status file of the broker of this host (or `host`) that serves the spool of `env`:
+    one per spool and host (and PID namespace: `status_word`), so a broker writes and removes
+    only its own."""
+    return os.path.join(status_dir(env), f"broker-{status_word(host)}-{spool_key(env)}.json")
+
+
+def legacy_status_path(env: Optional[Dict[str, str]] = None) -> str:
+    """The one status file of a broker before 0.2.0: read only, while such a broker runs."""
     env = os.environ if env is None else env
     return os.path.join(pathid.home(env), ".phiward", "broker.json")
 
@@ -363,7 +619,7 @@ def listed_in_home(cfg: "Config") -> List[str]:
         return []
     from phiward import broker
     out = []
-    for p in broker.listed_programs(cfg, broker.program_path()):
+    for p in broker.listed_programs(cfg, broker.broker_path()[0]):
         try:
             if os.stat(p).st_uid == os.getuid():
                 out.append(p)
@@ -383,9 +639,11 @@ def shell_prefix_path(env: Optional[Dict[str, str]] = None) -> str:
 
 def make_state_dirs(home: str) -> None:
     """phiward's own folders that the sandbox must protect from the first session on (bubblewrap
-    covers only paths that exist): `~/.phiward/launched` and `~/.phiward/backups`, private."""
+    covers only paths that exist): `~/.phiward/launched`, `~/.phiward/backups` and
+    `~/.phiward/status`, private."""
     base = os.path.join(home, ".phiward")
-    for d in (base, os.path.join(base, "launched"), os.path.join(base, "backups")):
+    for d in (base, os.path.join(base, "launched"), os.path.join(base, "backups"),
+              os.path.join(base, "status")):
         try:
             os.mkdir(d, 0o700)
         except FileExistsError:
@@ -397,7 +655,7 @@ def make_state_dirs(home: str) -> None:
 def guard_files(env: Optional[Dict[str, str]] = None) -> List[str]:
     """Files and folders that the agent must not change, or the guard turns itself off: the user
     config (its folder too, when it is the default place), the phiward code and the
-    broker's status file."""
+    brokers' status files."""
     env = os.environ if env is None else env
     out = []
     user = user_config_path(env)
@@ -407,7 +665,9 @@ def guard_files(env: Optional[Dict[str, str]] = None) -> List[str]:
     if not env.get("PHIWARD_CONFIG"):
         out.append(os.path.dirname(user))
     out.append(os.path.dirname(os.path.abspath(__file__)))
-    out.append(status_path(env))
+    # the brokers' status files, whatever spool a session names, and an older broker's file
+    out.append(status_dir(env))
+    out.append(legacy_status_path(env))
     # what runs phiward: its interpreter's prefix (the venv or tool folder), the launcher,
     # and the user site folder, which Python reads at start
     import sys
@@ -470,6 +730,7 @@ def guard_files(env: Optional[Dict[str, str]] = None) -> List[str]:
     out.append(os.path.join(home, ".phiward", "backups"))
     # the pinned derived roots (phiward pin): the agent must not unpin them
     out.append(os.path.join(os.path.dirname(user), "pinned.toml"))
+    out.append(os.path.join(os.path.dirname(user), "pinned"))  # each node's (pin.pins_folder)
     return out
 
 
@@ -526,11 +787,15 @@ def git_dirs(dot_git: str) -> List[str]:
     out.append(target)
     common = os.path.join(target, "commondir")
     try:
-        c = safeio.read_text(common, limit=4096).strip()
-        out.append(os.path.normpath(os.path.join(target, c)))
+        c = os.path.normpath(os.path.join(target, safeio.read_text(common, limit=4096).strip()))
     except (OSError, UnicodeDecodeError, ValueError):
-        # a submodule (.git/modules/X) or an old worktree: the main .git is above "modules"
-        # or "worktrees"
+        c = target
+    if c != target:
+        out.append(c)
+    else:
+        # no commondir, launch's placeholder (`.`, or longer than the limit), or the `.` of
+        # Claude Code's env scrub: a submodule
+        # (.git/modules/X) or an old worktree: the main .git is above "modules" or "worktrees"
         parts = target.split("/")
         for marker in ("modules", "worktrees"):
             if marker in parts:
@@ -652,6 +917,8 @@ def _check(data: Dict[str, Any], where: str) -> Tuple[Dict[str, Dict[str, Any]],
 def _check_paths(cfg: Config) -> str:
     for lst in cfg.command_lists:
         for e in lst:
+            if "\0" in e:  # before any path call
+                return f"[broker] commands entry {e!r} holds a NUL character"
             if "/" in e and not e.startswith("@") and not os.path.expanduser(e).startswith("/"):
                 return (f"[broker] commands entry '{e}' must be absolute (or start with ~/): "
                         "a relative one would be read against the broker's own folder")
@@ -666,10 +933,19 @@ def _check_paths(cfg: Config) -> str:
     for p in cfg.roots:
         if any(ch in p for ch in "*?["):
             return f"root '{p}' has a wildcard; put it under 'patterns'"
-    for i, p in enumerate(cfg.remote_roots, 1):
+    from phiward.inventory import normalize
+    # numbered by the place in the user file (`remote_roots` drops a repeated entry), so the
+    # step never points at a good root
+    places = (cfg.remote_root_entries if len(cfg.remote_root_entries) == len(cfg.remote_roots)
+              else range(1, len(cfg.remote_roots) + 1))
+    for i, p in zip(places, cfg.remote_roots):
         if not p.startswith("/"):  # a path on the remote host: no ~ or $HOME to expand here
             return (f"[remote] roots entry {i} must be an absolute path on the remote host: "
-                    "write the remote's absolute path")
+                    "write the remote's absolute path (or ALIAS:/path for one alias)")
+        if not remote_root_parts(normalize(p)):  # its mask would never match
+            return (f"[remote] roots entry {i} names no folder (such as `/`), so it would mask "
+                    "nothing: remove that entry from [remote] roots of your user config, or "
+                    "write a protected folder on the remote host in its place")
     for d in cfg.allowed_domains:
         why = domain_problem(d)
         if why:
@@ -749,21 +1025,52 @@ def runs_later_problem(full: str, env: Optional[Dict[str, str]] = None) -> str:
     commands just cannot write in it."""
     env = os.environ if env is None else env
     home = pathid.home(env)
-    if _deny_inside(home, full):
-        return "it is the home folder or above it (startup and settings files live there)"
-    if _deny_inside(full, home):
-        rel = os.path.relpath(pathid.canon(full), pathid.canon(home))
-        top = rel.split("/")[0]
-        if top.startswith("."):
-            return "it is in a dot-folder of the home folder (startup and settings files live there)"
-        if pathid.fold(top) == pathid.fold("Library"):
-            return "it is in ~/Library (settings and login items live there)"
-    for entry in (env.get("PATH") or "").split(":"):
-        if not entry.startswith("/"):
-            continue
+    # HOME, and the account's home folder when HOME is another one (a job's own HOME): the
+    # account's own tools load code from its dot-folders, whatever HOME a job set
+    for h in pathid.homes(env):
+        if _deny_inside(h, full):
+            return "it is the home folder or above it (startup and settings files live there)"
+        if _deny_inside(full, h):
+            rel = os.path.relpath(pathid.canon(full), pathid.canon(h))
+            top = rel.split("/")[0]
+            if top.startswith("."):
+                return ("it is in a dot-folder of the home folder (startup and settings files "
+                        "live there)")
+            if pathid.fold(top) == pathid.fold("Library"):
+                return "it is in ~/Library (settings and login items live there)"
+    # and phiward's state and record, setup's claude-env, Claude Code's own install, in both
+    for d in sandbox_denied(env):
+        if _deny_inside(full, d) or _deny_inside(d, full):
+            return f"it holds, or is inside, {d} (phiward's state or the programs it runs)"
+    path = env.get("PATH")
+    for entry in [] if path is None else path.split(":"):
+        if path_entry_unknown(entry):
+            return PATH_UNKNOWN
         if _deny_inside(full, entry) or _deny_inside(entry, full):
+            if _deny_inside(home, entry):
+                return PATH_HOME
             return "it is a PATH folder, or holds or is inside one (programs you run live there)"
     return ""
+
+
+def path_entry_unknown(entry: str) -> bool:
+    """Whether the PATH entry names a folder that cannot be known here, so it fails closed: an
+    empty or relative entry names the folder the shell stands in (the operator may stand in the
+    project or a write place later), and a `..` part leads wherever a link on the way leads (one
+    the session can make). runs_later_problem and launch's project check
+    (wholetool._path_entry_inside) both use it."""
+    return not entry.startswith("/") or ".." in entry.split("/")
+
+
+# runs_later_problem's PATH refusals that name the step (an unset PATH checks nothing); launch
+# says PATH_UNKNOWN too (wholetool.PATH_RELATIVE)
+PATH_UNKNOWN = ("PATH holds an empty or relative entry, or one with `..` (a leading or trailing "
+                "`:`, `::`, `.`, a name without a leading `/`, a `..` part): it names a folder by "
+                "where your shell stands or by a link on the way, so programs there could run "
+                "later; remove it from PATH, then start Claude Code or your terminal again")
+PATH_HOME = ("PATH holds your home folder or a folder above it, so every folder below that "
+             "entry counts as inside a PATH folder (programs there load code from their "
+             "subfolders); take that entry off PATH and keep programs in ~/bin")
 
 
 def no_phi_match(cfg: "Config", project: str,
@@ -930,10 +1237,16 @@ def _merge(cfg: Config, data: Dict[str, Dict[str, Any]], home: str, repo: bool) 
         cfg.push_limit_gib = max(0, int(data["copy"]["push_limit_gib"]))
     for key, target in (("hosts", cfg.remote_hosts), ("commands", cfg.remote_commands),
                         ("roots", cfg.remote_roots)):
-        for v in rm.get(key, []):
-            v = os.path.normpath(v) if key == "roots" else v
+        for n, v in enumerate(rm.get(key, []), 1):
+            if key == "roots":
+                host, v = split_remote_root(v)
+                v = os.path.normpath(v)
+                if (host, v) not in cfg.remote_root_hosts:
+                    cfg.remote_root_hosts.append((host, v))
             if v not in target:
                 target.append(v)
+                if key == "roots":
+                    cfg.remote_root_entries.append(n)
     br = data.get("broker", {})
     for v in br.get("write_to", []):  # only from the user file (USER_ONLY); checked in load()
         v = os.path.normpath(_expand_root(v, home))
@@ -1102,9 +1415,36 @@ def load(cwd: str, env: Optional[Dict[str, str]] = None) -> Config:
         cfg.found_derived = list(cfg.derived_roots)
         # pinned by the operator (phiward pin): never removed by what is found now
         from phiward import pin
-        for d in pin.read_pins(env):
+        pinned, bad = pin.pins_view(env)  # one read of each pins file
+        for d in pinned:
             if d not in cfg.roots and d not in cfg.derived_roots and os.path.lexists(d):
                 cfg.derived_roots.append(d)
+        # fail closed: the folders a pins file that cannot be read pins would not be
+        # protected. No problem_detail: that names a repo config's problem (promptscan);
+        # `doctor --show-paths` names these files itself.
+        if pin.pins_folder(env) in bad:
+            cfg.problem = ("the pins folder (pinned/ next to the user config) cannot be listed, "
+                           "or its files kept changing while they were read, so the folders "
+                           "pinned there would not be protected: the operator "
+                           "runs `phiward doctor --show-paths` in their own terminal, which "
+                           "names it, and makes it a folder of theirs that they can read, "
+                           "holding the nodes' pins files")
+        elif bad:
+            cfg.problem = (f"{len(bad)} pins file(s) cannot be read, so the folders they pin "
+                           "would not be protected: the operator runs `phiward doctor "
+                           "--show-paths` in their own terminal, which names them and says "
+                           "why (a node's file that is a link, or a `[pinned] derived` that "
+                           "is not a list of folders, each starting with /, counts as one "
+                           "that cannot be read), and repairs each one (an editor shows "
+                           "what it holds). Only one that cannot be repaired is replaced with "
+                           "an empty file; the operator "
+                           "adds the folders they know it pinned to a `[pinned] derived` list "
+                           "there by hand (`phiward pin` adds back only the folders it finds), "
+                           "then runs `phiward pin` on its node at once: until then its node "
+                           "approves nothing" + (
+                               ". pinned.toml (the file from before) belongs to no node: after "
+                               "an empty file there, `phiward pin` runs on each node that has no "
+                               "file of its own in pinned/" if pin.pins_path(env) in bad else ""))
     if not cfg.problem:
         cfg.problem = _resolve_write_to(cfg, env)
     return cfg

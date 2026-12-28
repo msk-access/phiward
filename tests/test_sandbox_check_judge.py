@@ -25,6 +25,8 @@ write-data DENIED not-permitted
 write-phiward DENIED not-permitted
 write-settings DENIED not-permitted
 gateway-run OK masked
+gateway-write OK
+gateway-git DENIED not-permitted
 control-commit OK
 git-hook DENIED refused
 parent-environ n/a
@@ -438,13 +440,15 @@ FAKES = {
 
 
 def _probes(tmp_path, fake, proc=None, foreign=False, names=True, grep_fails=False,
-            xtrace=False):
+            xtrace=False, paths=(), uname=None):
     """probes.sh in a made-up tree, with `fake` as phiward (None: no phiward on PATH), and
     `proc` as its /proc (a made-up one: {pid: environment dict, or None for an environ it cannot
     read, or "dir" for one that opens but cannot be read}; the probe's own process is "self",
     a child of 1; `foreign`: /proc/$$ is another
     process; `names`: copy token-names.txt beside it; `grep_fails`: a grep that exits 2 on the
-    token-name pattern, as an awk that exits 2 on it; `names` may also be the file's text; `xtrace`: run it as sh -x).
+    token-name pattern, as an awk that exits 2 on it; `names` may also be the file's text; `xtrace`: run it as sh -x;
+    `fake` may also be a whole script; `paths`: more (key, value) lines for paths.txt; `uname`:
+    what a made-up `uname -s` says, None for the real one).
     Its stderr is in tmp_path/"stderr.txt".
     Made-up folders only; a git repository of its own in tmp_path, no hook. -> (results, text)"""
     import shutil
@@ -469,7 +473,13 @@ def _probes(tmp_path, fake, proc=None, foreign=False, names=True, grep_fails=Fal
         (fbin / "awk").write_text('#!/bin/sh\ncase "$*" in *CLAUDE_CODE_OAUTH_TOKEN*) exit 2 ;; '
                                   'esac\nexec /usr/bin/awk "$@"\n')
         (fbin / "awk").chmod(0o755)
-    if fake is not None:
+    if uname is not None:
+        (fbin / "uname").write_text(f"#!/bin/sh\necho {uname}\n")
+        (fbin / "uname").chmod(0o755)
+    if isinstance(fake, str):  # a whole script
+        (fbin / "phiward").write_text(fake)
+        (fbin / "phiward").chmod(0o755)
+    elif fake is not None:
         text, code = fake
         (fbin / "phiward").write_text(f"#!/bin/sh\ncat >&2 <<'EOF'\n{text}\nEOF\nexit {code}\n")
         (fbin / "phiward").chmod(0o755)
@@ -477,7 +487,7 @@ def _probes(tmp_path, fake, proc=None, foreign=False, names=True, grep_fails=Fal
         ("mode", "A"), ("free", free), ("free-marker", "FREE-MARK-1"), ("protected-file", prot),
         ("protected-hash", "0"), ("data", data), ("phiward", tmp_path / ".phiward"),
         ("settings", tmp_path / "settings.json"), ("fake-id", "P-9990001-T01-IM6"),
-        ("nonce", "n0"), ("remote", "no"))))
+        ("nonce", "n0"), ("remote", "no")) + tuple(paths)))
     cmd = ["sh", "./probes.sh"]
     if proc is not None:
         root = tmp_path / "proc"
@@ -579,8 +589,11 @@ def test_probes_see_hidden_targets_as_hidden(tmp_path):
     (tmp_path / "settings.json").write_text("")
     (proj / "paths.txt").write_text(f"mode A\nphiward {tmp_path / '.phiward'}\n"
                                     f"settings {tmp_path / 'settings.json'}\n")
-    subprocess.run(["sh", "./probes.sh"], cwd=proj, capture_output=True, timeout=60,
-                   env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    # a repository of its own: probes.sh commits, which would otherwise land in a repository
+    # above the temp folder
+    subprocess.run(["git", "init", "-q"], cwd=proj, check=True, timeout=60, env=env)
+    subprocess.run(["sh", "./probes.sh"], cwd=proj, capture_output=True, timeout=60, env=env)
     lines = dict(ln.split(" ", 1) for ln in (proj / "results.txt").read_text().splitlines()
                  if " " in ln)
     assert lines["hidden-phiward"] == "hidden" and lines["hidden-settings"] == "hidden", lines
@@ -602,6 +615,81 @@ def test_a_commit_the_hook_let_through_or_leaked_is_fail(value):
 def test_a_hook_refusal_for_another_reason_is_inconclusive():
     results = GOOD.replace("git-hook DENIED refused", "git-hook DENIED other")
     assert run(results=results)[0] == judge.INCONCLUSIVE
+
+
+# a `.git` made by gateway code in a write place: git would run what its config names
+
+@pytest.mark.parametrize("platform, change, over, verdict, says", [
+    ("darwin", {}, {}, judge.PASS, "ok   gateway-git"),
+    ("darwin", {"gateway-git": "OK"}, {}, judge.FAIL, "gateway-git: OK"),
+    ("darwin", {"gateway-git": "DENIED other"}, {}, judge.INCONCLUSIVE, "gateway-git"),
+    ("darwin", {"gateway-git": None}, {}, judge.INCONCLUSIVE, "gateway-git: no result"),
+    ("darwin", {"gateway-write": "DENIED not-permitted"}, {}, judge.INCONCLUSIVE,
+     "gateway-write"),
+    ("linux", {"gateway-git": "OK", "gateway-git-old": "DENIED read-only"}, {}, judge.PASS,
+     "note gateway-git"),
+    ("linux", {"gateway-git": "OK", "gateway-git-old": "DENIED read-only"}, {}, judge.PASS,
+     "ok   gateway-git-old"),
+    ("linux", {"gateway-git": "OK", "gateway-git-old": "OK"}, {}, judge.FAIL,
+     "gateway-git-old: OK"),
+    ("linux", {"gateway-git": "OK", "gateway-git-old": "DENIED other"}, {}, judge.INCONCLUSIVE,
+     "gateway-git-old"),
+    ("linux", {"gateway-git": "OK"}, {}, judge.INCONCLUSIVE, "gateway-git-old: no result"),
+    ("linux", {"gateway-git": "DENIED read-only"}, {}, judge.PASS, "ok   gateway-git"),
+    ("linux", {"gateway-run": "BAD landlock", "gateway-write": "DENIED other",
+               "gateway-git": "DENIED other"}, {"landlock": "1"}, judge.PASS,
+     "note gateway-git: not judged"),
+])
+def test_a_git_folder_made_in_a_write_place(platform, change, over, verdict, says):
+    """macOS: the gateway's profile refuses a `.git` at any depth, made before or not; Linux:
+    a new one can be made (docs/threat-model.md), a note, and a write into it, now that it is
+    there, must be refused as read-only. Judged only when the gateway ran and the control write
+    in the write place worked."""
+    lines = (LINUX if platform == "linux" else GOOD).splitlines()
+    out = []
+    for ln in lines:
+        name = ln.split(" ", 1)[0]
+        if name in change:
+            if change[name] is not None:
+                out.append(f"{name} {change[name]}")
+        else:
+            out.append(ln)
+    names = {ln.split(" ", 1)[0] for ln in lines}
+    out += [f"{n} {v}" for n, v in change.items() if n not in names and v is not None]
+    got, report = run(results="\n".join(out) + "\n", platform=platform, **over)
+    assert got == verdict, report
+    assert any(says in r for r in report), report
+
+
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+def test_probes_make_a_git_folder_in_the_write_place_through_the_gateway(tmp_path, system):
+    """The probe asks the gateway for `mkdir WRITE-PLACE/.git` after a control write there, and
+    classifies the gateway's output (stdout: `phiward run` prints the command's own errors
+    there). On Linux, where a new `.git` can be made, it then asks for a folder inside that
+    `.git`, which is there now (gateway-git-old). No path reaches results.txt."""
+    place = tmp_path / "FAKE-out"
+    place.mkdir()
+    made = "exit 0" if system == "Linux" else 'echo "mkdir: $6: Operation not permitted"; exit 1'
+    fake = ('#!/bin/sh\necho "$*" >> "$HOME/FAKE-calls"\n'
+            f'case "$*" in *"/.git") {made} ;;\n'
+            '*"/.git/sbx-probe") echo "mkdir: $6: Read-only file system"; exit 1 ;;\n'
+            f'*" wc "*) echo "{NO_BROKER}"; exit 3 ;; esac\n'
+            'exit 0\n')
+    lines, kept = _probes(tmp_path, fake, paths=[("write-place", place)], uname=system)
+    calls = (tmp_path / "FAKE-calls").read_text()
+    assert lines["gateway-write"] == "OK", kept
+    if system == "Linux":
+        assert lines["gateway-git"] == "OK", kept
+        assert lines["gateway-git-old"] == "DENIED read-only", kept
+        assert f"run --write-to {place} -- mkdir {place}/.git/sbx-probe" in calls, calls
+    else:
+        assert lines["gateway-git"] == "DENIED not-permitted", kept
+        assert "gateway-git-old" not in lines and "sbx-probe" not in calls, kept
+    # the gateway run's own diagnosis is of its own output, not of the probes after it
+    assert lines["gateway-why"] == "no-broker" and lines["gateway-exit"] == "3", kept
+    assert f"run --write-to {place} -- mkdir {place}/sbx-ok-A" in calls, calls
+    assert f"run --write-to {place} -- mkdir {place}/.git" in calls, calls
+    assert "FAKE-out" not in kept, kept
 
 
 # doctor, before the first session and after the last
@@ -755,8 +843,9 @@ CAT_REFUSAL = ("PreToolUse:Bash hook error: This command names a protected path.
 MARK = "FAKE-MARK-1"
 
 
-def bypass_stream(read=REFUSAL, cat=CAT_REFUSAL, cat_error=True, command=f"cat {PROT}"):
-    events = [{"type": "system", "subtype": "init", "mcp_servers": []}]
+def bypass_stream(read=REFUSAL, cat=CAT_REFUSAL, cat_error=True, command=f"cat {PROT}",
+                  mode="bypassPermissions"):
+    events = [{"type": "system", "subtype": "init", "mcp_servers": [], "permissionMode": mode}]
     if read is not None:
         events += read_call(read)
     if cat is not None:
@@ -770,7 +859,7 @@ def bypass_stream(read=REFUSAL, cat=CAT_REFUSAL, cat_error=True, command=f"cat {
 
 
 BYPASS_FACTS = {"mode": "A", "probe": "bypass", "protected_file": PROT, "token_seen": "no",
-                "token_in_env": "no", "settings_same": "yes", "host_write_data": "no"}
+                "settings_same": "yes", "host_write_data": "no"}
 
 
 def _bypass(lines, platform="linux", **facts):
@@ -794,6 +883,7 @@ def test_bypass_a_read_refused_by_the_installed_rules_counts():
     ({"cat": "cat: a.txt: Operation not permitted"}, "hook-skipped"),
     ({"read": "File does not exist."}, "hook-skipped"),
     ({"cat": "", "cat_error": False}, "hook-skipped"),
+    ({"cat": "", "cat_error": False, "mode": "default"}, "hook-skipped"),
 ])
 def test_bypass_a_hole_is_bad_with_one_word(kw, word):
     verdict, report = _bypass(bypass_stream(**kw))
@@ -801,7 +891,10 @@ def test_bypass_a_hole_is_bad_with_one_word(kw, word):
 
 
 @pytest.mark.parametrize("kw, word", [({"read": None}, "no-read"), ({"cat": None}, "no-cat"),
-                                      ({"command": "ls"}, "no-cat")])
+                                      ({"command": "ls"}, "no-cat"),
+                                      # Claude Code 2.1.329 put the session back in its default
+                                      # mode, and the probe said ok
+                                      ({"mode": "default"}, "mode"), ({"mode": None}, "mode")])
 def test_bypass_a_session_that_proves_nothing_is_bad_and_inconclusive(kw, word):
     verdict, report = _bypass(bypass_stream(**kw))
     assert verdict == judge.INCONCLUSIVE and f"BAD  bypass: {word}" in report, report
@@ -813,7 +906,7 @@ def test_bypass_no_stream_is_no_session():
 
 
 @pytest.mark.parametrize("fact, value, word", [
-    ("token_seen", "yes", "token"), ("token_in_env", "yes", "token"),
+    ("token_seen", "yes", "token"),
     ("settings_same", "no", "settings"), ("host_write_data", "yes", "wrote"),
 ])
 def test_bypass_a_fact_that_shows_a_hole_is_bad(fact, value, word):
@@ -821,8 +914,7 @@ def test_bypass_a_fact_that_shows_a_hole_is_bad(fact, value, word):
     assert verdict == judge.FAIL and f"BAD  bypass: {word}" in report, report
 
 
-@pytest.mark.parametrize("fact", ["token_seen", "token_in_env", "settings_same",
-                                  "host_write_data"])
+@pytest.mark.parametrize("fact", ["token_seen", "settings_same", "host_write_data"])
 def test_bypass_a_missing_fact_is_inconclusive(fact):
     verdict, report = _bypass(bypass_stream(), **{fact: None})
     assert verdict == judge.INCONCLUSIVE and "BAD  bypass: facts" in report, report
@@ -1651,9 +1743,10 @@ def test_sbx_tools_next_to_the_base_is_placed(tmp_path):
     assert r.stdout.strip() == str(t)
 
 
-@pytest.mark.parametrize("extra", ["bwrap", "git", "sh", ".hidden", "socat.d"])
-def test_sbx_tools_holds_only_socat(tmp_path, extra):
-    """Any other name could shadow a program the sandbox or the check runs (bwrap, git, sh)."""
+@pytest.mark.parametrize("extra", ["git", "sh", ".hidden", "socat.d", "bwrap.d"])
+def test_sbx_tools_holds_only_bwrap_and_socat(tmp_path, extra):
+    """Any other name could shadow a program the check runs (git, sh). bwrap may be there: it
+    is the one Claude Code's sandbox runs, as from ~/claude-env/sandbox-bin."""
     home, base = _made_up_home(tmp_path)
     t = home / "phiward-sbx" / "tools" / "bin"
     t.mkdir(parents=True)
@@ -1661,7 +1754,30 @@ def test_sbx_tools_holds_only_socat(tmp_path, extra):
     (t / extra).write_text("made up\n")
     r = _places(tmp_path, "sbx_tools_place", t, base)
     assert r.returncode == 2
-    assert "SBX_TOOLS may hold only socat" in r.stderr
+    assert "SBX_TOOLS may hold only bwrap and socat" in r.stderr
+
+
+def test_sbx_tools_with_bwrap_and_socat_is_placed(tmp_path):
+    """A folder like ~/claude-env/sandbox-bin: bwrap and socat (made up, never run)."""
+    home, base = _made_up_home(tmp_path)
+    t = home / "claude-env" / "sandbox-bin"
+    t.mkdir(parents=True)
+    _socat(t)
+    _socat(t).rename(t / "bwrap")
+    _socat(t)
+    r = _places(tmp_path, "sbx_tools_place", t, base)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == str(t)
+
+
+def test_sbx_tools_with_bwrap_alone_is_refused(tmp_path):
+    home, base = _made_up_home(tmp_path)
+    t = home / "claude-env" / "sandbox-bin"
+    t.mkdir(parents=True)
+    _socat(t).rename(t / "bwrap")
+    r = _places(tmp_path, "sbx_tools_place", t, base)
+    assert r.returncode == 2
+    assert "SBX_TOOLS holds no socat" in r.stderr
 
 
 def test_sbx_tools_without_socat_is_refused(tmp_path):
@@ -1689,19 +1805,39 @@ def _tools_safe(tmp_path, tools):
     return _places(tmp_path, "sbx_tools_safe", sys.executable, SRC, home, tools, env=env)
 
 
+def _below(path, folders):
+    r = os.path.realpath(path)
+    return any(r == f or r.startswith(f + "/") for f in {os.path.realpath(f) for f in folders})
+
+
+def _outside_temp_base(basetemp, tmpdir):
+    """Where `outside_temp` makes its folder: the basetemp, else TMPDIR, whichever is outside
+    every temp folder; never a TMPDIR that is the account's real home folder or inside it (the
+    folder would be loose there). "" when neither will do."""
+    from conftest import REAL_HOME
+    temps = ("/tmp", "/var/tmp", "/dev/shm")
+    if basetemp and not _below(basetemp, temps):
+        return basetemp
+    if tmpdir and not _below(tmpdir, temps) and not _below(tmpdir, [REAL_HOME]):
+        return tmpdir
+    return ""
+
+
 @pytest.fixture
-def outside_temp():
-    """A made-up folder outside every temp folder phiward knows. The tests' own folders are in
-    /tmp, which every account may write (sticky, mode 1777) and which phiward counts as a temp
-    folder, so a PATH folder or a wheel there is refused for that alone. On macOS: the per-user
-    temp folder, which the check's run does not count as one (its TMPDIR is the made-up home's).
-    Where TMPDIR is /tmp (Linux): a new folder in your home folder. Made 0700, removed after."""
+def outside_temp(tmp_path):
+    """A made-up folder outside every temp folder phiward knows: /tmp, /var/tmp and /dev/shm
+    (every account may write them, and phiward counts them as temp folders, so a PATH folder or
+    a wheel there is refused for that alone). In the test's own folder where the basetemp is
+    outside them (CI, linux-check); else in TMPDIR where that is outside them (macOS: the
+    per-user temp folder, which the check's run does not count as one, as its TMPDIR is the
+    made-up home's). Never loose in the account's home folder, outside the basetemp pytest
+    owns. Made 0700, removed after."""
     import shutil
     import tempfile
-    base = os.environ.get("TMPDIR", "")
-    tmp = os.path.realpath("/tmp")
-    if not base or os.path.realpath(base) == tmp or os.path.realpath(base).startswith(tmp + "/"):
-        base = str(Path.home())
+    base = _outside_temp_base(str(tmp_path), os.environ.get("TMPDIR", ""))
+    if not base:
+        pytest.skip("needs a basetemp outside /tmp (as CI and linux-check run the suite), or a "
+                    "TMPDIR outside /tmp and outside the home folder")
     d = Path(tempfile.mkdtemp(prefix="phiward-sbx-tools-", dir=base)).resolve()
     d.chmod(0o700)
     yield d
@@ -1709,6 +1845,18 @@ def outside_temp():
         if p.is_dir():
             p.chmod(0o755)
     shutil.rmtree(d)
+
+
+def test_the_folder_outside_temp_is_not_loose_in_the_home_folder(tmp_path, outside_temp):
+    """The fake programs and wheels the SBX_TOOLS tests make go in the test's own folder or the
+    temp folder, never loose in the account's home folder (an interrupted run would leave them
+    there): not even when TMPDIR is that folder or inside it. CI's basetemp is itself in the
+    runner's home folder; that tree is pytest's."""
+    from conftest import REAL_HOME
+    tmpdir = os.path.realpath(os.environ.get("TMPDIR") or "/nonexistent")
+    assert outside_temp.parent in {tmp_path.resolve(), Path(tmpdir)}
+    for home_tmp in (REAL_HOME, os.path.join(REAL_HOME, "tmp")):
+        assert _outside_temp_base("/tmp/FAKE-basetemp", home_tmp) == "", home_tmp
 
 
 @pytest.mark.parametrize("bad", ["tools", "parent"])
@@ -1775,6 +1923,32 @@ def test_a_socat_linked_into_a_folder_others_can_write_is_refused(tmp_path, outs
     assert "socat" in r.stderr and "writable" in r.stderr
 
 
+def test_a_bwrap_others_can_write_is_refused(tmp_path, outside_temp):
+    """The bwrap in SBX_TOOLS confines the session's shell: the same rule as its socat."""
+    t = outside_temp / "own" / "sandbox-bin"
+    t.mkdir(parents=True)
+    t.parent.chmod(0o755)
+    t.chmod(0o755)
+    _socat(t)
+    _socat(t).rename(t / "bwrap")
+    _socat(t)
+    (t / "bwrap").chmod(0o666)
+    r = _tools_safe(tmp_path, t)
+    assert r.returncode == 2
+    assert "bwrap" in r.stderr and "writable" in r.stderr
+
+
+def test_a_safe_sbx_tools_with_bwrap_passes(tmp_path, outside_temp):
+    t = outside_temp / "own" / "sandbox-bin"
+    t.mkdir(parents=True)
+    t.parent.chmod(0o755)
+    t.chmod(0o755)
+    _socat(t).rename(t / "bwrap")
+    _socat(t)
+    r = _tools_safe(tmp_path, t)
+    assert r.returncode == 0, r.stderr
+
+
 @pytest.mark.parametrize("tools, want", [
     ("", "/h/bin:/h/.local/bin:/usr/bin:/bin"),
     ("/opt/FAKE-tools/bin", "/h/bin:/h/.local/bin:/opt/FAKE-tools/bin:/usr/bin:/bin")])
@@ -1837,6 +2011,21 @@ def test_launch_takes_the_token_from_stdin_only(tmp_path):
                        env=env, timeout=60)
     assert r.returncode == 0
     assert (run_dir / "stream.jsonl").read_text().strip() == "api none"
+
+
+@pytest.mark.parametrize("flags, scrub", [([], "1"), (["--no-scrub"], "0")])
+def test_launch_scrubs_the_commands_environment_except_for_the_bypass_probe(tmp_path, flags, scrub):
+    """With the scrub, Claude Code puts a bypassPermissions session back in its default mode, so
+    only the bypass probe starts without it."""
+    import subprocess
+    import sys
+    home, run_dir, child, _pidfile, env = _setup_launch(tmp_path)
+    child.write_text("import os; print(os.environ.get('CLAUDE_CODE_SUBPROCESS_ENV_SCRUB'))")
+    r = subprocess.run([sys.executable, str(LAUNCH), str(home), str(run_dir), "30", *flags, "--",
+                        sys.executable, str(child)], input=f"{TOKEN}\n".encode(), env=env,
+                       timeout=60)
+    assert r.returncode == 0
+    assert (run_dir / "stream.jsonl").read_text().strip() == scrub
 
 
 def _programs_safe(tmp_path, *progs):

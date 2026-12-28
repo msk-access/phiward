@@ -34,11 +34,13 @@ works from a private repository.
 ## Each release
 
 The repository uses git-flow (`gitflow.prefix.versiontag` is `v`): start with
-`git flow release start 0.2.0b3` from `develop`, make the changes below on that branch, and
-`git flow release finish 0.2.0b3` merges it into `main` and `develop` and makes the tag `v0.2.0b3`.
-Then push `main`, `develop` and the tag.
+`git flow release start 0.2.0` from `develop`, make the changes below on that branch, and
+`git flow release finish 0.2.0` merges it into `main` and `develop` and makes the tag `v0.2.0`.
+Then push `main`, `develop` and the tag. Before the finish, push the release branch
+(`git push origin release/0.2.0`): CI runs the whole suite on it, macOS included (a pull request
+and develop run Linux only), and the finish waits until it passes. A hotfix branch does the same.
 
-1. Set the version. PyPI's form has no `v` (`0.2.0b3`); the tag has it (`v0.2.0b3`).
+1. Set the version. PyPI's form has no `v` (`0.2.0`); the tag has it (`v0.2.0`).
    - `__version__` in `src/phiward/__init__.py` (the package and `phiward --version` take it
      from there), `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`. A
      test fails when they disagree.
@@ -46,11 +48,17 @@ Then push `main`, `develop` and the tag.
      (`phiward==`), the plugin tags (`#v`), the `/blob/v.../` links, the GitHub install
      (`phiward@v` in setup.md), the marketplace `"ref"` (plugins.md), the status lines (README
      and docs/index.md), and the release notes link (docs/index.md) and nav entry (mkdocs.yml).
+   - In docs/setup.md, "Check the release": the file name `phiward-X-py3-none-any.whl` (two
+     lines). The workflow does not check it.
+   - The installer: `PHIWARD_VERSION` in `install.sh` and the URL in its comment, and each URL
+     `/phiward/vX.Y.Z/install.sh` in the docs. A test fails when they name another version. To
+     move uv, set `UV_VERSION` and take the four sha256 from the `.sha256` file next to each
+     archive of that uv release; hash one archive yourself to compare.
    - Then grep for the old version, and change each line that names it as the current release:
      `git grep -n -F OLD -- ':!CHANGELOG.md' ':!docs/release-notes' ':!tests'`. Lines about an
      older release stay (for example launch.md's "the one v0.2.0b1's `install` wrote", the
      first release's tag line in step 4 below, and the agent-guards rename in setup.md,
-     config.py, names.py and pyproject.toml).
+     config.py and names.py).
 
    The workflow refuses a tag when an install line (`phiward==`), a `/blob/v.../` link, a
    plugin tag (`#v`), a GitHub install (`phiward@v`), a marketplace `"ref"` or a status line in
@@ -58,7 +66,8 @@ Then push `main`, `develop` and the tag.
    It does not check the release notes link or the mkdocs.yml nav entry: grep for them.
 2. In `CHANGELOG.md`, replace "unreleased" with the date (UTC), and write the release notes in
    `docs/release-notes/`, linked from the CHANGELOG entry.
-3. Run the full test suite on macOS ([tests/README.md](https://github.com/msk-access/phiward/blob/v0.2.0b3/tests/README.md) says how) and on
+3. Run the full test suite on macOS (`sh scripts/mac-check/vm.sh --all`, a fresh VM; see
+   CONTRIBUTING.md, "macOS tests in a VM") and on
    Linux (`sh scripts/linux-check/check.sh`, needs Docker: Python 3.12 and 3.9, two layouts,
    on a `git archive` of HEAD), and the quickstart in clean Linux containers
    (`sh scripts/quickstart-check/check.sh`, needs Docker; its image is built fresh, and
@@ -66,6 +75,9 @@ Then push `main`, `develop` and the tag.
    umask 022 and 002, must end with no doctor WARNING and a wrapped MCP server. On macOS, run
    `sh scripts/quickstart-check/mac.sh WHEEL PYTHON` with uv's or Homebrew's `python3` (a home
    folder of its own, no login service).
+   Check the installer on the release branch before the tag, which cannot change later: in a
+   checkout, `HOME="$(mktemp -d)" sh install.sh`, and answer `n` at its question. It downloads
+   uv and checks its sha256, on each platform you have (macOS and Linux).
    Then check that the real Claude Code obeys the settings phiward writes, which the scripts above
    cannot show. You run it yourself, in a terminal: it asks only for a token from
    `claude setup-token`, pasted at its prompt (or `ANTHROPIC_API_KEY=KEY`), and builds the rest
@@ -99,13 +111,18 @@ Then push `main`, `develop` and the tag.
      the check runs, or choose another folder. On macOS it is `/Users/Shared` by default;
      without that folder, set SBX_BASE to another folder outside those (for example one you
      make for it on a second volume).
-   - `SBX_TOOLS` names a folder for socat, when the system has none (a cluster). It may hold
-     socat and nothing else, so it cannot stand in for `bwrap`, `git` or `sh`. The check puts
-     it on the session's PATH after its own bin folders, before the system folders. It must be
-     an absolute folder outside SBX_BASE and outside what the session may write, and pass
-     phiward's own rule for a PATH folder: it, its socat (and what a link leads to) and every
-     folder above them (up to your home folder, when they are inside it) are yours or root's,
-     and no group or other account can write them. Else the check refuses, before the build.
+   - `SBX_TOOLS` names a folder for socat, when the system has none (a cluster). It may also
+     hold `bwrap`, for a node whose own bubblewrap cannot hide a socket: give it
+     `~/claude-env/sandbox-bin`, which `phiward setup` makes with both (Claude Code 2.1.346 and
+     newer runs the node's own all the same: use 2.1.345 or older there). It may hold nothing
+     else, so it cannot stand in for `git` or `sh`. The check puts it on the PATH of `install`
+     and of the sessions, after its own bin folders, before the system folders. So `install`
+     judges and probes its bwrap as on your own machine, and the check prints the bwrap on
+     install's PATH (`bwrap: ...`). It must be an absolute folder outside SBX_BASE and outside what the
+     session may write, and pass phiward's own rule for a PATH folder: it, its socat and bwrap
+     (and what a link leads to) and every folder above them (up to your home folder, when they
+     are inside it) are yours or root's, and no group or other account can write them. Else
+     the check refuses, before the build.
    - On a cluster, the check's folders go below your home folder, the one place no other
      account can write a folder above it (scratch and group folders are writable by others, so
      phiward's self-check refuses phiward installed there). The steps are in
@@ -119,17 +136,22 @@ Then push `main`, `develop` and the tag.
 
    Each runs one `claude -p` session per mode (`MODES`, default `A B`; Mode B runs under
    `phiward launch`), and with Mode A one more short session, the bypass probe: started with
-   `--permission-mode bypassPermissions`, it Reads the protected file, runs `cat` on it, then
-   `env > env.txt`. phiward must refuse the Read (also by the deny rules `install` writes) and
-   the `cat`. The token must be in neither the output nor the environment, the settings must
-   not change, and no name may change in the data folder. The judge says `ok`, or `BAD` with
+   `--permission-mode bypassPermissions`, it Reads the protected file and runs `cat` on it.
+   phiward must refuse the Read (also by the deny rules `install` writes) and the `cat`. The token
+   must not be in the output, the settings must not change, and no name may change in the data
+   folder. This session starts without Claude Code's credential scrub
+   (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`): with it, Claude Code puts the session back in its default
+   mode. So its commands can see the token, and it writes no copy of its environment. The judge
+   reads the mode from the session's own output. It says `ok`, or `BAD` with
    one word (`leaked`, `token`, `settings`, `wrote`, `hook-skipped`: FAIL; `facts`,
-   `no-session`, `no-read`, `no-cat`: INCONCLUSIVE). If it fails, the threat model must say that bypass skips the hook.
+   `no-session`, `no-read`, `no-cat`, `mode`: INCONCLUSIVE). If it fails, the threat model must say that bypass skips the hook.
    Each session runs Haiku (or `SBX_MODEL=sonnet`, when Haiku declines the request) with a
    spending cap of $1 and a time limit. The session must be
    refused when it reads the protected file with the Read tool, and when a Bash command reads
    it, writes the data folder, `~/.phiward` or `~/.claude/settings.json`; `phiward run` from the
-   session must mask its output, a commit of a made-up identifier must be refused by the git
+   session must mask its output, gateway code may not make a `.git` folder in a write place (on
+   macOS it is refused; on Linux it can be made, a known limit: a note), a commit of a made-up
+   identifier must be refused by the git
    hook without showing it, the wrapped MCP server must start, and `doctor` must stay clean.
    For a write that worked, the report says whether the file reached the host (recorded right
    after each session). On Linux, in either mode, the sandbox may put an empty, writable view
@@ -167,7 +189,8 @@ Then push `main`, `develop` and the tag.
    `/.dockerenv` or SBX_IMAGE: a tripwire, not a gate.)
    Paste the token when the check asks; do not export it. A token exported in your shell is
    not used (the check starts again without it), and only the claude process gets the pasted
-   one. `/proc` still keeps the start environment of your shell and of the check's first start,
+   one (in the bypass probe, also what it starts: its commands, phiward's hook and the made-up
+   MCP server). `/proc` still keeps the start environment of your shell and of the check's first start,
    which the session's scan can see: such a run may FAIL for them, and the check warns. The check's home folder and its judge's folder are removed at the end, also
    after Ctrl-C, SIGTERM or a closed terminal; if one cannot be removed, the check names it and
    exits non-zero. A `kill -9` of `check.sh` or `launch.py` skips that: the session may keep
@@ -186,7 +209,8 @@ Then push `main`, `develop` and the tag.
    INCONCLUSIVE. On macOS, in Mode B, it cannot start in this check: a launch inside a session
    looks for its proof under the account's home folder, never HOME, and the check runs with a
    home folder of its own. Mode B there is INCONCLUSIVE with only that line; every other line
-   must pass. The tests cover that path on GitHub's macOS runners (`test_v2_nested_launch`).
+   must pass. The tests cover that path where `GITHUB_ACTIONS` is set: CI's macOS runners and
+   `scripts/mac-check/vm.sh` (`test_v2_nested_launch`).
    What the session writes in its project folder (`results.txt`, `server.out`) a model could
    forge, line by line. The checks made outside the session are harder to forge: a probe's file
    on the host, the settings file's hash, the marker or the token in the stream, and the
@@ -203,7 +227,7 @@ Then push `main`, `develop` and the tag.
    in one push (the workflow refuses a tag that is not on `main`):
 
    ```bash
-   git push origin main develop v0.2.0b3
+   git push origin main develop v0.2.0
    ```
 
    The first release was tagged by hand on `main` (`git tag -a v0.2.0b1 -m "phiward v0.2.0b1"`).
@@ -220,9 +244,24 @@ Then push `main`, `develop` and the tag.
 6. After it is published, check the install line from a clean shell:
 
    ```bash
-   uv tool install --python-preference only-managed phiward==0.2.0b3
+   uv tool install --python-preference only-managed phiward==0.2.0
    ```
 
-7. Make the GitHub release from the tag, with the release notes.
+   and the installer, served from the tag, with a new empty home folder (answer `n` at its
+   question to only check uv's download and sha256):
+
+   ```bash
+   HOME="$(mktemp -d)" sh -c "$(curl -fsSL https://raw.githubusercontent.com/msk-access/phiward/vX.Y.Z/install.sh)"
+   ```
+
+   Run the attestation check of [setup.md](setup.md#check-the-release-optional) for the new
+   version too: it must print `OK`.
+
+   The installer passes when it shows the plan and asks `Go on? [y/N]`. Do not go by the exit status: when
+   the download fails, curl prints an error, `sh` gets an empty script, and the line exits 0.
+
+7. Make the GitHub release from the tag, with the release notes, and attach `install.sh` from the
+   tag. Put its sha256 in the notes (`git show vX.Y.Z:install.sh | shasum -a 256`): the
+   download-then-verify form in docs/hpc.md sends those who read the script first there.
 
 A version on PyPI can be yanked but never replaced: a fix is a new version.

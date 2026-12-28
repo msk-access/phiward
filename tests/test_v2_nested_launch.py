@@ -11,7 +11,8 @@ errno), or a Mode A-shaped bubblewrap builds the full profile as before.
 
 On macOS the launch inside looks for the session's run folder under the account's home folder,
 never `HOME`, so the tests of a launch inside a session run there with `HOME` set to the
-account's home: on GitHub Actions only, never on a maintainer's machine. Made-up trees only."""
+account's home: only where GITHUB_ACTIONS is set (CI, or the throwaway VM of
+scripts/mac-check/vm.sh), never on a maintainer's own machine. Made-up trees only."""
 
 import json
 import os
@@ -32,7 +33,7 @@ linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux")
 # macOS: these use the account's home folder, which only a CI runner may give a test
 inside_a_session = pytest.mark.skipif(
     sys.platform == "darwin" and not os.environ.get("GITHUB_ACTIONS"),
-    reason="macOS on GitHub Actions only: a launch inside a session uses the account's home")
+    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a launch inside a session uses the account's home")
 
 PROBE_NR, PROBE_ERRNO = 360, 3917
 ID = "0123456789abcdef"
@@ -198,7 +199,7 @@ def _inner(args):
     return (f"import subprocess, os\n"
             f"p = subprocess.Popen([{PY!r}, '-m', 'phiward', 'launch'] + {list(args)!r}, "
             f"stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, "
-            f"env=dict(os.environ, PYTHONPATH={SRC!r}))\n"
+            f"env=dict(os.environ, PYTHONPATH={SRC!r} + ':' + os.environ.get('PYTHONPATH', '')))\n"
             f"out = p.communicate()[0]\n"
             f"print('CHILD-%d' % p.pid)\nprint(out)\nprint('INNER-EXIT-%d' % p.returncode)\n")
 
@@ -208,6 +209,7 @@ WHO = "import os; print('INNER-RAN-%d' % os.getpid())"
 
 @needs_confine
 @inside_a_session
+@pytest.mark.real_home  # on macOS: launch inside a session uses the account's home
 def test_a_wrapped_server_inside_a_session_runs_directly(tree):
     """The Linux Mode B bug: the inner `launch --entry ID --` never started its command."""
     _, out = _launch(tree, _inner(["--entry", ID, "--", PY, "-c", WHO]), account_home=True)
@@ -227,6 +229,7 @@ def test_the_command_inside_runs_under_the_outer_filter(tree):
 
 @needs_confine
 @inside_a_session
+@pytest.mark.real_home  # on macOS: launch inside a session uses the account's home
 def test_a_report_inside_a_session_is_handled_as_on_macos(tree):
     """--report inside a session: the report says the outer profile holds and the command runs
     directly, or, where the report cannot be written there, nothing runs (exit 2)."""

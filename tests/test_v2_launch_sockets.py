@@ -197,7 +197,8 @@ def test_the_sessions_temp_folders_take_claude_codes_bridge_and_tmuxs_socket_nam
 @pytest.mark.parametrize("where", ["project", "spool"])
 def test_a_write_place_that_is_tmp_is_refused(tree, where):
     """A write place that is /tmp (or holds it) would cover the session's own /tmp, which its
-    temp variables name, with the host's shared one: nothing runs."""
+    temp variables name, with the host's shared one: nothing runs. A spool of /tmp is refused
+    sooner, by config.spool_problem: /tmp holds a Kerberos cache's name (krb5cc_UID)."""
     cwd, extra = str(tree / "repo"), {}
     if where == "project":
         cwd = "/tmp"
@@ -208,7 +209,7 @@ def test_a_write_place_that_is_tmp_is_refused(tree, where):
                        stdin=subprocess.DEVNULL)
     out = r.stdout + r.stderr
     assert r.returncode != 0 and "RAN" not in out, out
-    assert "/tmp" in out and "below /tmp" in out, out
+    assert ("below /tmp" if where == "project" else "PHIWARD_SPOOL /tmp") in out, out
 
 
 @abi9

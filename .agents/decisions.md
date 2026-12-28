@@ -6,6 +6,55 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 ## Decided
 
+- **`install` keeps the first backup** (2026-12-23). `settings.json.phiward.bak` is the user's file
+  from before phiward. A file that holds phiward entries is never written over it, and an older,
+  different backup of the user's moves to the next free `.phiward.bak.N`. There is no removal
+  command: the docs say to put the backup back and add later changes again.
+- **A broker whose code changed refuses** (2026-12-23). It compares the content of phiward's own
+  files with what it found at its start, not the version: two builds can have the same version. It
+  does not end or restart itself: new code takes effect only when the operator restarts it.
+- **`launch` reads the trusted copy and never writes it** (2026-12-22). Its own entries go into
+  the session's config folder only. Settings it cannot use stop the start, and `add` and `accept`
+  refuse them: "cannot read" is never taken as "empty". A `settings.json` changed on
+  disk since it was accepted is still set aside in quarantine, and the session starts without it.
+  A `.claude.json` changed on disk is not used, and `add` and `accept` refuse to write into it.
+  Both files are refused when nested more than 100 levels deep, counted in the text before it is
+  parsed: Python's own limit depends on its version, the stack and the caller.
+- **A pins file holds only the keys phiward writes** (2026-12-19). `[pinned] derived` (a list of
+  folders, each starting with /), `[programs]` and `[approved_on]`. Any other key, or a `derived`
+  that is not such a list, makes the file one that cannot be read, so the config is unusable:
+  a hand-edited list (the recovery asks for one) or a misspelt table never pins nothing in
+  silence. A new key in a later phiward is therefore a breaking change for older nodes on a
+  shared home, which upgrade together (docs/hpc.md).
+- **Each finding gets a class before work starts** (2026-12-17). The typical setups are two:
+  Claude Code on a Mac that reaches a cluster over Kerberos ssh, and Claude Code on a cluster
+  login node, where the home folder is shared across login nodes.
+  1. Fix for the release: a typical setup hits it, protected data or a path reaches the model,
+     or a guard fails open. The fix is at the source, with a red test.
+  2. State it: only a rare setup hits it (for example several brokers on one host that share a
+     home or a cache), and the result is safe (a refusal, or a leftover that cleanup or doctor
+     reports). One sentence in the docs names the limit.
+  3. Later: rare and safe as in class 2, and the fix is large or adds a mechanism. It gets the
+     class 2 docs sentence now, and the fix goes to the follow-up list.
+
+  An unsafe result is class 1 however rare: protected data or a path reaches the model, a guard
+  fails open, or data is lost (for example, a broker removes another broker's live folder).
+  Classes 2 and 3 hold only findings whose result is safe.
+
+  A review finding in class 2 or 3 does not hold a pull request: it becomes the docs sentence,
+  and for class 3 also a follow-up entry. The user agrees to each such split, as
+  [review-rounds.md](rules/review-rounds.md) ("Done means done") requires. A regression caused by
+  the pull request's own fixes follows its class. A class 1 regression is fixed in the same pull
+  request. A class 2 or 3 regression does not hold it: merge what passed review and move the rest
+  to a new pull request, with the user's agreement.
+- **The decision log holds a closed set of fields and rules** (B1, 2026-12-11). One line per
+  refusal of the hook, the prompt scan, the broker and the launch proxy, and per request the
+  broker hands to `run` or `copy` (`ran`, with the exit status they report), in the broker's log
+  folder (already hidden). Each layer has a fixed list of rules; anything else is written as
+  `other`, so no caller can put a path or a value in it. Allows are not logged (Claude Code's
+  OTel export has them). When it cannot be written, nothing goes elsewhere and no decision
+  changes; doctor warns. Inside a `launch` session nothing is written (`PHIWARD_HOOK_ROOTS`
+  set): an agent that sets it in Mode A can only drop a line, never change a decision.
 - **The IPC sockets stay in every sandbox list; the machine decides only messages and install's
   check** (PR 7, 2026-11-30). The bubblewrap version no longer takes the Docker and Kerberos
   KCM sockets out of Claude Code's sandbox lists: that left them to a seccomp filter that can
@@ -20,7 +69,8 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 - **`[shell] old_bubblewrap`: the last resort, user config only, no end date.** It takes the
   sockets out of the lists, only on Linux x86_64 and aarch64 (`hidden.sockets_blocked`); doctor
   lists it as ignored elsewhere. setup offers it only after `~/claude-env` was declined or
-  could not be made and only when the probe says no (never for a missing bwrap), and writes it
+  could not be made, or where it is no fix (Claude Code 2.1.346 and newer runs the system's
+  bwrap when there is one), and only when the probe says no (never for a missing bwrap), and writes it
   in the config diff before the wiring. Each session start and doctor name what it costs; on a
   node whose bubblewrap hides a socket, doctor and setup offer its removal.
 - **A group may not write the bwrap the sandbox runs, unless the user accepts it.** Group write
@@ -43,7 +93,11 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   real-data config still gets `@genomics`, no write place is added and no program approved.
   Mode A "no" skips nothing: the [network] answer costs nothing where the sandbox cannot run.
   The launchers row has no offer of its own: the wiring at the end of setup already fixes
-  phiward's own modes (`install.fix_own_modes`); setup says so before it asks.
+  phiward's own modes (`install.fix_own_modes`); setup says so before it asks. The folder of
+  `claude` on PATH is fixed with no question, in the Machine part and in install before the
+  version is read: with umask 002 it hid the version, and the wiring silently left out the
+  protected patterns. Only inside the home folder, never the home folder itself, top down and
+  never through a link; claude's own install tree is not changed (no check reads it).
 
 - **`[no_phi] folders`: the operator's opt-out for folders with no PHI, Mode A only.** User
   config only, exact absolute folders (not their subfolders). Where the session's project is a
@@ -168,6 +222,17 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   pair cannot code either ID again; start a new key.
   (Why: the same rules as a table, and a cell's rendered or decoded form is what a reader
   sees. Cost: tables with escaped pipes or code spans, and reports with prose, are refused.)
+- **The pseudonymize scan reads an invisible mark as nothing, and allows a mark only where that
+  is safe.** In the text of every round of decoding (and each Markdown reading), a control
+  character other than a tab, a line break or a CRLF is refused in every field, and so is an
+  invisible mark (`drop_invisible`), except in kept free text (a body cell, a JSON value): there
+  a run of marks right beside an anchor passes. An anchor is a non-ASCII So, Sk or Me character
+  that NFKC, the case fold and the dash fold leave as it is and that no form of an ID holds: in
+  no word for any rule of the scan, so a mark beside it, read as nothing or as an edge, moves no
+  ID's edge. A text still changing after 4 rounds is refused. A line break or a tab is an edge,
+  as a space is (`999\n0002` holds no `9990002`). (Why: one reading, and the marks it cannot
+  read safely are refused where they enter. Cost: ideographic variation selectors, a mark after
+  a letter, `™` or an arrow, and ANSI colour codes in kept text are refused.)
 - **`phiward pseudonymize` codes JSON values at key paths.** `--columns`, `--drop` and
   `--keep` take paths (`.` a key, `[]` every element; keys matched exactly). A coded value is
   a string or an integer (a string code); `null` stays; other kinds are refused. Keys that are
@@ -218,13 +283,18 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   second header leaked; the mechanism was removed. Cost: a first line of data is read as a
   header, stated in the threat model.)
 - **When `--table` finds no header, one fixed note says so** (no count).
-- **Which CI cells run when.** A pull request runs Python 3.9 and 3.14 on Ubuntu 24.04 and macOS,
-  and 3.14 on the newest Ubuntu (5 cells); a push to develop and a release run every version from
-  3.9 to 3.14 (13 cells). The short list is chosen only for a `pull_request` event, never by the
-  branch or ref. A push to main runs nothing: its tag runs the suite before publishing. (Every
-  cell runs the whole suite. The reason is the queue: macOS runners are shared and few, and runs
-  waited 11 to 47 minutes for them. What it costs: a bug only on 3.10 to 3.13 is found at the
-  merge into develop, not on the pull request.)
+- **Which CI cells run when.** A pull request runs Python 3.9 and 3.14 on Ubuntu 24.04 and 3.14
+  on the newest Ubuntu (3 cells); a push to develop runs every version from 3.9 to 3.14 on Ubuntu
+  (7 cells). macOS joins (13 cells) for every other event: a release or hotfix branch push, the
+  tag (through `workflow_call`), a manual run. The short Python list is chosen only for a
+  `pull_request` event, and macOS is left out only for a `pull_request` or a push to develop,
+  never by any other branch or ref, so a new event gets the most. A push to main runs nothing:
+  its tag runs the suite before publishing. Each pull request gets the macOS suite on 3.9 and
+  3.14 in a fresh Tart VM on a maintainer's Mac (`scripts/mac-check/vm.sh`, with
+  `GITHUB_ACTIONS=1`, so the runner-only tests run too). (Every cell runs the whole suite. The
+  reason is the queue: GitHub's macOS runners are shared and few; runs waited 11 to 47 minutes,
+  and jobs were cancelled unstarted, each a manual re-run. What it costs: a bug only on macOS
+  with 3.10 to 3.13 is found at the release branch, or by `vm.sh --all`.)
 - **A program list entry is the file that runs.** Under `[broker] commands`, a bare name runs what
   the broker's `PATH` finds, called by that name alone; a path entry is a real file (no link, no
   `..` on it) and runs as itself; a folder entry runs a name in that folder. A repository's list
@@ -265,6 +335,17 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 
 ## Turned down
 
+- **A new hidden folder for the decision log (`~/.phiward/log`):** a hidden path that exists but
+  is not in an older install's denyRead makes the hook refuse every sandboxed Bash call until a
+  reinstall. The broker's log folder is hidden already.
+- **Masking fields of a decision log entry (as OPA does):** an entry is built from fixed fields
+  instead, so there is nothing to mask.
+- **A second reading of the pseudonymize scan with every invisible mark as an edge** (and a
+  window around each mark, later): every mark was read one way or the other, never each one its
+  own way, and each decoder (escapes, surrogate pairs, the latin-1 fallback, entities with
+  leading zeros, ANSI sequences, emphasis) opened one more gap. The scan reads a mark as
+  nothing and refuses a mark that is not beside an anchor (decided above).
+
 - **A bubblewrap version gate for the IPC sockets** (removed in PR 7): the version does not say
   whether a build hides a socket; the probe does. Also not Debian's user-private-group rule to
   allow group write: sssd and LDAP member lists can be incomplete, so it would often be "cannot
@@ -296,7 +377,7 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 - **Regrouping the test files by feature:** helpers of the same name differ from file to file, so a
   move can change what a test checks. `tests/README.md` indexes the files instead.
 - **A separate quick CI matrix:** CI runs the whole suite on every cell. (A pull request runs
-  fewer cells, never fewer tests: see "Which CI cells run when".)
+  fewer cells, never fewer tests on a system it runs: see "Which CI cells run when".)
 - **A supervisor that kills a gateway command's leftover processes on macOS:** the command can kill
   the supervisor first; the limit is stated in the threat model.
 - **Generic /proc signals for "inside a session" on Linux** (`NoNewPrivs`, `Seccomp: 2`, a user
@@ -307,3 +388,8 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   go to a folder the agent can write. Refuse instead.
 - **Repository roots only inside the repository:** a repo config protects folders next to it
   (`../secret`); the name listing this allows is stated in the threat model.
+- **An idempotent read of the escaped space** (`\\` and `\ ` in one pass, or `\ ` until nothing
+  changes): `unfolded` reads a backslash pair before a space again on a second call, and the
+  sanitizer's decoded look and the pseudonymize scan rely on that to find a quoted name
+  (`"FAKE\\ Jane"` for `FAKE\ Jane`). Each idempotent rule tried masks less in some quoted
+  spelling; a test pins the quoted case.

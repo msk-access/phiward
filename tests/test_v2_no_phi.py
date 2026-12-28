@@ -145,6 +145,18 @@ def test_a_root_missing_from_deny_read_keeps_the_refusal(tree, monkeypatch):
     _refused_blanket(tree, monkeypatch, "python3 -c 'open(\"/fa\"+\"ke\")'")
 
 
+def test_a_profile_in_the_project_missing_from_deny_write_keeps_the_refusal(opened, monkeypatch):
+    # another Claude Code profile in the project, recorded after install: denyWrite lacks its
+    # settings, which the sandbox may write; not an opener, so the folder is not relaxed
+    tree = opened
+    (tree / "repo" / "cfg-other").mkdir()
+    (tree / "home" / ".phiward").mkdir(exist_ok=True)
+    (tree / "home" / ".phiward" / "claude-config-dirs").write_text(
+        f"{tree / 'repo' / 'cfg-other'}\n")
+    _list(tree / "repo")
+    _refused_blanket(tree, monkeypatch)
+
+
 def test_a_startup_folder_in_allow_write_keeps_the_refusal(tree, monkeypatch):
     protect(tree, [], best_effort=False)
     want = _wired(tree)

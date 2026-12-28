@@ -8,7 +8,7 @@ import os
 import platform
 import re
 import sys
-from typing import Dict, Iterator, List, Optional
+from typing import Dict, Iterator, List, Optional, Sequence
 
 from phiward import config, pathid
 
@@ -65,29 +65,331 @@ CREDENTIALS = (".ssh", ".aws", ".kube", ".config/gh", ".netrc", ".gnupg", ".dock
 OWN_CONFIG = (".claude", ".claude.json")
 
 def credentials(env: Dict[str, str], cfg: Optional[config.Config] = None,
-                write_to: bool = True, own_config: bool = True) -> List[str]:
+                write_to: bool = True, own_config: bool = True,
+                account: bool = True) -> List[str]:
     """What no session may read, besides the protected paths: credentials, histories, the
     Trash, Kerberos caches and keytabs, SSH keys named outside ~/.ssh, and the gateway's
     write_to folders (what the gateway writes there is unmasked).
-    `own_config=False` (Mode A): of Claude Code's own folder, only its login files."""
+    Claude Code's own folder is `$CLAUDE_CONFIG_DIR` when that is set, else `~/.claude`, and
+    each folder in phiward's record of them (`recorded`): hidden whole, or only its login files
+    when it is the home folder or above it. `own_config=False` (Mode A): of Claude Code's own
+    folder, only its login files; of each recorded folder, only its sign-in token file (a
+    temporary or a job's profile that signs in by a variable has none, so no session is refused
+    for it); none when the record cannot be read (the hook refuses then, before any guard).
+    Under each home folder (`pathid.homes`): `HOME`, and the account's own when `HOME` is another
+    folder (a job's own HOME runs as the account, which can read the account's credentials);
+    `account=False` leaves the account's out (the committed project file, the same for every
+    writer). Mode A leaves the account's `.claude.json` readable as another profile's."""
     home = pathid.home(env)
+    homes = pathid.homes(env) if account else [home]
     names = [c for c in CREDENTIALS if own_config or c not in OWN_CONFIG]
-    out = [os.path.join(home, c) for c in names]
+    out = [os.path.join(h, c) for h in homes for c in names]
+    conf = pathid.claude_config_dir(env) or os.path.join(home, ".claude")
     if not own_config:
-        conf = env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
-        out += [os.path.join(conf, ".credentials.json"), os.path.join(conf, ".claude.json"),
-                os.path.join(home, ".claude.json"),
-                # the copies Claude Code keeps of its login file
-                os.path.join(conf, "backups"), os.path.join(home, ".claude.json.backup"),
-                os.path.join(conf, ".claude.json.backup")]
+        out += _logins(conf, home)
+        try:
+            others = recorded(env)
+        except RecordError:
+            others = []
+        others += account_claude(env)
+        out += [t for t in dict.fromkeys(os.path.join(c, ".credentials.json") for c in others)
+                if t not in out]
+    else:
+        # the copy Claude Code keeps of ~/.claude.json, which is not in a config folder
+        out += [os.path.join(h, ".claude.json.backup") for h in homes]
+        for c in [conf] + recorded(env) + account_claude(env):
+            whole = _whole(c, home)
+            # Claude Code's own folder as a whole, wherever CLAUDE_CONFIG_DIR puts it; the home
+            # folder or above it: hidden whole, it would hide everything; its login files
+            more = [os.path.normpath(c), whole] if whole else _logins(c, home)
+            out += [p for p in dict.fromkeys(more) if p not in out]
     # the broker's log holds the real exit status of gateway commands
     from phiward import service
-    out.append(service.log_folder(home))
+    out += [service.log_folder(h) for h in homes]
     out += _kerberos_caches(env)
-    out += _ssh_identity_files(env, cfg)
+    for h in homes:  # what each home's ssh config names (the account's own ssh reads its own)
+        out += [p for p in _ssh_identity_files(dict(env, HOME=h), cfg) if p not in out]
     if cfg is not None and write_to:
         out += [w for w in cfg.write_to if w not in out]
     return out
+
+
+def profile_logins(env: Dict[str, str]) -> List[str]:
+    """The login files of every Claude Code profile phiward knows (~/.claude and each recorded
+    folder; none recorded when the record cannot be read): `install` writes the same wiring into
+    each profile's settings, so each profile's own session finds its own login files denied."""
+    home = pathid.home(env)
+    try:
+        confs = [os.path.join(home, ".claude")] + recorded(env)
+    except RecordError:
+        confs = [os.path.join(home, ".claude")]
+    confs += account_claude(env)
+    return list(dict.fromkeys(p for c in confs for p in _logins(c, home)))
+
+
+def account_claude(env: Dict[str, str]) -> List[str]:
+    """`~/.claude` of the account's home folder when `HOME` is another folder (a job's own
+    HOME): Claude Code's default profile, which no record names. Else none."""
+    acct = _other_account_home(env)
+    return [os.path.join(acct, ".claude")] if acct else []
+
+
+def _logins(conf: str, home: str) -> List[str]:
+    """The login files of a Claude Code config folder, and the copies Claude Code keeps."""
+    return [os.path.join(conf, ".credentials.json"), os.path.join(conf, ".claude.json"),
+            os.path.join(home, ".claude.json"), os.path.join(conf, "backups"),
+            os.path.join(home, ".claude.json.backup"), os.path.join(conf, ".claude.json.backup")]
+
+
+def _whole(conf: str, home: str) -> str:
+    """`conf` in its canonical spelling when it is hidden whole; "" when it is the home folder
+    or above it (only its login files are hidden then)."""
+    if not home.startswith("/"):
+        return ""
+    real = pathid.canon_new(os.path.normpath(conf))
+    if _inside(pathid.fold(pathid.canon(home)), pathid.fold(real)):
+        return ""
+    return real
+
+
+def config_folders(env: Dict[str, str]) -> List[str]:
+    """Claude Code's config folders that `launch` and the gateway hide whole, in their canonical
+    spelling: `$CLAUDE_CONFIG_DIR` (else `~/.claude`) and each recorded one, unless it is the
+    home folder or above it. A relative value raises (pathid.RelativeConfigDir), a record that
+    cannot be read RecordError. `launch` refuses a project or a `[launch] write_to` folder
+    inside one: a session could not read what it writes there."""
+    home = pathid.home(env)
+    conf = pathid.claude_config_dir(env) or os.path.join(home, ".claude")
+    out = [_whole(c, home) for c in [conf] + recorded(env)]
+    return [c for c in dict.fromkeys(out) if c]
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+# phiward's record of Claude Code's config folders: a broker started from an older login service
+# has an older CLAUDE_CONFIG_DIR, or none; the record names each folder Claude Code was seen with.
+# In ~/.phiward, which no session can write (config.sandbox_denied)
+RECORD = os.path.join(".phiward", "claude-config-dirs")
+RECORD_CAP = 256
+
+
+class RecordError(OSError):
+    """The record of Claude Code's config folders cannot be read or written: what reads it
+    refuses (launch and the gateway hide what it names). `account_home`: set when the error is
+    the write of a job's `$HOME/.claude` to the account's record (the hook's step names it)."""
+    account_home = ""
+
+
+def record_file(env: Dict[str, str]) -> str:
+    return os.path.join(pathid.home(env), RECORD)
+
+
+def _other_account_home(env: Dict[str, str]) -> str:
+    """The account's home folder (the password database) when `HOME` is another folder (a job
+    that sets its own HOME), else "" (also when it cannot be found): `pathid.other_home`."""
+    return pathid.other_home(env)
+
+
+def _account_record(env: Dict[str, str]) -> str:
+    """The record in the account's home folder, when `HOME` is another folder and phiward's
+    folder is there (a broker, setup or install ran there; nothing reads a record that is not
+    there), else "". The empty file Claude Code's sandbox holds at a missing `.phiward` is no
+    folder of phiward's (`pathid.sandbox_placeholder`)."""
+    acct = _other_account_home(env)
+    if not acct:
+        return ""
+    try:
+        if pathid.sandbox_placeholder(os.lstat(os.path.join(acct, ".phiward"))):
+            return ""
+    except OSError:
+        return ""
+    return os.path.join(acct, RECORD)
+
+
+def _record_step(path: str) -> str:
+    # never "remove it" or "move it aside": while it is missing, gateway commands would not
+    # hide the folders still in use. A new file moved over it is never missing or half written.
+    # Nothing may add a folder between the new file and the `mv`: it would be dropped
+    # `mv` onto a folder, or a link to one, puts the file inside the folder: it is renamed
+    # first, and no gateway command may run until the new file is in place
+    import shlex
+    is_dir = os.path.isdir(path)
+    folder = (f"{path} is a folder or a link to one, so it must be renamed, and while it is "
+              "gone gateway commands do not hide the recorded folders: stop the phiward broker "
+              "on every machine that shares this home folder (Ctrl-C in its terminal, or stop "
+              f"its login service), then rename it (`mv {shlex.quote(path)} "
+              f"{shlex.quote(path + '.old')}`), then " if is_dir else "")
+    again = ". Start the broker again after `phiward doctor` passes" if is_dir else ""
+    return (f"close every Claude Code session that uses this home folder (also on other "
+            f"machines that share it), and run no launch or install until `phiward doctor` "
+            f"passes. Then, in your own terminal, {folder}write a new file next to {path} with "
+            f"one absolute folder on each line, with no `..` part (at most {RECORD_CAP}): "
+            f"every Claude Code "
+            f"config folder you still use. Then `mv` that file over {path} and run "
+            f"`phiward doctor`{again}")
+
+
+def _read(path: str) -> str:
+    """The record's text; FileNotFoundError when it is not there, RecordError when it cannot
+    be read."""
+    from phiward import safeio
+    try:  # a plain file only, read without waiting (a FIFO would block)
+        return safeio.read_text(path, 1 << 20, follow=True)
+    except FileNotFoundError:
+        raise
+    except (OSError, UnicodeDecodeError) as exc:
+        why = exc if isinstance(exc, safeio.UnsafeFile) else type(exc).__name__
+        raise RecordError(f"{path} cannot be read ({why}); {_record_step(path)}") from None
+
+
+def recorded(env: Dict[str, str]) -> List[str]:
+    """The folders in the record (none when it is not there), and in the account's home folder's
+    record when `HOME` is another folder (`_account_record`): a broker started in the account's
+    home folder hides a job's folder. Raises RecordError when one cannot be read or a line is
+    not an absolute folder."""
+    out = _recorded_at(record_file(env))
+    acct = _account_record(env)
+    if acct:
+        out += [c for c in _recorded_at(acct) if c not in out]
+    return out
+
+
+def _recorded_at(path: str) -> List[str]:
+    """The folders in the record at `path` (none when it is not there)."""
+    try:
+        text = _read(path)
+    except FileNotFoundError:
+        # none only when the record is not there and the first part of its path that is
+        # there is a folder: a link whose target is gone (an unmounted volume), at the record,
+        # ~/.phiward or the home folder, may lead to folders still in use
+        there = path
+        while not os.path.lexists(there) and os.path.dirname(there) != there:
+            there = os.path.dirname(there)
+        if there == path or not os.path.isdir(there):
+            if os.path.islink(there) and there != path:  # no place for a new file there
+                raise RecordError(f"{path} cannot be read ({there} is a link whose target is "
+                                  f"gone): bring back the target of {there} (mount the volume "
+                                  "it is on), then run `phiward doctor`") from None
+            why = "is a link whose target is gone" if os.path.islink(there) else "changed"
+            raise RecordError(f"{path} cannot be read ({there} {why}); "
+                              f"{_record_step(path)}") from None
+        try:  # read again: a link the walk went through may have come back meanwhile
+            text = _read(path)
+        except FileNotFoundError:
+            if not os.path.isdir(there):  # and gone again
+                raise RecordError(f"{path} cannot be read ({there} changed); "
+                                  f"{_record_step(path)}") from None
+            return []
+    lines = [ln for ln in text.split("\n") if ln]
+    if len(text) > 1 << 20 or len(lines) > RECORD_CAP or any(
+            not ln.startswith("/") or _CONTROL.search(ln) or ".." in ln.split("/")
+            for ln in lines):
+        # after a link, `..` leads the file system to another folder than the spelling names
+        raise RecordError(f"{path} holds a line that is not an absolute folder (or has a `..` "
+                          f"part), or more than {RECORD_CAP} lines; {_record_step(path)}")
+    return [os.path.normpath(ln) for ln in lines]
+
+
+def record_config_dir(env: Dict[str, str], own_home: bool = True) -> None:
+    """Add Claude Code's config folder of `env` to the record when it is not there yet:
+    `$CLAUDE_CONFIG_DIR`, else `$HOME/.claude` when `HOME` is not the account's home folder (a
+    job that sets its own HOME; not with `own_home=False`: under `launch` the tool's folder is
+    launch's own). Also to the account's home folder's record (`_account_record`), which a broker
+    started there reads. Either way it reads the record, so one that cannot be read refuses. A
+    folder is never dropped: one that seems gone may be an unmounted volume, another node's
+    local folder or an error, and may hold a login again later. Called by phiward's hook
+    (outside `launch`), `install claude --user --write` and `launch` (not for a wrapped MCP
+    server). It only ever adds a folder to hide. Raises RecordError when it cannot be written, or is not there after
+    the write (fail closed: the caller refuses)."""
+    conf = pathid.claude_config_dir(env)
+    what = "CLAUDE_CONFIG_DIR"
+    if not conf:
+        recorded(env)  # also for the default folder: a record that cannot be read refuses
+        if not own_home or not _other_account_home(env):
+            return
+        conf, what = os.path.join(pathid.home(env), ".claude"), "HOME"
+    path = record_file(env)
+    if _CONTROL.search(conf):
+        raise RecordError(f"{what} holds a control character, so {path} cannot name "
+                          "it; set the folder's path without one")
+    lines = [pathid.canon_new(os.path.normpath(conf))]
+    if what == "HOME":
+        # a $HOME/.claude that is a link: Claude Code keeps that profile's .claude.json beside
+        # the link, not beside its target, so the record names the link's own place too
+        here = os.path.join(pathid.canon_new(os.path.dirname(os.path.normpath(conf))), ".claude")
+        lines = list(dict.fromkeys([here] + lines))
+    for line in lines:
+        if _CONTROL.search(line):  # a link to a folder whose name has one
+            raise RecordError(f"{what} leads (through a link) to a folder whose name "
+                              f"holds a control character, so {path} cannot name it; use a "
+                              "folder without one")
+        if len(line.encode("utf-8")) >= 1 << 20:  # the folder's path alone is too long
+            raise RecordError(f"{what} is too long for {path} to name it; set a shorter path")
+    acct = _account_record(env)
+    for p in [path] + ([acct] if acct else []):
+        for line in lines:
+            try:
+                _add(p, line)
+            except RecordError as exc:
+                # $HOME/.claude in the account's record: a session with HOME set to the
+                # account's home folder, or under launch, writes nothing there (the hook says so)
+                if p != path and what == "HOME":
+                    exc.account_home = _other_account_home(env)
+                raise
+
+
+def _add(path: str, line: str) -> None:
+    """Add `line` to the record at `path`, under its lock, unless that record holds it already."""
+    if line in _recorded_at(path):
+        return
+    import fcntl
+    import tempfile
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        lock = os.open(path + ".lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                       0o600)
+        try:
+            import stat
+            if not stat.S_ISREG(os.fstat(lock).st_mode):
+                raise OSError("the lock is not a plain file")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            except OSError:
+                # without a lock, two writers could each drop the other's folder
+                raise RecordError(f"{path}.lock cannot be locked (the file system of the home "
+                                  "folder has no file locks): ask your admin for a home folder "
+                                  "with file locks") from None
+            have = _recorded_at(path)
+            if line not in have:
+                have.append(line)
+            text = "".join(c + "\n" for c in have)
+            if len(have) > RECORD_CAP or len(text.encode("utf-8")) > 1 << 20:
+                raise RecordError(f"{path} would hold more than {RECORD_CAP} folders or 1 MiB; "
+                                  f"{_record_step(path)}")
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".claude-config-dirs.")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+        finally:
+            os.close(lock)
+    except RecordError:
+        raise
+    except (OSError, UnicodeError) as exc:
+        raise RecordError(f"{path} cannot be written ({type(exc).__name__}): check that you "
+                          f"can write {os.path.dirname(path)} and that it has space (the record "
+                          f"and its `.lock` must be plain files), then run `phiward doctor`") from None
+    if line not in _recorded_at(path):
+        raise RecordError(f"{path} does not hold {line} after it was written; "
+                          f"{_record_step(path)}")
 
 
 _SSH_LINE = re.compile(r"^\s*(IdentityFile|CertificateFile|Include)\s*(?:=\s*|\s+)(.*?)\s*$", re.I | re.M)
@@ -196,10 +498,37 @@ _KRB5_INCLUDE = re.compile(r"^\s*(include|includedir)\s+(\S+)", re.M)
 _KRB5_NAMES = re.compile(r"^\s*default_(?:ccache|keytab|client_keytab)_name\s*=\s*(\S+)", re.M)
 
 
-# any file named like a Kerberos cache in the shared temp folders (macOS: /tmp is readable)
+# any file named like a Kerberos cache in the shared temp folders (macOS: /tmp is readable).
+# A Seatbelt regex matches by name and costs nothing per file, so it keeps every name.
 KRB5_CACHE_NAMES = r"krb5cc[^/]*"
-# the same on Linux, as patterns of the session's view (/tmp is the session's own there)
+
+# the same on Linux, as patterns of the session's view (/tmp is the session's own there). Wide
+# on purpose: launch's view binds back each entry of /var/tmp it does not hide, so a narrow
+# pattern there would cost a mount per other user's ticket instead
 KRB5_CACHE_PATTERNS = ("/var/tmp/krb5cc*", "/dev/shm/krb5cc*")
+
+# the shared temp folders where file caches are made (macOS spells /tmp as /private/tmp too)
+KRB5_TEMP_DIRS = ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/dev/shm")
+
+
+def own_ticket_globs(dirs: Sequence[str] = KRB5_TEMP_DIRS) -> List[str]:
+    """The operator's own file caches in the temp folders, for a list that Linux expands to one
+    mount per match (Claude Code's denyRead through bubblewrap, the gateway): `krb5cc_<uid>`,
+    `krb5cc_<uid>_*` (sssd, pam_krb5) and `krb5cc_<uid>.*` (ksu). Never `krb5cc*` there: on a
+    shared login node that matched every user's ticket, thousands of paths, more than
+    bubblewrap's 9000 arguments, so no shell command ran. Other accounts' caches are mode 0600
+    and theirs: a sandbox that runs as the operator cannot read them anyway."""
+    uid = os.getuid()
+    names = (f"krb5cc_{uid}", f"krb5cc_{uid}_*", f"krb5cc_{uid}.*")
+    return [f"{d}/{n}" for d in dirs for n in names]
+
+
+def sandbox_ticket_globs() -> List[str]:
+    """The ticket globs of Claude Code's sandbox lists. macOS: every name (`KRB5_NAME_PATTERNS`):
+    its sandbox matches a glob by name, at no cost per file, and so still covers a cache whose
+    name holds no uid. Elsewhere the sandbox mounts every match: only the operator's
+    (`own_ticket_globs`)."""
+    return list(KRB5_NAME_PATTERNS) if sys.platform == "darwin" else own_ticket_globs()
 
 
 # the sockets of the IPC list, by name (the same list on every node that shares the home folder)
@@ -252,21 +581,23 @@ def for_sandbox(hidden_paths: List[str], cfg: Optional[config.Config]) -> List[s
     return [p for p in hidden_paths if p not in IPC_SOCKETS]
 
 # Kerberos caches by name, as path patterns (pathmatch: `*` within one part): new caches are
-# made with new names, so the hook and the gateway match the name, not a list taken at a start
+# made with new names, so the hook matches the name, not a list taken at a start. The hook only
+# compares names, so it keeps every user's; Claude Code's lists take `sandbox_ticket_globs`
 KRB5_NAME_PATTERNS = ("/tmp/krb5cc*", "/private/tmp/krb5cc*", "/var/tmp/krb5cc*",
                       "/private/var/tmp/krb5cc*", "/dev/shm/krb5cc*")
 
 
 def paths(env: Optional[Dict[str, str]] = None, cfg: Optional[config.Config] = None,
-          session: bool = False) -> List[str]:
+          session: bool = False, account: bool = True) -> List[str]:
     """The hidden list as absolute paths: credentials (from the operator's environment, never a
     request's), SSH keys and certificates the ssh configs name, local IPC sockets. Not the
     write_to folders (the gateway writes there). `session=True` is the list for a Claude Code
-    session that is not launched (Mode A): its own folder stays usable, its login files not."""
+    session that is not launched (Mode A): its own folder stays usable, its login files not.
+    `account=False`: not the account's home folder's entries (`credentials`)."""
     env = dict(os.environ) if env is None else env
     # write_to folders hold unmasked gateway output: hidden from a session, never from the
     # gateway itself, which writes there
-    out = credentials(env, cfg, write_to=session, own_config=not session)
+    out = credentials(env, cfg, write_to=session, own_config=not session, account=account)
     out += [p for p in IPC_PATHS if p not in out]
     # the folders of `launch` sessions (their config folders hold a login and transcripts): a
     # launch session hides the others from itself; the gateway and a Mode A session must not

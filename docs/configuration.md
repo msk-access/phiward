@@ -19,9 +19,9 @@ phiward also uses these places. You do not configure them in a file.
 
 | Place | What it is | The agent may |
 |---|---|---|
-| `~/.cache/phiward` (or `$XDG_CACHE_HOME/phiward`) | the gateway's scratch folders, while commands run | not read or write it |
+| `~/.cache/phiward` (or `$XDG_CACHE_HOME/phiward`) | the gateway's scratch folders, while commands run: one folder per running broker (`b-<host>-<random>`), removed when it stops. `doctor` counts the folders that no running broker of this host owns (an older phiward's `run-*` and `pull-*`, another host's) and says how to remove them; `doctor --show-paths` names them | not read or write it |
 | `~/.phiward-spool` (or `$PHIWARD_SPOOL`) | requests from clients to the broker | write requests (it must) |
-| `~/.phiward/broker.json` | the broker's status: its phiward version, the config, cache folder, roots and patterns it uses | not write it |
+| `~/.phiward/status/` | the brokers' status files, one per spool and host: each broker's phiward version, and the config, cache folder, roots and patterns it uses. (`~/.phiward/broker.json` is an older broker's, read only while it runs) | not write it |
 | `~/.phiward/profiles` | macOS: the gateway's kernel profile for each request, one file (mode 0600) that `sandbox-exec -f` reads, removed when the request ends; files left for over a day are removed when the broker starts. The folder is made 0700; a request is refused when `~/.phiward` is a link, another account's, or writable by other accounts | not read or write it |
 | `~/.phiward/backups/keys` | the keys of `phiward pseudonymize` (ID, a tab, the code), mode 0700; made on first use inside `~/.phiward/backups`, which install makes | not read or write it |
 
@@ -54,7 +54,7 @@ what a repo config may do with it. Each key links to its section below.
 | [`[copy] push_limit_gib`](#copy) | whole number | 5 | ignored | A larger push is refused. |
 | [`[remote] hosts`](#remote) | list | none | ignored | The hosts `phiward run --remote` may name. |
 | [`[remote] commands`](#remote) | list | none: every remote run is refused | ignored | The programs a remote run may run there. |
-| [`[remote] roots`](#remote) | list of absolute paths | none: every push is refused | ignored | Protected paths there: masked, and a push goes only under one. |
+| [`[remote] roots`](#remote) | list of `/absolute/path` or `HOST:/absolute/path` | none: every push and every remote run is refused | ignored | Protected paths there: masked, and a push goes only under one for that host. |
 | [`[remote] use_shared_connection`](#remote) | true or false | true | ignored | Join your shared SSH connection, so no request reads a key or ticket. |
 | [`[launch] pass_env`](#launch) | list | none | ignored | More environment variables for `phiward launch` (the agent can read them). |
 | [`[launch] private_networks`](#launch) | list | none | ignored | Private ranges that `phiward launch`'s network proxy may reach. |
@@ -64,7 +64,7 @@ what a repo config may do with it. Each key links to its section below.
 | [`[broker] net`](#broker) | true or false | false | ignored | Whether `phiward run --net` gets the network. |
 | [`[broker] commands`](#broker) | list | not set: any program may run | narrows: a program must be in every list that is set | The programs gateway commands may run. **Set it for real patient data.** |
 | [`[broker] max_output_lines`](#broker) | whole number | 2000 | only lower | The most lines of a gateway command's output that the agent sees. |
-| [`[network] limit`](#network) | true or false | false | ignored | Shell commands in Claude Code sessions reach only the listed hosts (Mode A). |
+| [`[network] limit`](#network) | true or false | false | ignored | Shell commands in Claude Code sessions (Mode A), and `phiward launch` sessions (Mode B), reach only the listed hosts. |
 | [`[network] allowed_domains`](#network) | list | none | ignored | The hosts they may reach. Each one is a way out. |
 | [`[git] protected_branches`](#git) | list | none | adds | Branches that the pre-push hook keeps from a push. |
 | [`[shell] best_effort`](#shell) | true or false | false | ignored | The hook's text check, in place of a refusal, for a shell that no kernel confines. |
@@ -139,9 +139,13 @@ to that.
 In text mode (without `--table`) the `genomics` pack masks positions and long numbers
 (`<LOCUS>`, `<NUM>`, for example any run of 5 or more digits, also next to a comma). A run
 joined to other digits by a dot keeps its digits, as in a decimal (`12345.678`, but also
-`1234567.7654321`). `phiward run --table` reads CSV or TSV output by column instead, one table
-per output. The header is the first non-empty line, when it has 2 or more fields split by tabs
-(else by commas), each with a letter or `_` first (after an optional `#`), no quote, no run of 3
+`1234567.7654321`). A number grouped by commas is masked from a million up (`12,345,678`),
+unless a comma touches either end (`1,234,567,`). A smaller one keeps its digits (`123,456`). So does a number grouped by a dot, a space, an
+apostrophe or an underscore (`1.234.567`, `1 234 567`, `1'234'567`, `1_234_567`). If your data
+writes numbers that way, add a `[sanitize] patterns` rule for them. `phiward run --table` reads
+CSV or TSV output by column instead, one table per output. The header is the first non-empty
+line, when it has 2 or more fields split by tabs (else by commas), each with a letter or `_`
+first (after an optional `#`), no quote, no run of 3
 digits and nothing a rule masks, and when at least one of its columns is an identifier column
 (the built-in list or `id_columns`, below). Otherwise the whole output is text, so a table
 without an identifier column keeps no numbers under `--table`, and neither does output whose
@@ -171,13 +175,17 @@ identifiers in your data are caught by a pack, a pattern or a column header, not
 rule. `phiward sanitize --table` and the git hooks read no columns: they mask each line as in
 table mode (identifiers only; numbers and positions are kept).
 
-An entry name shorter than 4 characters (6 when it is only digits) is not masked, and neither is
+An entry name shorter than 4 characters (6 when it is only digits), as written and without its
+invisible marks, is not masked, and neither is
 one that is a common word of the built-in stop list (for example `patient`, `normal`, `tumour`,
-`bam`, `runs`, `test`). Lines and names are compared with every dash read as `-` and every
-decimal digit as ASCII. A name of 5 or more letters and digits, with a letter, is also masked
+`bam`, `runs`, `test`). Lines and names are compared with invisible marks removed (zero-width
+spaces, direction marks, variation selectors, Hangul fillers), so a `patterns` rule never sees
+one, and with every dash read as `-` and every decimal digit as ASCII. A name of 5 or more letters and digits, with a letter, is also masked
 with its separators (`-`, `_`, `.`, a space; not a tab) changed or left out: `FAKE-PT-0001`
 masks `FAKE_PT_0001`, `FAKE PT 0001` and `FAKEPT0001`. Shorter and digits-only names, and
-names with a separator at either end, are masked only as written. What is not matched is
+names with a separator at either end, are masked only as written. A name with a control
+character (a line break, a tab, a carriage return) is also masked piece by piece, as tools print
+it split or with `?`. What is not matched is
 listed in the
 [threat model](threat-model.md#known-sanitizer-short-names).
 
@@ -220,7 +228,11 @@ listed in the
   git hook refuses a commit that holds it as it would an identifier, and `phiward sanitize
   --check` counts it. To check that your rules match your data, run a command over it: the
   note at the end of `phiward run` counts the placeholders shown and says when no identifier
-  placeholder was shown.
+  placeholder was shown. A new rule (or name) can also mask codes that a `phiward pseudonymize`
+  key gave before: the agent then sees them masked. Old codes are kept, and a run that reuses
+  one prints a warning with the lines of the key that hold them (never the codes, which the
+  rule now protects); change the rule, or start a new key. The warning checks each code alone,
+  so a rule that matches a code only beside other text gives none.
 - **`examples`** (list; user config only). Made-up values in the same form as the IDs your
   own rules mask (`[sanitize] patterns` and the `paths` and `identifiers` rules of your pack
   files). Never a real ID: the agent can read the config. For example, with the pattern
@@ -230,7 +242,13 @@ listed in the
   nothing but placeholders is left of it (`P-<NUM>-T01-IM6` fails), and when the prompt scan
   blocks it. A rule that matches no example is not tested: doctor says so in a NOTE. The check
   also cleans a made-up path below each protected root, each protected pattern and each
-  `[remote] roots` entry. What it says names only index numbers ("examples entry 2", "pack
+  `[remote] roots` entry, and asks the hooks about it: a Read of the made-up path below each
+  protected root and pattern must be refused by the hook of a Claude Code session, and the one
+  below each root by the fast hook of `phiward launch`. A hook that allows it (or asks) fails
+  the check. With `[network] limit`, it also decides a made-up host of each `allowed_domains`
+  entry (allowed) and a made-up unlisted host (refused), as Mode A decides, over the list
+  phiward writes into Claude Code's user settings and the one launch's proxy gets
+  ([`[network]`](#network)). No connection is made. What it says names only index numbers ("examples entry 2", "pack
   file 1, rule 3", "remote root 1"), never a value, a rule, a pack path or a root. On a
   failure, doctor warns, launch refuses to start, and the broker refuses every request until
   the config is fixed and the broker restarted. phiward never makes examples from a regex:
@@ -245,7 +263,7 @@ listed in the
   subject or sample identifiers beyond the names under the roots. Without it, and without a
   rule that masks them (the `msk` pack, a pack file of your own with an identifier rule whose
   placeholder is not `<BAMFILE>`, `<READ>` or `<DATE>`, `patterns` or `names_from`), `phiward doctor` warns. `phiward setup` asks; `"none"` is never
-  its default. A repo config or a team template cannot set it.
+  its default (Enter there leaves the key unset). A repo config or a team template cannot set it.
 - **`inventory_limit`** (whole number, default 200000). The sanitizer lists every entry under the
   roots each time a gateway command starts. With more entries than this, it stops (fails
   closed). Raise it for a very large root, or narrow the root.
@@ -291,10 +309,17 @@ For `phiward run --remote HOST -- CMD` ([hpc.md](hpc.md)). User config only.
 - **`commands`** (list): the programs it may run there, as bare names. The default is empty,
   which refuses every remote run. Nothing confines a command on the remote side: this list is
   what limits its effects.
-- **`roots`** (list of absolute paths on the remote host; a `~/` or relative entry is refused
-  when the config loads): masked in the output as `<PROTECTED>`. A
-  push (`phiward copy` to a remote) goes only under one of these; with none, every push is
-  refused. `phiward setup` makes each new copy remote's folder one.
+- **`roots`** (list of absolute paths on the remote host, each as `/path` for every host or
+  `HOST:/path` for that host only; a `~/` or relative entry, or one that names no folder such
+  as `/`, is refused when the config loads): masked in the output as `<PROTECTED>`, every root
+  on every host. A push (`phiward copy` to a remote) goes only under a root for that host, and
+  a remote run needs one for its host: with none, it is refused, as no remote path would be
+  masked. `phiward setup` makes each new copy remote's folder one, as `HOST:/path`; add the
+  other protected folders on the host yourself ([hpc.md](hpc.md#remote-roots-and-hosts)).
+- **After an upgrade:** an older phiward accepted a `roots` entry that names no folder (such
+  as `/`), which masks nothing. Now the whole config is refused, so every phiward command
+  refuses, local ones too. `phiward doctor` names the entry by its number: remove it, or
+  write a protected folder on the remote host in its place.
 - **`use_shared_connection`** (`true` or `false`; default `true`). Every HPC request joins your
   shared SSH connection and reads no credential ([hpc.md](hpc.md)). `false`: ssh logs in itself,
   so requests can read your key or ticket and have the network.
@@ -324,9 +349,12 @@ For `phiward run --remote HOST -- CMD` ([hpc.md](hpc.md)). User config only.
   - An entry inside the project is dropped (the project is written already).
   - launch refuses to start, naming the entry, for one that is a file or a link, has a link on
     its path, is inside or above a protected path, a derived folder or a pattern match, is `/`,
-    the home folder or above it, a dot-folder of the home folder, in `~/Library`, holds or is a
-    `PATH` folder, holds a phiward file (the config, the spool), or overlaps a `[broker]
-    write_to` folder or a credential. On Linux that refuses `/tmp`: it holds the default
+    the home folder or above it, a dot-folder of the home folder, in `~/Library`, is, holds or is
+    inside a `PATH` folder (your home folder on `PATH` makes that every folder in it; an empty,
+    relative or `..` `PATH` entry refuses every folder), holds a phiward file (the config, the
+    spool), or overlaps a `[broker] write_to` folder or a credential. It also refuses one that
+    holds or is inside a program the gateway runs for `[broker] commands`, a link on its way,
+    or a folder of the broker's `PATH` or what a link there leads to ([refusals.md](refusals.md)). On Linux that refuses `/tmp`: it holds the default
     Kerberos ticket cache.
   - Not `[broker] write_to`: that one is the gateway's grant to write *inside* roots, hidden
     from a session; this one is what the session itself writes, and may never overlap a root or
@@ -349,7 +377,10 @@ The grants. Nothing asks the operator at run time: what is not written here is r
     `~/Library` or a `PATH` folder, above a protected root, in a derived protected folder or a
     pattern match, that holds a names or pack file of the config, or that holds or is inside a
     phiward file or folder (the config, the code, the spool, the status file, the interpreter
-    folder) is a problem: the config is bad.
+    folder) is a problem: the config is bad. So is every entry while `PATH` holds an empty,
+    relative or `..` entry; with your home folder on `PATH`, every entry in your home folder is
+    inside a `PATH` folder. Each message says the step
+    ([refusals.md](refusals.md#the-gateway-phiward-run-and-phiward-copy));
   - an entry **inside** a protected root is fine: gateway commands write only in `write_to`
     folders (protected roots are read only for them), and what they write there stays
     protected.
@@ -386,13 +417,36 @@ The grants. Nothing asks the operator at run time: what is not written here is r
   When it is set, any other program is refused. A listed program starts in a private folder, not
   in the agent's: give paths in full. You approve the listed programs as they are:
   `phiward setup` does it when it writes the config, and `phiward pin` does it again. The broker
-  runs no listed program whose content differs from what you approved, and stops when one
-  changes while it runs. After you update a listed program, check it and run `phiward pin`, then
-  restart the broker. Approval covers every file of a listed folder and its subfolders, so keep
-  a script's helpers there; a folder with more than 2000 files is never approved. Files and
+  runs no listed program whose content differs from what you approved, and refuses requests
+  when one changes while it runs. After you update a listed program, check it and run `phiward pin`, then
+  restart the broker. Approval is per node, in the node's own pins file
+  (`pinned/<node>.toml` next to the config): the node is named by its host name, or on macOS by
+  the computer's local host name only (System Settings > General > Sharing > Local hostname),
+  which does not change with Wi-Fi or a VPN. A node with no such name approves nothing, and
+  `phiward pin` there says so. Nodes that share your home folder each write only their own
+  file. Run `phiward pin` on each node that runs a broker.
+  Approval covers every file of a listed folder and its subfolders, also those behind a link to
+  a folder there, so keep a script's helpers there; a folder with more than 2000 files is never
+  approved (the message names the folder or link where the count passed), nor is one with a
+  subfolder you can enter but phiward cannot list (a subfolder you cannot enter is skipped: the
+  broker finds nothing there). The broker finds the listed programs once, when it starts, on
+  the PATH it has then, and gives every command that PATH: a program or folder added later
+  runs only after `phiward pin` and a restart. Only this user config's list is approved; a
+  project's `.phiward.toml` list only narrows what runs. Files and
   folders named by path, and listed programs you own, are protected from agent writes
-  (`(cd ~ && phiward install claude --user --write)`). `pin` and `doctor` find the programs on the running
-  broker's `PATH`, and name any that are new, changed or not installed. **Set it when you work with real patient data**: without it, code
+  (`(cd ~ && phiward install claude --user --write)`; run it again after you change the list).
+  `phiward launch` does not start when a place the session writes (the project, a `[launch]
+  write_to` folder, the spool, phiward's tool folder, the macOS per-user temp folder) holds or
+  is inside a file or folder named here, a program found in such a folder or by its name, a
+  link on its path, or a folder of the broker's `PATH`: keep your scripts where no session
+  writes. Launch, `pin` and `doctor` take the `PATH` of the broker that will answer: the one
+  running here, else the one the login service records, else your shell's. A broker started
+  later with another `PATH` is judged only by the approvals: it refuses every request when a
+  listed program differs from them. A broker on another host (login nodes that share your
+  home): launch cannot see its `PATH` and says so in a NOTE; run `phiward doctor` on that host.
+  A listed name whose letters are stored in another Unicode form (macOS) is not found: it is
+  "not installed", and the broker refuses it. `pin` and `doctor` name the programs that are
+  new, changed or not installed. **Set it when you work with real patient data**: without it, code
   that the agent writes can run on protected data and print what it reads in a form masking
   does not catch (for example encoded). A program that runs other code it is given (an
   interpreter, a shell, `git`, `find`, `xargs`, `make`, `sort`, a workflow engine) undoes the
@@ -431,7 +485,9 @@ wildcard forms. List only the hosts you need, and as narrowly as you can.
 
 - **`limit`** (true or false, default false). `setup` asks, and suggests yes for real data.
 - **`allowed_domains`** (list): the hosts shell commands may reach, for example `github.com`,
-  `*.pypi.org` (every subdomain) or `github.com:443` (one port). Not `*`, not a URL, and not a
+  `*.pypi.org` (every subdomain) or `github.com:443` (one port). An IPv4 address is written
+  as it is (`203.0.113.5`), an IPv6 address in brackets (`[2001:db8::1]`). Not a name that ends
+  in a number (`*.4.4`), not an address in another spelling (`0x7f000001`), not `*`, not a URL, and not a
   wildcard over a top-level or two-part public suffix (`*.com`, `*.co.uk`) or over, or below, a
   common shared hosting name where anyone can have a site (`*.github.io`, `*.amazonaws.com`,
   `*.s3.amazonaws.com`, `*.vercel.app`, ...). This is a short list, not the whole public suffix list: check a
@@ -440,9 +496,24 @@ wildcard forms. List only the hosts you need, and as narrowly as you can.
   rules count too, at every level (managed, user and project settings): `phiward doctor` warns
   for each level that has one.
 
-What it does not limit: Claude Code's own connection to the model provider, the WebFetch and
-WebSearch tools, MCP servers, hooks, and Mode B (`phiward launch`, whose own proxy allows only
-public addresses: [launch.md](launch.md#the-network)). With `limit = true`,
+What it does not limit in Mode A: Claude Code's own connection to the model provider, the
+WebFetch and WebSearch tools, MCP servers and hooks.
+
+In Mode B (`phiward launch`) the same two keys limit the session's proxy, and so everything the
+session sends: the tool, its shell commands, MCP servers and hooks. The proxy reads each entry as
+Mode A does and refuses every other host. It adds the model provider's host for Claude Code
+(`ANTHROPIC_BASE_URL`'s host and port, else `api.anthropic.com:443`). An empty list then leaves
+only that host. That host is still a way out: what the session sends the model, and the
+WebSearch tool's queries, which the provider runs. `install` is not needed for this: `launch` reads the user config each time
+([launch.md](launch.md#the-network)).
+
+The masking check ([`[sanitize]`](#sanitize)) tests the limit without a connection: in the
+list phiward writes into Claude Code's user settings and the one launch's proxy gets, a made-up
+host of each entry must be allowed, and a made-up host of no entry refused, by phiward's own
+reading of the entries (the one launch's proxy uses). It does not read the settings file
+written earlier (`phiward doctor` checks that file), and it cannot test Claude Code's own matcher.
+
+With `limit = true`,
 `install` replaces `sandbox.network.allowedDomains` in your user settings with exactly
 `allowed_domains`, and prints each host it removes. To open the network again, set
 `limit = false` and edit `sandbox.network` in `~/.claude/settings.json` yourself. `phiward
@@ -506,7 +577,8 @@ Only Claude Code's seccomp filter for new Unix sockets then keeps a shell comman
 key lives in your user config, so it holds on every Linux node of this home folder. It counts
 only on Linux x86_64 and aarch64 (where that filter is); elsewhere doctor lists it as ignored.
 Each session start and `phiward doctor` say while it is on. `phiward setup` offers it only
-when `~/claude-env` was declined or could not be made, and offers to remove it on a node whose
+when `~/claude-env` was declined, could not be made or would not help (Claude Code 2.1.346 and
+newer runs the system's bubblewrap when there is one), and offers to remove it on a node whose
 bubblewrap hides a socket. It has no end date: the admins' `dnf update bubblewrap` ends the
 need for it.
 
@@ -560,10 +632,11 @@ written.
 - **Checked in the hook,** only the entry that matches the session's project. It is not
   relaxed when there is a link on its path, when it is a place `phiward launch` refuses as a
   project (`/`, the home folder or above it, a dot-folder in it, `~/Library`, a folder that
-  holds phiward's own files), or when it is inside or above a protected path. The session's
-  start message and `phiward doctor` use the hook's own test: when a listed folder is not
-  relaxed, for these reasons or for the settings above, they say why, and give the step when
-  there is one. An entry that does not exist relaxes nothing; `phiward doctor` notes it.
+  holds phiward's own files, a folder inside Claude Code's config folder), or when it is
+  inside or above a protected path. The session's start message and `phiward doctor` use the
+  hook's own test: when a listed folder is not relaxed, for these reasons or for the settings
+  above, they say why, and give the step when there is one. An entry that does not exist
+  relaxes nothing; `phiward doctor` notes it.
 - **What stays on:** protected roots and the hidden list (the text check, `permissions.deny`
   and `denyRead`), the prompt scan, the project scan at the start of a session, the asks for
   files that run later and for writes outside the project, and the guard files. When the
@@ -709,11 +782,11 @@ or set of roots.
 | `PHIWARD_CONFIG` | The user config file. Must name an existing file. |
 | `XDG_CONFIG_HOME` | The base of the default user config place. |
 | `XDG_CACHE_HOME` | The base of the cache folder. |
-| `PHIWARD_SPOOL` | The broker's spool folder (default `~/.phiward-spool`). |
+| `PHIWARD_SPOOL` | The broker's spool folder (default `~/.phiward-spool`). The agent writes its requests there, so it must be a folder of its own: an absolute path, not a link, not your home folder or above it, not another dot-folder of it, `~/Library` or a `PATH` folder, not in or above `~/.phiward`, phiward's files, a protected path or a credential, and not in or holding a `.git` folder or files other tools run code from (`.vscode`, `.claude`, `.mcp.json`). `install` and `launch` refuse another one, and `doctor` reports it: [the full list](refusals.md). |
 | `PHIWARD_BROKER_WAIT` | Seconds a client waits for the broker to claim its request (default 10). |
 | `PHIWARD_DEV` | `1`: `launch` and `install --user --write` work from a source checkout, without phiward's check of its own installed files. For development only. |
 | `CLAUDE_PROJECT_DIR` | Set by Claude Code for hooks. Without it, the hook cannot find the project settings, so it does not treat the shell as confined. |
-| `CLAUDE_CONFIG_DIR` | Claude Code's user settings folder (default `~/.claude`). When it is set, Claude Code reads `.claude.json` (its user and local MCP servers) from it in place of `~/.claude.json`, and so do `mcp list`, `wrap`, `doctor` and the hook. |
+| `CLAUDE_CONFIG_DIR` | Claude Code's user settings folder (default `~/.claude`). When it is set, Claude Code reads `.claude.json` (its user and local MCP servers) from it in place of `~/.claude.json`, and so do `mcp list`, `wrap`, `doctor` and the hook. It must be an absolute path with no `..` part: Claude Code takes a relative one in the folder it starts in, and after a link `..` leads the file system to another folder than the path's spelling names, so phiward cannot tell which files it reads. With such a value every phiward command refuses (when Claude Code loads the phiward hooks, they refuse every tool call and every prompt; `launch --report` writes no report) and `doctor` reports a PROBLEM; set the absolute path of the folder you meant. An empty value counts as unset. `launch` and gateway commands hide the folder (only its login files when it is the home folder or above it), and `launch` refuses a project or a `[launch] write_to` folder inside it. phiward records each folder in `~/.phiward/claude-config-dirs` (the hook, `install claude --user --write` and `launch` add it; phiward never removes one), so gateway commands hide it whatever the broker's own environment (not a `--remote` request with [`[remote] use_shared_connection`](#remote) set to `false`: its ssh logs in itself and can read your credentials, so it hides nothing); `doctor` gives the number of recorded folders, and `doctor --show-paths` lists them. When `HOME` is not your account's home folder (a job that sets its own `HOME`), the hook and `install` record `$HOME/.claude` when `CLAUDE_CONFIG_DIR` is not set (when it is a link, both the link's place and its target), and they add each folder to the record in your account's home folder too, when its `~/.phiward` is there: a broker started there hides it. When that record cannot be written, the hook refuses; for `$HOME/.claude` its step is: set `HOME` to your account's home folder, or run Claude Code under `phiward launch` (install's refusal gives its own step). A session with such a `HOME` also hides the token file of your account's own `~/.claude`, and the login files of your account's home folder (`~/.ssh`, `~/.netrc` and the rest of the hidden list), in the hook, `launch`, gateway commands and install's `denyRead`; and phiward refuses your account's home folder and its dot-folders as a write place (a spool, a `write_to` folder, an `allowWrite` entry), as it does for `HOME`'s. When your account's home folder cannot be found (the password database has no entry), phiward uses `HOME` alone. Run `install claude --user --write` once with each `HOME` you use: each run adds that `HOME`'s files, and a session under a `HOME` install has not seen refuses its shell commands as not confined until it runs. A Claude Code session that is not launched hides the login files of its own folder, and the sign-in token file (`.credentials.json`) of `~/.claude` and of each recorded folder. Another profile's `.claude.json` is not counted, and it can hold an API key saved by `/login`, and MCP server env values: until `install` runs again, a session can read it. `install` denies the token file of every profile it knows, and the `.claude.json` inside each profile's folder; the `.claude.json` beside another home's `~/.claude` (that home's own) stays readable. `install claude --user --write` (and `phiward setup`, with the same yes) also writes the same wiring into the user settings of `~/.claude` and of each recorded folder that exists and that only you can write, with every profile's `settings.json`, `.claude.json`, shell snapshots and `session-env` folder in `denyWrite`. The hook refuses a file tool's write to another profile's `settings.json` and `.claude.json`, and asks before one to its skills, hooks or plugins, as for this profile's. It does not write one right inside a temporary folder (`mktemp -d`; it counts them), nor another folder named `.claude`: run install once with that `HOME`, or with `CLAUDE_CONFIG_DIR` set to that folder. For a profile in a folder named `.claude` (by its path or, for a link, by its target), the hook guards the `.claude.json` beside it too, as Claude Code keeps a home's own one there; a folder of yours that only has that name gets the same guard. It names a folder it skips (also one that became a link), and a profile's `settings.json` that is a link, not a JSON object, or has a part of another shape than Claude Code's (`"hooks": []`). After phiward records a new folder that holds a token file, run it once more (the hook's refusal names it), then start Claude Code again: until then the hook refuses the shell commands of the other profiles as not confined. It also refuses a shell command while a file install denies (a profile's `settings.json`, `.claude.json` or shell snapshots, a shell startup file) is in a folder the session may write (the project, an `allowWrite` entry, `additionalDirectories`) and `denyWrite` lacks it; run `install claude --user --write` again. `doctor` and the `[no_phi]` relaxing judge the shell the same way. A temporary folder is not counted there, though the sandbox may write it: keep no profile you use in one. With `CLAUDE_CONFIG_DIR` set to your home folder, `install --project` writes its login files as `~/.credentials.json` and `~/backups` entries, which hide the same files in each user's home. Each recorded folder adds a little to each tool call: with 256 a file write took about 0.3 s on a laptop. To stop hiding a folder you no longer use, write the record again without its line, as below: in `~/.phiward/claude-config-dirs`, and, when phiward added it there too (a job's own `HOME`), in the record in your account's home folder, which phiward reads as well. A job or app that sets a new `CLAUDE_CONFIG_DIR` or a new `HOME` for each run adds a line each time: drop those lines the same way when the runs are done, because at 256 lines phiward refuses (below) until you do. When the record changes, the wrapped MCP servers of sessions already running are not trusted until you restart Claude Code. When the record cannot be read or written (a line that is not an absolute folder or has a `..` part, more than 256 folders, a home folder without file locks, a file that is not a plain file, more than 1 MiB, a folder whose name holds a control character even through a link, a link whose target is gone, at the record, `~/.phiward` or the home folder), `launch`, gateway commands and the hook refuse, `install claude --user --write` writes no settings file when it cannot read the record (and fails after it wrote the settings when it cannot add the folder), the project scan and `doctor` report it, and a `[no_phi]` folder is not relaxed (nor one inside a recorded folder). To mend it, or to write it again: close every Claude Code session that uses this home folder (also on other machines that share it), and run no `launch` or `install` until `phiward doctor` passes, so nothing adds a folder that your new file would drop. Then, in your own terminal, write a new file next to the record with one absolute folder on each line, with no `..` part (at most 256): every Claude Code config folder you still use. Then `mv` that file over the record and run `phiward doctor`. When the record is a folder or a link to one, rename it first (`mv` onto a folder puts the file inside it): while it is renamed, gateway commands do not hide those folders, so first stop the phiward broker on every machine that shares this home folder (Ctrl-C in its terminal, or stop its login service), and start it again after `phiward doctor` passes. When `~/.phiward` or the home folder is a link whose target is gone, there is no place for a new file: bring back its target (mount the volume it is on), then run `phiward doctor`. Otherwise, do not remove the record or move it aside, and do not edit it in place: while it is missing or half written, gateway commands do not hide those folders. |
 
 The broker does not pass the agent's environment to gateway commands. A command gets only
 `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_*`, `TZ` and `TERM` from the broker's own

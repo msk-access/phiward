@@ -1,6 +1,7 @@
 """The MCP servers Claude Code may start here, read from its config files: the user's
-`.claude.json` (in `$CLAUDE_CONFIG_DIR` when that is set, else the home folder; top level, and
-this project's entry for local scope) and the project's `.mcp.json`. A server is **wrapped**
+`.claude.json` (in `$CLAUDE_CONFIG_DIR` when that is set; a relative one, or one with
+a `..` part, is refused, `pathid.claude_config_dir`; else the home folder; top level, and this
+project's entry for local scope) and the project's `.mcp.json`. A server is **wrapped**
 when its command runs it under `phiward launch [OPTIONS] -- ...` and nothing in its entry
 changes what runs (`env` PATH, HOME, PHIWARD_*, ...; a `cwd`): then it runs in phiward's kernel
 profile, and its tools are confined. A remote server (`type` http, sse or ws, and no
@@ -59,9 +60,7 @@ _ENV_PREFIXES = ("PHIWARD_", "XDG_", "PYTHON", "LD_", "DYLD_")
 
 def user_file(home: str, env: Optional[Dict[str, str]] = None) -> str:
     """The `.claude.json` Claude Code reads: in `$CLAUDE_CONFIG_DIR` when that is set."""
-    env = os.environ if env is None else env
-    conf = env.get("CLAUDE_CONFIG_DIR")
-    return os.path.join(conf, ".claude.json") if conf else os.path.join(home, ".claude.json")
+    return os.path.join(pathid.claude_config_dir(env) or home, ".claude.json")
 
 
 def _command(spec: dict) -> List[str]:
@@ -272,6 +271,8 @@ def entry_state(spec: Any) -> str:
     - `wrapped`: runs under `phiward launch --entry ID --` (its own id: `entry_id`);
     - `remote`: runs nothing here;
     - `bare`: a command `wrap` can wrap;
+    - `malformed`: starts the launcher by its own name, but its `launch` has no `--` and a program
+      after it: the operator fixes the entry; `wrap` never rewrites it;
     - `runner`: starts phiward through another program (`uvx`, `env`, `uv run`, `pipx run`, Python
       with `-m phiward`): the operator edits it (`RUNNER_STEP`); `wrap` never rewrites it;
     - `changed`: wrapped, but its `cwd` or an `env` key changes what runs (the operator removes
@@ -293,8 +294,11 @@ def entry_state(spec: Any) -> str:
         return "wrapped" if entry_id(cmd) else "bare"
     if is_wrapped(cmd):
         return "changed"
-    if _launch_shaped(cmd) and os.path.basename(cmd[0]) not in LAUNCHER_NAMES:
-        return "runner"
+    if _launch_shaped(cmd):
+        if os.path.basename(cmd[0]) not in LAUNCHER_NAMES:
+            return "runner"
+        if not _well_formed(_launch_tail(cmd)):
+            return "malformed"
     return "bare"
 
 
@@ -359,7 +363,8 @@ def name_states(project: str, home: str) -> Dict[str, set]:
 
 def cannot_wrap_why(states: set) -> str:
     """Why a name whose entries `wrap` cannot change stays not wrapped, or "" when `wrap` can
-    change one of them."""
+    change one of them (a `bare` one; a `copied` one beside a `malformed` one, which needs the
+    operator's fix: `wrap` gives the copy an id of its own)."""
     if "bare" in states:
         return ""
     if "here" in states:
@@ -371,9 +376,13 @@ def cannot_wrap_why(states: set) -> str:
                 + RUNNER_STEP + ", then run `phiward mcp wrap`")
     if "changed" in states:
         return "its entry sets a `cwd` or an `env` key that changes what runs (remove it)"
+    if "malformed" in states and "copied" not in states:
+        return "has a `phiward launch` with no `--` and a program after it: " + MALFORMED_STEP
     return ""
 
 
+# the names a launcher entry may have, to name, unwrap or rewrite it; only the installed `phiward`
+# is trusted (`_is_launcher`), never an old `agent-guards`
 LAUNCHER_NAMES = ("phiward", "agent-guards")
 
 
@@ -392,13 +401,13 @@ def _safe_path(path: str, project: str = "", inputs=None) -> str:
 @functools.lru_cache(maxsize=8)
 def _launchers_on(path: str, project: str, inputs: tuple) -> frozenset:
     safe = _safe_path(path, project, inputs)
-    return frozenset(os.path.realpath(p) for p in (shutil.which(n, path=safe)
-                                                    for n in LAUNCHER_NAMES) if p)
+    exe = shutil.which("phiward", path=safe)
+    return frozenset([os.path.realpath(exe)] if exe else [])
 
 
 def _launcher_exes(path: str) -> frozenset:
-    """Where the installed `phiward` and its alias lead, found only on the folders of `path` the
-    agent cannot write (looked up once per PATH, project and `service.path_inputs()`: a hook
+    """Where the installed `phiward` leads, found only on the folders of `path` the agent cannot
+    write (looked up once per PATH, project and `service.path_inputs()`: a hook
     call may read many entries; the key is what the PATH filter reads, so a changed setting is
     seen at once)."""
     from phiward import service
@@ -455,7 +464,7 @@ _PY_VALUE_OPTS = frozenset({"-W", "-X", "-Q", "--check-hash-based-pycs"})
 
 def _launch_tail(cmd: List[str]) -> Optional[List[str]]:
     """The words from `launch` on, for any spelling that starts phiward's launcher: the launcher
-    (or the alias) by any path; one started through a runner (`uvx [--from X] phiward launch`,
+    (or its old name) by any path; one started through a runner (`uvx [--from X] phiward launch`,
     `env K=V phiward launch`, `uv run phiward launch`); or a Python whose words before `-m
     phiward` are all its own options. Well formed or not; None for any other command. For naming
     and rewriting an entry, never for trusting one (`_launch_rest`)."""
@@ -491,7 +500,7 @@ def _well_formed(rest: Optional[List[str]]) -> bool:
 
 def _launch_rest(cmd: List[str]) -> Optional[List[str]]:
     """What follows the launcher in `phiward launch [OPTIONS] -- PROGRAM ...`, from `launch` on,
-    when the command is the launcher file itself (or the alias): never a Python with `-m
+    when the command is the launcher file itself (or one with its old name): never a Python with `-m
     phiward`, which imports the folder it starts in (the project) before phiward. None for any
     other command, or a `launch` without `--` and a program."""
     if not cmd or os.path.basename(cmd[0]) not in LAUNCHER_NAMES:
@@ -517,6 +526,8 @@ def _exact_options(cmd: List[str]) -> bool:
 # what a `runner` entry needs (`entry_state`): the words in front of phiward mean something
 # different for each runner, so `wrap` does not guess them
 RUNNER_STEP = "edit the entry so its command is the server program itself"
+# what a `malformed` entry needs: what program it should start is not known
+MALFORMED_STEP = "fix the entry, or remove it and add the server again"
 
 
 def _launch_shaped(cmd: List[str]) -> bool:
@@ -586,7 +597,7 @@ def launcher_problem(spec: Any) -> str:
 
 
 def is_wrapped(cmd: List[str], spec: Optional[dict] = None) -> bool:
-    """`phiward launch [OPTIONS] -- PROGRAM ...` (or the alias) with the installed launcher file
+    """`phiward launch [OPTIONS] -- PROGRAM ...` with the installed launcher file
     by its full path (`_is_launcher`): only that exact shape counts, not a shell around it, not
     `phiward` by name (Claude Code looks a name up on its PATH, where a folder the agent can
     write may come first), not a Python with `-m phiward` (it imports the project folder first),
@@ -650,9 +661,10 @@ def servers(project: str, home: str, trust_project: bool = True) -> Dict[str, Se
             if why:
                 found["\0unreadable"] = Server("\0unreadable", False)
                 # the names it may hold: read leniently, only to mark them bare
-                try:
-                    with open(path, encoding="utf-8") as fh:
-                        loose = json.loads(fh.read())
+                try:  # the same bounded read: a FIFO or a huge file is never waited on
+                    from phiward import safeio
+                    loose = json.loads(safeio.read_text(path, limit=claude_settings.JSON_LIMIT,
+                                                        follow=True))
                 except (OSError, ValueError):
                     loose = None
                 for name in _names(loose, project):
@@ -1478,9 +1490,9 @@ def entry_text(e: Entry, home: str, others: List[Entry] = ()) -> str:
                 f"cannot tell them apart; `phiward mcp wrap {name}` gives it an id of its own")
     if e.state == "runner":
         return "not wrapped: " + launcher_problem(e.spec) + f", then run `phiward mcp wrap {name}`"
+    if e.state == "malformed":
+        return f"not wrapped: {launcher_problem(e.spec)}; {MALFORMED_STEP}"
     why = launcher_problem(e.spec) if e.state == "bare" else ""
-    if why and not _well_formed(_launch_tail(_command(e.spec))):
-        return f"not wrapped: {why}; fix the entry, or remove it and add the server again"
     if why:
         return (f"not wrapped: {why}; `phiward mcp wrap {name}` writes the installed launcher's "
                 "full path")
@@ -1630,8 +1642,7 @@ def main(argv: List[str]) -> int:
                               "left as it is")
                     continue
                 cmd = _command(spec)
-                if what == "wrap" and st == "bare" and launcher_problem(spec) and \
-                        not _well_formed(_launch_tail(cmd)):
+                if what == "wrap" and st == "malformed":
                     print(f"{at}: not wrapped: {launcher_problem(spec)}; left as it is (fix the "
                           "entry)")
                     continue
