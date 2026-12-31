@@ -59,10 +59,12 @@ OLDER = {"sandbox": {"enabled": True, "failIfUnavailable": True,
                      "allowUnsandboxedCommands": False}}  # what v0.2.0b1's install wrote
 
 
-def test_the_file_an_older_install_wrote_is_accepted(tree):
+@pytest.mark.parametrize("older", [
+    OLDER, dict(OLDER, env={install.MENTIONS_OFF: "1"})], ids=["v0.2.0b1", "v0.2.0"])
+def test_the_file_an_older_install_wrote_is_accepted(tree, older):
     # launch passes its own, stricter settings: dropping the older file loosens nothing
     f = tree / "home" / "claude-settings.json"
-    f.write_text(json.dumps(OLDER, indent=2) + "\n")
+    f.write_text(json.dumps(older, indent=2) + "\n")
     assert wholetool._without_launch_settings(["claude", "--settings", str(f)]) == ["claude"]
 
 

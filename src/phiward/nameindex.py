@@ -25,7 +25,7 @@ from typing import Dict, Iterable, List, Optional, Set, Tuple
 from phiward import config, inventory, pathid
 
 NAME, ENTRY = "<NAME>", "<ENTRY>"
-BUDGET = 4.0  # seconds for the walk of the roots at a session's start
+BUDGET = 3.0  # seconds for the walk of the roots at a session's start
 PROMPT_BUDGET = 2.0  # and in the prompt check, when there is no index yet
 WORDS = 8  # the most words of a name that count
 CUT_NOTE = ("phiward: the protected folders are too large to read all names at the start, so a "

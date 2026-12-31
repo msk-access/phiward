@@ -117,7 +117,7 @@ _SITE = re.compile(r"msk-access\.github\.io/phiward/(?:(?:dev|stable|\d[\w.]*)/)
 _QUOTED = re.compile(r"docs/([\w-]+\.md),?\s+\"([^\"]+)\"")
 DOC_PAGES = frozenset(p.relative_to(ROOT / "docs").as_posix() for p in (ROOT / "docs").rglob("*.md"))
 # bare names in those trees that are other files, not docs pages (an unknown one fails)
-NOT_DOCS = {"AGENTS.md", "CHANGELOG.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", "README.md",
+NOT_DOCS = {"MEMORY.md", "AGENTS.md", "CHANGELOG.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", "README.md",
             "SECURITY.md", "agents-section.md", "copilot-instructions.md"}
 # references to a part of a page by words, not by a quoted title: (the file that says it, its
 # words, the page, the text that page must hold)

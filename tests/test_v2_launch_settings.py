@@ -18,7 +18,27 @@ from helpers import confinement
 def test_the_file_sets_the_three_switches():
     assert install.LAUNCH_SETTINGS == {"sandbox": {
         "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False},
-        "env": {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"}}
+        "env": {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"}, "includeGitInstructions": False}
+
+
+def test_git_status_and_commit_subjects_are_not_sent_at_the_start(tree, capsys):
+    """Every wiring turns them off (they hold file names and commit messages), over a value of
+    the operator's, which is named; doctor says when a project's settings turn them on again."""
+    cfg, key = config.load(str(tree / "repo")), "includeGitInstructions"
+    assert install.wiring(cfg)[key] is False
+    assert install.wiring(cfg, project=True, project_dir=str(tree / "repo"))[key] is False
+    after = install.merge({key: True}, install.wiring(cfg))
+    assert after[key] is False and any(key in n for n in install._own_notes({key: True}, after))
+    assert any(key in ln for ln in install.summary({}, install.merge({}, install.wiring(cfg))))
+    from phiward import wholetool
+    assert wholetool.ADAPTERS["claude"].extra_env["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"] == "1"
+    from helpers import user_settings
+    project, home = str(tree / "repo"), str(tree / "home")
+    user_settings(tree, {key: False})
+    assert doctor.git_report(project, home) == []
+    (tree / "repo" / ".claude").mkdir(exist_ok=True)
+    (tree / "repo" / ".claude" / "settings.json").write_text(json.dumps({key: True}))
+    assert "WARNING" in doctor.git_report(project, home)[0]
 
 
 def test_the_file_lives_with_the_user_config_and_is_guarded(tree):

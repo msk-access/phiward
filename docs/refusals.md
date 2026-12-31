@@ -373,6 +373,15 @@ Docker, use a `sandbox.excludedCommands` entry (`docker *`) instead of the socke
 `sandbox.excludedCommands` does not stop the shell: the hook checks the text of every command, and
 refuses a path it cannot see ([setup.md](setup.md)).
 
+<a id="cluster-jobs"></a>**Cluster jobs are yours to submit.** A job runs on another node with no sandbox, reads
+everything you can, and writes its log where the session reads it. In Claude Code's sandbox and
+under `phiward launch`, `sbatch` cannot reach the scheduler, so it fails. With an entry in
+`sandbox.excludedCommands`, it could leave the sandbox: the hook then refuses `sbatch`, `srun`,
+`salloc`, `qsub`, `qrsh`, `qlogin`, `bsub` and `condor_submit`. Let the agent write the job script,
+then submit it in your own terminal. `squeue` and `sacct` pass. From a Mac,
+`phiward run --remote HOST -- sbatch job.sh` works once you list `sbatch` in `[remote] commands`
+([hpc.md](hpc.md)).
+
 **Package caches are read-only.** Claude Code's sandbox writes only the project and the temp
 folder. phiward adds no `allowWrite` for the caches, because a cache a session writes is code a
 later run executes. Doctor says:

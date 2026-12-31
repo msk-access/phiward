@@ -371,6 +371,7 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                 "allowWrite": allow,
             },
         },
+        GIT_INFO: False,
     }
     if block_reads and not project:
         # defence in depth around the project: the file tools read nothing outside the working
@@ -390,6 +391,10 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
     return out
 
 
+# the git status (names of files) and the last commit subjects, which Claude Code sends at the start
+# of a session before any hook; its built-in commit instructions go with them
+GIT_INFO = "includeGitInstructions"
+
 # `@path` mentions off (Claude Code v2.1.299+; unknown before it, and ignored in project settings)
 MENTIONS_OFF = "CLAUDE_CODE_DISABLE_FILE_MENTIONS"
 
@@ -400,7 +405,7 @@ MENTIONS_OFF = "CLAUDE_CODE_DISABLE_FILE_MENTIONS"
 # The hook cannot see this file: it still checks the user and project settings itself
 LAUNCH_SETTINGS: Dict[str, Any] = {"sandbox": {
     "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False},
-    "env": {MENTIONS_OFF: "1"}}
+    "env": {MENTIONS_OFF: "1"}, GIT_INFO: False}
 
 
 def _write_launch_settings() -> int:
@@ -724,6 +729,8 @@ def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
         net = sb.setdefault("network", {})
         net["strictAllowlist"] = True
         net["allowedDomains"] = list(want["sandbox"]["network"]["allowedDomains"])
+    if GIT_INFO in want:
+        out[GIT_INFO] = want[GIT_INFO]
     if want.get("env"):
         env = out.get("env") if isinstance(out.get("env"), dict) else {}
         env.update(want["env"])
@@ -1116,7 +1123,7 @@ def claim(change: Tuple[Tuple[str, ...], str, Any]) -> str:
         return "sandbox"
     if len(path) == 2 and path[0] == "env" and op == "~":
         return "env"
-    return ""
+    return "git" if path == (GIT_INFO,) and op == "~" else ""
 
 
 def _on(v: Any) -> str:
@@ -1160,6 +1167,8 @@ def summary(current: Dict[str, Any], after: Dict[str, Any]) -> Optional[List[str
     if got.get("permissions"):
         lines.append("~ permissions: " + ", ".join(f"{c[0][1]} {_on(c[2])}"
                                                    for c in got["permissions"]))
+    if got.get("git"):
+        lines.append(f"~ {GIT_INFO} off: Claude Code sends no git status at the start")
     if got.get("env"):
         lines.append("~ env: " + ", ".join(c[0][1] + (" removed" if c[2] is _MISSING else " set")
                                            for c in got["env"]))

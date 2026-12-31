@@ -667,6 +667,7 @@ none, `setup` offers to tie them to the first one.
    + 14 deny rules
    + 22 sandbox paths (denyRead, denyWrite, allowWrite)
    ~ sandbox: enabled on, failIfUnavailable on, allowUnsandboxedCommands off
+   ~ includeGitInstructions off: Claude Code sends no git status at the start
    ~ env: CLAUDE_CODE_SHELL set, CLAUDE_CODE_DISABLE_FILE_MENTIONS set
    ! env.CLAUDE_CODE_SHELL was 'zsh'; it becomes '/bin/bash' (the hook reads commands as bash)
    It also writes the file for `claude --settings` and phiward's state folders.
@@ -873,6 +874,13 @@ v2.1.299. It does not cover what an IDE adds to the prompt (the open file and th
 when protected files are open in the editor; `doctor` cannot see them. A session started by the
 Desktop app or a runner whose own environment sets the variable takes that value instead.
 
+**No git status at the start.** By default Claude Code sends the names of changed files and the
+last commit subjects to the model when a session starts, before any hook can check them. `install`
+(also `--project`, and in the `--settings` file) sets `includeGitInstructions` to false, and
+`launch` does the same. The cost: the agent does not know the branch or the changes until it runs
+`git status` itself, and Claude Code's built-in instructions for commits and pull requests are
+gone; put your own in `CLAUDE.md`. A project's settings can turn it on again: `doctor` then warns.
+
 An older phiward offered `--shell-prefix`, which ran every shell command through its own kernel
 profile. It is gone: Claude Code's sandbox confines the shell. If you used it, run
 `(cd ~ && phiward install claude --user --write)` again; it removes the prefix setting (`doctor` warns
@@ -900,7 +908,8 @@ The shell counts as confined only when all of these hold:
   by its own matcher which calls run outside the sandbox. A command that names protected data,
   or that builds a path the guard cannot see (`$(...)`, a variable it does not know), is
   refused, and the refusal names the file that holds the entry; the rest run. `ls`, `pytest`
-  and `git status` pass. `phiward doctor` says so;
+  and `git status` pass. `phiward doctor` says so. A command that submits a cluster job
+  (`sbatch`, `srun`, `qsub`, ...) is refused too: [submit it yourself](refusals.md#cluster-jobs);
 - `network.allowAllUnixSockets` is not true, and `network.allowUnixSockets` is empty (a socket
   such as Docker's reaches a process outside the sandbox);
 - no other project settings file that Claude Code may read turns part of the sandbox off;

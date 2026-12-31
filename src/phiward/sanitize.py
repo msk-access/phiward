@@ -267,6 +267,20 @@ def subject_sanitizer(cfg: "config.Config") -> "Sanitizer":
     return san
 
 
+def text_sanitizer(cfg: "config.Config") -> "Sanitizer":
+    """For text of the project that Claude Code sends to the model: the project scan's rules, the
+    CLINICAL ones but e-mail addresses, and the names a prompt is checked for (nameindex). Not
+    positions, numbers, file or read names, or protected paths: a project holds those everywhere,
+    and its scripts must stay usable. Raises SanitizerError, or what nameindex.current does."""
+    base = subject_sanitizer(cfg)
+    clinical = [r for r in Sanitizer.from_config(cfg, identifiers_only=True).clinical_rules
+                if r[1] != "<EMAILADDR>"]
+    san = Sanitizer(None, base.path_rules, clinical + base.id_rules, keep_files=base.keep_files)
+    san.user_rules, san.clinical_rules = base.user_rules, clinical
+    san.index = nameindex.current(cfg)
+    return san
+
+
 # ---- name tokens -------------------------------------------------------------------------------
 
 def name_tokens(lines: Iterable[str], stop: Optional[Iterable[str]] = None) -> "set[str]":

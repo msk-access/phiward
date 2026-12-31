@@ -41,7 +41,7 @@ This page says what is protected, against whom, and where the limits are.
 | A gateway command prints protected data | masking of names and identifiers | the same | other content, and a command written to leak ([the gateway](#the-gateway-a-controlled-opening)) |
 | It asks the broker for more: a write place, the network, a host, a program | the broker: only what your user config grants | the same | what a grant you gave carries away ([grants](#grants-and-the-safe-setting)); with no `[broker] commands` list, any program runs, with masked output |
 | You type or paste an identifier the built-in rules or those in your user config know, or a protected path, into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a short or everyday file name typed alone, an image, the IDE's selection and other tools pass ([the prompt scan](#known-prompt-scan)) |
-| Claude Code sends project files at the start (`CLAUDE.md`, file names) that hold a subject ID your rules know | nothing: the session note and `doctor` warn | the project scan refuses to start | what the scan does not read; with no rule for your subject IDs there is no scan ([the project scan](#known-project-scan)) |
+| Claude Code sends files at the start (`CLAUDE.md`, rules, the memory index) that hold an identifier the built-in rules or yours know | no prompt is sent until the file is mended and read again | refuses to start | what the scan does not read; with no rule for your subject IDs there is no scan ([the project scan](#known-project-scan)) |
 | It sends out what it can read (a shell command, WebFetch, an MCP server) | nothing by default; `[network] limit` for shell commands only | its proxy: public addresses only, not this machine's services; with `[network] limit`, only the listed hosts | each host that can be reached is itself a way out |
 | It uses credentials that are not files (the Keychain, tokens in the environment) | nothing: a file list does not hide them | Linux: the kernel keyrings are blocked; macOS: the Keychain stays reachable. Only a short list of environment variables is passed | [Mode A](#mode-a-a-claude-code-session), [Mode B](#mode-b-phiward-launch) |
 
@@ -551,7 +551,7 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   the kind, never the value. A config or pack file it cannot use, a prompt over 1 MiB, or an
   error refuses the prompt. What it does not stop:
   - Names of entries that an ordinary prompt could hold (`PT7`, `1234`, `lymphoma_kappa`,
-    `jane_example`), of entries made after the session started, of those past the 4 seconds the
+    `jane_example`), of entries made after the session started, of those past the 3 seconds the
     list may take on very large folders (the start says so), and of entries on another machine.
   - It protects Claude Code only. Other tools that run the hooks of `.claude/settings.json` may
     ignore a prompt hook's answer (GitHub Copilot in VS Code does), so there the prompt is sent.
@@ -605,9 +605,10 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   everything Claude Code sends.** The test (`tests/test_leak_typical.py`) captures what phiward's
   entry points let through. What it does not cover:
   - `CLAUDE.md` and other instruction files: Claude Code sends them at the start, and no hook
-    sees them (the [project scan](#known-project-scan) reads them);
-  - the git status and the file names in the system prompt (the project scan reads the file
-    names);
+    sees that request ([their own check](#known-instruction-files) does, and has its own tests);
+  - what the system prompt says of the project. The wiring turns the git status and the commit
+    subjects off there (`includeGitInstructions`); a project's settings can turn them on again
+    (doctor warns), and with only the plugin installed they are sent;
   - your own `!` commands: their output is sent, and no PreToolUse hook runs;
   - MCP servers that are not wrapped in `phiward launch --` (doctor warns);
   - compaction and summaries, which rephrase only what was already sent;
@@ -633,12 +634,22 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     64 KiB, and more than 10000 entries of one folder;
   - IDs known only as entry names under the roots, with no rule for their form, and positions,
     numbers, dates, file and read names (the rules are subject IDs only);
-  - the targets of links, files outside the project that Claude Code also sends at the start
-    (`~/.claude/CLAUDE.md`, the memory folder), and files that arrive during a session;
+  - the targets of links, and files that arrive during a session;
   - the folders of installed code and caches it skips by name, and the `[sanitize] scan_allow`
     paths (an allowed file that later gets a real ID is not seen);
   - under `launch`, a project larger than its 2 s budget is read only in part, and starts with a
     NOTE; in Mode A an ID is found only within the note's 2 s, or when someone runs doctor.
+
+- <a id="known-instruction-files"></a>**Instruction files are checked when a session starts.** With an identifier in one, no prompt is
+  sent (Mode A) or `launch` does not start
+  ([daily-use.md](daily-use.md#an-instruction-file-that-holds-an-identifier)). What it does not see:
+  - an identifier written into such a file later in the session, until the next `/clear`,
+    compaction or start; a compaction goes on by itself before the next prompt is held;
+  - a request that is not a prompt: in Mode A, a `!` command that you type is answered at once, with
+    the instruction files in the request;
+  - your own skills, commands and agents in `~/.claude`, and those of plugins; topic files in the
+    memory folder (a Read of one is a tool call); e-mail addresses, names without a label;
+  - files deeper in the project that a walk of 1.5 s did not reach.
 
 - <a id="known-leftover-processes"></a>**A gateway command's leftover processes (macOS).** A request ends when its command ends, and the
   broker ends the command's process group; a stop of the broker ends every running request and
@@ -903,7 +914,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   the blanket refusal: an excluded command runs outside the sandbox, guarded by that text
   check only, with its limits ([gaps of the hook alone](#gaps-of-the-hook-alone)). A path built
   at run time that the guard can see is refused (`$(...)`, unknown variables); one a program
-  reads from its own config is not seen. Not seen at all: an entry from an MDM profile (macOS
+  reads from its own config is not seen. A program that submits a cluster job is refused by its
+  name ([gap 16](#gap-16)). Not seen at all: an entry from an MDM profile (macOS
   managed preferences), from server-managed settings (the claude.ai admin console) or from a
   `--settings` file or JSON. phiward reads only the managed file and its drop-ins, the user file
   and the project files, so such an entry gives no text check, and that command runs outside
@@ -1261,8 +1273,13 @@ still work.
     startup files (see gap 4) (from reading the code).
 
 **On a cluster**
-16. <a id="gap-16"></a>**Job submission** (`sbatch`, `srun`) from the agent's shell runs jobs outside any profile, on
-    nodes that see the same data (from reading the design; not probed).
+16. <a id="gap-16"></a>**Job submission** (`sbatch`, `srun`). A job runs outside any profile, on nodes that see the
+    same data. The sandbox and `launch` block the scheduler's two routes, a unix socket and a TCP
+    connection (measured with a stand-in scheduler, not with SLURM itself). While
+    `sandbox.excludedCommands` is not empty, the hook refuses the job programs it knows by name
+    ([refusals.md](refusals.md#cluster-jobs)). Not seen: an excluded program that submits jobs
+    itself (`make`, `nextflow`, a script), and a shell with `[shell] best_effort` or in a
+    `[no_phi]` folder, where no such check runs unless there is an entry.
 16b. <a id="gap-16b"></a>**Protection follows the path** (confirmed on Linux, by design on macOS): a protected folder
      that the operator moves outside its protected path, into a folder a session can see, is
      readable there, during a session or after it.

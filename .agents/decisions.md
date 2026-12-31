@@ -141,6 +141,10 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   assignments, `:*`, backslash-newline, `*` inside a word. The guess was removed. Cost: while
   an entry is set, D8 refuses paths built from what the guard cannot see; entries from an MDM
   profile, server-managed settings or `--settings` are not seen.)
+- **While an entry is set, the job programs (`sbatch`, `srun`, ...) are refused by name**
+  (`JOB_PROGRAMS`): any word of a command counts, whichever entry it is, so this too predicts
+  nothing. A gateway command that submits jobs was turned down: RHEL 8 has no gateway, and the
+  operator can submit in a terminal of their own.
 - **`sandbox.network.allowLocalBinding` opens the sandbox on macOS only,** decided when the
   check runs (`sys.platform`), not at import. (Why: Claude Code's docs say it reaches every
   local service on macOS and has no effect on Linux. Cost: if a Linux release gives it an
@@ -192,6 +196,12 @@ decision, newest at the top of its section. Public text: no names, hosts or path
 - **A line of `names_from` with no `/` is a plain list** (a person or an ID): before, it gave no
   name and the gateway refused every command. A person's name counts in both orders; one name
   alone (`Example`) is masked in output only, as many are ordinary words.
+- **An identifier in an instruction file holds the session, it does not warn** (`startfiles`):
+  Claude Code sends these files with each request and no hook can change them. The answer is made
+  when Claude Code reads the files (SessionStart) and kept until it reads them again: a check of
+  the file at each prompt would let the old text go out once the file is mended. The `clinical`
+  rules count here, unlike in the project scan, but not e-mail addresses (in 38 of 488 public
+  READMEs; the other rules together in 3).
 - **The masking check tests the user's own rules by their own examples.** `[sanitize]
   examples` is user config only and holds made-up values; phiward never makes examples from a
   regex (such a value only proves the regex matches itself), and the built-in packs' values live

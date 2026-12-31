@@ -52,12 +52,25 @@ def deny(why: str, step: str = RULE) -> Decision:
     return Decision(DENY, f"{why} {step}".strip(), NAME)
 
 
+# programs that start a job of a cluster's scheduler (SLURM, Grid Engine and PBS, LSF, HTCondor):
+# it runs on another node, with the operator's rights and no sandbox
+JOB_PROGRAMS = frozenset({"sbatch", "srun", "salloc", "qsub", "qrsh", "qlogin", "bsub",
+                          "condor_submit"})
+# programs that run none of their words, so such a name is only text there
+_ONLY_TEXT = frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "which", "type", "man",
+                        "ls", "cat"})
+JOB = ("`{}` submits a job. A job runs on a cluster node outside Claude Code's sandbox, reads "
+       "everything the operator can, and writes its log where this session reads it. Write the job "
+       "script, and ask the operator to submit it in their own terminal.")
+
+
 class _Touch:
     """What one command (with its inner commands) does."""
 
     def __init__(self) -> None:
         self.relation: Optional[str] = None
         self.unresolved: List[str] = []  # names of unknown variables, or "syntax"
+        self.job = ""  # the job program it names (`JOB_PROGRAMS`)
 
     def add(self, rel: Optional[str]) -> None:
         self.relation = paths.worst(self.relation, rel)
@@ -728,6 +741,9 @@ def _check_shell(action: Action, cfg: Config, pset: paths.ProtectedSet, home: st
 
     if touch.relation == paths.INSIDE:
         return deny("This command names a protected path.")
+    if action.text_checked and touch.job:
+        # an excludedCommands entry may let it out of the sandbox, whose network rules stop it
+        return deny(JOB.format(touch.job), step="")
     if action.confined:
         return ALLOWED  # the kernel denies whatever the text missed
     if touch.relation == paths.ABOVE:
@@ -888,6 +904,7 @@ def _walk(parsed: shell.Parsed, cwds: List[str], pset: paths.ProtectedSet, home:
         piped = cmd.sep in ("|", "|&") or (i + 1 < len(cmds) and cmds[i + 1].sep in ("|", "|&"))
         text_only = plain_text and not piped and bool(cmd.words) and \
             cmd.words[0].text() in ("echo", "printf")
+        runs = bool(cmd.words) and cmd.words[0].text().rsplit("/", 1)[-1] not in _ONLY_TEXT
         for w in cmd.all:
             bases = from_start if id(w) in where.option_values else in_folders
             if shell.ASSIGNMENT.match(w.text()) and w.text().startswith("IFS="):
@@ -896,6 +913,9 @@ def _walk(parsed: shell.Parsed, cwds: List[str], pset: paths.ProtectedSet, home:
                 w = _pwd_as_variable(w)
             values, unknown = shell.expand(w, env, bound, home)
             text = text_only and not w.redirect_target
+            if runs:  # any word: `env`, `timeout`, `xargs` and more run what they are given
+                touch.job = touch.job or next((n for n in (v.rsplit("/", 1)[-1] for v in values)
+                                               if n in JOB_PROGRAMS), "")
             if unknown and not text:
                 touch.unresolved.extend([n for k, n, _ in w.segs if (k == "varx" or k == "var" and
                                          n not in env and n not in bound)] or ["moved"])

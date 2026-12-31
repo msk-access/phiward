@@ -217,7 +217,8 @@ ADAPTERS: Dict[str, Adapter] = {
     "claude": Adapter("claude", "claude", "CLAUDE_CONFIG_DIR",
                       # no auto-update; no download of the official plugin catalog into each fresh
                       # folder (~14 MB and 830 files every session)
-                      {"DISABLE_AUTOUPDATER": "1",
+                      # no git status or commit subjects at the start (install.GIT_INFO)
+                      {"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
                        "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1"}),
 }
 
@@ -939,9 +940,10 @@ UNIX_ABI = 9
 # loosen its sandbox): the file `install` writes for `claude --settings`, so launch drops that
 # file (a shell alias adds it) with nothing lost
 INNER_SETTINGS = install.LAUNCH_SETTINGS
-# the file v0.2.0b1's `install` wrote (no env): launch passes its own, stricter, in its place
-OLDER_SETTINGS = {"sandbox": {"enabled": True, "failIfUnavailable": True,
-                              "allowUnsandboxedCommands": False}}
+# the files v0.2.0b1's `install` (no env) and v0.2.0's wrote: launch passes its own, stricter, in
+# their place
+_OLDER = {"sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}}
+OLDER_SETTINGS = (_OLDER, {**_OLDER, "env": {install.MENTIONS_OFF: "1"}})
 # Claude Code's sandbox has a seccomp filter for these only
 INNER_ARCH = ("x86_64", "aarch64")
 
@@ -980,7 +982,7 @@ def _without_launch_settings(argv: List[str]) -> List[str]:
                         data = json.loads(fh.read(1 << 20))
             except (OSError, ValueError):
                 data = None
-            if data != INNER_SETTINGS and data != OLDER_SETTINGS:
+            if data != INNER_SETTINGS and data not in OLDER_SETTINGS:
                 raise LaunchError(
                     "launch passes its own --settings to Claude Code, which keeps only one, so "
                     f"these ({val}) would be dropped. If this is phiward's file, rerun `phiward "
@@ -3078,6 +3080,20 @@ def _scan_tops(cfg: config.Config, project: str, listed: Sequence[str]) -> None:
                              "doctor gives the counts\n")
 
 
+def _check_start_files(cfg: config.Config, tops: Sequence[str], trusted: str,
+                       memory: bool = False) -> None:
+    """Refuse the start when a file Claude Code sends as instructions holds an identifier
+    (startfiles): no hook sees that request."""
+    from phiward import sanitize, startfiles
+    try:
+        why = startfiles.refuse_launch(cfg, tops, trusted, memory)
+    except (sanitize.SanitizerError, OSError, ValueError) as exc:
+        raise LaunchError("the instruction files could not be checked "
+                          f"({type(exc).__name__}); run phiward doctor") from None
+    if why:
+        raise LaunchError(why)
+
+
 def _list_names(cfg: config.Config) -> None:
     """Make the names the session's prompts are checked for (nameindex): the session itself can
     read neither the roots nor a names file."""
@@ -3133,6 +3149,9 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
             info["write_to"], info["notes"] = list(listed), notes
         _scan_tops(cfg, project, listed)
         _list_names(cfg)
+        if adapter.name == "claude":
+            _check_start_files(cfg, [project] + listed, carryover.Store(
+                adapter.name, _real_home(env)).trusted, memory)
     why = gateway_program_place(project, listed, env, cfg)
     if why:
         raise LaunchError(why)

@@ -26,6 +26,16 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Changed
 
+- **The hook refuses programs that submit a cluster job (`sbatch`, `srun`, `qsub`, ...) while
+  `sandbox.excludedCommands` is not empty.** A job runs with no sandbox and its log lands in the
+  project. Submit it in your own terminal (docs/refusals.md).
+- **With an identifier in an instruction file that Claude Code sends by itself (`CLAUDE.md`, rules,
+  their imports, the memory index), no prompt is sent, and `launch` does not start.** The message
+  names the file, the line and the kind. Mend the file, then `/clear` (docs/daily-use.md).
+- **Claude Code no longer sends the git status and the last commit subjects when a session starts**
+  (`includeGitInstructions: false`, written by `install`; `launch` too). They hold file names and
+  commit messages, and no hook sees them. The agent runs `git status` when it needs it. Run
+  `phiward install claude --user --write` again.
 - Gateway output: a long number printed as `99900012.0` or `9.9900012e+07`, and eight digits in
   groups (`999-00012`, `9990 0012`, `99.900.012`), are masked as `<NUM>`.
 - `[sanitize] patterns` are also tried with each `_` read as `-` (`FAKE_PT_0001`), and the `msk`

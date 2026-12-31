@@ -236,7 +236,16 @@ def _claude_verdict(raw: str) -> Verdict:
             or not isinstance(payload.get("cwd"), str) or not payload["cwd"].startswith("/"):
         return Verdict(True, (), _UNREAD)
     cwd = payload["cwd"]
-    return prompt_verdict(payload["prompt"], config.load(cwd), cwd)
+    cfg = config.load(cwd)
+    v = prompt_verdict(payload["prompt"], cfg, cwd)
+    if v.blocked:
+        return v
+    from phiward import startfiles
+    try:
+        why = startfiles.held(cfg, payload)
+    except Exception:  # noqa: BLE001 - fail closed on anything
+        return _UNCHECKED
+    return Verdict(bool(why), (), why and "phiward: this prompt was not sent: " + why)
 
 
 def main(argv: List[str]) -> int:

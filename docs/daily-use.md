@@ -421,6 +421,27 @@ pseudonymized ID (`phiward pseudonymize`), or let the agent reach the data throu
 could not run (a config or pack file it cannot use): every prompt is refused until it is fixed.
 What the check does not see: [threat-model.md](threat-model.md#known-prompt-scan).
 
+### An instruction file that holds an identifier
+
+Claude Code sends some files with every request, and no hook can change them: `CLAUDE.md`,
+`CLAUDE.local.md` and `.claude/rules` of the project and of the folders above it, your own
+`~/.claude/CLAUDE.md` and rules, the files they import with `@path`, and the memory folder's
+`MEMORY.md`. Deeper `CLAUDE.md` files and the project's skills, commands and agents follow when they
+are used. phiward checks them when a session starts. With an identifier in one, no prompt is sent:
+
+`phiward: this prompt was not sent: Claude Code sends this file with each request, and it holds an
+identifier: ~/work/repo/CLAUDE.md, line 3 (<MRNID>). ...`
+
+1. Take the identifier out of that line. For made-up data, list the file in
+   [`[sanitize] scan_allow`](configuration.md#sanitize) instead.
+2. Type `/clear`, or start a new session. Claude Code keeps the text it read until then, so
+   mending the file is not enough.
+
+The rules are those for your subject and sample IDs, the names a prompt is checked for (your
+lists, the entries under the roots), and the built-in ones for MRNs, names and dates with a label,
+phone numbers, accession numbers and SSNs. An e-mail address is no reason to hold: ordinary
+instructions have one. Under `phiward launch` the session does not start.
+
 ### Messages from `run` and `copy`
 
 Messages start with `run` or `copy` (the table shows `run`; `copy` says the same), and the real

@@ -209,6 +209,20 @@ def _names_cut(cfg: config.Config) -> str:
         return ""
 
 
+def _held(cfg: config.Config, payload: dict, project: str) -> str:
+    """The line that says this session's prompts are held for an identifier in an instruction
+    file (startfiles). `phiward launch` checked before the start; an error here is the prompt
+    check's to report, which then checks the files itself."""
+    from phiward import startfiles, wholetool
+    try:
+        if wholetool.already_confined(dict(os.environ)):
+            return ""
+        why = startfiles.at_start(cfg, dict(payload, cwd=project))
+        return why and "phiward: " + why
+    except Exception:  # noqa: BLE001 - a note must never stop a session
+        return ""
+
+
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -296,9 +310,8 @@ def main(argv: List[str]) -> int:
                     "hookEventName": "SessionStart", "additionalContext": machine_line}}))
             return 0
         found = _scan_found(cfg, project)
-        cut = _names_cut(cfg)
-        if cut:
-            machine_line = "\n".join(filter(None, [machine_line, cut]))
+        machine_line = "\n".join(filter(None, [machine_line, _names_cut(cfg),
+                                               _held(cfg, payload, project)]))
         # the hook's own test (adapters.decide): the named project is a listed folder
         from phiward import claude_settings
         home = pathid.home()

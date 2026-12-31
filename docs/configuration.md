@@ -24,6 +24,7 @@ phiward also uses these places. You do not configure them in a file.
 | `~/.phiward/status/` | the brokers' status files, one per spool and host: each broker's phiward version, and the config, cache folder, roots and patterns it uses. (`~/.phiward/broker.json` is an older broker's, read only while it runs) | not write it |
 | `~/.phiward/profiles` | macOS: the gateway's kernel profile for each request, one file (mode 0600) that `sandbox-exec -f` reads, removed when the request ends; files left for over a day are removed when the broker starts. The folder is made 0700; a request is refused when `~/.phiward` is a link, another account's, or writable by other accounts | not read or write it |
 | `~/.phiward/names` | the names a prompt is checked for (those of `names_from` and of the entries under the roots), as salted digests, never as text: one file for each set of roots and lists, made anew when a session starts | not read or write it (under `launch` it can read it) |
+| `~/.phiward/held` | for each session, whether its prompts are held for an [instruction file](daily-use.md#an-instruction-file-that-holds-an-identifier); the file's path, the line and the kind, never the value | not write it |
 | `~/.phiward/backups/keys` | the keys of `phiward pseudonymize` (ID, a tab, the code), mode 0700; made on first use inside `~/.phiward/backups`, which install makes | not read or write it |
 
 ## Who may set what
@@ -277,7 +278,8 @@ listed in the
   the config is fixed and the broker restarted. phiward never makes examples from a regex:
   such a value only proves that the regex matches itself.
 - **`scan_allow`** (list of absolute paths, or starting with `~/`; user config only). Files and
-  folders the project scan does not read, name or content ([launch.md](launch.md#the-project-scan)).
+  folders the project scan does not read, name or content ([launch.md](launch.md#the-project-scan)),
+  nor the [check of instruction files](daily-use.md#an-instruction-file-that-holds-an-identifier).
   A path is allowed when it, as resolved, is an entry or lies below one. No globs. Allow only
   files of made-up IDs, such as a `tests/` or `fixtures/` folder: an allowed file that later
   gets a real ID is not seen. A relative entry is a bad config; a repo config's value is
@@ -336,7 +338,7 @@ whether the sanitizer would change it; if so, the prompt is not sent. Seven grou
   `raw_data`, `run2` and a name in small letters (`jane_example`) are sent.
 
 The last two are looked up in a list made when the session starts, so a file that arrives later
-is not in it. On folders too large to list in 4 seconds the list is cut, and the start of the
+is not in it. On folders too large to list in 3 seconds the list is cut, and the start of the
 session says so.
 
 What does not count: other names of files and folders under the roots, those on another machine

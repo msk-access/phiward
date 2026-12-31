@@ -154,9 +154,15 @@ So, before the tool starts, `launch` reads the project for subject and sample ID
   `[launch] write_to` folder, the line names the folder.
 - **`[launch] write_to` folders** are scanned too, in the same 2 s, the instruction files of
   every folder first ([More folders to write](#more-folders-to-write)).
+- **Instruction files** get a check of their own, in both modes: also those of the folders above
+  the project, their `@` imports and what the session gets from the trusted copy (`CLAUDE.md`,
+  `rules/`, the memory with `--memory`), and also by the built-in rules for MRNs, names and dates.
+  `launch` refuses and names the file and the line
+  ([daily-use.md](daily-use.md#an-instruction-file-that-holds-an-identifier)).
 - A wrapped MCP server (`--entry`) is not scanned: its folder is not the agent's project.
 - **Mode A** has no launch: the SessionStart note runs the same scan within 2 s and, on a
-  finding, tells the session the kinds and counts (it never stops the session), and
+  finding, tells the session the kinds and counts (it stops the session only for an instruction
+  file), and
   `phiward doctor` warns. When the scan cannot run, the note says so and asks the agent to have
   you run `phiward doctor`. Under `launch` the note does not scan again. `phiward doctor --headless` lists a finding as a reason.
 
@@ -531,14 +537,15 @@ when in doubt, reinstall: the step names the command for the tool that installed
   - Before 7.1, with `--tool claude`: Claude Code's own sandbox blocks unix sockets for Bash
     (its seccomp filter, which the native build carries). `launch` turns that sandbox on with
     `--settings` (`sandbox.enabled`, `sandbox.failIfUnavailable`,
-    `sandbox.allowUnsandboxedCommands` false, and `env.CLAUDE_CODE_DISABLE_FILE_MENTIONS`:
+    `sandbox.allowUnsandboxedCommands` false, `includeGitInstructions` false, and
+    `env.CLAUDE_CODE_DISABLE_FILE_MENTIONS`:
     the file `install` writes for `claude --settings`) and the spool in
     `sandbox.filesystem.allowWrite`, so gateway commands work; passed as the last arguments of
     whatever `--tool claude` runs (`claude`, a versioned binary, a wrapper); a `--` among the arguments
     stops the start (drop the `--` and put the prompt last). Claude Code keeps only one
     `--settings`, so your own stops the start too, unless its content is just the same (the file
-    `install` writes, as a shell alias adds it, or the one v0.2.0b1's `install` wrote, with no
-    `env`; launch reads the content, not the path). One more key, another value or a file that does
+    `install` writes, as a shell alias adds it, or the one that v0.2.0's or
+    v0.2.0b1's `install` wrote; launch reads the content, not the path). One more key, another value or a file that does
     not parse stops the start; if it is phiward's file, rerun `phiward install claude --user
     --write`.
     Under `launch`, Claude Code reads a config folder of its own, not `~/.claude`: put other
