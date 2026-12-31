@@ -24,12 +24,13 @@ import os
 import re
 import sys
 from collections import Counter
-from typing import Any, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from phiward import config, decisionlog, inventory, nameindex, pathid, sanitize
 
 MAX_BYTES = 1 << 20
 PROTECTED = "<PROTECTED>"
+EMAIL = "<EMAILADDR>"
 WITHHELD_KIND = "text the sanitizer withholds"
 PICTURE = "a picture or a PDF"
 DOCTOR = config.DOCTOR_STEP + "."
@@ -48,8 +49,8 @@ class Verdict(NamedTuple):
     why: str  # a sentence written by phiward; "" when clear; a warning when it is not blocked
 
 
-def reason(kinds: Tuple[str, ...]) -> str:
-    """The message for a prompt that holds `kinds`."""
+def _named(kinds: Tuple[str, ...]) -> str:
+    """`kinds` in words."""
     parts = []
     if PROTECTED in kinds:
         parts.append("a path below a protected root (ask for it through the gateway: "
@@ -62,7 +63,12 @@ def reason(kinds: Tuple[str, ...]) -> str:
                      "your packs or your [sanitize] keys)")
     if WITHHELD_KIND in kinds or not parts:
         parts.append(WITHHELD_KIND)
-    return ("phiward: this prompt was not sent: it holds " + "; ".join(parts) + ". Remove it, "
+    return "; ".join(parts)
+
+
+def reason(kinds: Tuple[str, ...]) -> str:
+    """The message for a prompt that holds `kinds`."""
+    return ("phiward: this prompt was not sent: it holds " + _named(kinds) + ". Remove it, "
             "or use its masked form or a pseudonymized ID (`phiward pseudonymize`), then send "
             "it again.")
 
@@ -225,8 +231,11 @@ claude` writes the wiring. A prompt the sanitizer would change (a match of the b
 for MRNs, names, dates, phone numbers and the like, of a pack or of a [sanitize] key of the
 user config, a path below a protected root, or the name of a file there) is not sent: the reply names the kind, never the
 value. A prompt with a picture or a PDF, which no rule can check, is sent with a warning, or not at all
-with `[sanitize] pictures = "block"`. A clear prompt gets no output. Anything it cannot read is blocked.
+with `[sanitize] pictures = "block"`. After a command that you typed (`!...`, or a built-in one such as `/rename`) with an
+identifier in it, no prompt is sent until the command is out of the conversation (/clear, or /rewind). A clear prompt gets
+no output. Anything it cannot read is blocked.
 """
+_TYPED = re.compile(r"<bash-input>(.*?)(?:</bash-input>\s*)?\Z|<command-name>(.*?)</command-name>.*?<command-args>(.*?)(?:</command-args>\s*)?\Z", re.S)
 _UNREAD = ("phiward: this prompt was not sent: the hook payload could not be read; " + DOCTOR)
 
 
@@ -234,7 +243,7 @@ def _claude_verdict(raw: str) -> Verdict:
     payload = json.loads(raw)
     if not isinstance(payload, dict) or payload.get("hook_event_name") != "UserPromptSubmit" \
             or not isinstance(payload.get("prompt"), str) \
-            or not isinstance(payload.get("cwd"), str) or not payload["cwd"].startswith("/"):
+            or any(not isinstance(payload.get(k), str) or not payload[k].startswith("/") for k in ("cwd", "transcript_path")):
         return Verdict(True, (), _UNREAD)
     cwd = payload["cwd"]
     cfg = config.load(cwd)
@@ -244,11 +253,69 @@ def _claude_verdict(raw: str) -> Verdict:
     from phiward import startfiles
     try:
         why = startfiles.held(cfg, payload)
+        typed = _typed(payload["transcript_path"], cfg, cwd)
     except Exception:  # noqa: BLE001 - fail closed on anything
         return _UNCHECKED
     if why:
         return Verdict(True, (), "phiward: this prompt was not sent: " + why)
+    if typed.blocked:
+        return typed
     return _pasted(payload.get("attachments"), cfg)
+
+
+def _by_hand(row: Dict[str, Any]) -> str:
+    """The command in a row of the transcript, as the person typed it: `COMMAND` of `!COMMAND`, or `/rename NAME`; else ""."""
+    content = row.get("content") if row.get("type") == "system" else (row.get("message") or {}).get("content") if row.get("type") == "user" else None
+    for text in [b.get("text") for b in content if b.get("type") == "text"] if isinstance(content, list) else [content]:
+        m = _TYPED.match(text) if isinstance(text, str) else None
+        if m:
+            return m.group(1) if m.group(2) is None else f"{m.group(2)} {m.group(3)}"
+    return ""
+
+
+def _typed(transcript: str, cfg: config.Config, cwd: str) -> Verdict:
+    """The commands that the person typed, `!COMMAND` or a built-in `/COMMAND`: no hook sees one then, and Claude Code sends it, as
+    it was typed, with the next prompt. The rules are those of a prompt, less two that ordinary commands meet: an address
+    (`!ssh me@host.org`) and a path below a root with no identifier in it (`!phiward run -- head ROOT/x.csv`). There is no
+    transcript before the first prompt of a session."""
+    clear = Verdict(False, (), "")
+    try:
+        with open(transcript, "rb") as fh:
+            lines = [ln for ln in fh if b'"uuid"' in ln or b"<bash-input>" in ln or b"<command-args>" in ln]
+    except FileNotFoundError:
+        return clear
+    said = {r.get("uuid"): _by_hand(r) for r in (json.loads(ln) for ln in lines if b"<bash-input>" in ln or b"<command-args>" in ln)}
+    if not any(said.values()):
+        return clear
+    san = prompt_sanitizer(cfg)
+    san.index = nameindex.current(cfg)
+    typed = {}
+    for u, text in said.items():
+        found = [verdict_with(san, cfg, text, cwd)]
+        if {PROTECTED, EMAIL} & set(found[0].kinds):  # is there an identifier in the path, or in the address?
+            found.append(verdict_with(san, cfg, re.sub("[/@]", " ", text), cwd))
+        kinds = tuple(dict.fromkeys(k for v in found for k in v.kinds if k not in (PROTECTED, EMAIL)))
+        if kinds or any(v.blocked and not v.kinds for v in found):
+            typed[u] = kinds
+    if not typed:
+        return clear
+    # what is still in the conversation: the last row, the one before it, and so on. After /rewind the first prompt is held
+    # once more, since only the row that Claude Code writes for a prompt shows where the conversation goes on
+    rows = [r for r in map(json.loads, lines) if r.get("uuid") and not r.get("isSidechain")]
+    by, at, first = {r["uuid"]: r for r in rows}, rows[-1]["uuid"], {}
+    while at in by and at not in typed:
+        first = by.pop(at)
+        at = first.get("parentUuid")
+    if at is None:  # the start, or a summary, which can keep rows as they are
+        meta = first.get("compactMetadata") or {}
+        kept = (meta.get("preservedMessages") or {}).get("uuids", typed if "preservedSegment" in meta else ())
+        at = next((u for u in kept if u in typed), None)
+        if at is None:
+            return clear
+    kinds = typed[at] if at in typed else next(iter(typed.values()))
+    return Verdict(True, kinds, "phiward: this prompt was not sent: a command that you typed (`!...` or `/...`) holds " + _named(kinds)
+                   + ". Claude Code sends it too, as you typed it. Type /clear, or go back with /rewind to the point before that "
+                   "command and choose \"Restore conversation\" (the first prompt after it is held once more: send it again).")
 
 
 def _pasted(attachments: Any, cfg: config.Config) -> Verdict:

@@ -34,6 +34,7 @@ known-no-phi-folders
 known-file-mentions
 known-pictures
 known-prompt-scan
+known-typed-command
 known-masking-check
 known-leak-test
 known-project-scan

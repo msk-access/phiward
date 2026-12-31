@@ -173,6 +173,7 @@ class Adapter:
             sb["enabled"] = False
         else:
             sb["allowUnsandboxedCommands"] = False
+        data[install.BANG_REPLY] = False  # `--settings` (INNER_SETTINGS) is not passed on every kernel
         # exec form, from a file in the package (entry.py): no inline code. A Claude Code that
         # ignores `args` would run the Python alone, so launch refuses one older than
         # VERSION_HOOK_ARGS on every platform (claude_version_problem)

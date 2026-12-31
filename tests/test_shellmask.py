@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -73,6 +74,25 @@ def test_an_ordinary_command_behaves_as_without_it(shell, command):
     got, plain = shell(command, tail=False, **env), shell.plain(command, **env)
     same = ("stdout", "stderr", "returncode")
     assert [getattr(got, k) for k in same] == [getattr(plain, k) for k in same]
+
+
+@pytest.mark.parametrize("command,runs", [
+    ("grep -n case notes.md", False), ("grep -n \"First case\" 'notes.md'", False), ("head -n 1 notes.md", False), ("grep -n case none.md", True),
+    ("grep -n case notes.md | cat", True), ("cat notes.md", True), ("head -n 9 notes.md", True), ("grep -n case ok.md", True), ("grep -n \"it's\" ok.md", True)])
+def test_a_command_that_makes_claude_code_keep_such_a_file_does_not_run(shell, tree, command, runs):
+    """A `!` command and the shell lines of a custom command meet no hook: the file they read was sent as it is after a change
+    or `/compact` (measured with Claude Code 2.1.327). The line is the one it gives the launcher."""
+    (tree / "repo" / "ok.md").write_text("a case, it's fine\n")
+    twice = '"' + command.replace('"', '\\"') + '"'
+    # an env file of the session puts its lines before the command
+    for own, quoted in (("", shlex.quote(command)), ("export NOTE='a b' # it's mine\n: && ", shlex.quote(command)),
+                        ('eval "$(true)" && ', twice), ("export A=" + "a" * 21_000 + " && ", shlex.quote(command))):
+        r = shell(f"source {tree}/none.sh 2>/dev/null || true && {own}{{ \\builtin shopt -u extglob; }} >/dev/null 2>&1 || true && eval {quoted} < /dev/null")
+        if runs:
+            assert (r.returncode, r.stdout, r.stderr) == (lambda p: (p.returncode, p.stdout, p.stderr))(shell(command))
+        else:
+            assert r.returncode == 3 and not r.stdout and "| cat" in r.stderr
+        assert "99900012" not in r.stdout + r.stderr
 
 
 def test_the_folder_a_command_changes_to_is_kept(shell, tree):

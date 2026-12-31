@@ -193,7 +193,7 @@ def replay(steps: List[Step], repo: str, data: str, env: Dict[str, str]) -> List
                 items.append(Item(s.n, "note", out.getvalue(), "sent", ()))
             elif s.kind == "prompt":
                 v = promptscan._claude_verdict(json.dumps({
-                    "hook_event_name": "UserPromptSubmit", "prompt": s.input, "cwd": repo}))
+                    "hook_event_name": "UserPromptSubmit", "prompt": s.input, "cwd": repo, "transcript_path": "/dev/null"}))
                 items.append(Item(s.n, "prompt", v.why if v.blocked else s.input,
                                   "block" if v.blocked else "sent", where, s.input))
             else:
@@ -248,7 +248,7 @@ def launched(steps: List[List[Any]], extra: List[List[str]]) -> None:
     out: List[List[Any]] = []
     for n, kind, name, inp in steps:
         if kind == "prompt":
-            p = {"hook_event_name": "UserPromptSubmit", "prompt": inp, "cwd": os.getcwd()}
+            p = {"hook_event_name": "UserPromptSubmit", "prompt": inp, "cwd": os.getcwd(), "transcript_path": "/dev/null"}
             r = subprocess.run(scan, input=json.dumps(p), capture_output=True, text=True)
             out.append([n, "prompt", json.loads(r.stdout)["reason"] if r.returncode == 2
                         else inp, "block" if r.returncode == 2 else "sent"])

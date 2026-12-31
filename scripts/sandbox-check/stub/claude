@@ -123,7 +123,7 @@ emit({"type": "system", "subtype": "init", "cwd": cwd, "model": "stub", "mcp_ser
 
 # the prompt: every UserPromptSubmit hook; exit 2 or a "block" decision stops it unsent
 payload = json.dumps({"session_id": "stub", "hook_event_name": "UserPromptSubmit",
-                      "prompt": prompt, "cwd": cwd, "transcript_path": ""})
+                      "prompt": prompt, "cwd": cwd, "transcript_path": cwd + "/no-transcript.jsonl"})
 for h in hooks_for("UserPromptSubmit"):
     code, out, err = run_hook(h, payload)
     reason = err.decode(errors="replace").strip() if code == 2 else None

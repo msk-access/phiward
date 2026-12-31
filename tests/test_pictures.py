@@ -117,7 +117,7 @@ def test_a_pasted_picture_or_pdf_is_sent_with_a_warning_or_stopped(choose, tree,
 
     def ask(**more):
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(
-            {"hook_event_name": "UserPromptSubmit", "cwd": str(tree / "repo"), "prompt": "what is this?", **more})))
+            {"hook_event_name": "UserPromptSubmit", "cwd": str(tree / "repo"), "prompt": "what is this?", "transcript_path": "/dev/null", **more})))
         return cli.main(["prompt-scan", "claude"]), capsys.readouterr().out
     assert ask() == ask(attachments=[]) == (0, "")
     code, out = ask(attachments=[{"type": kind, "media_type": "made/up", "file_path": "/made/up/Example.png"}])

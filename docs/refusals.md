@@ -401,7 +401,8 @@ NotebookEdit do not open a project file with an MRN, a labelled name or date, a 
 lists in it. The message names the line and the kind: Claude Code's own file tools would send it as it is, so
 they do not open it. The agent reads the file in the shell instead (`cat -n FILE | cat`), where it is masked, and changes
 it there (`sed` by line number, a short script). Claude Code also keeps the file that a plain `grep`, `head`, `tail`,
-`sed -n` or long `cat` reads. When such a command is refused, the step is: Run it with `| cat` at its end.
+`sed -n` or long `cat` reads. When such a command is refused, the step is: Run it with `| cat` at its end. This includes a `!`
+command that you type, and the shell lines of a custom command.
 A file with a line of over 1 MiB that is not a notebook's figure could not be checked, and is not opened either.
 When the values are made up (test fixtures), add the file or its folder to `[sanitize] scan_allow` in your
 user config ([configuration.md](configuration.md#sanitize)).

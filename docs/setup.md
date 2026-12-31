@@ -668,6 +668,7 @@ none, `setup` offers to tie them to the first one.
    + 22 sandbox paths (denyRead, denyWrite, allowWrite)
    ~ sandbox: enabled on, failIfUnavailable on, allowUnsandboxedCommands off
    ~ includeGitInstructions off: Claude Code sends no git status at the start
+   ~ respondToBashCommands off: after a `!` command of yours, Claude waits for your prompt
    ~ env: CLAUDE_CODE_SHELL set, CLAUDE_CODE_DISABLE_FILE_MENTIONS set, CLAUDE_CODE_SHELL_PREFIX set
    ! env.CLAUDE_CODE_SHELL was 'zsh'; it becomes '/bin/bash' (the hook reads commands as bash)
    It also writes the file for `claude --settings`, phiward's state folders, and a small plugin that masks the errors of MCP servers (skills/phiward-errors).
@@ -792,7 +793,9 @@ The block has six parts.
    command form as the first). It checks each prompt before Claude Code sends it. A prompt
    that the sanitizer would change is not sent: a match of the built-in `clinical` rules, of the
    user config's packs or `[sanitize]` keys, or a path below a protected root. The message names the kind, never
-   the value. What it does not see: [threat-model.md](threat-model.md#known-prompt-scan).
+   the value. It also reads the commands that you typed (`!...`, `/...`), in the session's transcript
+   ([daily-use.md](daily-use.md#a-command-that-you-type-with-an-identifier-in-it)). What it does not see:
+   [threat-model.md](threat-model.md#known-prompt-scan).
 4. A `PostToolUse` hook (the first hook's command) for the Grep, Glob and MCP tools. It masks identifiers in
    what they give back ([configuration.md](configuration.md#what-shell-commands-print)). No hook of a settings file can
    change an error of these tools. So `--write` also puts a small plugin beside the settings file,
@@ -885,6 +888,12 @@ last commit subjects to the model when a session starts, before any hook can che
 `launch` does the same. The cost: the agent does not know the branch or the changes until it runs
 `git status` itself, and Claude Code's built-in instructions for commits and pull requests are
 gone; put your own in `CLAUDE.md`. A project's settings can turn it on again: `doctor` then warns.
+
+<a id="no-answer-to-a-typed-command"></a>**Claude does not answer a `!` command by itself.** By default Claude Code makes a request as soon
+as a `!` command that you type ends, with your instruction files in it, and no hook sees that request: also when phiward holds
+your prompts because of an identifier in one of these files. `install` (also `--project`, and in the `--settings` file) sets
+`respondToBashCommands` to false. The cost: the output waits, and goes with your next prompt. A project's settings can turn it on
+again: `doctor` then warns, and a session started with the `--settings` file ignores it. `launch` sets it too.
 
 **What shell commands print is masked.** `install` sets `env.CLAUDE_CODE_SHELL_PREFIX` to a small file
 of phiward's, which masks identifiers in the output of each command
@@ -1223,7 +1232,7 @@ and aliases, write `phiward`.
    the backup, if there is one, is beside each `settings.json`. A hook left in one refuses every
    tool call there once phiward is gone, and with `env.CLAUDE_CODE_SHELL_PREFIX` left in one, every
    shell command fails. With `includeGitInstructions: false` left in one, Claude Code sends no git
-   status when a session starts. Delete the folder `skills/phiward-errors` beside each `settings.json` too: left
+   status when a session starts, and with `respondToBashCommands: false` Claude does not answer a `!` command. Delete the folder `skills/phiward-errors` beside each `settings.json` too: left
    there, it hides the text of each error that an MCP server gives back.
 3. Stop the broker. If it runs as a login service: `launchctl bootout gui/$(id -u)
    ~/Library/LaunchAgents/org.phiward.broker.plist` and remove that file (macOS), or

@@ -401,11 +401,87 @@ def test_prompt_scan_clears_with_silence(place):
     assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
 
 
+def _after(place, *said, last=None):
+    """The prompt hook's payload in a session whose transcript holds `said` (`!COMMAND` typed by the person, else a prompt), in the
+    form of Claude Code 2.1.327, and then the row `last` (`parent`: the number of a row)."""
+    rows = []
+    for text in said:
+        for content in ([f"<local-command-caveat>{text}", f"<bash-input>{text[1:]}</bash-input>", "<bash-stdout>9</bash-stdout><bash-stderr></bash-stderr>"]
+                        if text[0] == "!" else [text, [{"type": "tool_result", "content": "<bash-input>MRN: 99900012</bash-input>"}]]):
+            rows.append({"type": "user", "uuid": f"u{len(rows)}", "parentUuid": f"u{len(rows) - 1}" if rows else None, "message": {"content": content}})
+    f = place.home / "session.jsonl"
+    f.write_text("".join(json.dumps(r) + "\n{\"type\": \"mode\"}\n" for r in rows + ([{"type": "system", "uuid": "last", **last}] if last else [])))
+    return dict(_prompt(place, "and now?"), transcript_path=str(f))
+
+
+@pytest.mark.parametrize("command,held", [
+    ("echo 'MRN: 99900012' | wc -c", "<MRNID>"), ("grep -c P-9990001-T01-IM6 a.tsv", "<SAMPLEID>"), ("phiward run -- ls ../data/FAKE-PT-0001", "<ENTRY>"),
+    ("phiward run -- head -3 ../data/x.csv", ""), ("phiward run -- ls ~/data", ""), ("git status", ""), ("sort < a.txt", ""),
+    ("grep 55249071 calls.vcf", ""), ("sacct -j 12345678", ""), ("ssh me@login01.lab.org squeue --me", ""), ("git config user.email dev@lab.org", ""),
+    ("rsync ../data/x.csv me@login01.lab.org:", ""), ("ssh me@login01.lab.org grep P-9990001-T01-IM6 a.tsv", "<SAMPLEID>")])
+def test_a_typed_command_with_an_identifier_holds_the_next_prompt(place, command, held):
+    """No hook sees a `!` command when it is typed. Claude Code sends the line with the next prompt."""
+    r = _scan(place, _after(place, "go on", "!" + command, "!ls"), MSK)
+    if held:
+        reason = _blocked_json(r)["reason"]
+        assert held in reason and "/clear" in reason and "/rewind" in reason
+        assert not any(v in r.stdout + r.stderr for v in ("9990", "FAKE-PT", "IM6"))
+    else:
+        assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize("last,held", [
+    ({"parentUuid": "u4"}, True),  # the note of a held prompt
+    ({"parentUuid": "u1"}, False),  # the same after /rewind to the point before the command
+    ({"parentUuid": None, "subtype": "compact_boundary"}, False),
+    ({"parentUuid": None, "isSidechain": True}, True), ({"parentUuid": "gone"}, True),
+    ({"uuid": None, "lastPrompt": "<bash-input>"}, True),
+    # "Summarize up to here" in the menu of /rewind keeps the rows from there on as they are
+    ({"parentUuid": None, "compactMetadata": {"preservedSegment": {}, "preservedMessages": {"uuids": ["u2", "u3", "u4"]}}}, True),
+    ({"parentUuid": None, "compactMetadata": {"preservedSegment": {}, "preservedMessages": {"uuids": ["u4"]}}}, False),
+    ({"parentUuid": None, "compactMetadata": {"preservedSegment": {"headUuid": "u2"}}}, True)],
+    ids=["held", "rewind", "compact", "subagent", "gap", "no-uuid", "kept", "not-kept", "kept-segment"])
+def test_a_typed_command_holds_the_prompts_until_it_is_out_of_the_conversation(place, last, held):
+    r = _scan(place, _after(place, "go on", "!echo MRN: 99900012", last=last))
+    assert r.returncode == (2 if held else 0), r.stderr
+
+
+@pytest.mark.parametrize("command,keys", [
+    ("grep -c 99900012 notes.md", 'names_from = ["LIST"]'), ("mail 99900012@lab.org -s hi", 'names_from = ["LIST"]'),
+    ("mail jane.example@lab.org -s hi", 'names_from = ["LIST"]'), ("cat <<X\n99900012", "mrn_digits = 8")])
+def test_a_typed_command_with_a_name_or_a_number_of_the_users_own_holds_the_next_prompt(place, command, keys):
+    (place.home / "list.csv").write_text("mrn,last_name,first_name\n99900012,Example,Jane\n")
+    r = _scan(place, _after(place, "go on", "!" + command), "[sanitize]\n" + keys.replace("LIST", str(place.home / "list.csv")) + "\n")
+    assert "9990" not in _blocked_json(r)["reason"]
+
+
+@pytest.mark.parametrize("row,held", [
+    ({"message": {"content": [{"type": "image"}, {"type": "text", "text": "<bash-input>echo MRN: 99900012</bash-input>"}]}}, True),
+    ({"message": {"content": "<command-name>/add-dir</command-name>\n<command-args>/work/MRN_99900012</command-args>"}}, True),
+    ({"type": "system", "content": "<command-name>/rename</command-name>\n<command-args>MRN: 99900012</command-args>"}, True),
+    ({"type": "system", "content": "<command-name>/rename</command-name>\n<command-args>parser for v2.1</command-args>"}, False),
+    ({"message": {"content": "why is <bash-input>MRN: 99900012</bash-input> there"}}, False),  # it passed as a prompt
+    ({"type": "assistant", "message": {"content": [{"type": "text", "text": "<bash-input>MRN: 99900012</bash-input>"}]}}, False)],
+    ids=["picture", "add-dir", "rename", "clean", "prompt", "agent"])
+def test_what_else_a_person_types_that_no_hook_sees(place, row, held):
+    assert _scan(place, _after(place, "go on", last={"type": "user", "parentUuid": "u1", **row})).returncode == (2 if held else 0)
+
+
+def test_a_transcript_that_is_not_there_yet_holds_nothing_and_an_unreadable_one_does(place):
+    assert _scan(place, dict(_prompt(place, "hello"), transcript_path=str(place.home / "none.jsonl"))).returncode == 0
+    (place.home / "cut.jsonl").write_text('{"type": "user", "message": {"content": "<bash-input>ec')
+    (place.home / "folder.jsonl").mkdir()
+    for name in ("cut.jsonl", "folder.jsonl", "cut.jsonl/x"):
+        _blocked_json(_scan(place, dict(_prompt(place, "hello"), transcript_path=str(place.home / name))))
+
+
 @pytest.mark.parametrize("payload", [
     "not json", "[1, 2]", {"hook_event_name": "UserPromptSubmit", "cwd": "/"},
     {"hook_event_name": "UserPromptSubmit", "prompt": 7, "cwd": "/"},
     {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "/x"},
      "prompt": "hi", "cwd": "/"},
+    {"hook_event_name": "UserPromptSubmit", "prompt": "hi", "cwd": "/"},
+    {"hook_event_name": "UserPromptSubmit", "prompt": "hi", "cwd": "/", "transcript_path": "session.jsonl"},
 ])
 def test_prompt_scan_blocks_what_it_cannot_read(place, payload):
     _blocked_json(_scan(place, payload))
@@ -544,7 +620,7 @@ s = json.load(open(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "settings.json"
 cmd = [[h["command"]] + h["args"] for g in s["hooks"]["UserPromptSubmit"] for h in g["hooks"]
        if h.get("args", [])[-2:] == ["prompt-scan", "claude"]]
 for text in TEXTS:
-    p = {"hook_event_name": "UserPromptSubmit", "prompt": text, "cwd": os.getcwd()}
+    p = {"hook_event_name": "UserPromptSubmit", "prompt": text, "cwd": os.getcwd(), "transcript_path": "/dev/null"}
     r = subprocess.run(cmd[0], input=json.dumps(p), capture_output=True, text=True)
     print("RESULT", json.dumps([r.returncode, r.stdout]))
 """

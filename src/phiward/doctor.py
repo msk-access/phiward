@@ -881,6 +881,7 @@ _FOLDED = ("  WARNING: no Claude Code settings file runs phiward", "  mode: none
            "  WARNING: sandbox confines the shell: NO", "  NOTE: Claude Code's shell is not pinned",
            "  NOTE: no `--settings` file yet", "  WARNING: env.CLAUDE_CODE_DISABLE_FILE_MENTIONS is not",
            "  WARNING: includeGitInstructions is not false in your user settings",
+           "  WARNING: respondToBashCommands is not false in your user settings",
            "  WARNING: what shell commands print is not masked",
            "  WARNING: error replies of MCP servers are not masked")
 
@@ -1272,7 +1273,7 @@ def main(argv: List[str]) -> int:
         say(line)
     for line in mentions_report(project, home, claude_ver):
         say(line)  # folded with the rest until Claude Code is wired: one next step
-    for line in git_report(project, home):
+    for line in [ln for key in _SENT for ln in sent_report(project, home, key)]:
         say(line)
     if cfg.has_protected_paths and not cfg.problem:
         for line in mode_report(project, home, cfg):
@@ -1872,28 +1873,32 @@ def launch_settings_report() -> List[str]:
     env = data.get("env") if isinstance(data, dict) else None
     if not isinstance(sb, dict) or any(sb.get(k) != v for k, v in want.items()) or \
             not isinstance(env, dict) or env.get(install.MENTIONS_OFF) != "1" or \
-            data.get(install.GIT_INFO) is not False:
+            data.get(install.GIT_INFO) is not False or data.get(install.BANG_REPLY) is not False:
         return [f"  WARNING: {path} does not set " + ", ".join(
             [f"sandbox.{k}: {json.dumps(v)}" for k, v in want.items()] +
-            [f"env.{install.MENTIONS_OFF}: \"1\"", f"{install.GIT_INFO}: false"]) +
+            [f"env.{install.MENTIONS_OFF}: \"1\"", f"{install.GIT_INFO}: false", f"{install.BANG_REPLY}: false"]) +
             ". Run `(cd ~ && phiward install claude --user --write)` again."]
     return [f"  --settings file: {path}. Start Claude Code with `claude --settings {path}`; "
             "doctor cannot tell whether this session was started with it."]
 
 
-def git_report(project: Optional[str], home: str) -> List[str]:
-    """Whether Claude Code sends the git status and the last commit subjects at the start of a
-    session here: no hook sees them. A project's value wins over the user's."""
-    said = [(level, path, data[install.GIT_INFO])
+_SENT = {install.GIT_INFO: "Claude Code sends file names (git status) and commit subjects at the start of a session, "
+                           "before any check. ",
+         install.BANG_REPLY: "after a `!` command that you type, Claude Code sends a request at once, with your instruction "
+                             "files, also while phiward holds your prompts for what is in them. "}
+
+
+def sent_report(project: Optional[str], home: str, key: str) -> List[str]:
+    """Whether Claude Code sends by itself, here, what the setting `key` turns off (`_SENT`): no hook sees it.
+    A project's value wins over the user's."""
+    said = [(level, path, data[key])
             for level, path, data in claude_settings.levels(project, home)
-            if isinstance(data, dict) and data.get(install.GIT_INFO) is not None]
+            if isinstance(data, dict) and data.get(key) is not None]
     level, path, value = said[0] if said else ("", "", None)
     if value is False:
         return []
-    where = f"{path} sets {install.GIT_INFO} to {json.dumps(value)}" if level else \
-        f"{install.GIT_INFO} is not false in your user settings"
-    return [f"  WARNING: {where}: Claude Code sends file names (git status) and commit subjects at "
-            "the start of a session, before any check. " + (
+    where = f"{path} sets {key} to {json.dumps(value)}" if level else f"{key} is not false in your user settings"
+    return [f"  WARNING: {where}: {_SENT[key]}" + (
                 "Take the line out of that file." if level.startswith("project") else
                 "Run `(cd ~ && phiward install claude --user --write)`.")]
 

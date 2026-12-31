@@ -573,6 +573,12 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     clipboard or other programs, the IDE's selection and
     open file (only the best-effort `Read` deny rules apply), or what a skill, a custom command,
     a `!` command or an MCP prompt expands to: it sees the prompt as typed.
+  - <a id="known-typed-command"></a>A command that you type (`!COMMAND`, or a built-in one such as `/rename NAME`) runs before any check, and
+    Claude Code sends it as you typed it with the prompts after it. The hook finds it in the session's transcript, and holds the
+    prompts until it is out of the conversation ([daily-use.md](daily-use.md#a-command-that-you-type-with-an-identifier-in-it)). What sends it all the
+    same: `/compact` (or a compaction that Claude Code starts by itself), `/btw` and "Summarize from here" before then, and the first
+    prompt of a session that starts with `--fork-session`, which has no transcript yet. A bare number that no list of yours holds, an
+    e-mail address and a path below a protected root are no reason to hold. Measured with 2.1.327 on Linux.
   - Relative paths with no `/`, and a link spelling of a root whose target does not exist, are not
     found. The derived protected folders (a work tree's `.git`, the cache folder) do not count.
   - What the rules do not catch is not caught: a name in free text, a date or an MRN with no
@@ -614,8 +620,9 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   - what the system prompt says of the project. The wiring turns the git status and the commit
     subjects off there (`includeGitInstructions`); a project's settings can turn them on again
     (doctor warns), and with only the plugin installed they are sent;
-  - your own `!` commands: their output is sent, [masked](#known-shell-output), and no PreToolUse
-    hook runs;
+  - your own `!` commands: their output is sent with your next prompt, [masked](#known-shell-output). No PreToolUse
+    hook runs, so the shell wrapper itself refuses one that would make Claude Code keep a file with an identifier. The
+    command itself is checked before the next prompt ([above](#known-typed-command)), which the replay cannot show;
   - MCP servers that are not wrapped in `phiward launch --` (doctor warns);
   - compaction and summaries, which rephrase only what was already sent;
   - Claude Code's own sandbox in Mode A: the replay cannot run it (the launch leg and the
@@ -684,8 +691,9 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   - an identifier written into such a file later in the session, until the next `/clear`,
     compaction or start; a compaction goes on by itself before the next prompt is held. Under
     `launch`, until the next start;
-  - a request that is not a prompt: in Mode A, a `!` command that you type is answered at once, with
-    the instruction files in the request;
+  - a request that is not a prompt. In Mode A, Claude Code answers a `!` command that you type at once, with
+    the instruction files in the request, unless `respondToBashCommands` is false: the wiring and `launch` set it. A project's settings can turn
+    it on again (doctor warns), and with only the plugin installed it is on;
   - your own skills, commands and agents in `~/.claude`, those of plugins, and an instruction file
     that your organization manages; topic files in the memory folder (a Read of one is a tool
     call); e-mail addresses, names without a label;
@@ -1645,8 +1653,8 @@ outside `launch`.
   mode. A transcript holds what the session could read (masked output only under `launch`):
   its `tool-results/` keep whole outputs, more than was sent to the provider, and a resume
   can send them. A transcript a session wrote is an instruction carried
-  across sessions; phiward does not read it (its format is Claude Code's own), so unlike auto
-  memory it is not quarantined. Delete the store, or one project's folder in it, to forget
+  across sessions; phiward reads only the commands you typed in it ([known-typed-command](#known-typed-command)),
+  so unlike auto memory it is not quarantined. Delete the store, or one project's folder in it, to forget
   ([launch.md](launch.md#when-a-session-ends));
 - <a id="open-fresh-config"></a>a fresh config folder for the tool: your normal Claude Code memory, skills, plugins and MCP
   servers are not there until you add them (`phiward carryover add`), and a login token is needed

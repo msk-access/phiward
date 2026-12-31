@@ -87,7 +87,7 @@ def test_the_git_hook_names_the_operators_doctor_step(tree, broken):
 
 def test_the_prompt_scan_names_the_operators_doctor_step(tree, broken):
     payload = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "hello",
-                          "cwd": str(tree / "repo")})
+                          "cwd": str(tree / "repo"), "transcript_path": "/dev/null"})
     r = _cli(["prompt-scan", "claude"], tree / "repo", stdin=payload, env=broken)
     assert "not sent" in r.stdout + r.stderr and STEP in r.stdout + r.stderr, r
 

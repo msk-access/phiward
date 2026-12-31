@@ -6,7 +6,8 @@ PreToolUse hook does not let such a file be opened. The shell shows it masked.
 
 A plain command in the shell can make Claude Code keep its file too: a `grep` of one file, a `head`, `tail`
 or `sed -n` when the lines it prints are the file's own (nothing in them was masked), and a `cat` whose
-output is too long for that comparison. A pipe or a redirect in the command prevents it.
+output is too long for that comparison. A pipe or a redirect in the command prevents it. No hook sees a `!`
+command that a person types, nor the shell lines of a custom command: there the shell wrapper refuses (`typed`).
 
 The rules are those of the shell's output (`sanitize.text_sanitizer`). `[sanitize] scan_allow` names files
 that the operator knows to be clean. When a file cannot be checked in time, it is not opened.
@@ -36,6 +37,10 @@ _QUOTED = re.compile(r"(?<![^\s;&|])#[^\n]*|\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"", r
 _FIGURE = re.compile(r'\s*(?:"[\w./+-]+":\s*)?"?[A-Za-z0-9+/]+={0,2}(?:\\n)?"?,?\s*')  # base64, in a notebook
 _LINE_END = re.compile(r"\r\n|\r|\n")
 _MARK = re.compile(r"<[A-Z][A-Z0-9_]*>")
+# COMMAND in the line that the shell wrapper gets: `... && eval 'COMMAND' < /dev/null && pwd -P >| FILE`, a quote in it as
+# `'"'"'`. Read from the end: the lines of a session's env file stand before it
+_QUOTE = r"""'([^']*)'|"((?:\\.|[^"\\])*)\""""
+_TYPED = re.compile(rf"(?:^|\s)eval ((?:{_QUOTE})+)(?: < /dev/null)?(?: && pwd -P >\| .+)?\Z", re.DOTALL)
 
 FOUND = "phiward: line {line} of this file holds what looks like an identifier ({kinds}). "
 UNCHECKED = "phiward: this file could not be checked for identifiers ({why}). "
@@ -162,16 +167,16 @@ def picture(payload: Dict[str, Any]) -> Tuple[str, str]:
     return what, f"{UNSEEN}If you allow this one, it is sent as it is. {text}{NEXT}{CHOOSE['warn']} or {CHOOSE['block']}."
 
 
-def _why_not(path: str, cwd: str, printed: Optional[slice], limit: int) -> str:
+def _why_not(path: str, cwd: str, printed: Optional[slice], limit: int, made: Optional[Tuple[Any, Any]] = None) -> str:
     """What is in the file `path` that no tool may send, or "" (also for what is no file). `printed`: the lines
-    that a shell command prints of it, None for `cat`."""
+    that a shell command prints of it, None for `cat`. `made`: the config and its masks, when the caller has them."""
     from phiward import config, safeio, sanitize
     path = os.path.realpath(os.path.join(cwd, os.path.expanduser(path)))
     if path.lower().endswith(PICTURES) or not os.path.isfile(path):
         return ""
     if limit == KEPT < os.path.getsize(path):
         return ""
-    cfg = config.load(cwd)
+    cfg = made[0] if made else config.load(cwd)
     if _allowed(path, cfg):
         return ""
     try:
@@ -184,7 +189,7 @@ def _why_not(path: str, cwd: str, printed: Optional[slice], limit: int) -> str:
     lines = _LINE_END.split(text)
     if not lines[-1]:
         del lines[-1]
-    mask = sanitize.text_sanitizer(cfg)
+    mask = made[1] if made else sanitize.text_sanitizer(cfg)
     if len(text) + 8 * len(lines) < COMPARED if printed is None else _found(lines[printed], mask, path):
         return ""  # what the command prints is not the file's own text: Claude Code sees that
     return _found(lines, mask, path)
@@ -210,3 +215,14 @@ def refusal(payload: Dict[str, Any]) -> str:
     masked = os.environ.get(shellmask.PREFIX) == shellmask.launcher_path()
     return why + (NOT_OPENED.format(step=SHELL) if masked and not shell else PIPE if masked else
                   NOT_OPENED.format(step=NO_SHELL))
+
+
+def typed(line: str, made: Tuple[Any, Any]) -> str:
+    """Why the shell wrapper may not run `line` (`_TYPED`), or "". `made`: the config and its masks."""
+    said = _TYPED.search(line)
+    command = "".join(m[1] or re.sub(r'\\([$`"\\])', r"\1", m[2] or "")
+                      for m in re.finditer(_QUOTE, said[1], re.DOTALL)) if said else ""
+    named, cwd = _kept(command), os.getcwd()
+    why = replymask.in_time(lambda: next(filter(None, (_why_not(p, cwd, printed, KEPT, made) for p, printed in named)), ""),
+                            lambda why: UNCHECKED.format(why=why)) if named else ""
+    return why and why + PIPE

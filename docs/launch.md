@@ -364,8 +364,8 @@ What this breaks:
   `launch`. `launch` names the session's transcript folder (`CLAUDE_CODE_PROJECT_DIR_NAME`, the
   first 16 hex digits of the sha256 of the project's real path). At the end it copies that folder
   whole into `~/.phiward/carryover/claude/transcripts/<16 hex>/`, and at the next start back
-  into the new session's folder. phiward never reads a transcript: their format is Claude Code's
-  own.
+  into the new session's folder. Of a transcript, phiward reads only the commands that you typed
+  ([why](daily-use.md#a-command-that-you-type-with-an-identifier-in-it)): the format is Claude Code's own.
   - Only plain files and real folders are kept. Links are dropped with a NOTE. `memory/` (auto
     memory, an instruction) and `mcp-tasks/` are never kept, in any letter case.
   - Sessions that end one after the other are merged; a file is replaced only by a newer one.
@@ -538,7 +538,7 @@ when in doubt, reinstall: the step names the command for the tool that installed
   - Before 7.1, with `--tool claude`: Claude Code's own sandbox blocks unix sockets for Bash
     (its seccomp filter, which the native build carries). `launch` turns that sandbox on with
     `--settings` (`sandbox.enabled`, `sandbox.failIfUnavailable`,
-    `sandbox.allowUnsandboxedCommands` false, `includeGitInstructions` false, and
+    `sandbox.allowUnsandboxedCommands` false, `includeGitInstructions` false, `respondToBashCommands` false, and
     `env.CLAUDE_CODE_DISABLE_FILE_MENTIONS`:
     the file `install` writes for `claude --settings`) and the spool in
     `sandbox.filesystem.allowWrite`, so gateway commands work; passed as the last arguments of
@@ -600,7 +600,9 @@ Read [threat-model.md](threat-model.md) (Mode B, [limits L1–L10](threat-model.
   (L5). It can no longer change what a later session reads, but it can write the project, and
   it keeps its session's one allowed port after the proxy is gone. Close the terminal after a
   session.
-- **macOS:** the Keychain and the per-user temp folder are shared with your own tools.
+- **macOS:** the Keychain and the per-user temp folder are shared with your own tools. A session can read what they left
+  there and in `/private/tmp`: keep protected data out of temp folders
+  ([Before the agent starts](daily-use.md#before-the-agent-starts)).
 - **`@` mentions stay on** on macOS and on Linux 7.1 or newer: a mention sends a file outside
   the roots with no hook check. To turn them off, set `CLAUDE_CODE_DISABLE_FILE_MENTIONS` in
   managed settings or in a carry-over `settings.json`

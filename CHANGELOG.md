@@ -78,6 +78,15 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   (`includeGitInstructions: false`, written by `install`; `launch` too). They hold file names and
   commit messages, and no hook sees them. The agent runs `git status` when it needs it. Run
   `phiward install claude --user --write` again.
+- **Claude no longer answers a `!` command by itself** (`respondToBashCommands: false`, written by `install`): that answer was a
+  request with your instruction files in it, also while phiward held your prompts because of an identifier in one of them. The
+  output now goes with your next prompt. Run `phiward install claude --user --write` again.
+- **After a command that you type with an identifier in it (`!grep -c "MRN: 99900012" notes.md`, `/rename ...`), no prompt is sent** until
+  the command is out of the conversation: Claude Code sends it as you typed it with each prompt after it. Type `/clear`, or go back
+  with `/rewind` (docs/daily-use.md). `/compact` and `/btw` still send it.
+- **A `!grep` that you type, or a `grep` in a custom command, is refused on a file that holds an identifier**, as the agent's own
+  is: its output was masked, but Claude Code kept the file and sent it later as it is. Add `| cat`. The same goes for a `head`, `tail`,
+  `sed -n` or long `cat` that prints nothing to mask from such a file.
 - Gateway output: a long number printed as `99900012.0` or `9.9900012e+07`, and eight digits in
   groups (`999-00012`, `9990 0012`, `99.900.012`), are masked as `<NUM>`.
 - `[sanitize] patterns` are also tried with each `_` read as `-` (`FAKE_PT_0001`), and the `msk`

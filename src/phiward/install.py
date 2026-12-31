@@ -377,7 +377,7 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                 "allowWrite": allow,
             },
         },
-        GIT_INFO: False,
+        GIT_INFO: False, BANG_REPLY: False,
     }
     if block_reads and not project:
         # defence in depth around the project: the file tools read nothing outside the working
@@ -408,6 +408,10 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
 # of a session before any hook; its built-in commit instructions go with them
 GIT_INFO = "includeGitInstructions"
 
+# after a `!` command that you type, Claude Code makes a request at once, with the instruction files in it,
+# and no prompt hook sees it: not while phiward holds the prompts for what is in those files (startfiles.py)
+BANG_REPLY = "respondToBashCommands"
+
 # `@path` mentions off (Claude Code v2.1.299+; unknown before it, and ignored in project settings)
 MENTIONS_OFF = "CLAUDE_CODE_DISABLE_FILE_MENTIONS"
 
@@ -418,7 +422,7 @@ MENTIONS_OFF = "CLAUDE_CODE_DISABLE_FILE_MENTIONS"
 # The hook cannot see this file: it still checks the user and project settings itself
 LAUNCH_SETTINGS: Dict[str, Any] = {"sandbox": {
     "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False},
-    "env": {MENTIONS_OFF: "1"}, GIT_INFO: False}
+    "env": {MENTIONS_OFF: "1"}, GIT_INFO: False, BANG_REPLY: False}
 
 
 def _write_launch_settings() -> int:
@@ -742,8 +746,7 @@ def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
         net = sb.setdefault("network", {})
         net["strictAllowlist"] = True
         net["allowedDomains"] = list(want["sandbox"]["network"]["allowedDomains"])
-    if GIT_INFO in want:
-        out[GIT_INFO] = want[GIT_INFO]
+    out.update({k: want[k] for k in (GIT_INFO, BANG_REPLY) if k in want})
     if want.get("env"):
         env = out.get("env") if isinstance(out.get("env"), dict) else {}
         # a shell prefix the operator set is theirs and stays (doctor warns); an older phiward's goes
@@ -1138,7 +1141,7 @@ def claim(change: Tuple[Tuple[str, ...], str, Any]) -> str:
         return "sandbox"
     if len(path) == 2 and path[0] == "env" and op == "~":
         return "env"
-    return "git" if path == (GIT_INFO,) and op == "~" else ""
+    return {(GIT_INFO,): "git", (BANG_REPLY,): "bang"}.get(path, "") if op == "~" else ""
 
 
 def _on(v: Any) -> str:
@@ -1184,6 +1187,8 @@ def summary(current: Dict[str, Any], after: Dict[str, Any]) -> Optional[List[str
                                                    for c in got["permissions"]))
     if got.get("git"):
         lines.append(f"~ {GIT_INFO} off: Claude Code sends no git status at the start")
+    if got.get("bang"):
+        lines.append(f"~ {BANG_REPLY} off: after a `!` command of yours, Claude waits for your prompt")
     if got.get("env"):
         lines.append("~ env: " + ", ".join(c[0][1] + (" removed" if c[2] is _MISSING else " set")
                                            for c in got["env"]))

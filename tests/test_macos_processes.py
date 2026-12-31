@@ -224,7 +224,7 @@ def _record(tree, hpc_home, monkeypatch):  # noqa: C901 - one scenario after ano
                               "tool_input": {"file_path": str(tree / "repo" / "README.md")}},
                "SessionStart": {"cwd": str(tree / "repo"), "hook_event_name": "SessionStart"},
                "UserPromptSubmit": {"cwd": str(tree / "repo"), "session_id": "fake",
-                                    "hook_event_name": "UserPromptSubmit",
+                                    "hook_event_name": "UserPromptSubmit", "transcript_path": "/dev/null",
                                     "prompt": "count the made-up lines"}}
     for argv in wiring:
         written += _trace(argv, dict(os.environ), json.dumps(payload["PreToolUse"]))

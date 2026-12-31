@@ -9,6 +9,9 @@ also hooks, the status line and MCP servers. `install` writes that file (`write_
 server only runs, and everything else goes through `main`, which runs the command in bash and
 masks each line (`sanitize.text_sanitizer`).
 
+A plain command that makes Claude Code keep a file with an identifier does not run (`filecheck.typed`): it
+would send the file later as it is.
+
 It guards against accidents, it is no boundary: a command that wants to can encode what it prints.
 The sandbox and the hook keep it away from protected data. When the masks cannot be built, the
 command does not run."""
@@ -264,7 +267,8 @@ Options:
 
 Runs one shell command of a Claude Code session in bash and masks the identifiers in what it
 prints. Claude Code starts it (env.CLAUDE_CODE_SHELL_PREFIX); you do not run it yourself. The exit
-status is the command's own; 3 when the masks cannot be built and the command did not run.
+status is the command's own; 3 when the command did not run: the masks cannot be built, or it would make
+Claude Code keep a file that holds an identifier (a plain `grep`: run it with `| cat` at its end).
 """
 
 
@@ -280,13 +284,17 @@ def main(argv: List[str]) -> int:
     else:
         os.environ.pop("LC_CTYPE", None)
     try:
-        from phiward import config, sanitize
+        from phiward import config, filecheck, sanitize
         cfg = config.load(os.getcwd())
         san = sanitize.text_sanitizer(cfg)
         files = tablefiles.Files(tablefiles.words(argv[3]), os.getcwd())  # before the command changes them
+        why = filecheck.typed(argv[3], (cfg, san))
     except Exception as exc:  # noqa: BLE001 - fail closed on anything
         print("phiward: this command did not run: what it prints could not be checked for "
               f"identifiers ({type(exc).__name__}). The operator runs `phiward doctor` in a "
               "terminal.", file=sys.stderr)
+        return 3
+    if why:
+        print(why, file=sys.stderr)
         return 3
     return _run(argv[3], san, files)

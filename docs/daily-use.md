@@ -18,6 +18,12 @@ them through the gateway: for example "count the reads per sample in the protect
 1. The broker runs outside the agent: in a terminal of its own (`phiward broker`), or as a login
    service (`(cd ~ && phiward broker --service --write)`, once).
 2. `phiward doctor` in the project's top folder shows no PROBLEM or WARNING line.
+3. No protected data is in a temp folder. **Warning:** R, Python and other tools that you run yourself leave files there
+   (R's `RtmpXXXX`), and a session can read them: on a Mac in both modes, on Linux in Mode A
+   ([limit L4](threat-model.md#l4)). phiward masks them only as it masks a project file: a bare name, date or MRN with
+   no header or label stays readable. To keep such files apart, make a folder below a protected root and set `TMPDIR` to
+   it in the terminal where you run those tools (`export TMPDIR=~/data/patients/tmp`), not in the agent's terminal. R and
+   Python use it; the `mktemp` command of macOS does not.
 
 ## Work with protected data: `phiward run`
 
@@ -120,7 +126,9 @@ listed, because it runs any code. To use a script that the agent writes:
    made-up data.
 2. You read it. It must print only aggregates (counts, summaries, tables), never records,
    sample names or identifiers. **Your reading is what keeps raw records out of the output**:
-   the sanitizer masks names and identifiers, not other content.
+   the sanitizer masks names and identifiers, not other content. Check small counts too: a count
+   of 7 or fewer is hidden, and the others are rounded ([Small counts](#small-counts)). phiward
+   does not check that.
 3. Add a shebang as its first line (for example `#!/usr/bin/env python3`), and make it
    executable: `chmod +x summarize.py`.
 4. Move it into your scripts folder, for example `mv summarize.py ~/pipelines/bin/`. The agent
@@ -421,6 +429,32 @@ pseudonymized ID (`phiward pseudonymize`), or let the agent reach the data throu
 could not run (a config or pack file it cannot use): every prompt is refused until it is fixed.
 What the check does not see: [threat-model.md](threat-model.md#known-prompt-scan).
 
+### A command that you type with an identifier in it
+
+No hook sees a `!` command, or a built-in command such as `/rename` or `/add-dir`, when you type it, so it runs. Claude Code
+then sends the command, as you typed it, with your next prompt and each one after it. So phiward reads those commands in the
+session's transcript before each prompt. With an identifier in one, no prompt is sent:
+
+```text
+phiward: this prompt was not sent: a command that you typed (`!...` or `/...`) holds <MRNID> (masked by ...). ...
+```
+
+Take the command out of the conversation, in one of two ways:
+
+- `/clear`: the conversation is gone, and the next prompt goes.
+- `/rewind`: choose a point before the command (a `!` command is a point of its own), then "Restore conversation". What came
+  before stays. The first prompt after it is held once more, since the transcript does not show the step back before that.
+  Send it again.
+
+Until then, do not use `/compact`, `/btw` or "Summarize from here" in the menu of `/rewind`: each sends the conversation, with the
+command in it, and no prompt hook sees that. To work with an identifier, use your own terminal.
+
+The rules are those of a prompt, less two: an address (`!ssh me@host.org`) and a path below a protected root that
+holds no identifier (`!phiward run -- head /data/x.csv`) hold nothing. The name of a protected file that has a digit and
+is long enough counts as an identifier here too (`!phiward run -- head /data/clinical_table_2024.csv`): run such a command
+in your own terminal, or ask the agent to. A bare number, as in `!grep 99900012 notes.md`, is known as an MRN only when one
+of your lists holds it ([`names_from`](configuration.md#sanitize)).
+
 ### An instruction file that holds an identifier
 
 Claude Code sends some files with every request, and no hook can change them:
@@ -447,6 +481,9 @@ with the `@path`, or the link (not the file it leads to).
    file in [`[sanitize] scan_allow`](configuration.md#sanitize) instead.
 2. Type `/clear`, or start a new session. Claude Code keeps the text it read until then, so
    mending the file is not enough.
+
+A `!` command that you type still runs, and Claude does not answer it by itself: that answer would be a request
+with the file in it ([the setting](setup.md#no-answer-to-a-typed-command)).
 
 A file over 1 MiB is not checked, and holds the prompts too: make it smaller, or list it there.
 

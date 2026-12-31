@@ -799,9 +799,11 @@ line and the kind, never the text. The agent then reads the file in the shell (`
 it there ([refusals.md](refusals.md#files-that-hold-an-identifier)). The same goes for Write and
 NotebookEdit on a file that is there. Claude Code also keeps the file of some plain shell commands: a `grep` of one file,
 a `head`, `tail` or `sed -n` of a part with nothing to mask, and a `cat` of a long file. With an identifier anywhere in
-the file, such a command is refused too, and goes through with `| cat` at its end. The files of
-[`[sanitize] scan_allow`](#sanitize) are not checked, nor are images and PDFs. A file that takes more
-than 7 seconds to check is not opened.
+the file, such a command is refused too, and goes through with `| cat` at its end. That holds for a `!` command that you
+type as well, and for the shell lines of a custom command: a custom command with such a line does not run until you
+add `| cat` to it. The Monitor tool's commands are checked the same way. The check reads the whole file first, which takes a few
+seconds for each MB; `| cat` avoids that too. The files of [`[sanitize] scan_allow`](#sanitize) are not checked. Pictures and PDFs have [a setting
+of their own](#pictures). A file that takes more than 7 seconds to check is not opened.
 
 **An error that one of these tools gives back** is masked by a small Claude Code plugin, `phiward-errors`, since
 Claude Code lets no hook of a settings file change an error. `install` writes it beside the settings file
