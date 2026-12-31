@@ -20,7 +20,7 @@ import select
 import shlex
 import signal
 import sys
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from phiward import inventory
 
@@ -131,7 +131,7 @@ class _Out:
     def __init__(self, r: int, fd: int, san: "object"):
         from phiward import sanitize
         self.r, self.fd, self.buf, self.long = r, fd, b"", False
-        self.table = sanitize.TextTable(san)  # type: ignore[arg-type]
+        self.lines = sanitize.Lines(sanitize.TextTable(san))  # type: ignore[arg-type]
 
     def read(self) -> bool:
         """Take what is there; False at the end of the output."""
@@ -147,8 +147,8 @@ class _Out:
         return bool(data)
 
     def end(self) -> None:
-        """Pass on what is there of a line without its end."""
-        self.write(self.shown(self.buf) if self.buf or self.long else b"")
+        """Pass on what is there of a line without its end, and the lines that wait."""
+        self.write((self.shown(self.buf) if self.buf or self.long else b"") + self.rest())
         self.buf = b""
 
     def write(self, out: bytes) -> None:
@@ -158,22 +158,33 @@ class _Out:
     def shown(self, line: bytes) -> bytes:
         if self.long or len(line) > MAX_LINE:
             self.long = False
-            return LONG
+            return self.rest() + LONG
         text = line.decode("utf-8", "surrogateescape")
         body = text.rstrip("\r\n")
         if not body and text == "\r":
-            return line
-        out = self.table.line(body)
-        if out in (body, inventory.unfolded(body)):  # nothing is masked: as it was written
-            return line
-        return (out + text[len(body):]).encode("utf-8", "surrogateescape")
+            return self.rest() + line
+        return self.written(self.lines.feed(body, (line, text[len(body):])))
+
+    def rest(self) -> bytes:
+        return self.written(self.lines.rest())
+
+    @staticmethod
+    def written(ready: List[Tuple[Tuple[bytes, str], str, str]]) -> bytes:
+        """The lines as they are passed on: one with nothing masked as it was written."""
+        return b"".join(line if out in (body, inventory.unfolded(body)) else
+                        (out + end).encode("utf-8", "surrogateescape") for (line, end), body, out in ready)
 
 
 def _pump(outs: List[_Out], until: int = -1) -> None:
     """Pass the outputs on until each one ends, or until `until` (a file descriptor) can be read:
     then only what is there already."""
     while outs:
-        ready = select.select([o.r for o in outs] + ([until] if until >= 0 else []), [], [])[0]
+        waits = [left for left in (o.lines.left() for o in outs) if left is not None]
+        ready = select.select([o.r for o in outs] + ([until] if until >= 0 else []), [], [],
+                              min(waits) if waits else None)[0]
+        for o in outs:
+            if o.r not in ready and o.lines.left() == 0:
+                o.write(o.rest())
         if until in ready:
             for _ in range(4):  # a pipe holds 64 KiB: more is from a program in the background
                 ready = select.select([o.r for o in outs], [], [], 0)[0] if outs else []

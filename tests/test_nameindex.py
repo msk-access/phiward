@@ -55,7 +55,22 @@ LISTS = ["Jane Example\nOmar Sampleton\n", "Example, Jane Q.\nSampleton, Omar\n"
          "patient_name\tstage\nJane Example\tI/II\nOmar Sampleton\tII\n",
          "PatientID,PatientName,Diagnosis\n1,Jane Example,Has An\n2,Omar Sampleton,Lung Cancer\n",
          "MRN,PatientName,Site Name\n99900012,Jane Example,North Clinic\n99912345,Omar Sampleton,\n",
-         "Study ID,Full Name,Cancer Type,Panel\nA1,Jane Example,Lung Cancer,IMPACT468\nA2,Omar Sampleton,,\n"]
+         "Study ID,Full Name,Cancer Type,Panel\nA1,Jane Example,Lung Cancer,IMPACT468\nA2,Omar Sampleton,,\n",
+         # a middle name in a column of its own or beside the first, with a header and without
+         "first_name,middle_name,last_name\nJane,Quinn,Example\nOmar,,Sampleton\n",
+         "MRN\tLast Name\tFirst Name\tMiddle Initial\n99900012\tExample\tJane\tQ\n99912345\tSampleton\tOmar\t\n",
+         "last_name,first_name\nExample,Jane Q\nSampleton,Omar\n", "EXAMPLE,JANE Q\nSAMPLETON,OMAR\n",
+         "Jane\tQuinn\tExample\nOmar\tBo\tSampleton\n",
+         # a header in one word, in capitals, shortened
+         "mrn,sex,firstname,lastname,site\n99900012,F,Jane,Example,Main Campus\n99912345,M,Omar,Sampleton,Main Campus\n",
+         "MRN,DX,FIRSTNAME,MIDDLENAME,LASTNAME\n99900012,Lung Cancer,Jane,Quinn,Example\n99912345,,Omar,,Sampleton\n",
+         "mrn,gender,fname,mi,lname\n99900012,Alpha,Jane,Q,Example\n99912345,Alpha,Omar,,Sampleton\n",
+         # `MI` in a list without a header is a state
+         "99900012,Jane Example,MI\n99912345,Omar Sampleton,MI\n",
+         # columns named for a person in another way, and for other things
+         "mrn,person,diagnosis\n99900012,Jane Example,Lung Cancer\n99912345,Omar Sampleton,Lung Cancer\n",
+         "study_name,first_name,last_name\nalpha,Jane,Example\nalpha,Omar,Sampleton\n",
+         "patient_name,site_name,last_visit\nJane Example,Main Campus,Third Floor\nOmar Sampleton,Main Campus,\n"]
 SPELLED = ["Jane Example", "Example, Jane", "EXAMPLE^JANE", "jane_example", "JaneExample",
            "Jane Q. Example", "example.jane"]
 
@@ -69,7 +84,8 @@ def test_a_plain_list_of_people_masks_output_and_stops_prompts(home, listed):
         assert v.blocked and v.kinds == ("<NAME>",) and "xample" not in v.why, (name, v)
     assert san.clean('{"text": "seen\\nJane Example\\n"}') == '{"text": "seen\\n<NAME>\\n"}'
     for text in ("Jane has an example", "the patient name, the first and last name", "Omar",
-                 "a lung cancer cohort", "the cancer type column", "run on IMPACT468 today"):
+                 "a lung cancer cohort", "the cancer type column", "run on IMPACT468 today",
+                 "samples from the main campus", "the third floor", "alpha"):
         assert san.clean(text) == text and not ask(home, text).blocked, text
 
 

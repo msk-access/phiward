@@ -13,13 +13,16 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   scan and the pre-commit hook do not use them.
 - The same rules read a table's column header as the label of the cells below it, in the gateway's
   output without `--table`, in `phiward sanitize` and in the prompt check: a name under
-  `patient_name`, a date under `dob`. Tables with tabs, commas, `|` or runs of spaces are read, and
-  those that pandas, polars, R, psql and sqlite3 print.
+  `patient_name`, a date under `dob`. Tables with tabs, commas, `|` or runs of spaces are read, those
+  that pandas, polars, R, psql and sqlite3 print, HTML tables (a notebook file holds one for each table
+  it shows), one pandas column alone, several columns below one header (`agg`, `pivot`), and a label
+  beside its values (`df.T`, `df.to_dict("list")`, R's `str()`).
 - `[sanitize] mrn_digits` (user config): how many digits your site's MRNs have. A prompt with such
   a number alone on a line or in a table cell is stopped; a genome position is not.
 - A pack rule may name a group `masked_part`: only that part is replaced.
 - `[sanitize] names_from` takes a plain list too: a person's name or an ID on each line, or in
-  the cells of a tab-separated or CSV file. A person's name is masked in both orders and any separators.
+  the cells of a tab-separated or CSV file, with first, middle and last name in one cell or in three. A
+  person's name is masked in both orders and any separators.
 - **A prompt with a name of such a list, or with the name of a file or folder under a protected
   root, is stopped** when the name is long enough and not an everyday one. The names are kept as
   salted digests in `~/.phiward/names`, made when a session starts.
@@ -37,7 +40,7 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   project. Submit it in your own terminal (docs/refusals.md).
 - **With an identifier in an instruction file that Claude Code sends by itself (`CLAUDE.md`,
   `AGENTS.md`, rules, their imports, the memory index), no prompt is sent, and `launch` does not
-  start.** The message
+  start.** The same holds for such a file in a protected folder, which phiward does not open. The message
   names the file, the line and the kind. Mend the file, then `/clear` (docs/daily-use.md).
 - **Claude Code no longer sends the git status and the last commit subjects when a session starts**
   (`includeGitInstructions: false`, written by `install`; `launch` too). They hold file names and

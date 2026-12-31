@@ -62,6 +62,7 @@ ORDINARY = [
     "PATIENT: see the README", "df[df.dob < '1950-01-02']",
     "review MR #12345 and MR# 1234", "clone mail:git@host.org:a/b.git", "ssn = row[3]", "pt_name: str",
     "accession NM_000546.6 and GSE99-hg38", "TCGA-02-0001 is public", "CVE-2021-44228",
+    '{"full_name": "FAKEORG/made-up-repo", "private": false}',  # of a GitHub repository
 ]
 
 
@@ -107,7 +108,8 @@ def test_pack_ids_and_user_patterns_block(place):
                               "pt name: Omar Sampleton", "pt_name=SAMPLETON")],
     # a cell under a header that is such a label
     ("why does this fail?\nmrn,assay\n99900012,IM6", "<MRNID>"),
-    ("n\tlast_name\n2\tExample", "<NAME>"), ("| dob | n |\n|---|---|\n| 1/2/50 | 2 |", "<DATE>")])
+    ("n\tlast_name\n2\tExample", "<NAME>"),
+    ("why?\n0    99900012\nName: mrn, dtype: object", "<MRNID>"), ("| dob | n |\n|---|---|\n| 1/2/50 | 2 |", "<DATE>")])
 def test_a_labelled_identifier_blocks_whatever_the_packs(place, text, kind):
     for user in ("", '[sanitize]\npacks = ["msk"]\n'):
         v = place(text, user)

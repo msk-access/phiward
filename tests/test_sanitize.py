@@ -135,10 +135,22 @@ def test_msk_rules_leave_ordinary_words(msk_only_packs, src):
     ("Family Name: Example Given Name: Jane", "Family Name: <NAME> Given Name: <NAME>"),
     ("Patient Name: Jane Example First Name: Jane", "Patient Name: <NAME> First Name: <NAME>"),
     ("Patient's name: Jane Example", "Patient's name: <NAME>"),
+    # no space after the comma, a title, and the small words of a surname
+    ("Patient Name: EXAMPLE,JANE Q", "Patient Name: <NAME>"), ("Patient: EXAMPLE,JANE", "Patient: <NAME>"),
+    ("Patient: Dr. Jane Example, seen", "Patient: <NAME>, seen"),
+    ("Patient Name: Jane van der Example", "Patient Name: <NAME>"),
+    ("last_name=de la Sampleton", "last_name=<NAME>"),
     ("PatientName='Example^Jane'", "PatientName='<NAME>'"), ("MRNs: 99900, 3 more", "MRNs: <MRNID>, 3 more"),
     ("admit_date: 2024-01-02", "admit_date: <DATE>"), ("birthday: 2 Jan 1950", "birthday: <DATE>"),
     ("DOB (MM/DD/YYYY): 01/02/1950", "DOB (MM/DD/YYYY): <DATE>"),
     ("{'dob': Timestamp('1950-01-02')}", "{'dob': Timestamp('<DATE>')}"),
+    # R writes a header's spaces as dots
+    ("Last.Name: Example", "Last.Name: <NAME>"), ("Patient.Name=Jane Example", "Patient.Name=<NAME>"),
+    ("Date.of.Birth: 1950-01-02", "Date.of.Birth: <DATE>"), ("Phone.Number: 2125550143", "Phone.Number: <PHONENO>"),
+    ("MRN.Number: 99900012", "MRN.Number: <MRNID>"), ("SSN.No.: 123 45 6789", "SSN.No.: <SSNID>"),
+    ("medical_record_number=99900012", "medical_record_number=<MRNID>"), ("full_name: Jane Example", "full_name: <NAME>"),
+    ("Middle Name: Quill", "Middle Name: <NAME>"), ("PAT_NAME=EXAMPLE,JANE Q", "PAT_NAME=<NAME>"),
+    ("Participant Name: Jane Example", "Participant Name: <NAME>"), ("lname = 'Example'", "lname = '<NAME>'"),
     # a line break inside JSON text does not hide what comes after it
     ('"text": "seen\\ndob: 1950-01-02, well"', '"text": "seen\\ndob: <DATE>, well"'),
     # the placeholder of another rule is no label

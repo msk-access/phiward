@@ -15,6 +15,9 @@ and keeps the answer for the session in `~/.phiward/held`, and the prompt check 
 The answer stays until Claude Code reads the files again: mending a file does not take back what
 it holds already, and a file that changes later was read clean. `phiward launch` refuses to start.
 
+A file in a protected folder (an import, a link) holds the prompts too, whatever it holds: it is
+not opened.
+
 The rules are `sanitize.text_sanitizer`'s. E-mail addresses are not among them: ordinary
 instructions hold them (38 of 488 public READMEs; any other of the clinical rules in 3)."""
 
@@ -25,7 +28,7 @@ import re
 import time
 from typing import Any, Dict, Iterable, Iterator, NamedTuple, Optional, Sequence, Set, Tuple
 
-from phiward import claude_settings, config, pathid, safeio, sanitize
+from phiward import claude_settings, config, pathid, paths, safeio, sanitize
 
 BUDGET = 1.5  # seconds for the walk below the project
 OWN = 2.0  # seconds for the skills, commands and agents of the project and the folders above it
@@ -38,6 +41,7 @@ USED = ("output-styles", "skills", "commands", "agents", "agent-memory")
 # also in bold or italics; `#part` names a part of the file
 _IMPORT = re.compile(r"(?<![^\W_])(?<![`@])@((?:~/|\.{0,2}/)?[\w.\-](?:\\ |[^\s`,;:)\]#])*)")
 _TOO_LARGE = "too large to check"
+_PROTECTED = "protected"
 
 
 class Finding(NamedTuple):
@@ -65,15 +69,17 @@ def _texts(folder: str, until: Optional[float] = None) -> Iterator[str]:
         yield from (os.path.join(d, f) for f in sorted(files) if f.endswith(".md"))
 
 
-def _nested(project: str, until: float, roots: Sequence[str]) -> Iterator[str]:
-    """The instruction files below the project folder, not in one of the protected `roots`, until
-    the time `until`."""
+def _nested(project: str, until: float, protected: paths.ProtectedSet) -> Iterator[str]:
+    """The instruction files below the project folder, not in a `protected` one (no tool reads
+    there, so they are not sent), until the time `until`."""
     from phiward import wholetool
     for d, dirs, files in os.walk(project):
         if time.monotonic() > until:
             return
+        # by the text of the path, which is quick: `project` is resolved and the walk follows no link
         dirs[:] = [x for x in dirs if not claude_settings._skipped(
-            os.path.join(d, x), wholetool.SKIP_TREES) and os.path.join(d, x) not in roots]
+            os.path.join(d, x), wholetool.SKIP_TREES) and
+            protected._relation_one(paths._fold(os.path.join(d, x))) != paths.INSIDE]
         yield from (os.path.join(d, f) for f in files if f in NAMES)
         if os.path.basename(d) == ".claude":
             for used in ("rules",) + USED:
@@ -99,7 +105,7 @@ def _memory(project: str, conf: str, transcript: str) -> Iterator[str]:
         yield os.path.join(conf, "projects", slug, "memory", "MEMORY.md")
 
 
-def files(project: str, conf: str, memory: Iterable[str], roots: Sequence[str]) -> Iterator[str]:
+def files(project: str, conf: str, memory: Iterable[str], protected: paths.ProtectedSet) -> Iterator[str]:
     """The instruction files of a session in `project` with the Claude Code config folder `conf`
     and the `memory` files; some may not exist."""
     project = os.path.realpath(project)
@@ -121,7 +127,7 @@ def files(project: str, conf: str, memory: Iterable[str], roots: Sequence[str]) 
     for place in own:
         yield from _texts(place, until)
     if not pathid.inside(pathid.home(), project):  # a session in the home folder: no walk of it
-        yield from _nested(project, time.monotonic() + BUDGET, roots)
+        yield from _nested(project, time.monotonic() + BUDGET, protected)
 
 
 def _read(path: str) -> Optional[str]:
@@ -138,21 +144,27 @@ def _read(path: str) -> Optional[str]:
 
 def check(cfg: config.Config, project: str, conf: str,
           memory: Iterable[str] = ()) -> Optional[Finding]:
-    """The first identifier in an instruction file of this session, or None. `[sanitize]
-    scan_allow` spares a file, not what it imports. Raises SanitizerError when the rules cannot be used."""
+    """The first instruction file of this session that holds an identifier or lies in a protected
+    folder (for an import: the file and the line that name it), or None. `[sanitize] scan_allow`
+    spares a file, not what it imports. Raises SanitizerError when the rules cannot be used."""
     from phiward.promptscan import _kinds
     san = sanitize.text_sanitizer(cfg)
     allow = [os.path.realpath(a) for a in cfg.sanitize_scan_allow]
+    protected = paths.ProtectedSet(cfg.all_roots, cfg.patterns)
     seen: Set[str] = set()
-    for named in files(project, conf, memory, [os.path.realpath(r) for r in cfg.all_roots]):
-        todo = [(named, 0)]
+    for named in files(project, conf, memory, protected):
+        todo = [(named, 0, named, 0)]
         while todo:
-            path, depth = todo.pop()
+            path, depth, by, at = todo.pop()
             real = os.path.realpath(path)
             if real in seen:
                 continue
             seen.add(real)
             spared = any(pathid.inside(real, a) for a in allow)
+            if not spared and os.path.isfile(real) and protected.relation(real) == paths.INSIDE:
+                while not at and protected.relation(os.path.realpath(os.path.dirname(by))) == paths.INSIDE:
+                    by = os.path.dirname(by)  # the link to a folder, not what lies in it
+                return Finding(by, at, (_PROTECTED,))
             try:
                 text = _read(real)
             except safeio.UnsafeFile:
@@ -161,15 +173,16 @@ def check(cfg: config.Config, project: str, conf: str,
                 return Finding(path, 0, (_TOO_LARGE,))
             if text is None:
                 continue
-            table = sanitize.TextTable(san)
-            for n, line in enumerate(text.splitlines(), 1):
-                plain, out = sanitize.normalize(line), table.line(line)
+            shown = sanitize.Lines(sanitize.TextTable(san)).read(text.splitlines())
+            for n, (line, out) in enumerate(shown, 1):
+                plain = sanitize.normalize(line)
                 kinds = tuple(_kinds(out, plain)) if out != plain else ()
                 if kinds and not spared:
                     return Finding(path, n, kinds)
                 if depth < IMPORTS:
                     todo += [(os.path.join(os.path.dirname(path), os.path.expanduser(
-                        m.group(1).replace("\\ ", " ").rstrip(".*_~"))), depth + 1) for m in _IMPORT.finditer(line)]
+                        m.group(1).replace("\\ ", " ").rstrip(".*_~"))), depth + 1, path, n)
+                        for m in _IMPORT.finditer(line)]
     return None
 
 
@@ -187,6 +200,10 @@ def _why(cfg: config.Config, f: Finding) -> str:
     if _TOO_LARGE in f.kinds:
         return (f"it is over 1 MiB: {where(cfg, f)}. Make it smaller, or list it in [sanitize] "
                 "scan_allow when you know what it holds (docs/configuration.md)")
+    if _PROTECTED in f.kinds:
+        return (f"it lies in a protected folder, or brings in a file of one: {where(cfg, f)}. Take the "
+                "`@path` or the link out, or list the file it leads to in [sanitize] scan_allow when it "
+                "holds no patient data (docs/configuration.md)")
     return (f"it holds an identifier: {where(cfg, f)}. Take it out of the file, or list the file "
             "in [sanitize] scan_allow when its data is made up (docs/configuration.md)")
 

@@ -158,10 +158,9 @@ def verdict_with(san: sanitize.Sanitizer, cfg: config.Config, text: str, cwd: st
     try:
         found: List[str] = []
         changed = False
-        lined = sanitize.TextTable(san)
-        for line in text.splitlines() + [""] + path_forms(text, cwd):
+        shown_as = sanitize.Lines(sanitize.TextTable(san)).read(text.splitlines() + [""] + path_forms(text, cwd))
+        for line, out in shown_as:
             plain = sanitize.normalize(line)
-            out = lined.line(line)
             if out != plain:
                 changed = True
                 found += [k for k in _kinds(out, plain) if k not in found]

@@ -439,8 +439,12 @@ With an identifier in one, no prompt is sent:
 `phiward: this prompt was not sent: Claude Code sends this file with each request, and it holds an
 identifier: ~/work/repo/CLAUDE.md, line 3 (<MRNID>). ...`
 
-1. Take the identifier out of that line. For made-up data, list the file in
-   [`[sanitize] scan_allow`](configuration.md#sanitize) instead.
+**A file in a protected folder** holds the prompts too, whatever it holds: Claude Code would send it,
+through an `@path` or a link, and phiward does not open it. The message names the file and the line
+with the `@path`, or the link (not the file it leads to).
+
+1. Take the identifier out of that line, or the `@path` or the link away. For made-up data, list the
+   file in [`[sanitize] scan_allow`](configuration.md#sanitize) instead.
 2. Type `/clear`, or start a new session. Claude Code keeps the text it read until then, so
    mending the file is not enough.
 

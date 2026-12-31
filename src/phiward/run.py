@@ -38,10 +38,10 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import (TYPE_CHECKING, BinaryIO, Callable, Dict, Iterator, List, Optional, Sequence,
-                    TextIO, Tuple)
+                    TextIO, Tuple, Union)
 
 from phiward import config, confine, paths, safeio
-from phiward.sanitize import (IDCOL, NO_HEADER_NOTE, WITHHELD, _PLACEHOLDER, Columns,
+from phiward.sanitize import (IDCOL, NO_HEADER_NOTE, WITHHELD, _PLACEHOLDER, Columns, Lines,
                               Sanitizer, SanitizerError, TextTable, fmt_n, has_names,
                               placeholder_note)
 
@@ -617,9 +617,27 @@ def left_scratch(cache: str) -> List[Tuple[str, str]]:
     return out
 
 
+def _shown_lines(raws: "Iterator[Tuple[bytes, Optional[bool]]]", shows: "Union[TextTable, Columns]"
+                 ) -> "Iterator[Tuple[Optional[str], str]]":
+    """(line, line as shown) for each line of `_raw_lines`; (None, "") for one too long to hold."""
+    lines = Lines(shows)
+    for raw, too_long in raws:
+        if too_long is None:
+            ready = lines.rest() if lines.left() == 0 else []
+        else:
+            ready = lines.rest() if too_long else lines.feed(raw.decode("utf-8", "replace").rstrip("\r\n"))
+        yield from ((text, clean) for _t, text, clean in ready)
+        if too_long:
+            if isinstance(shows, Columns):
+                shows.reset()  # its cells are unknown: text until an empty line
+            yield None, ""
+    yield from ((text, clean) for _t, text, clean in lines.rest())
+
+
 def _raw_lines(proc: "subprocess.Popen[bytes]", stop: Callable[[], bool]
-               ) -> "Iterator[Tuple[bytes, bool]]":
-    """The command's output as (line, too_long): read without blocking, ended when the command
+               ) -> "Iterator[Tuple[bytes, Optional[bool]]]":
+    """The command's output as (line, too_long), and (b"", None) when nothing more is there to
+    read: read without blocking, ended when the command
     ends (after DRAIN_SECONDS of what is left), at the end of the pipe, or when `stop()` says so
     (a cancel). A line longer than MAX_LINE is given once as (b"", True) and the rest of it
     dropped."""
@@ -664,6 +682,8 @@ def _raw_lines(proc: "subprocess.Popen[bytes]", stop: Callable[[], bool]
             if buf and not skipping:
                 yield buf, False
             return
+        if not select.select([fd], [], [], 0)[0]:
+            yield b"", None
 
 
 def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_to: Sequence[str],
@@ -736,18 +756,15 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
         last, repeats, shown, withheld = None, 0, 0, 0
         # `--table`: the output read by column, with state for this call only
         cols = Columns(san, cfg.sanitize_id_columns) if table else None
-        shows = cols or TextTable(san)
         # the placeholders in the lines the agent is shown, counted where a line is written
         known = san.placeholders() | ({IDCOL} if cols else set())
         counts: Dict[str, int] = {}
         content = held = 0
         cap = max(1, cfg.max_output_lines)
         try:
-            for raw, too_long in _raw_lines(proc, cancelled):
-                if too_long:
+            for text, clean in _shown_lines(_raw_lines(proc, cancelled), cols or TextTable(san)):
+                if text is None:
                     # a line too long to hold: the rest of it is dropped, a fixed notice shown
-                    if cols:
-                        cols.reset()  # its cells are unknown: text until an empty line
                     lines += 1
                     changed += 1
                     if shown >= cap:  # the notice counts as a line too
@@ -759,8 +776,6 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
                     last = None
                     out.flush()
                     continue
-                text = raw.decode("utf-8", "replace").rstrip("\r\n")
-                clean = shows.line(text)
                 lines += 1
                 changed += clean != text
                 if quiet:

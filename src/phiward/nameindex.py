@@ -36,8 +36,16 @@ _WORD = re.compile(r"[^\W_]+")
 _GAP = re.compile(r"[\-_. ,^'’]{1,3}")  # between two words of one name
 # words of a list's header line, and what stands beside a person's name: never a name
 HEADER = {"name", "names", "first", "last", "given", "family", "middle", "surname", "patient",
-          "patients", "subject", "sample", "mrn", "id", "dob", "date", "birth", "sex", "gender"}
-_NAMED = {"name", "names", "first", "last", "given", "family", "middle", "surname"}
+          "patients", "subject", "sample", "mrn", "id", "dob", "date", "birth", "sex", "gender",
+          "firstname", "fname", "givenname", "middlename", "mname", "lastname", "lname", "familyname"}
+# a column of a list: words for the person, for each part of a name, and for what is no person
+_PERSON = {"patient", "patients", "person", "participant", "subject", "pt", "name", "names"}
+_PARTS = {"given": {"first", "given", "forename", "firstname", "fname", "givenname"},
+          "middle": {"middle", "initial", "middlename", "mname", "mi"},
+          "family": {"last", "family", "surname", "lastname", "lname", "familyname"}}
+_THINGS = {"site", "study", "sample", "file", "folder", "path", "gene", "drug", "hospital", "clinic", "center",
+           "centre", "department", "facility", "institution", "protocol", "project", "trial", "cohort", "run",
+           "panel", "assay", "test", "disease", "diagnosis", "cancer", "tumor", "column", "table", "city", "country"}
 _NO_PATH = re.compile(r"\b(?:n/a|\d{1,4}/\d{1,2}/\d{1,4})\b", re.I)  # a cell with a `/` that is no path
 _TITLES = {"dr", "mr", "mrs", "ms", "md", "phd", "jr", "sr", "ii", "iii", "iv"}
 
@@ -77,19 +85,29 @@ def _person_forms(cell: str) -> Set[str]:
     return {"".join(o[:WORDS]) for o in orders}
 
 
-def _header(cells: List[str]) -> Optional[Tuple[List[bool], List[bool]]]:
-    """For a list's header line, which columns hold people's names and which hold IDs (each both,
-    when no column is named for people); None for a line of data."""
+def _holds(words: Set[str]) -> str:
+    """What a column with these words in its header holds: a part of a person's name (`_PARTS`),
+    a "whole" one, or ""."""
+    for part, said in _PARTS.items():
+        if words & said and words <= said | _PERSON:
+            return part
+    name = words & {"name", "names"} and not words & _THINGS
+    return "whole" if name or words and words <= _PERSON else ""
+
+
+def _header(cells: List[str]) -> Optional[List[Tuple[str, bool]]]:
+    """For a list's header line, what each column holds (`_holds`) and whether it holds IDs (all
+    both, when no column is named for people); None for a line of data."""
     from phiward.sanitize import BUILTIN_ID_COLUMNS, col_key
     words = [{w.casefold() for w in _WORD.findall(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", c))}
              for c in cells]
     if len(cells) < 2 or not any(w and w <= HEADER or w & {"name", "names"} for w in words):
         return None
-    named = [bool(w & _NAMED) or w in ({"patient"}, {"patients"}) for w in words]
-    if not any(named):
-        return [True] * len(cells), [True] * len(cells)
-    return named, [n or any(fnmatch.fnmatchcase(col_key(c), g) for g in BUILTIN_ID_COLUMNS)
-                   for n, c in zip(named, cells)]
+    holds = [_holds(w) for w in words]
+    if not any(holds):
+        return [("whole", True)] * len(cells)
+    return [(h, bool(h) or any(fnmatch.fnmatchcase(col_key(c), g) for g in BUILTIN_ID_COLUMNS))
+            for h, c in zip(holds, cells)]
 
 
 def of_list(lines: Iterable[str], stop: Set[str]) -> Tuple[Set[str], Set[str]]:
@@ -97,15 +115,15 @@ def of_list(lines: Iterable[str], stop: Set[str]) -> Tuple[Set[str], Set[str]]:
     `sanitize.name_tokens`'s), in cells split by tabs or, as CSV, by commas. A line whose cells are
     single words is one name (`Example`, a tab, `Jane`); a single word alone is masked in output
     only, as a prompt may hold it. Below a header that names a column of people, only that column
-    and those of IDs count."""
+    and those of IDs count, and the columns for a first and a last name make one name."""
     from phiward.sanitize import _csv_cells
     forms: Set[str] = set()
     singles: Set[str] = set()
-    head: Optional[Tuple[List[bool], List[bool]]] = None
+    head: Optional[List[Tuple[str, bool]]] = None
     first = True
     for line in lines:
         line = _NO_PATH.sub(" ", inventory.normalize(line))
-        if not line.strip() or "/" in line and (head is None or all(head[0])):
+        if not line.strip() or "/" in line and (head is None or all(h for h, _i in head)):
             continue
         # `Example, Jane` is one name: CSV has no space after a comma
         cells = _csv_cells(line) if "\t" not in line and re.search(r",\S", line) else line.split("\t")
@@ -113,29 +131,33 @@ def of_list(lines: Iterable[str], stop: Set[str]) -> Tuple[Set[str], Set[str]]:
             first, head = False, _header(cells)
             if head:
                 continue
-        alone = []
+        alone: List[str] = []
+        parts: Dict[str, str] = {}
         for i, cell in enumerate(cells):
-            person, is_id = (head[0][i], head[1][i]) if head and i < len(head[0]) else (True, True)
+            holds, is_id = head[i] if head and i < len(head) else ("whole", True)
             if "/" in cell or not is_id:
                 continue
             if any(c.isdigit() for c in cell):  # an ID, or a person beside a number
-                parts = cell.split()
-                numbers = [p for p in parts if any(c.isdigit() for c in p)]
+                numbers = [p for p in cell.split() if any(c.isdigit() for c in p)]
                 for p in {cell.strip(), *numbers}:
                     forms |= _id_forms(p, stop)
-                cell = " ".join(p for p in parts if p not in numbers)
-                if person and len(_WORD.findall(cell)) > 1:
+                cell = " ".join(p for p in cell.split() if p not in numbers)
+                if holds and len(_WORD.findall(cell)) > 1:
                     forms |= _person_forms(cell)
                 continue
             words = [w.casefold() for w in _WORD.findall(cell)]
-            if not person or any(w in HEADER for w in words):
+            if not words or not holds or any(w in HEADER for w in words):
                 continue
-            if len(words) > 1:
+            if holds != "whole":
+                parts.setdefault(holds, cell)
+            if sum(len(w) > 1 for w in words) > 1:
                 forms |= _person_forms(cell)
-            elif words:
-                alone.append(words[0])
-        if len(alone) > 1:
-            forms |= _person_forms(" ".join(alone[:2]))
+            else:  # with a middle initial or without
+                alone.append(max(words, key=len))
+        if "given" in parts and "family" in parts:
+            forms |= _person_forms(f"{parts['family']}, {parts['given']} {parts.get('middle', '')}")
+        elif len(alone) > 1:
+            forms |= _person_forms(" ".join(alone[:2])) | _person_forms(" ".join(alone[:3]))
         elif alone and len(alone[0]) >= 4 and alone[0] not in stop:
             singles.add(alone[0])
     return forms, singles

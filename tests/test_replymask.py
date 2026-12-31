@@ -25,6 +25,8 @@ REPLIES = [  # (tool, its reply, the reply as sent)
     ("mcp__notes__lookup", [BLOCK, IMAGE], [dict(BLOCK, text=SHOWN), IMAGE]),
     ("mcp__notes__lookup", '{"mrn":"99900012","n":3}', '{"mrn":"<MRNID>","n":3}'),
     ("mcp__notes__query", "mrn,patient_name\r\n99900012,Jane Example\r\n", "mrn,patient_name\r\n<MRNID>,<NAME>\r\n"),
+    ("mcp__notes__query", "0      Example\r\n1    Sampleton\r\nName: last_name, dtype: object",
+     "0      <NAME>\r\n1    <NAME>\r\nName: last_name, dtype: object"),
     ("ReadMcpResourceTool", {"contents": [{"uri": "note://1", "mimeType": "text/plain", "text": MRN}]},
      {"contents": [{"uri": "note://1", "mimeType": "text/plain", "text": SHOWN}]}),
     # a text in JSON (what a tool that returns a text sends) has lines and tables of its own; numbers stay

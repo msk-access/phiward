@@ -6,6 +6,7 @@ such as 1234567 and 9990001)."""
 import ast
 import datetime
 import io
+import json
 import os
 import random
 import re
@@ -36,6 +37,12 @@ def names_file(tmp_path):
 @pytest.fixture()
 def genomics():
     return Sanitizer._build(config.Config(packs=["genomics"]), (), ())
+
+
+@pytest.fixture()
+def shell():
+    """The rules for what a shell command prints: numbers stay."""
+    return sanitize.text_sanitizer(config.Config())
 
 
 @pytest.fixture()
@@ -711,12 +718,16 @@ CLINICAL_TABLES = [  # (as printed, as shown)
     ("patient_name        dob  n\n    Jane Doe 1950-01-02  3\n    Omar Roe 1951-02-03  4\n",
      "patient_name        dob  n\n    <NAME> <DATE>  3\n    <NAME> <DATE>  4\n"),
     ("  n patient_name        dob comment\n0 3 Jane Example 1950-01-02        \n"
-     "1 4    Omar Zoe 1951-02-03      ok\n",
-     "  n patient_name        dob comment\n0 3 <NAME> <DATE>        \n1 4    <NAME> <DATE>      ok\n"),
+     "1 4     Omar Zoe 1951-02-03      ok\n",
+     "  n patient_name        dob comment\n0 3 <NAME> <DATE>        \n1 4     <NAME> <DATE>      ok\n"),
     ("mrn       patient_name  dob         n\n--------  ------------  ----------  -\n"
      "99900012                1950-01-02  3\n99912345  Omar Example              4\n",
      "mrn       patient_name  dob         n\n--------  ------------  ----------  -\n"
      "<NUM>                <DATE>  3\n<NUM>  <NAME>              4\n"),
+    # after a merge, and a column that a CSV holds twice
+    ("  gene_x dob_x      dob_y last_name.1\n0   TP53   n/a 1950-01-02     Example\n",
+     "  gene_x dob_x      dob_y last_name.1\n0   TP53   n/a <DATE>     <NAME>\n"),
+    ("mrn_x,gene_y,patient_name_y\n12345,TP53,Jane Example\n", "mrn_x,gene_y,patient_name_y\n<NUM>,TP53,<NAME>\n"),
     # pandas: a named index (`groupby`, `value_counts`), and `df.T`
     ("patient_name\nJane Example      2\nOmar Sampleton    1\nName: n, dtype: int64\n",
      "patient_name\n<NAME>      2\n<NAME>    1\nName: n, dtype: int64\n"),
@@ -724,6 +735,45 @@ CLINICAL_TABLES = [  # (as printed, as shown)
      "dob             1950-01-02      1951-02-03\n",
      "                         0               1\npatient_name  <NAME>  <NAME>\n"
      "dob             <DATE>      <DATE>\n"),
+    # headers of two words one space apart, also where a part of one is a label itself
+    ("  Patient MRN    Patient Name Date of Birth\n0    99900012    Jane Example    1950-01-02\n"
+     "1    99912345  Omar Sampleton    1951-02-03\n",
+     "  Patient MRN    Patient Name Date of Birth\n0    <NUM>    <NAME>    <DATE>\n"
+     "1    <NUM>  <NAME>    <DATE>\n"),
+    ("  gene First Name  Last Name\n0 TP53       Jane    Example\n1 EGFR       Omar  Sampleton\n",
+     "  gene First Name  Last Name\n0 TP53       <NAME>    <NAME>\n1 EGFR       <NAME>  <NAME>\n"),
+    # the names of an index stand below the header, and both count
+    ("            patient_name        dob  n\nmrn                                   \n"
+     "99900012    Jane Example 1950-01-02  3\n99912345  Omar Sampleton 1951-02-03  4\n",
+     "            patient_name        dob  n\nmrn                                   \n"
+     "<NUM>    <NAME> <DATE>  3\n<NUM>  <NAME> <DATE>  4\n"),
+    ("                        n\nlast_name first_name   \nExample   Jane        2\nSampleton Omar        1\n",
+     "                        n\nlast_name first_name   \n<NAME>   <NAME>        2\n<NAME> <NAME>        1\n"),
+    # every header a label (`index=False`); one column alone
+    ("first_name last_name        dob\n      Jane   Example 1950-01-02\n      Omar Sampleton 1951-02-03\n",
+     "first_name last_name        dob\n      <NAME>   <NAME> <DATE>\n      <NAME> <NAME> <DATE>\n"),
+    ("last_name\nExample\nSampleton\n", "last_name\n<NAME>\n<NAME>\n"),
+    # a row shorter than its header: the spaces, or the tabs, at its end are cut
+    ("        mrn  last_name        dob comment\n0  99900012    Example 1950-01-02\n"
+     "1  99912345  Sampleton 1951-02-03      ok\n",
+     "        mrn  last_name        dob comment\n0  <NUM>    <NAME> <DATE>\n"
+     "1  <NUM>  <NAME> <DATE>      ok\n"),
+    ("last_name\tdob\tnote\nExample\t1950-01-02\n", "last_name\tdob\tnote\n<NAME>\t<DATE>\n"),
+    # `df.T` of a wide frame
+    ("                       0   ...               3\nmrn             99900012   ...        99912345\n"
+     "last_name        Example   ...       Sampleton\n",
+     "                       0   ...               3\nmrn             <MRNID>   ...        <NUM>\n"
+     "last_name        <NAME>   ...       <NAME>\n"),
+    # a column set left whose cells are wider than its header, beside one set right
+    ("surname       n  dob\nLi         4567  1950-01-02\nTesterson     3  1951-02-03\n",
+     "surname       n  dob\n<NAME>         4567  <DATE>\n<NAME>     3  <DATE>\n"),
+    # as a notebook file keeps it, and with what `cat -n`, `grep` over two files and `git diff` write before it
+    ('   "        mrn  last_name        dob\\n",\n   "0  99900012    Example 1950-01-02\\n",\n',
+     '   "        mrn  last_name        dob\\n",\n   "0  <NUM>    <NAME> <DATE>\\n",\n'),
+    ("     1\tlast_name\tn\n     2\tExample\t3\n", "     1\tlast_name\tn\n     2\t<NAME>\t3\n"),
+    ("     1\tlast_name,n\n     2\tExample,3\n", "     1\tlast_name,n\n     2\t<NAME>,3\n"),
+    ("a/v.csv:last_name,n\na/v.csv:Example,3\n", "a/v.csv:last_name,n\na/v.csv:<NAME>,3\n"),
+    ('+patient_name,n\n+"Example, Jane",3\n', '+patient_name,n\n+"<NAME>",3\n'),
     # as `grep -n`, `grep -rn` and the Grep tool print a table
     ("1:last_name,n\n2:Example,3\n3-Sampleton,4\n", "1:last_name,n\n2:<NAME>,3\n3-<NAME>,4\n"),
     ("a/v.csv:1:last_name,dob\na/v.csv:2:Example,1950-01-02\na/v.csv-3-Sampleton,1951-02-03\n",
@@ -735,6 +785,231 @@ CLINICAL_TABLES = [  # (as printed, as shown)
     ("admission_date\tdischarge_date\n2024-01-02\t2024-01-02\n",
      "admission_date\tdischarge_date\n<DATE>\t<DATE>\n"),
 ]
+
+
+WEB_TABLES = [  # as printed; the values that must go; the words that must stay
+    # pandas (`df.to_html()`): each cell on a line of its own, the row number in a <th>
+    ('<table border="1" class="dataframe">\n  <thead>\n    <tr style="text-align: right;">\n      <th></th>\n'
+     "      <th>mrn</th>\n      <th>gene</th>\n      <th>patient_name</th>\n      <th>dob</th>\n    </tr>\n"
+     "  </thead>\n  <tbody>\n    <tr>\n      <th>0</th>\n      <td>99900012</td>\n      <td>EGFR</td>\n"
+     "      <td>Jane Example</td>\n      <td>1950-01-02</td>\n    </tr>\n  </tbody>\n</table>\n",
+     ["99900012", "Jane", "Example", "1950"], ["EGFR", "<th>0</th>"]),
+    # R's kable: a style and spaces around each cell
+    ('<table>\n <thead>\n  <tr>\n   <th style="text-align:left;"> n </th>\n   <th style="text-align:left;"> last_name'
+     ' </th>\n  </tr>\n </thead>\n<tbody>\n  <tr>\n   <td style="text-align:left;"> 12 </td>\n'
+     '   <td style="text-align:left;"> Example </td>\n  </tr>\n</tbody>\n</table>\n', ["Example"], ["12"]),
+    # all on one line, bold cells, and no <th>
+    ("<table><tr><td><b>Last Name</b></td><td>Stage</td></tr><tr><td><b>Example</b></td><td>Late</td></tr></table>\n",
+     ["Example"], ["Stage", "Late"]),
+    # a named index (its names in a second row of <th>), whose cell spans two rows
+    ("<table>\n<tr><th></th><th></th><th>dob</th></tr>\n<tr><th>patient_name</th><th>visit</th><th></th></tr>\n"
+     '<tr><th rowspan="2" valign="top">Jane Example</th><th>First</th><td>1950-01-02</td></tr>\n'
+     "<tr><th>Second</th><td>1950-01-03</td></tr>\n"
+     "<tr><th>Omar Sampleton</th><th>Third</th><td>1951-02-03</td></tr>\n</table>\n",
+     ["Jane", "Example", "Omar", "Sampleton", "1950", "1951"], ["First", "Second", "Third"]),
+    # columns in two levels
+    ('<table>\n<tr><th colspan="2">panel</th><th>person</th></tr>\n<tr><th>gene</th><th>n</th><th>last_name</th></tr>\n'
+     "<tr><td>Kras</td><td>3</td><td>Example</td></tr>\n</table>\n", ["Example"], ["Kras"]),
+    # a record: a label and its value in each row
+    ("<table>\n<tr><th>patient_name</th><td>Jane Example</td></tr>\n<tr><td>DOB</td>\n<td>1950-01-02</td></tr>\n"
+     "<tr><th>gene</th><td>Kras</td></tr>\n</table>\n", ["Jane", "Example", "1950"], ["Kras"]),
+    # the next table has columns of its own
+    ("<table><tr><th>last_name</th></tr><tr><td>Example</td></tr></table>\n"
+     "<table><tr><th>gene</th></tr><tr><td>Kras</td></tr></table>\n", ["Example"], ["Kras"]),
+    # polars writes the quotes of a text; two columns below one label
+    ("<table><thead><tr><th>patient_name</th><th>gene</th></tr></thead>\n<tbody><tr><td>&quot;Jane Example&quot;</td>"
+     "<td>&quot;Kras&quot;</td></tr></tbody></table>\n", ["Jane", "Example"], ["Kras"]),
+    ('<table>\n<tr><th></th><th colspan="2" halign="left">dob</th></tr>\n<tr><th></th><th>min</th><th>max</th></tr>\n'
+     "<tr><th>Kras</th><td>1950-01-02</td><td>1951-02-03</td></tr>\n</table>\n", ["1950", "1951"], ["Kras"]),
+]
+
+
+LISTED = [  # a label and the values of its column beside it: as printed; the values that must go
+    # R's `str()`, of a data frame, of factors and dates, of a tibble
+    (" $ mrn         : int  99900012 99912345\n $ patient_name: chr  \"Jane Example\" \"Omar Sampleton\"\n"
+     " $ dob         : chr  \"1950-01-02\" \"1951-02-03\" ...\n $ gene        : chr  \"EGFR\" \"TP53\"",
+     ["99900012", "99912345", "Jane", "Omar", "1950", "1951"]),
+    (" $ mrn         : int [1:2] 99900012 99912345\n $ patient_name: Factor w/ 2 levels \"Jane Example\",..: 1 2\n"
+     " $ dob         : Date, format: \"1950-01-02\" \"1951-02-03\" ...", ["99900012", "99912345", "Jane", "1950", "1951"]),
+    # `glimpse()` of dplyr and of polars
+    ("$ mrn            <dbl> 99900012, 99912345\n$ `Patient Name` <chr> \"Jane Example\", \"Omar Sampleton\"\n"
+     "$ dob            <date> 1950-01-02, 1951-02-03\n$ gene           <chr> \"EGFR\", \"TP53\"",
+     ["99900012", "99912345", "Jane", "Omar", "1950", "1951"]),
+    # R: a list, `dput()`
+    ("$mrn\n[1] 99900012 99912345\n\n$patient_name\n[1] \"Jane Example\"   \"Omar Sampleton\"\n\n$gene\n[1] \"EGFR\"",
+     ["99900012", "99912345", "Jane", "Omar"]),
+    ("structure(list(mrn = c(99900012L, 99912345L), patient_name = c(\"Jane Example\", \n\"Omar Sampleton\"), "
+     "dob = c(\"1950-01-02\", \n\"1951-02-03\"), gene = c(\"EGFR\", \"TP53\")), class = \"data.frame\")",
+     ["99900012", "99912345", "Jane", "Omar", "1950", "1951"]),
+    # pandas: `to_dict("list")`, `to_dict()`, `to_json()`, on one line and on many
+    ("{'mrn': [99900012, 99912345], 'patient_name': ['Jane Example', 'Omar Sampleton'], "
+     "'dob': [Timestamp('1950-01-02 00:00:00'), Timestamp('1951-02-03 00:00:00')], 'gene': ['EGFR', 'TP53']}",
+     ["99900012", "99912345", "Jane", "Omar", "1950", "1951"]),
+    ("{'mrn': {0: 99900012, 1: 99912345}, 'patient_name': {0: 'Jane Example', 1: 'Omar Sampleton'}, 'gene': {0: 'EGFR'}}",
+     ["99900012", "99912345", "Jane", "Omar"]),
+    ('{"mrn":{"0":99900012,"1":99912345},"patient_name":{"0":"Jane Example","1":"Omar Sampleton"},"gene":{"0":"EGFR"}}',
+     ["99900012", "99912345", "Jane", "Omar"]),
+    ('{\n  "mrn":{\n    "0":99900012,\n    "1":99912345\n  },\n  "last_name":{\n    "0":"Example",\n    "1":"Sampleton"\n  },\n'
+     '  "gene":{\n    "0":"EGFR"\n  }\n}', ["99900012", "99912345", "Example", "Sampleton"]),
+    ('{\n  "mrn": [\n    99900012,\n    99912345\n  ],\n  "last_name": [\n    "Example",\n    "Sampleton"\n  ],\n  "gene": [\n    "EGFR"\n  ]\n}',
+     ["99900012", "99912345", "Example", "Sampleton"]),
+    ("dob = [\n    '1950-01-02',\n    '1951-02-03']\ngene = ['EGFR']\nseen 1960-05-06", ["1950", "1951"]),
+    # pyarrow
+    ("mrn: string\nlast_name: string\n----\nmrn: [[\"99900012\",\"99912345\"]]\nlast_name: [[\"Example\",\"Sampleton\"]]\ngene: [[\"EGFR\"]]",
+     ["99900012", "99912345", "Example", "Sampleton"]),
+    # R's `read.csv()` writes `Last Name` as `Last.Name`, and `dput()` keeps such a name in backticks
+    ("  Last.Name Date.of.Birth gene\n1   Example    1950-01-02 EGFR\n2 Sampleton    1951-02-03 TP53",
+     ["Example", "Sampleton", "1950", "1951"]),
+    ('list(`Last Name` = c("Example", "Sampleton"), gene = c("EGFR", "TP53"))', ["Example", "Sampleton"]),
+    # R's `summary()`: the smallest and the largest value are a patient's
+    ("      mrn                   patient_name      dob               gene          \n"
+     " Min.   :99900012   Jane Example  :1     Min.   :1950-01-02   Length:3          \n"
+     " Median :99900077   Omar Sampleton:1     Median :1951-02-03   Class :character  \n"
+     " Max.   :99912345                        Max.   :1960-05-06                     ",
+     ["99900012", "99900077", "99912345", "Jane", "Omar", "1950", "1951", "1960"]),
+    (" n            last_name mrn_number      \n Min.   :1e+09 Example:1 Min.   :99900012  \n Median :2e+09           Median :99900077  ",
+     ["Example", "99900012", "99900077"]),
+    # R: set left, a matrix, a matrix on its side, row names of two words; with one column, with one record
+    ("  Last.Name MRN     \n1 Example   99900012\n2 Sampleton 99912345", ["Example", "Sampleton", "99900012", "99912345"]),
+    ("     DOB         \n[1,] \"1950-01-02\"\n[2,] \"1951-02-03\"", ["1950", "1951"]),
+    ("             [,1]          \npatient_name \"Jane Example\"\nmrn          \"99900012\"    ", ["Jane", "99900012"]),
+    ("          [,1]      [,2]       \nlast_name NA        \"Example\"  \nmrn       NA        \"99900012\" ", ["Example", "99900012"]),
+    ("  mrn      patient_name   dob        gene\n1 99900012 Jane Example   1950-01-02 EGFR\n2 99912345 Omar Sampleton 1951-02-03 TP53",
+     ["99900012", "99912345", "Jane", "Omar", "1950", "1951"]),
+    ("     mrn        patient_name     dob          gene  \n[1,] \"99900012\" \"Jane Example\"   \"1950-01-02\" \"EGFR\"\n"
+     "[2,] \"99912345\" \"Omar Sampleton\" \"1951-02-03\" \"TP53\"", ["99900012", "99912345", "Jane", "Omar", "1950", "1951"]),
+    ("             [,1]           [,2]            \nmrn          \"99900012\"     \"99912345\"      \n"
+     "patient_name \"Jane Example\" \"Omar Sampleton\"\ndob          \"1950-01-02\"   \"1951-02-03\"    \ngene         \"EGFR\"         \"TP53\"          ",
+     ["99900012", "99912345", "Jane", "Omar", "1950", "1951"]),
+    ("                      dob gene\nIle Kappa      1950-01-02 EGFR\nTheta Omicron  1951-02-03 TP53\nSigma Upsilons 1960-05-06 <NA>",
+     ["1950", "1951", "1960"]),
+    # a table after R's `summary()`, whose lines start with blanks as those above the names of an index do
+    (" patient_name           gene                vaf       \n Length:3           Length:3           Min.   :0.100  \n"
+     "                                       Max.   :0.330  \n  patient_name        dob gene vaf\n"
+     "1 Jane Example 1950-01-02 EGFR 0.1", ["Jane", "1950"]),
+    # a table and a Series after other text: `print("df:", df)`, `f"{df=}"`, `logging.info(df)`; a last value that is empty
+    *((before + "     patient_name  gene         dob\n0    Jane Example  EGFR  1950-01-02\n1  Omar Sampleton  TP53  1951-02-03",
+       ["Jane", "Omar", "1950", "1951"]) for before in ("df: ", "df=", "INFO:root:", "2026-12-29 10:00:00 INFO  ")),
+    ("MRNs:\n 0    99900012\n1    99912345\nName: mrn, dtype: int64", ["99900012", "99912345"]),
+    ("dob: 0    1950-01-02\n1    1951-02-03\nName: dob, dtype: object", ["1950", "1951"]),
+    ("0      Example\n1    Sampleton\n2             \nName: last_name, dtype: object", ["Example", "Sampleton"]),
+    # nine digits, as pandas reads an SSN; an accession number in small letters; other names for a column
+    ("ssn,gene\n900123456,EGFR", ["900123456"]), ("         ssn  gene\n0  900123456  EGFR", ["900123456"]),
+    ('{"ssn": [900123456, 900123457]}', ["900123456", "900123457"]),
+    ("ssn                 900123456\npatient_name     Jane Example\nName: 0, dtype: object", ["900123456", "Jane"]),
+    ("accession,gene\ns99-12,EGFR", ["s99-12"]),
+    ("medical_record_number,full_name,middle_name\n99900012,Jane Example,Quill", ["99900012", "Jane", "Quill"]),
+    # cells in quotes, one with a comma; LaTeX and Markdown, as a notebook of R keeps each table too
+    ('"mrn","patient_name","dob"\n"99900012","Example, Jane","1950-01-02"', ["99900012", "Jane", "Example", "1950"]),
+    ("\\begin{tabular}{lll}\n mrn & patient\\_name & dob\\\\\n <int> & <chr> & <chr>\\\\\n\\hline\n"
+     "\t 99900012 & Jane Example & 1950-01-02\\\\\n", ["99900012", "Jane", "1950"]),
+    ("| mrn &lt;int&gt; | patient_name &lt;chr&gt; | dob &lt;chr&gt; |\n|---|---|---|\n| 99900012 | Jane Example | 1950-01-02 |",
+     ["99900012", "Jane", "1950"]),
+    # on its side, its columns with names: pandas (`df.set_index("sample").T`), as TSV and CSV; R, and one record
+    *((head + "\n" + "\n".join(sep.join(r) for r in (("patient_name", "Jane Example", "Omar Sampleton"), ("dob", "1950-01-02", "1951-02-03"),
+                                                    ("mrn", "99900012", "99912345"), ("gene", "EGFR", "TP53"))),
+       ["99900012", "99912345", "Jane", "Omar", "1950", "1951"])
+      for sep, head in (("  ", "sample        S1            S2"), ("\t", "sample\tS1\tS2"), (",", "sample,S1,S2"))),
+    (",0\ngene,EGFR\npatient_name,Jane Example\ndob,1950-01-02\nmrn,99900012\n", ["99900012", "Jane", "1950"]),
+    # a missing value in the last cell of a LaTeX row
+    ("\\begin{tabular}{lll}\n & S1 & S2 \\\\\ngene & EGFR & \\\\\ndob & 1950-01-02 & \\\\\nmrn & 99900012 & \\\\\n\\end{tabular}",
+     ["1950", "99900012"]),
+    ("\\begin{tabular}{l}\n\\hline\n First Name   \\\\\n\\hline\n Omar         \\\\\n\\end{tabular}", ["Omar"]),
+    ('             S1             S2              \npatient_name "Jane Example" "Omar Sampleton"\ndob          "1950-01-02"   "1951-02-03"    ',
+     ["Jane", "Omar", "1950", "1951"]),
+    ('             1             \nmrn          "99900012"    \npatient_name "Jane Example"\ndob          "1950-01-02"  ',
+     ["99900012", "Jane", "1950"]),
+    # two columns below one label: `groupby("gene").agg({"dob": ["min", "max"], "vaf": ["mean"]})`, `pivot()`
+    ("             dob              vaf\n             min         max mean\ngene                             \n"
+     "EGFR  1950-01-02  1951-02-03  0.2\nTP53  1952-03-04  1953-04-05  0.3", ["1950", "1951", "1952", "1953"]),
+    ("        patient_name                      dob            \narm                A            B           A           B\n"
+     "gene                                                     \nEGFR    Jane Example  Amira Quill  1950-01-02  1951-02-03\n"
+     "TP53  Omar Sampleton        Bo Li  1952-03-04  1953-04-05", ["Jane", "Amira", "Omar", "Bo Li", "1950", "1951", "1952", "1953"]),
+]
+
+
+# (in a notebook file the escaped quotes move a matrix's columns; a notebook of R shows one as HTML)
+@pytest.mark.parametrize("text,gone,printed", [
+    (*case, how) for case in LISTED for how in ("text", "a notebook file") if how == "text" or "\n[1,]" not in case[0]])
+def test_each_value_beside_its_label_is_masked_in_text(shell, text, gone, printed):
+    kept = [w for w in ("EGFR", "TP53", "1960-05-06") if w in text and w[:4] not in gone]
+    if printed == "a notebook file":
+        text = json.dumps({"text": text.splitlines(True)}, indent=1)
+    shown = as_text(shell, text)
+    assert not [v for v in gone if v in shown]
+    assert all(w in shown for w in kept) and WITHHELD not in shown
+    assert printed == "text" or json.loads(shown)  # the file can still be read
+
+
+SERIES = [  # one column as pandas prints it, its name below; as shown in the gateway
+    ("0      Jane Example\n1    Omar Sampleton\nName: patient_name, dtype: object\n",
+     "0      <NAME>\n1    <NAME>\nName: patient_name, dtype: object\n"),
+    # with the name of its index, a missing value, and only its first and last rows
+    ("id\nS1   1950-01-02\nS2          NaT\n        ...    \nS9   1951-02-03\n"
+     "Name: dob, Length: 100, dtype: datetime64[ns]\n",
+     "id\nS1   <DATE>\nS2          NaT\n        ...    \nS9   <DATE>\n"
+     "Name: dob, Length: 100, dtype: datetime64[ns]\n"),
+    # an index of two columns, and as a notebook file keeps it
+    ("run         gene\n2024-01-02  EGFR      Example\n            KRAS    Sampleton\nName: last_name, dtype: object\n",
+     "run         gene\n2024-01-02  EGFR      <NAME>\n            KRAS    <NAME>\nName: last_name, dtype: object\n"),
+    ("gene  n\nEGFR  3      Example\n      4    Roe-Smith\nName: last_name, dtype: object\n",
+     "gene  n\nEGFR  3      <NAME>\n      4    <NAME>\nName: last_name, dtype: object\n"),
+    ('  "0      Example\\n",\n  "1    Sampleton\\n",\n  "Name: last_name, dtype: object"\n',
+     '  "0      <NAME>\\n",\n  "1    <NAME>\\n",\n  "Name: last_name, dtype: object"\n'),
+    # the table printed above it has columns of its own
+    ("                   dx\n0  Lung Adenocarcinoma\n0    Example\nName: last_name, dtype: object\n",
+     "                   dx\n0  Lung Adenocarcinoma\n0    <NAME>\nName: last_name, dtype: object\n"),
+    ("".join(f"{i:<4}    Example\n" for i in range(5000)) + "Name: last_name, Length: 5000, dtype: object\n",
+     "".join(f"{i:<4}    <NAME>\n" for i in range(5000)) + "Name: last_name, Length: 5000, dtype: object\n"),
+    # a column of another kind, and lines that wait for a name that never comes
+    ("0    Kras\n1    Tert\nName: gene, dtype: object\n", "0    Kras\n1    Tert\nName: gene, dtype: object\n"),
+    ("epoch 1  Loss Down\nepoch 2  Loss Down\n", "epoch 1  Loss Down\nepoch 2  Loss Down\n"),
+    # polars writes the name first
+    ("shape: (2,)\nSeries: 'last_name' [str]\n[\n\t\"Example\"\n\t\"Sampleton\"\n]\nAll Done\n",
+     "shape: (2,)\nSeries: 'last_name' [str]\n[\n\t\"<NAME>\"\n\t\"<NAME>\"\n]\nAll Done\n"),
+]
+
+
+@pytest.mark.parametrize("text,shown", SERIES)
+def test_a_printed_series_is_masked_by_the_name_below_it(genomics, text, shown):
+    assert as_text(genomics, text) == shown
+    assert as_text(genomics, shown) == shown
+
+
+@needs_confine
+@pytest.mark.parametrize("table", [False, True])
+def test_the_gateway_reads_a_series_and_holds_no_line_long(tree, table):
+    user_cfg("[sanitize]\ntable = true\n")
+    rc, text = go(tree, SERIES[0][0].splitlines(), table=table)
+    assert rc == 0 and SERIES[0][1] in text, text
+
+    class Timed(io.StringIO):
+        seen: "float" = 0.0
+
+        def write(self, s):
+            if "step" in s and not Timed.seen:
+                Timed.seen = time.monotonic()
+            return super().write(s)
+    # a line that no other follows, and lines that keep coming
+    for code in ("print('step 1  Loss Down', flush=True); time.sleep(4)",
+                 "[(print('step 1  Loss Down', flush=True), time.sleep(0.1)) for i in range(40)]"):
+        Timed.seen = 0.0
+        rc = run.execute(["--", PY, "-c", "import time; " + code], str(tree / "repo"), dict(os.environ), Timed())
+        assert rc == 0 and time.monotonic() - Timed.seen > 1.5
+
+
+@pytest.mark.parametrize("printed", ["html", "a notebook file", "grep -n"])
+@pytest.mark.parametrize("text,gone,kept", WEB_TABLES)
+def test_a_cell_of_an_html_table_is_masked_in_text(shell, text, gone, kept, printed):
+    """A notebook keeps each table it shows as text and as HTML: `cat` prints both."""
+    if printed == "a notebook file":
+        text = json.dumps({"data": {"text/html": text.splitlines(True)}}, indent=1)
+    elif printed == "grep -n":
+        text = "".join(f"{i}:{line}" for i, line in enumerate(text.splitlines(True), 1))
+    shown = as_text(shell, text)
+    assert not [v for v in gone if v in shown] and not [v for v in kept if v not in shown]
+    assert WITHHELD not in shown and shown.count("<t") + shown.count("</t") == text.count("<t") + text.count("</t")
+    assert as_text(shell, shown) == shown
 
 
 @pytest.mark.parametrize("text,shown", CLINICAL_TABLES)
@@ -755,9 +1030,38 @@ def test_a_cell_under_a_clinical_header_is_masked_in_text(genomics, text, shown)
     "Last Name\tFirst Name\nLast Name\tFirst Name\n",
     # a data dictionary
     "last_name\tSurname\nfirst_name\tGiven name\ndob\tDate of birth\n",
+    "column\tdescription\npatient_name\tFull Name\nct\tCancer Type\n",
+    # the names of columns, alone on a line, with their types, or as keys of YAML
+    "patient_name\nmrn\nCancer Type\nOncotree Code\n", "1:patient_name\n2:Cancer Type\n",
+    "patient_name:\n  type: string\nCancer Type:\n  type: string\n",
+    "patient_name     object\nAge               int64\nCancer Type      object\ndtype: object\n",
+    '    "Patient Name": "patient_name",\n    "Cancer Type": "cancer_type",\n',
+    # code
+    "  last_name VARCHAR(50),\n  dob DATE,\n  Status VARCHAR(10)\n",
+    "    last_name: str\n    status: Status = Status.ACTIVE\n    History: List[Visit]\n",
+    # a list of records, a record with parts, a list of no values; what comes after a list
+    '"patient": [\n  {"status": "Not Seen", "city": "New York"}\n]\n',
+    '"patient": {\n  "status": "Not Seen",\n  "city": "New York"\n}\n',
+    'last_name = [r.last for r in rows]\nmrn = c(x, y)\n',
+    "patient = []\n\"New York\", \"Lung Adenocarcinoma\"\n",
+    "dob = [\n\n1950-01-02 the first run\n",
+    "$ patient_name <chr>\n$ gene <chr> \"Big Gene\"\n", "$patient_name\nNULL\n\n[1] \"New York\"\n",
+    # R's `summary()` of columns of text
+    " patient_name            gene          \n Length:3           Length:3          \n Class :character   Class :character  \n",
+    # the headers of a table, and a list of its columns, are no names
+    "Patient Name\tHospital\tPhysician\n", "Patient,Tumor,Normal\n", "field,label,rule\npatient_name,Legal Name,Not Null\n",
+    "KeyError: 'patient_name'\nThanks\n",
+    # a label in a sentence heads no column
+    "read patient_name for all the rows\ntook FAKE-PT-0001 of the rows\n",
 ])
 def test_a_count_or_a_word_under_a_header_stays_in_text(genomics, text):
     assert as_text(genomics, text) == text
+
+
+@pytest.mark.parametrize("line", ["Done", "All Done", "Saved to out.csv", "Lung Cancer", "Stage IV", "Epoch 1: Loss 0.5"])
+def test_the_line_after_a_table_stays_in_text(shell, line):
+    table = "     patient_name  n\n0    <NAME>  1\n1  <NAME>  2\n"
+    assert as_text(shell, table + line + "\n") == table + line + "\n"
 
 
 @pytest.mark.parametrize("text,kept", [
@@ -781,6 +1085,23 @@ def test_a_row_of_many_clinical_cells_is_read_in_time(genomics):
     start = time.monotonic()
     shown = as_text(genomics, "\t".join(["dob"] * 5000) + "\n" + row + "\n")
     assert set(shown.splitlines()[1].split("\t")) == {"<DATE>"} and time.monotonic() - start < 3
+
+
+@pytest.mark.parametrize("head,cell,tail", [
+    ('{"mrn":{', '"0":%s,', '"1":0}}'), ("<table><tr><th>mrn</th></tr>", "<tr><td>%s</td></tr>", "</table>")])
+def test_a_table_on_one_long_line_is_read_in_time(genomics, head, cell, tail):
+    start = time.monotonic()
+    shown = as_text(genomics, head + "".join(cell % (99900000 + i) for i in range(10_000)) + tail)
+    assert "999" not in shown and time.monotonic() - start < 5
+
+
+@pytest.mark.parametrize("line", [
+    "Patient: Jane Example " * 47_000, "mrn " * 250_000,
+    "<table><tr>" + '<td rowspan="999" colspan="999">x</td>' * 1700 + "<tr>" * 16_000])
+def test_one_long_line_of_labels_or_of_wide_cells_is_read_in_time(shell, line):
+    start = time.monotonic()
+    as_text(shell, line + "\nEGFR  12\n" * 20)
+    assert time.monotonic() - start < 8
 
 
 def test_what_a_text_table_keeps_has_a_limit(genomics):

@@ -58,12 +58,13 @@ def _masked(payload: Dict[str, Any]) -> Any:
                 pass
             else:
                 text = _JSON_TEXT.sub(inside, text)
-        table, out = sanitize.TextTable(san), []
+        lines, out = sanitize.Lines(sanitize.TextTable(san)), []
         for line in re.split(r"(?<=\n)", text):
             body = line.rstrip("\r\n")
-            new = table.line(body) if len(body) <= shellmask.MAX_LINE else sanitize.WITHHELD
-            out.append(line if new in (body, inventory.unfolded(body)) else new + line[len(body):])
-        return "".join(out)
+            out += lines.feed(body, line) if len(body) <= shellmask.MAX_LINE else \
+                lines.rest() + [(line, body, sanitize.WITHHELD)]
+        return "".join(line if new in (body, inventory.unfolded(body)) else new + line[len(body):]
+                       for line, body, new in out + lines.rest())
     return _each(payload["tool_response"], shown)
 
 

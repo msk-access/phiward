@@ -84,6 +84,7 @@ PLANTS = [
     _p("C_FAKE28_L001_d", "identifier", "msk", ROOT),
     # clinical: always on; a rule with a label keeps the label
     _p("99900021", "identifier", "clinical", ROOT, label="MRN: "),
+    _p("99900022", "identifier", "clinical", ROOT, label="MR# "),
     _p("Jane Example", "identifier", "clinical", ROOT, label="Patient: "),
     _p("Sampleton", "identifier", "clinical", ROOT, label="last_name="),
     _p("TESTPERSON^LENA", "identifier", "clinical", ROOT),
@@ -92,7 +93,9 @@ PLANTS = [
     _p("9175550186", "identifier", "clinical", ROOT, label="phone: "),
     _p("jane.sampler@mail.example.org", "identifier", "clinical", ROOT),
     _p("S99-00012", "identifier", "clinical", ROOT),
+    _p("s98-12", "identifier", "clinical", ROOT, label="acc# "),
     _p("123-45-6789", "identifier", "clinical", ROOT),
+    _p("987 65 4320", "identifier", "clinical", ROOT, label="ssn: "),
     # dates
     _p("2024-03-05", "identifier", "dates", ROOT),
     _p("2024-03-05T14:22:01Z", "identifier", "dates", ROOT),
@@ -125,7 +128,7 @@ def placeholder(p: Plant) -> str:
     if p.needs == "clinical":
         return {"M": "<MRNID>", "P": "<NAME>", "l": "<NAME>", "T": "<NAME>", "D": "<DATE>",
                 "(": "<PHONENO>", "p": "<PHONENO>", "j": "<EMAILADDR>", "S": "<ACCESSIONID>",
-                "1": "<SSNID>"}[(p.label + p.value)[0]]
+                "a": "<ACCESSIONID>", "1": "<SSNID>", "s": "<SSNID>"}[(p.label + p.value)[0]]
     by_needs = {"dates": "<DATE>", "pattern": "<SUBJECT>", "packfile": "<STUDYID>"}
     if p.needs in by_needs:
         return by_needs[p.needs]

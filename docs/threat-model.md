@@ -645,8 +645,9 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     parent's output); the sandbox and the hook, not this mask, keep a command from protected data;
   - text of project files that reaches the model by another way: the Read and Edit tools (the
     [project scan](#known-project-scan) finds such files), and what your own hooks print;
-  - an identifier that no rule or list knows, a line over 1 MiB (it is left out), and an ID broken
-    across lines;
+  - an identifier that no rule or list knows, such as a name or a date printed with no label near it
+    (`df["dob"].tolist()`, an R vector; [what is read](configuration.md#sanitize)), a line over 1 MiB
+    (it is left out), and an ID broken across lines;
   - a session whose settings do not name phiward's file: only the plugin installed, a prefix of
     your own, or a `--settings` file with another value (doctor warns about the first two).
 
@@ -654,8 +655,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   MCP reply that is an error (Claude Code lets no hook change it), an image, and a reply whose hook
   is killed or cannot start: Claude Code then sends the reply as it was. The hook stops itself after 7 of its 10
   seconds and withholds the reply.
-- <a id="known-instruction-files"></a>**Instruction files are checked when a session starts.** With an identifier in one, no prompt is
-  sent (Mode A) or `launch` does not start
+- <a id="known-instruction-files"></a>**Instruction files are checked when a session starts.** With an identifier in one, or with one in a
+  protected folder, no prompt is sent (Mode A) or `launch` does not start
   ([daily-use.md](daily-use.md#an-instruction-file-that-holds-an-identifier)). What it does not see:
   - an identifier written into such a file later in the session, until the next `/clear`,
     compaction or start; a compaction goes on by itself before the next prompt is held. Under

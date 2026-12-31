@@ -219,11 +219,13 @@ listed in the
     file, with no path on the line (`99900012`, a tab, `Jane Q. Example`). A person's name is masked as `<NAME>` in any letter
     case, in both orders and with other separators or none: `Example, Jane`, `EXAMPLE^JANE`,
     `jane_example`; as one word of fewer than 7 letters only in mixed case (`MaLe`, not `male`).
-    First and last name may be in two cells. A single name of 4 or more letters
-    alone on a line is masked in output, but does not stop a prompt. An ID counts when it has a
+    First, middle and last name may each have a cell (`first_name`, `firstname`, `fname`). A
+    single name of 4 or more letters alone on a line is masked in output, but does not stop a
+    prompt. An ID counts when it has a
     letter and 8 characters, or 6 with three digits. When the first line is a header (`mrn`,
     `patient_name`) with a column for people's names, only such columns and those of IDs are read.
-    Bare numbers are left out.
+    Without a header every cell counts: the words of another column (`Kappa Clinic`) are masked too,
+    so keep the header. Bare numbers are left out.
   - **An index file's line:** in each tab-separated field that holds a `/`, every path part of 4
     or more characters, the part before its first dot, and its `-`/`_`/`.` pieces are masked as
     `<NAME>` (never a stop word or a bare number).
@@ -285,7 +287,8 @@ listed in the
 - **`scan_allow`** (list of absolute paths, or starting with `~/`; user config only). Files and
   folders the project scan does not read, name or content ([launch.md](launch.md#the-project-scan)),
   nor the [check of instruction files](daily-use.md#an-instruction-file-that-holds-an-identifier).
-  A path is allowed when it, as resolved, is an entry or lies below one. No globs. Allow only
+  A path is allowed when it, as resolved, is an entry or lies below one. No globs. An instruction
+  file in a protected folder must be listed itself or by its folder. Allow only
   files of made-up IDs, such as a `tests/` or `fixtures/` folder: an allowed file that later
   gets a real ID is not seen. A relative entry is a bad config; a repo config's value is
   ignored. `phiward doctor` counts the allowed entries.
@@ -307,7 +310,7 @@ itself gives away, in the gateway's output and in the prompt check:
 | It masks | Examples (made up) | Shown as |
 |---|---|---|
 | an MRN (5 to 12 digits; 7 or more after `MR#`) after its label | `MRN: 99900012`, `df["mrn"] == "99900012"`, `MR# 99900012` | `MRN: <MRNID>` |
-| a name in a name field | `Patient: Jane Example`, `last_name=EXAMPLE`, `pt name: Jane Example`, `EXAMPLE^JANE` | `Patient: <NAME>` |
+| a name in a name field | `Patient: Jane Example`, `last_name=EXAMPLE`, `full_name: Jane Example`, `EXAMPLE^JANE` | `Patient: <NAME>` |
 | a date after what it is the date of (birth, death, visit, admission, discharge) | `DOB: 1950-01-02`, `admitted on 2 Jan 1950` | `DOB: <DATE>` |
 | a phone number | `(212) 555-0143`, `+1 212 555 0143`, `phone: 2125550143` | `<PHONENO>` |
 | an e-mail address | `jane@example.org` | `<EMAILADDR>` |
@@ -315,13 +318,26 @@ itself gives away, in the gateway's output and in the prompt check:
 | an SSN | `123-45-6789`, `SSN: 123 45 6789` | `<SSNID>` |
 
 A column header counts as the label of the cells below it: `1950-01-02` under `dob` is masked as
-`dob: 1950-01-02` is. This holds for tables split by tabs, commas, `|` or runs of spaces, and for
-the tables that pandas, polars, R, psql, sqlite3 and `column -t` print, also as `grep -n` shows them.
-It holds for a label and its values on one line too (`df.iloc[0]`, `df.T`). The same value again in
-the row, in a file name, is masked with it. It also holds without `--table`. A count such as `41`
-under `n_patients` stays. Not read: one column alone (`print(df["dob"])`), `df.values`, the second
-level of a pandas index; in R, `str()`, `table()`, row names and a table set left (`right = FALSE`,
-`as.matrix`).
+`dob: 1950-01-02` is. It also holds without `--table`. It covers:
+- tables split by tabs, commas, `|` or runs of spaces, and those that pandas, polars, R, psql,
+  sqlite3 and `column -t` print, also with what `grep -n`, `cat -n`, a diff or a notebook file puts
+  before each line, or with other text before the header (`print("df:", df)`, `logging.info(df)`);
+- the other forms of a table in a notebook file: HTML, and for R also LaTeX and Markdown;
+- several columns below one header (`df.groupby("sex").agg({"dob": ["min", "max"]})`, `df.pivot()`);
+- a label and its values side by side: `df.iloc[0]`, `df.T`, `df.to_dict("list")`, JSON by column,
+  and in R `t()`, `str()`, `glimpse()`, `summary()` and `dput()`;
+- one pandas column (`print(df["dob"])`). Its name comes last, so lines that may be its values wait
+  for the line after them, at most one second (in `phiward sanitize`, for the next line);
+- the names that a merge, a repeated column and R's `read.csv()` give (`dob_x`, `dob.1`, `Date.of.Birth`).
+
+The same value again in the row, in a file name, is masked with it. A count such as `41` under
+`n_patients` stays. An empty line ends a table.
+
+**A value with no label near it is not masked:** `df["dob"].unique()`, `.tolist()`, `df.values`, an R
+vector, and names that are row names or that `table()` counts. Nor is a table split by `;`, nor a
+first name under `fname`, which mostly means a file name. In the
+gateway's output a number of five digits or more is masked there too. A name is masked when it is on a
+[`names_from`](#sanitize) list.
 
 It does not mask a name in free text, a name written in small letters, a date with no such label
 (turn on `dates`), an accession number in small letters with no label, or, in a prompt, ten digits in a row or

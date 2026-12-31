@@ -98,6 +98,31 @@ def test_a_table_with_windows_line_ends_is_read_with_its_header(shell):
     assert "195" not in got and "NY" in got and got.count("\n") == 3
 
 
+@pytest.mark.parametrize("command", [
+    "echo 'step 1  done'; sleep 9", "for i in $(seq 1 60); do echo \"step $i  done\"; sleep 0.2; done"])
+def test_a_column_named_below_its_values_is_masked_and_no_line_waits_long(shell, tree, command):
+    """pandas prints the name of a Series last: lines that may be its rows wait for it."""
+    series = "printf '0    99900012\\n1    99912345\\nName: mrn, dtype: object'"
+    assert shell(series, tail=False).stdout == "0    <MRNID>\n1    <MRNID>\nName: mrn, dtype: object"
+    out = tree / "out.txt"
+    with open(out, "w") as fh:
+        p = subprocess.Popen([shellmask.launcher_path(), command], cwd=tree / "repo",
+                             stdout=fh, stderr=fh, start_new_session=True)
+        try:
+            t = time.monotonic()
+            while time.monotonic() - t < 7 and not out.read_text():
+                time.sleep(0.1)
+            assert out.read_text().startswith("step 1  done\n") and p.poll() is None
+        finally:
+            os.killpg(p.pid, 9)
+            p.wait()
+    # what waits when the command ends comes before the end, also with a program left behind
+    with open(out, "w") as fh:
+        subprocess.run([shellmask.launcher_path(), "(sleep 3) & echo 'step 1  done'"], cwd=tree / "repo",
+                       stdout=fh, stderr=fh, timeout=60)
+    assert out.read_text() == "step 1  done\n"
+
+
 def test_a_program_left_in_the_background_does_not_hold_the_command(shell, tree):
     t = time.monotonic()
     out = tree / "out.txt"

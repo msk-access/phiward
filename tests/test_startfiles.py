@@ -209,14 +209,43 @@ def test_an_ordinary_instruction_file_holds_nothing(place, hook):
     "work/.claude/skills/qc/SKILL.md",  # above the repository
     "work/repo/.claude/skills/qc/references/format.md", "work/repo/.claude/skills/qc/node_modules/p/README.md",
     "work/repo/.claude/skills/group/qc/SKILL.md",  # measured with Claude Code 2.1.327
-    "work/repo/data/a/CLAUDE.md"])  # in a protected root, which nothing here may read
+    # in a protected root or a folder of a pattern, which nothing here may read
+    "work/repo/data/a/CLAUDE.md", "work/repo/runs/r1/panel/CLAUDE.md"])
 def test_a_file_that_is_not_sent_holds_nothing(place, hook, where):
     (place / "work" / "repo" / ".git").mkdir()
     (place / "work" / "repo" / "data").mkdir()
     cfg = place / "user.toml"
-    cfg.write_text(f'[protected_paths]\nroots = ["{place}/data", "{place}/work/repo/data"]\n')
+    cfg.write_text(f'[protected_paths]\nroots = ["{place}/data", "{place}/work/repo/data"]\n'
+                   f'patterns = ["{place}/work/repo/runs/*/panel"]\n')
     write(place / where)
     hook.start()
+    assert hook.prompt() is None
+
+
+@pytest.mark.parametrize("how", ["import", "import of an import", "link", "linked rules"])
+def test_a_file_of_a_protected_folder_holds_the_prompts_unopened(place, hook, monkeypatch, how):
+    """Claude Code would send it, whatever it holds."""
+    name = "cohort.md"
+    f = write(place / "data" / "notes" / name, "relapsed after two cycles\n")
+    repo = place / "work" / "repo"
+    if how == "link":
+        (repo / "CLAUDE.md").symlink_to(f)
+    elif how == "linked rules":
+        (repo / ".claude" / "rules").mkdir(parents=True)
+        (repo / ".claude" / "rules" / "shared").symlink_to(f.parent)
+    else:
+        write(repo / "CLAUDE.md", f"Our cohort\nSee @{f if how == 'import' else 'plan.md'}\n")
+        write(repo / "plan.md", f"Our cohort\nSee @{f}\n")
+    opened, read = [], startfiles._read
+    monkeypatch.setattr(startfiles, "_read", lambda p: opened.append(p) or read(p))
+    hook.start()
+    said = hook.prompt()["reason"]
+    assert not [p for p in opened if str(place / "data") in p]
+    assert "a protected folder" in said and name not in said and "/data" not in said
+    assert {"import": "repo/CLAUDE.md, line 2", "import of an import": "repo/plan.md, line 2",
+            "link": "repo/CLAUDE.md", "linked rules": "repo/.claude/rules/shared"}[how] in said
+    (place / "user.toml").write_text(f'[protected_paths]\nroots = ["{place}/data"]\n[sanitize]\nscan_allow = ["{f}"]\n')
+    hook.start("clear")
     assert hook.prompt() is None
 
 
