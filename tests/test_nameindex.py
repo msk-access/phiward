@@ -153,7 +153,7 @@ def test_a_long_entry_name_in_a_prompt_is_stopped(home):
 
 def test_an_everyday_entry_name_is_no_reason_to_stop(home):
     everyday = ["README.md", "Makefile", "read_counts.txt", "SampleSheet.csv", "raw_data", "run2",
-                "hg19.fa", "2024", "20240115", "lymphoma_kappa", "PT7"]
+                "hg19.fa", "2024", "20240115", "lymphoma_kappa", "PT7", "counts.h5ad", "genes.gff3", "tables.csv.bz2"]
     for n in everyday:
         (home / "my data" / n).write_text("x\n")
     cfg_with(home)
@@ -260,18 +260,17 @@ def test_an_unreadable_index_stops_the_prompt(home):
 
 # --- a protected path in other spellings -----------------------------------------------------------
 
-@pytest.mark.parametrize("text,cwd", [
-    ("open ~/my data/a.csv please", "repo"), ("open ~/my\\ data/a.csv please", "repo"),
-    ("open $HOME/my data please", "repo"), ("open ../my data/a.csv please", "repo"),
-    ("open ../my\\ data", "repo"), ("open my data/a.csv please", "."),
-    ("open ./my data/a.csv please", ".")])
-def test_a_protected_path_with_a_space_is_stopped_in_each_spelling(home, text, cwd):
+@pytest.mark.parametrize("text", [
+    "open ~/my data/FAKE-PT-0099/a.csv please", "open ~/my\\ data/FAKE-PT-0099 please", "open '../my data/FAKE-PT-0099/a.csv' please",
+    "open $HOME/my data/FAKE-PT-0099.csv", "open HOME/my data/FAKE-PT-0099.csv"])
+def test_a_new_name_below_a_folder_with_a_space_is_stopped_in_each_spelling(home, text):
     cfg_with(home)
-    v = ask(home, text, home / cwd)
-    assert v.blocked and v.kinds == ("<PROTECTED>",), v
+    v = ask(home, text.replace("HOME/my", f"{home}/my") if "$" not in text else text)
+    assert v.blocked and v.kinds == ("<ENTRY>",), v
 
 
-@pytest.mark.parametrize("text", ["load my data and plot it", "my data/plot ratio", "~/my dataset"])
+@pytest.mark.parametrize("text", ["load my data and plot it", "my data/plot ratio", "~/my dataset", "~/my dataset/FAKE-PT-0099",
+                                  "open ~/my data/a.csv please", "open ../my data/a.csv please"])
 def test_words_like_the_folder_are_no_reason_to_stop(home, text):
     cfg_with(home)
     assert not ask(home, text).blocked

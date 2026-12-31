@@ -45,7 +45,8 @@ def note(cfg: config.Config, project: str = "", no_phi: bool = False,
         "identifiers: masking hides names and identifiers, not other content.",
     ]
     from phiward import shellmask
-    if os.environ.get(shellmask.PREFIX) == shellmask.launcher_path():
+    masked = os.environ.get(shellmask.PREFIX) == shellmask.launcher_path()
+    if masked:
         lines.append(f"{len(lines) - 1}. phiward masks identifiers in what shell commands print and in "
                      "what Grep and MCP tools give back; Read and Edit do not open a file that holds "
                      "one, so read it with `cat`. "
@@ -84,7 +85,10 @@ def note(cfg: config.Config, project: str = "", no_phi: bool = False,
                      "roots: " + config.DOCTOR_STEP + ".")
     elif found:
         lines.append(f"{len(lines) - 1}. phiward's project scan found {found} in this project, "
-                     "outside the protected roots: do not read, quote or copy those files; tell "
+                     "outside the protected roots: " + (
+                         # as the refusal of Read says (filecheck.SHELL)
+                         "read those files only in the shell, where they are masked (`cat -n FILE | cat`), and do not "
+                         "copy them; tell " if masked else "do not read, quote or copy those files; tell ") +
                      "the operator to run `phiward doctor --show-paths` in their own terminal.")
     return "\n".join(lines)
 

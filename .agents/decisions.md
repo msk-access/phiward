@@ -192,7 +192,12 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   (`nameindex`): 8 characters or more (6 with three digits) with a letter and a digit, or two or
   more capitalised words. With every name that has a separator or a capital letter, `README.md`,
   `Makefile`, `Dockerfile`, `environment.yml` and `requirements.txt` stopped 5 of 400 ordinary
-  prompts; with this rule, none. The names are salted digests in `~/.phiward/names`, made at the
+  prompts; with this rule, none. In a path below a root or a `[remote]` root each name with a digit
+  counts, and each with two words that start with a capital letter (`may_be_id`); the path itself is no reason to stop. Before 0.2.1 it was, and the prompts that people type
+  to start work ("count the lines of ~/data/patients/cohort.maf") were stopped. `@` before such a path
+  stops the prompt: Claude Code sends the file by itself (measured with 2.1.327, 41 spellings: no
+  path without `@` does). Turned down: letting `run2.tsv`, `chr7.vcf.gz` or a date through in such a path. Each rule that did so
+  also let IDs through (`P1`, `pt7`, a folder named after a birth date). The names are salted digests in `~/.phiward/names`, made at the
   start of a session: a prompt check has 10 seconds, and under `launch` it cannot read the roots.
   A session can read that folder: the masks of its shell output need it in the sandbox.
 - **A line of `names_from` with no `/` is a plain list** (a person or an ID): before, it gave no

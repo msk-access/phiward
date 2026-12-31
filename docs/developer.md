@@ -142,10 +142,10 @@ runs later, it adds the step beside the error.
 
 A prompt goes through another hook, before Claude Code sends it: `phiward prompt-scan claude`
 (`promptscan.py`). It builds the sanitizer from the user config's packs and patterns, without
-the detail rules, positions, names and entries (`Sanitizer.from_config(identifiers_only=True)`),
-and refuses the prompt when the sanitizer would change a line of it, or the absolute form of a
-path-like word in it. It does the same for the commands that the person typed (`!...`, `/...`) and that are still in the
-conversation: it reads them in the transcript (`_typed`), and follows each row's `parentUuid` back from the last one.
+the detail rules, positions, names, entries and roots (`Sanitizer.from_config(identifiers_only=True)`),
+and refuses the prompt when the sanitizer would change a line of it. In the paths of the prompt that lead below a root it looks for a name
+that may be an ID and for an `@` before the path (`_in_paths`). The commands that the person typed (`!...`, `/...`) and that are still in the
+conversation go through the sanitizer too, without the look at paths: it reads them in the transcript (`_typed`), and follows each row's `parentUuid` back from the last one.
 
 Before Read, Edit, Write, NotebookEdit and a plain shell command that makes Claude Code keep its file (`grep`,
 `head`, `tail`, `sed -n`, a long `cat`), `hook claude` reads that file itself and refuses the call when a line of it

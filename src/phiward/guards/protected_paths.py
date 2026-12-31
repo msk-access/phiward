@@ -250,6 +250,7 @@ def _another_conversation(action: Action, folders: List[str], home: str) -> bool
     own = hidden.own_folders(os.environ.get("CLAUDE_PROJECT_DIR") or cwd, action.transcript)
     pset = paths.ProtectedSet(folders, [])
     pset.mode = "file"
+    seen: dict = {}  # one walk per folder (a call may name thousands of paths)
 
     def mine(p: str) -> bool:
         return bool(own.match(os.path.realpath(p)))
@@ -267,7 +268,7 @@ def _another_conversation(action: Action, folders: List[str], home: str) -> bool
         # (relative, a link), by where it leads
         if action.kind == OTHER and not action.remote and len(f) <= 4096 and not re.search(r"[\n\0]", f):
             p = os.path.join(cwd, urlsplit(f).path if f.startswith("file:") else f)
-            if not mine(p) and _leads_inside(p, pset):
+            if not mine(p) and _leads_inside(p, pset, seen):
                 return True
     return False
 
@@ -940,6 +941,8 @@ def _writes_claude_settings(cmd: str) -> bool:
 
 
 def _check_gateway(call: "gateway.Call") -> Decision:
+    if call.name == "check" or call.args[:1] in (["-h"], ["--help"]):
+        return ALLOWED  # prints a decision or the help text, and reads nothing
     if call.name == "copy":
         if len([a for a in call.args if a != "--dry-run"]) < 2:
             return deny("`phiward copy` needs a source and a destination.", step="")

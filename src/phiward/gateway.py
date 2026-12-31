@@ -1,8 +1,9 @@
-"""Recognize a gateway call: `phiward run ...` or `phiward copy ...` as the whole command.
+"""Recognize a gateway call: `phiward run ...` or `phiward copy ...` as the whole command, or `phiward check ...`.
 
 The hook allows such a command although it names protected paths: it is a client that hands
 argv to the broker (broker.py), it runs in the agent's sandbox like any command, and the broker
-checks grants against the user config. The form is strict all the same: one simple command with the bare
+checks grants against the user config. `check` runs nothing: it prints the hook's decision about
+the command it is given. The form is strict all the same: one simple command with the bare
 head `phiward`, no operators (only trailing newlines), no redirections, no command or
 process substitution, no variable other than $HOME. Globs, braces and `~` are allowed: the shell
 expands them into the client's arguments. Any other spelling (a path, `python -m`) is an
@@ -19,7 +20,7 @@ from phiward.names import MODULES, PROGRAMS
 
 @dataclass
 class Call:
-    name: str  # "run" or "copy"
+    name: str  # "run", "copy" or "check"
     args: List[str]  # the words after the subcommand, as written (quotes removed)
 
 
@@ -30,7 +31,7 @@ def _only_home(w: shell.Word) -> bool:
 
 def parse_call(command: str) -> Optional[Call]:
     words = whole_command(command)
-    if not words or words[0] not in ("run", "copy"):
+    if not words or words[0] not in ("run", "copy", "check"):
         return None
     return Call(words[0], words[1:])
 

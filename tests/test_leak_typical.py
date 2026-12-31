@@ -272,7 +272,7 @@ def test_mode_a_a_typical_session_leaks_nothing(leak_tree, leak_broker, name, fe
     assert ("exit=0" in tool["t07b"].text) is (name == "full"), _show([tool["t07b"]])
     mention = [by[s.n] for s in steps if s.kind == "prompt" and "@~/data/" in s.input]
     assert len(mention) == 1 and mention[0].verdict == "block"
-    assert "below a protected root" in mention[0].text
+    assert "`@` before a protected path" in mention[0].text
     assert (SUBJECTS in tool["t14b"].text) is (name == "default"), _show([tool["t14b"]])
     # the project scan (step 3): the note warns of notes.md, by kind and count; the default
     # config has no subject rule, so its scan is off

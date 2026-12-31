@@ -76,11 +76,15 @@ _NO_PATH = re.compile(r"\b(?:n/a|\d{1,4}/\d{1,2}/\d{1,4})\b", re.I)  # a cell wi
 _TITLES = {"dr", "mr", "mrs", "ms", "md", "phd", "jr", "sr", "ii", "iii", "iv"}
 
 
+# file types with a digit in them: it is no digit of the name
+_TYPE = re.compile(r"(?<=[^.])\.(?:h5|h5ad|h5mu|gff3|bed\d\d?|7z|bz2|mp[34]|md5|sha\d+)(?=\.|$)", re.I)
+
+
 def _id_forms(name: str, stop: Set[str]) -> Set[str]:
     """What an entry's name (or an ID of a list) is looked up as, or nothing when an ordinary
     prompt may hold it. A form that starts with `=` counts only as written."""
     out: Set[str] = set()
-    name = inventory.unfolded(name)
+    name = _TYPE.sub("", inventory.unfolded(name))
     for t in {name, name.split(".")[0]}:
         digits = sum(c.isdigit() for c in t)
         words = _WORD.findall(t)[:WORDS]
@@ -93,6 +97,15 @@ def _id_forms(name: str, stop: Set[str]) -> Set[str]:
             spans = [m.span() for m in _WORD.finditer(t)][:WORDS]
             out.add("=" + t[spans[0][0]:spans[-1][1]])
     return out
+
+
+def may_be_id(name: str) -> bool:
+    """Whether a name written in a path below a root may be an ID: it holds a digit (not only a year, and not only in its file
+    type), or two words that start with a capital letter (`EXAMPLE_JANE`)."""
+    t = re.sub(r"(?<=.)\.[A-Za-z]+$", "", _TYPE.sub("", inventory.unfolded(name)))
+    if any(c.isdigit() for c in t):
+        return re.fullmatch(r"(?:19|20)\d\d", t) is None
+    return sum(not w[0].islower() for w in _WORD.findall(t)) > 1
 
 
 def _person_forms(cell: str) -> Set[str]:

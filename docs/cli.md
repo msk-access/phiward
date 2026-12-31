@@ -428,7 +428,7 @@ usage: phiward session-note claude   (reads the hook payload on stdin)
 
 The check of each prompt before Claude Code sends it, run as a UserPromptSubmit hook. A prompt
 that holds a match of the built-in `clinical` rules, of the user config's packs or `[sanitize]`
-keys, or a path below a protected root, is not sent; the reply names the kind, never the value. After a
+keys, or the name of a protected file that may be an ID, is not sent; the reply names the kind, never the value. After a
 command that you typed (`!...`, or a built-in one) with an identifier in it, no prompt is sent until it is out of the
 conversation.
 Detail: [threat-model.md](threat-model.md#known-prompt-scan).

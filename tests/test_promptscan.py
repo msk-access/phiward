@@ -162,25 +162,60 @@ def test_a_repo_pattern_does_not_block_and_a_repo_root_does(place):
     other.mkdir()
     v = place(f"open {other}/FAKE-PT-0009/x",
               repo_cfg=f'[protected_paths]\nroots = ["{other}"]\n')
-    assert v.blocked and v.kinds == ("<PROTECTED>",)
+    assert v.blocked and v.kinds == ("<ENTRY>",)
 
 
-def test_paths_block_in_every_spelling(place):
-    d = place.data
-    for text in (f"open {d}/FAKE-PT-0001/x", f"what is in {d}",          # the bare root too
-                 "open ~/data/FAKE-PT-0001/x", "open $HOME/data/FAKE-PT-0001/x",
-                 "open ${HOME}/data/FAKE-PT-0001/x", "../data/FAKE-PT-0001/x",
-                 f'look at @"{d}/x y"', "look at ./leak", "look at (./leak)."):
-        v = place(text)
-        assert v.blocked and "<PROTECTED>" in v.kinds, text
-    for text in ("open data/FAKE-PT-0001/x", "@data/FAKE-PT-0001.txt", "@data/f.txt#L1-5",
-                 "see `data/FAKE-PT-0001/x`:"):
-        assert place(text, cwd=place.home).blocked, text
+REMOTE = '[remote]\nroots = ["/fake/hpc/phi"]\n'
 
 
-def test_remote_roots_count(place):
-    user = '[remote]\nroots = ["/fake/hpc/phi"]\n'
-    assert place("cat /fake/hpc/phi/FAKE-PT-0001.bam", user).kinds == ("<PROTECTED>",)
+@pytest.mark.parametrize("text", [
+    "Our tables are in ~/data. Say hello.", "what is in {d}", "wc -l ~/data/cohort.maf", "Run this: phiward run -- wc -l {d}/cohort.maf",
+    "open $HOME/data/run/raw_data.tsv", "../data/2024/README.md", "diff {d}/a {d}/b", "why is '{d}/my table.csv' empty",
+    "tail /fake/hpc/phi/logs/count.err on the cluster", "load ~/data/counts.h5ad", 'pd.read_csv("../data/cohort.maf", skiprows=12)',
+    "see ~/data/cohort.maf:12 and ../data/cohort.maf:120:4, or {d}/cohort.maf#L10", "cp ~/data/cohort.maf out/run1234.csv", "wc -l ~/data/cohort.maf 2>/dev/null",
+    "copy ~/data/cohort to results/run12.csv", "~/data/cohort 2.5 GB, 12 files", "ls ~/data out/run12", "`~/data/cohort.maf | head -12`",
+    "https://example.org/data/x1 and ../src/a1.py", "'@{d}/cohort.maf' and see:@{d}/cohort.maf"])
+def test_a_protected_path_with_everyday_names_is_sent(place, text):
+    v = place(text.replace("{d}", str(place.data)), REMOTE)
+    assert not v.blocked and v.why == "", v
+
+
+@pytest.mark.parametrize("path", [
+    "{d}/%s/x", "~/data/%s/x", "$HOME/data/sub/%s", "${HOME}/data/%s.txt", "../data/%s", "'{d}/%s'", "--in=~/data/%s.maf", "(see {d}/%s).",
+    "/fake/hpc/phi/%s.bam", "hpc:/fake/hpc/phi/%s", 'pd.read_csv("../data/%s.csv")', "--in=../data/%s/x", "[t](../data/%s/x)", "../data/part=%s/x",
+    "{d}/New Folder/%s/x.csv", 'read("{d}/new folder/%s.csv")', "../data/New\\ Folder/%s/x", 'read("../data/new folder/%s/x")', "~/data/a/%s/../b",
+    '"wc -l ../data/%s/x" for me'])
+def test_a_name_that_may_be_an_id_blocks_in_a_protected_path(place, path):
+    """Also one that is not among the names listed at the session's start: only FAKE-PT-0001 is there."""
+    for name in ("FAKE-PT-0001", "FAKE-PT-0099", "99900012", "p001", "PT7", "P1", "sub-01", "1950-01-02", "20011234", "Example_Jane", "EXAMPLE_JANE",
+                 "Example_Jane_notes", "McExample-Jane", "Example_J", "O'Example_Jane"):
+        v = place(f"open {path % name} please".replace("{d}", str(place.data)), REMOTE)
+        assert v.blocked and v.kinds == ("<ENTRY>",) and name not in v.why, (name, v)
+
+
+@pytest.mark.parametrize("path", ["{d}/%s/x", "~/data/%s.csv", "'{d}/%s'", 'pd.read_csv("../data/%s")', 'open("{d}/new folder/%s")', "/fake/hpc/phi/New Folder/%s.bam"])
+@pytest.mark.parametrize("name", ["Example Jane", "PT 7"])
+def test_a_name_with_a_space_blocks_in_a_protected_path(place, path, name):
+    v = place(f"open {path % name} please".replace("{d}", str(place.data)), REMOTE)
+    assert v.blocked and v.kinds == ("<ENTRY>",) and name not in v.why, v
+
+
+def test_a_relative_path_and_one_through_a_link_count(place):
+    os.symlink(place.data, place.repo / "tables")
+    for text, cwd in (("open data/FAKE-PT-0001/x", place.home), ("see `data/FAKE-PT-0099/x`:", place.home),
+                      ("open tables/99900012/x.csv", place.repo)):
+        assert place(text, cwd=cwd).kinds == ("<ENTRY>",), text
+    assert not place("look at ./leak, and at (./tables).").blocked  # the ID in the link's target is not in the prompt
+
+
+@pytest.mark.parametrize("text", [
+    "@{d}/cohort.maf", "@~/data/cohort.maf", "sum up @../data/cohort.maf, please", 'look at @"{d}/x y"', "@{d}/cohort.maf#L1-5", "look at\n@{d}\n",
+    "@{d}/", "look\u00a0@{d}/./cohort.maf", "@~/repo/../data/cohort.maf", "@./leak", "@leak", "what is in @leak?", "read @leak!", "(see @leak)", "@leak; go",
+    'explain "please check @~/data/cohort.maf and reply"', 'say "look at @leak"', "run `wc @../data/cohort.maf x`"])
+def test_an_at_sign_before_a_protected_path_blocks(place, text):
+    """Claude Code sends what such a file holds, or a folder's list, by itself (measured with 2.1.327)."""
+    v = place(text.replace("{d}", str(place.data)))
+    assert v.blocked and "<PROTECTED>" in v.kinds and "@" in v.why, v
 
 
 def test_derived_roots_do_not_count(place):
@@ -230,7 +265,7 @@ SECRETS = ("FAKE-PT", "9990001", "ZQX", "x y", "2026-11-22", "leak", "fake/hpc")
 
 @pytest.mark.parametrize("text,user", [
     ("check P-9990001-T01-IM6", MSK), ("see ZQX-FAKE42", "[sanitize]\npatterns = ['ZQX-FAKE\\d+ => <CODE>']\n"),
-    ("open ~/data/FAKE-PT-0001/x", ""), ('@"{d}/x y"', ""), ("look at ./leak", ""),
+    ("open ~/data/FAKE-PT-0001/x", ""), ('@"{d}/x y"', ""), ("look at @./leak", ""),
     ("the 2026-11-22 release", '[sanitize]\npacks = ["dates"]\n'),
     ("cat /fake/hpc/phi/FAKE-PT-0001.bam", '[remote]\nroots = ["/fake/hpc/phi"]\n'),
     ("see P%2D9990001%2DT01%2DIM6", MSK),
@@ -281,7 +316,7 @@ def test_made_up_identifiers_and_paths_all_block(place):
     d = place.data
     user = MSK[:-1] + "\npatterns = ['ZQX-FAKE\\d+ => <CODE>']\n"
     lines = [f"cat {d}/FAKE-PT-{n:04d}/calls.vcf" for n in range(1, 6)] + [
-        f"look at @{d}/FAKE-PT-0001.txt#L1-5", f"diff {d}/a {d}/b", f"ls '{d}/FAKE PT 7'",
+        f"look at @{d}/FAKE-PT-0001.txt#L1-5", f"ls '{d}/FAKE PT 7'",
         "head ~/data/FAKE-PT-0002/x.tsv", "wc -l $HOME/data/FAKE-PT-0003",
         "check P-9990001-T01-IM6 and P-9990002-N01-IM6", "is s_C_FAKE01_P001_d done?",
         "the code ZQX-FAKE7 failed", "see AB999999-T for the stem", "P%2D9990001%2DT01",
@@ -416,7 +451,7 @@ def _after(place, *said, last=None):
 
 @pytest.mark.parametrize("command,held", [
     ("echo 'MRN: 99900012' | wc -c", "<MRNID>"), ("grep -c P-9990001-T01-IM6 a.tsv", "<SAMPLEID>"), ("phiward run -- ls ../data/FAKE-PT-0001", "<ENTRY>"),
-    ("phiward run -- head -3 ../data/x.csv", ""), ("phiward run -- ls ~/data", ""), ("git status", ""), ("sort < a.txt", ""),
+    ("phiward run -- head -3 ../data/x.csv", ""), ("phiward run -- ls ~/data", ""), ("phiward run -- head ../data/FAKE-PT-0099.csv", ""), ("git status", ""), ("sort < a.txt", ""),
     ("grep 55249071 calls.vcf", ""), ("sacct -j 12345678", ""), ("ssh me@login01.lab.org squeue --me", ""), ("git config user.email dev@lab.org", ""),
     ("rsync ../data/x.csv me@login01.lab.org:", ""), ("ssh me@login01.lab.org grep P-9990001-T01-IM6 a.tsv", "<SAMPLEID>")])
 def test_a_typed_command_with_an_identifier_holds_the_next_prompt(place, command, held):

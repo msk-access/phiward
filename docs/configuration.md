@@ -445,7 +445,7 @@ site's subject or sample IDs, so `doctor` still asks for a rule for those. The p
 the pre-commit hook do not use it: source code is full of e-mail addresses and made-up rows.
 
 **These keys also block prompts.** Before Claude Code sends a prompt, the prompt scan asks
-whether the sanitizer would change it; if so, the prompt is not sent. Seven groups count:
+whether it holds an identifier; if so, the prompt is not sent. Seven groups count:
 - every rule of the `clinical` pack (above);
 - a number of `mrn_digits` digits alone on a line or in a table cell, when that key is set;
 - every rule of `[sanitize] patterns`, and every rule of a pack file named in `packs`;
@@ -453,21 +453,27 @@ whether the sanitizer would change it; if so, the prompt is not sent. Seven grou
   names none), except those a pack lists as `detail`. So `msk` IDs block, and with the `dates`
   pack on, a date blocks too (`the 2026-11-22 release`). With `genomics` alone, file names,
   read names, positions and numbers do not block;
-- a path at or below a protected root or pattern (also `~/...`, `$HOME/...` and a relative path
-  with a `/`, read from the session's folder; a root with a space in its path too), and below a
-  `[remote] roots` entry;
+- in a path below a protected root, a pattern or a `[remote] roots` entry, a name with a digit or with two words that start with a
+  capital letter (below). A path with everyday names is sent (`~/data/patients/cohort.maf`);
+- `@` before a path below a protected root or pattern: Claude Code would send what the file holds;
 - what a `names_from` list holds: a person's name, an ID with a digit, an MRN, a birth date;
 - the name of a file or folder under a protected root, when no ordinary prompt would hold it: 8
   characters or more (6 with three digits) with a letter and a digit (`FAKE-PT-0001`,
   `visit3_kappa.csv`), or two or more capitalised words (`Example_Jane`). `README.md`,
-  `raw_data`, `run2` and a name in small letters (`jane_example`) are sent.
+  `raw_data`, `run2` and a name in small letters (`jane_example`) are sent. A digit of the file type
+  (`counts.h5ad`) does not count.
 
 The last two are looked up in a list made when the session starts, so a file that arrives later
 is not in it. The start of the session says when not all names could be read: a root that is not
 there or cannot be read, or folders that take more than 3 seconds to list.
 
-What does not count: other names of files and folders under the roots, those on another machine
-(`[remote] roots`), a repo config's packs (`patterns` and pack files are user config only anyway),
+**In a path**, phiward sees that a name belongs to a protected folder, so it does not need the list. A new file and one on
+a cluster count too, and each digit counts: `PT7`, `sub-01`, `1950-01-02`, also `run2.tsv` and `slurm-12345678.out`. Only a year alone
+(`2024`), the file type (`counts.h5ad`) and a line number (`cohort.maf:12`) do not count. A name of two words that start with a capital
+letter counts as well (`EXAMPLE_JANE`, `Final_Report`). To send such a prompt, write `*` for the name, or name only the folder. One word (`Example`,
+`ExampleJane`) and a name in small letters (`jane_example`) are sent. The names in the path of the root itself do not count.
+
+What does not count: other names of files and folders under the roots, a repo config's packs (`patterns` and pack files are user config only anyway),
 and the derived protected folders. Details and limits:
 [threat-model.md](threat-model.md#known-prompt-scan).
 

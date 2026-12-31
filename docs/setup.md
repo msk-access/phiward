@@ -791,8 +791,8 @@ The block has six parts.
    on the rules (the gateway is the intended route). It names no protected path.
 3. A `UserPromptSubmit` hook (`phiward prompt-scan claude`, `"onFailure": "block"`, the same
    command form as the first). It checks each prompt before Claude Code sends it. A prompt
-   that the sanitizer would change is not sent: a match of the built-in `clinical` rules, of the
-   user config's packs or `[sanitize]` keys, or a path below a protected root. The message names the kind, never
+   that holds an identifier is not sent: a match of the built-in `clinical` rules, of the
+   user config's packs or `[sanitize]` keys, or the name of a protected file that may be an ID. The message names the kind, never
    the value. It also reads the commands that you typed (`!...`, `/...`), in the session's transcript
    ([daily-use.md](daily-use.md#a-command-that-you-type-with-an-identifier-in-it)). What it does not see:
    [threat-model.md](threat-model.md#known-prompt-scan).

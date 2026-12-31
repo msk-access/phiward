@@ -7,11 +7,13 @@ The sanitizer is built as the gateway builds it, less what is not an identifier
 (`Sanitizer.from_config(identifiers_only=True)`): no detail rules of a built-in pack (genomics:
 file and read names), no positions or numbers, no inventory and no derived roots. The names of
 `names_from` and of entries under the roots come from the stored index (nameindex), so that no
-prompt waits for a walk of the roots. Packs come from the user config only (`[sanitize] patterns` is the user's already); the
-roots and patterns, and the remote roots, from the full config. Each line is compared in the
-sanitizer's own form; the absolute forms of path-like words (`~/`, `$HOME/`, relative words with
-a `/`, their link targets) are checked too, as extra lines nobody sees. A number of
-`[sanitize] mrn_digits` digits, alone on a line or in a table cell, counts too (`_bare_mrn`).
+prompt waits for a walk of the roots. Packs come from the user config only (`[sanitize] patterns` is the user's already).
+Each line is compared in the sanitizer's own form. A number of `[sanitize] mrn_digits` digits, alone on a line or in a
+table cell, counts too (`_bare_mrn`).
+
+A path below a protected root is not masked here, as it is in output: with everyday names in it, it says nothing about a
+person. Two things in one count (`_in_paths`): a name that may be an ID, also when the index does not have it, and an `@`
+before it, for which Claude Code sends what the file holds.
 
 It fails closed: a config or pack that cannot be used, a prompt over MAX_BYTES, or any error
 blocks, with a reason. The kinds and the reason are phiward's own words and placeholders, never
@@ -24,9 +26,9 @@ import os
 import re
 import sys
 from collections import Counter
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Set, Tuple
 
-from phiward import config, decisionlog, inventory, nameindex, pathid, sanitize
+from phiward import config, decisionlog, inventory, nameindex, pathid, paths, sanitize
 
 MAX_BYTES = 1 << 20
 PROTECTED = "<PROTECTED>"
@@ -34,13 +36,21 @@ EMAIL = "<EMAILADDR>"
 WITHHELD_KIND = "text the sanitizer withholds"
 PICTURE = "a picture or a PDF"
 DOCTOR = config.DOCTOR_STEP + "."
-_WORD = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'|\S+")
-_HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\})(?=/)")
+# a word that may be a path: it holds a `/`, and starts after a space, a quote, an opening bracket, `=`, `:`, `,` or `@`
+_PATH = re.compile(r"(?<![^\s\"'`(\[{<=,:;|@])[^\s\"'`(\[{<=,:;|@/]*/(?:[^\s\"'`]|(?<=\w)'(?=\w))*")
+_QUOTED = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'")
+# a mention as Claude Code reads it: `@` after a space, then a quoted path, or a word without the marks at its end
+_MENTION = re.compile(r"(?<![^\s\ufeff])@(?:\"([^\"\n]*)\"|(\S+))")
+_MARKS = re.compile(r"\W*")
+_HOME = re.compile(r"(?<![\w/])(?:~|\$HOME|\$\{HOME\})(?=/)")
+_REST = re.compile(r"(?:[^\s\"'`]|(?<=\w)'(?=\w))*")  # of a path in a line, after its root (`O'Example`)
+_GOES_ON = re.compile(r"(?<=[^\s\"'`/,:;])(?: [A-Z\d][^\s\"'`/.,:;]*){0,3} [^\s\"'`/.,:;]+(?:/|\.[A-Za-z])[^\s\"'`]*")
+_PLACE = re.compile(r"(\.\w{1,8})(?:(?::\d{1,6}){1,2}|#L[\d\-:,L]*)$")  # a line of a file: `cohort.maf:12`, `cohort.maf#L12`
+_ESCAPED = "\ue000"  # an escaped space, which does not end a path
 MRN = "<MRNID>"  # as packs/clinical.toml names a labelled one
 # a chromosome cell, and what follows its position in a VCF, BED or MAF row
 _CHROM = re.compile(r"(chr)?(?:[1-9]|1\d|2[0-2]|X|Y|MT?)", re.IGNORECASE)
 _AFTER_POSITION = re.compile(r"[.\-*]|[ACGTN]+|rs\d+|\d{5,}", re.IGNORECASE)
-_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
 
 
 class Verdict(NamedTuple):
@@ -53,10 +63,10 @@ def _named(kinds: Tuple[str, ...]) -> str:
     """`kinds` in words."""
     parts = []
     if PROTECTED in kinds:
-        parts.append("a path below a protected root (ask for it through the gateway: "
-                     "`phiward run -- CMD`)")
+        parts.append("an `@` before a protected path (Claude Code would send what is there: name the path without the `@`)")
     if nameindex.ENTRY in kinds:
-        parts.append(f"{nameindex.ENTRY} (the name of a file or folder under a protected path)")
+        parts.append(f"{nameindex.ENTRY} (the name of a file or folder under a protected path, or one there that looks like an "
+                     "ID: write `*` for it, or name only the folder)")
     ids = [k for k in kinds if k not in (PROTECTED, nameindex.ENTRY, WITHHELD_KIND)]
     if ids:
         parts.append(", ".join(ids) + " (masked by the built-in rules, "
@@ -77,48 +87,66 @@ def _fail(what: str) -> Verdict:
     return Verdict(True, (), f"phiward: this prompt was not sent: {what}; {DOCTOR}")
 
 
-def path_forms(text: str, cwd: str) -> List[str]:
-    """The absolute forms of the path-like words in `text`: a word that starts with `~/`,
-    `$HOME/` or `${HOME}/`, a relative word with a `/` joined to `cwd`, and the link target of
-    each (and of an absolute word). A leading `@`, quotes, brackets, a trailing `.,:;)` and a
-    `#L…` suffix are taken off first. Only adds forms to check, never removes one."""
-    home = pathid.home()
-    out: List[str] = []
-    for m in _WORD.finditer(text):
-        w = m.group(0).lstrip("@").strip("\"'`()[]{}<>")
-        w = re.sub(r"#L[\d\-:,L]*$", "", w).rstrip(".,:;)")
-        if "/" not in w or len(w) > 4096 or "\0" in w:
-            continue
-        h = _HOME.match(w)
-        if h:
-            p = home + w[h.end():]
-        elif w.startswith("/"):
-            p = w
-        elif _URL.match(w) or w.startswith("//"):
-            continue
-        else:
-            p = os.path.join(cwd, w)
-        p = os.path.normpath(p)
-        for f in (p, os.path.realpath(p)):
-            if f not in out:
-                out.append(f)
-    return out
+def _path_end(line: str, start: int, end: int) -> int:
+    """Where the path ends whose root stands at `start` to `end`: at the quote that closes one right before it, else at a space
+    or a quote. A space after a name with no file type is part of a name when what follows it goes on as a path does
+    (`New Folder/x`, `Example Jane.csv`)."""
+    quote = line[start - 1:start]
+    if quote and quote in "\"'":
+        close = re.compile(rf"(?<!\w){quote}|{quote}(?!\w)").search(line, end)
+        if close is not None:
+            return close.start()
+    here = _REST.match(line, end).end()  # type: ignore[union-attr]
+    while here > end and "." not in line[start:here].rsplit("/", 1)[-1]:
+        more = _GOES_ON.match(line, here)
+        if more is None:
+            break
+        here = more.end()
+    return here
 
 
-def _spaced_root(cfg: config.Config, cwd: str) -> Optional["re.Pattern[str]"]:
-    """What finds a protected root with a space in its path where `_WORD` cuts it: written from
-    the home folder (`~/my data`) or from `cwd` (`../my data`, and `my data/` with its `/`)."""
-    home, forms = pathid.home(), set()
-    for r in (f for root in cfg.roots for f in (root, os.path.realpath(root)) if " " in f):
-        if pathid.inside(r, home):
-            forms |= {h + r[len(home):] for h in ("~", "$HOME", "${HOME}")}
-        for c in (cwd, os.path.realpath(cwd)):
-            rel = os.path.relpath(r, c)
-            forms.add(rel if "/" in rel else rel + "/")
-    if not forms:
-        return None
-    alt = "|".join(re.escape(sanitize.normalize(f)) for f in sorted(forms))
-    return re.compile(rf"(?<![\w~}}$/\-])(?:\./)?(?:{alt})(?:(?<=/)|(?![\w\-]))", re.IGNORECASE)
+def _in_paths(cfg: config.Config, text: str, cwd: str) -> Set[str]:
+    """What the paths in `text` say that lead below a root, a pattern or a `[remote]` root of `cfg`: ENTRY for a name written in
+    one that may be an ID, PROTECTED for an `@` before one."""
+    pset = paths.ProtectedSet([*cfg.roots, *cfg.remote_roots], cfg.patterns)
+    if not pset:
+        return set()
+    own = {p.casefold() for f in (*pset.roots, *pset.patterns, pathid.home()) for p in f.split("/")}
+    found: Set[str] = set()
+
+    def judge(path: str) -> None:
+        names = _PLACE.sub(r"\1", path.rstrip(".,:;)]}>")).split("/")
+        if any(n.casefold() not in own and nameindex.may_be_id(n) for n in names):
+            found.add(nameindex.ENTRY)
+
+    def full(word: str) -> str:
+        return os.path.join(cwd, _HOME.sub(lambda _m: pathid.home(), word))
+
+    seen: Set[str] = set()
+    for line in text.splitlines():
+        line = paths.plain_spelling(inventory.unfolded(line.replace("\\ ", _ESCAPED)))
+        whole = _HOME.sub(lambda _m: pathid.home(), line)
+        done = 0
+        for start, end, _open in pset.text_spans(whole.replace(_ESCAPED, " ")):
+            if start >= done:
+                done = _path_end(whole, start, end)
+                judge(whole[start:done].replace(_ESCAPED, " "))
+        for word in [m.group(0) for m in _PATH.finditer(line)] + [m.group(0)[1:-1] for m in _QUOTED.finditer(line)]:
+            word = word.replace(_ESCAPED, " ")
+            if "/" not in word or word in seen or word.startswith("//") or len(word) > 4096 or "\0" in word:
+                continue
+            seen.add(word)
+            path = full(word)
+            if any(pset.text_spans(f) for f in {os.path.normpath(path), os.path.realpath(path)}):
+                judge(word)
+    for quoted, bare in dict.fromkeys(_MENTION.findall(text)):
+        word = re.sub(r"#L[\d\-:,L]*$", "", quoted or bare[:len(bare) - len(_MARKS.match(bare[::-1]).group())])  # type: ignore[union-attr]
+        path = full(word)
+        # `relation` is slow, and what is not there is not sent
+        if len(word) <= 4096 and (pset.text_spans(os.path.normpath(path)) or os.path.lexists(path) and pset.relation(path) == paths.INSIDE):
+            found.add(PROTECTED)
+            break
+    return found
 
 
 def _kinds(clean: str, plain: str) -> List[str]:
@@ -133,12 +161,8 @@ def prompt_sanitizer(cfg: config.Config) -> sanitize.Sanitizer:
     """The sanitizer the prompt scan uses under `cfg` (built once; `verdict_with` checks text
     with it). Raises SanitizerError."""
     scan_cfg = dataclasses.replace(cfg, names_from=[], packs=list(cfg.user_packs),
-                                   sanitize_patterns=list(cfg.sanitize_patterns))
-    san = sanitize.Sanitizer.from_config(scan_cfg, identifiers_only=True)
-    if cfg.remote_roots:
-        from phiward.run import add_remote_roots
-        add_remote_roots(san, cfg)
-    return san
+                                   sanitize_patterns=list(cfg.sanitize_patterns), roots=[], patterns=[])
+    return sanitize.Sanitizer.from_config(scan_cfg, identifiers_only=True)
 
 
 def _bare_mrn(line: str, digits: int) -> bool:
@@ -160,21 +184,22 @@ def _bare_mrn(line: str, digits: int) -> bool:
     return False
 
 
-def verdict_with(san: sanitize.Sanitizer, cfg: config.Config, text: str, cwd: str) -> Verdict:
-    """Block or clear `text` with `san`, the prompt sanitizer of `cfg` (`prompt_sanitizer`)."""
+def verdict_with(san: sanitize.Sanitizer, cfg: config.Config, text: str, cwd: str, in_paths: bool = True) -> Verdict:
+    """Block or clear `text` with `san`, the prompt sanitizer of `cfg` (`prompt_sanitizer`). `in_paths`: read the protected
+    paths in it too."""
     try:
         found: List[str] = []
         changed = False
-        shown_as = sanitize.Lines(sanitize.TextTable(san)).read(text.splitlines() + [""] + path_forms(text, cwd))
+        shown_as = sanitize.Lines(sanitize.TextTable(san)).read(text.splitlines())
         for line, out in shown_as:
             plain = sanitize.normalize(line)
             if out != plain:
                 changed = True
                 found += [k for k in _kinds(out, plain) if k not in found]
-        spaced = _spaced_root(cfg, cwd)
-        if spaced and any(spaced.search(sanitize.normalize(ln)) for ln in text.splitlines()):
+        inside = _in_paths(cfg, text, cwd) if in_paths else set()
+        if inside:
             changed = True
-            found += [PROTECTED] if PROTECTED not in found else []
+            found += inside - set(found)
         if cfg.sanitize_mrn_digits and MRN not in found and any(
                 _bare_mrn(inventory.fold(sanitize.normalize(line)), cfg.sanitize_mrn_digits)
                 for line in text.splitlines()):
@@ -229,8 +254,8 @@ Options:
 Claude Code runs it as a UserPromptSubmit hook, before each prompt is sent; `phiward install
 claude` writes the wiring. A prompt the sanitizer would change (a match of the built-in rules
 for MRNs, names, dates, phone numbers and the like, of a pack or of a [sanitize] key of the
-user config, a path below a protected root, or the name of a file there) is not sent: the reply names the kind, never the
-value. A prompt with a picture or a PDF, which no rule can check, is sent with a warning, or not at all
+user config, the name of a file below a protected root, or an `@` before a path there) is not sent: the reply names the
+kind, never the value. A prompt with a picture or a PDF, which no rule can check, is sent with a warning, or not at all
 with `[sanitize] pictures = "block"`. After a command that you typed (`!...`, or a built-in one such as `/rename`) with an
 identifier in it, no prompt is sent until the command is out of the conversation (/clear, or /rewind). A clear prompt gets
 no output. Anything it cannot read is blocked.
@@ -275,9 +300,8 @@ def _by_hand(row: Dict[str, Any]) -> str:
 
 def _typed(transcript: str, cfg: config.Config, cwd: str) -> Verdict:
     """The commands that the person typed, `!COMMAND` or a built-in `/COMMAND`: no hook sees one then, and Claude Code sends it, as
-    it was typed, with the next prompt. The rules are those of a prompt, less two that ordinary commands meet: an address
-    (`!ssh me@host.org`) and a path below a root with no identifier in it (`!phiward run -- head ROOT/x.csv`). There is no
-    transcript before the first prompt of a session."""
+    it was typed, with the next prompt. The rules are those of a prompt, less an address, which ordinary commands hold
+    (`!ssh me@host.org`), and what `_in_paths` finds. There is no transcript before the first prompt of a session."""
     clear = Verdict(False, (), "")
     try:
         with open(transcript, "rb") as fh:
@@ -291,10 +315,10 @@ def _typed(transcript: str, cfg: config.Config, cwd: str) -> Verdict:
     san.index = nameindex.current(cfg)
     typed = {}
     for u, text in said.items():
-        found = [verdict_with(san, cfg, text, cwd)]
-        if {PROTECTED, EMAIL} & set(found[0].kinds):  # is there an identifier in the path, or in the address?
-            found.append(verdict_with(san, cfg, re.sub("[/@]", " ", text), cwd))
-        kinds = tuple(dict.fromkeys(k for v in found for k in v.kinds if k not in (PROTECTED, EMAIL)))
+        found = [verdict_with(san, cfg, text, cwd, in_paths=False)]
+        if EMAIL in found[0].kinds:  # is there an identifier in the address?
+            found.append(verdict_with(san, cfg, re.sub("[/@]", " ", text), cwd, in_paths=False))
+        kinds = tuple(dict.fromkeys(k for v in found for k in v.kinds if k != EMAIL))
         if kinds or any(v.blocked and not v.kinds for v in found):
             typed[u] = kinds
     if not typed:

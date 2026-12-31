@@ -222,7 +222,8 @@ it is not on PATH): remove the ones you do not use from `[broker] commands` in y
 wired, one line gives the next step; `phiward doctor --verbose` lists every check. Then open a
 **new** Claude Code session in that folder and ask the agent to read a file in a protected
 folder: it must be refused. Then ask it to run `phiward run -- wc -l <that file>`: you get a
-line count, with the file name masked. (If you said No to the login service, start the broker
+line count, with the file name masked. Take a file with an everyday name (`cohort.csv`): a prompt with a name that looks like an ID
+is not sent. (If you said No to the login service, start the broker
 first: `phiward broker` in a Terminal of its own.)
 
 **If you chose 2 or 3 and now use real patient data**, list the programs that gateway commands

@@ -21,7 +21,7 @@ import pytest
 
 import leak_session
 from helpers import Tty, git_repo
-from phiward import config, doctor, projectscan, run, sanitize, session_note, wholetool
+from phiward import config, doctor, projectscan, run, sanitize, session_note, shellmask, wholetool
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 LAUNCH = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]; "
@@ -526,6 +526,12 @@ def test_the_session_note_warns_with_counts_only(tree, capsys, monkeypatch, venv
     _plant(tree)
     ctx = _note(tree, capsys, monkeypatch)
     assert "phiward's project scan found <SUBJECT> in 1 file, <SUBJECT> in 1 file name" in ctx
+    assert "do not read, quote or copy those files" in ctx  # nothing masks them here
+    never_shown(ctx, IDS)
+    # where the shell's output is masked, the note names the way that the refusal of Read names
+    monkeypatch.setenv(shellmask.PREFIX, shellmask.launcher_path())
+    ctx = _note(tree, capsys, monkeypatch)
+    assert "do not read" not in ctx.split("project scan found")[1] and "`cat -n FILE | cat`" in ctx.split("project scan found")[1], ctx
     never_shown(ctx, IDS)
 
 

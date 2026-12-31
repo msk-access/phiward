@@ -157,7 +157,8 @@ delete it yourself first.
 phiward copy ~/data/patients/run1 ~/data/patients/run1-copy
 ```
 
-`copy SRC... DST` copies without printing names. The destination must be inside a protected path of
+`copy SRC... DST` copies without printing names. One file copied from a cluster lands under its name when DST ends in it (`copy
+cluster:/work/results.tsv ~/data/patients/results.tsv`); in a copy to a cluster, DST is always a folder. The destination must be inside a protected path of
 the user config, or under a `[copy] remotes` entry. Each local path is made absolute once, and every
 check and the copy itself use that path. One with a `..` part, or one that starts with `~` (quoted,
 so the shell left it), is refused: give the full path. A local copy first makes the destination
@@ -365,10 +366,11 @@ headers, stays in the terminal's scrollback. What the codes do not hide is in
 ## Check a command: `phiward check`
 
 ```bash
-phiward check -- cat ~/data/patients/file.txt
+phiward check -- git clean -n
 ```
 
-`check` prints the hook's decision for a shell command in the current folder (`allow`, `ask` or
+`check` runs nothing, so the agent may name a protected path in it too. It need not: a command on protected data goes straight
+to `phiward run`. `check` prints the hook's decision for a shell command in the current folder (`allow`, `ask` or
 `deny`) and the reason. The exit code is 0, 1 or 2. `--cwd DIR` before `--` checks from another
 folder. `check` answers as if the command ran in Claude Code's sandbox. Where the shell is not
 confined, the hook refuses every command but a whole gateway call, whatever `check` says. It joins its words with spaces, so quoting in the command is lost.
@@ -420,12 +422,18 @@ whole command, or `phiward copy`. Once a config exists, it also refuses `phiward
 
 Before Claude Code sends a prompt, phiward checks it. A prompt that holds an identifier the
 built-in rules know (a labelled MRN, name or date, a phone number, an e-mail address), one of your
-packs or `[sanitize] patterns`, or a path below a protected root, is not sent:
+packs or `[sanitize] patterns`, or the name of a protected file that may be an ID, is not sent:
 `phiward: this prompt was not sent: it holds <SAMPLEID> (masked by the built-in rules, your
 packs or your [sanitize] keys). ...`. The message names the kind, never the value, and the prompt does not reach
 the model. To go on, send it again without that part: use the masked form (`<SAMPLEID>`), a
 pseudonymized ID (`phiward pseudonymize`), or let the agent reach the data through the gateway
-(`phiward run -- CMD`). A message that ends "run `phiward doctor`" means the check itself
+(`phiward run -- CMD`).
+
+You can name your protected folder and the files in it that have everyday names: "count the lines of
+`~/data/patients/cohort.maf`" is sent. A name there with a digit (`FAKE-PT-0001.bam`, `run2.tsv`) or with two capitalised words
+(`Example_Jane`) is not: write `*` for it, or name only the folder. Do not write `@` before such a path: Claude Code would send what the file holds, so phiward stops the prompt.
+
+A message that ends "run `phiward doctor`" means the check itself
 could not run (a config or pack file it cannot use): every prompt is refused until it is fixed.
 What the check does not see: [threat-model.md](threat-model.md#known-prompt-scan).
 
@@ -449,8 +457,8 @@ Take the command out of the conversation, in one of two ways:
 Until then, do not use `/compact`, `/btw` or "Summarize from here" in the menu of `/rewind`: each sends the conversation, with the
 command in it, and no prompt hook sees that. To work with an identifier, use your own terminal.
 
-The rules are those of a prompt, less two: an address (`!ssh me@host.org`) and a path below a protected root that
-holds no identifier (`!phiward run -- head /data/x.csv`) hold nothing. With the `dates` pack, a full date counts too
+The rules are those of a prompt, less one: an address (`!ssh me@host.org`) holds nothing. In a path, only a name on the list
+of names from the session's start counts. With the `dates` pack, a full date counts too
 (`!git log --since=2026-12-01`). The name of a protected file that has a digit and
 is long enough counts as an identifier here too (`!phiward run -- head /data/clinical_table_2024.csv`): run such a command
 in your own terminal, or ask the agent to. A bare number, as in `!grep 99900012 notes.md`, is known as an MRN only when one

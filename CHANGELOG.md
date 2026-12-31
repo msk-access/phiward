@@ -52,6 +52,20 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Changed
 
+- **A prompt may name your protected folder and the files there with everyday names** ("count the lines of
+  `~/data/patients/cohort.maf`"). Before, each such prompt was stopped. In such a path a name with a digit (`FAKE-PT-0001`)
+  or with two capitalised words still stops the prompt, also that of a new file or of one on a cluster ([what counts](docs/configuration.md#sanitize)).
+- **`@` before a protected path stops the prompt in each form that makes Claude Code send the file**, also through a link (`@table`), before `?`
+  or `!`, and inside a quoted sentence. Some of these were sent where mentions are on (`install --project`).
+- The agent may run `phiward check -- CMD` for a command with a protected path (it runs nothing), and `phiward copy --help`.
+  The hook refused both.
+- `phiward copy` of one file from a cluster, with a destination that ends in the file's name, writes that file. Before, it made
+  a folder of that name with the file in it. The same copy to a cluster is refused, with the form to use.
+- The note at the start of a session no longer tells the agent not to read a project file that holds an identifier, when the shell masks it:
+  the note and the refusal of the Read tool now name the same way. Some sessions stopped there.
+- The rules for agents say to look first for a program that the project already has, before they write a script that you must read and move.
+- The `genomics` pack no longer masks an exit code (`1:0`) or a time (`12:46`, `00:12:31`) as a position: with no `chr` before the
+  colon, three digits or more must follow (`7:123456`).
 - **The output of `phiward run --remote` is masked for names printed without their path** (`ls`, a
   job's name in `squeue`), as `<ENTRY>`. The broker lists the names under the host's `[remote] roots`
   over the shared connection, for 45 seconds at most, and keeps them in its memory. A run whose

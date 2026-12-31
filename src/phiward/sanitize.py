@@ -1888,6 +1888,13 @@ GENOMICS_CASES = [  # pack "genomics" alone, no names: (made-up input, masked ou
     ("pacbio m54012_190101_000000/12345/ccs z", "pacbio <READ> z"),
     ("pos chr1:1234567 and 12:5678901 and chrX:123", "pos <LOCUS> and <LOCUS> and <LOCUS>"),
     ("range 7:100-200 and chr2:1,234,567-1,300,000", "range <LOCUS> and <LOCUS>"),
+    # an exit code and a time of Slurm are no position
+    ("4021 count COMPLETED 1:0 0:15 137:0", "4021 count COMPLETED 1:0 0:15 137:0"),
+    ("start 12:46 took 00:12:31 or 1-02:03:04", "start 12:46 took 00:12:31 or 1-02:03:04"),
+    ("at 12:46, it ended: 1:0,0:15 took 3:45, exit 0", "at 12:46, it ended: 1:0,0:15 took 3:45, exit 0"),
+    ("7:1,234,567 and 12:46,100 and 9:12345", "<LOCUS> and <LOCUS> and <LOCUS>"),
+    ("2026-11-22 00:12:31,250 INFO done", "2026-11-22 00:12:31,250 INFO done"),
+    ("chr7:55 and X:9 and 7:123,456", "<LOCUS> and <LOCUS> and <LOCUS>"),
     ("1\t1234567\t.\tA\tC", "<LOCUS>\t.\tA\tC"),
     ("row x\t12\t7654321\t.\tG", "row x\t<LOCUS>\t.\tG"),
     ("space chrX 12345 end", "space <LOCUS> end"),

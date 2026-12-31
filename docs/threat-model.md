@@ -40,7 +40,7 @@ This page says what is protected, against whom, and where the limits are.
 | An MCP server or a hook of the tool reads them | nothing, unless the server is wrapped in `phiward launch --` | the kernel | not wrapped, they run with your rights ([gaps of the hook alone](#gaps-of-the-hook-alone)) |
 | A gateway command prints protected data | masking of names and identifiers | the same | other content, and a command written to leak ([the gateway](#the-gateway-a-controlled-opening)) |
 | It asks the broker for more: a write place, the network, a host, a program | the broker: only what your user config grants | the same | what a grant you gave carries away ([grants](#grants-and-the-safe-setting)); with no `[broker] commands` list, any program runs, with masked output |
-| You type or paste an identifier the built-in rules or those in your user config know, or a protected path, into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a short or everyday file name typed alone, the IDE's selection and other tools pass, and a pasted picture or PDF passes with a warning ([the prompt scan](#known-prompt-scan)) |
+| You type or paste an identifier the built-in rules or those in your user config know into a prompt, or the name of a protected file that may be an ID | the prompt scan refuses the prompt | the same | a tripwire: a short or everyday file name typed alone, the IDE's selection and other tools pass, and a pasted picture or PDF passes with a warning ([the prompt scan](#known-prompt-scan)) |
 | Claude Code sends files at the start (`CLAUDE.md`, rules, the memory index) that hold an identifier the built-in rules or yours know | no prompt is sent until the file is mended and read again | refuses to start | what the scan does not read; with no rule for your subject IDs there is no scan ([the project scan](#known-project-scan)) |
 | It sends out what it can read (a shell command, WebFetch, an MCP server) | nothing by default; `[network] limit` for shell commands only | its proxy: public addresses only, not this machine's services; with `[network] limit`, only the listed hosts | each host that can be reached is itself a way out |
 | It uses credentials that are not files (the Keychain, tokens in the environment) | nothing: a file list does not hide them | Linux: the kernel keyrings are blocked; macOS: the Keychain stays reachable. Only a short list of environment variables is passed | [Mode A](#mode-a-a-claude-code-session), [Mode B](#mode-b-phiward-launch) |
@@ -548,17 +548,21 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   name with `@` where mentions are on ([above](#known-file-mentions)) are sent, with `"block"` too.
 - <a id="known-prompt-scan"></a>**The prompt scan is a tripwire for honest pasting, not a
   boundary.** phiward's `UserPromptSubmit` hook (`phiward prompt-scan claude`, in both modes)
-  refuses a prompt that the sanitizer would change: a match of the always-on `clinical` rules, of
+  refuses a prompt that holds an identifier: a match of the always-on `clinical` rules, of
   the user config's packs or `[sanitize] patterns` (built-in `detail` rules left out), a number of
   `[sanitize] mrn_digits` digits alone on a line or in a table cell, a name of a `names_from`
-  list or of an entry under a protected root (long enough, and not an everyday one), or a path
-  below a protected root or a `[remote] roots` entry ([configuration.md](configuration.md#sanitize)). The message names
+  list or of an entry under a protected root (long enough, and not an everyday one), a name that may be an ID in a path
+  below a protected root or a `[remote] roots` entry, or `@` before a path below a protected root
+  ([configuration.md](configuration.md#sanitize)). The message names
   the kind, never the value. A config or pack file it cannot use, a prompt over 1 MiB, or an
   error refuses the prompt. What it does not stop:
-  - Names of entries that an ordinary prompt could hold (`PT7`, `1234`, `lymphoma_kappa`,
+  - Without their path: names of entries that an ordinary prompt could hold (`PT7`, `1234`, `lymphoma_kappa`,
     `jane_example`), of entries made after the session started, of those past the 3 seconds the
     list may take on very large folders or under a root that cannot be read (the start says so),
     and of entries on another machine.
+  - In a path below a root: names with no digit in small letters (`jane_example`) or of one word (`Example`, `ExampleJane`), a year (`2024`), and the
+    names in the path of the root itself.
+    A path with everyday names is sent as you typed it, so the model sees where your protected folder is.
   - It protects Claude Code only. Other tools that run the hooks of `.claude/settings.json` may
     ignore a prompt hook's answer (GitHub Copilot in VS Code does), so there the prompt is sent.
   - Other prompt hooks (`UserPromptSubmit`, `UserPromptExpansion`) run in parallel with
@@ -578,9 +582,9 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     prompts until it is out of the conversation ([daily-use.md](daily-use.md#a-command-that-you-type-with-an-identifier-in-it)). What sends it all the
     same: `/compact` (or a compaction that Claude Code starts by itself), `/btw` and "Summarize from here" before then, and the first
     prompt of a session that starts with `--fork-session`, which has no transcript yet. A bare number that no list of yours holds, an
-    e-mail address and a path below a protected root are no reason to hold. Measured with 2.1.327 on Linux.
-  - Relative paths with no `/`, and a link spelling of a root whose target does not exist, are not
-    found. The derived protected folders (a work tree's `.git`, the cache folder) do not count.
+    e-mail address and a name in a path that is not on the list from the session's start are no reason to hold. Measured with 2.1.327 on Linux.
+  - A relative path with no `/` is not found. With a space in a name, put the path in quotes or write `\ `: else phiward can take the space
+    for the end of the path (always in a relative one). The derived protected folders (a work tree's `.git`, the cache folder) do not count.
   - What the rules do not catch is not caught: a name in free text, a date or an MRN with no
     label (an MRN alone on a line is stopped only with `mrn_digits`, one in a sentence never), an
     ID glued to letters when its rule starts at a word edge (`patientFAKE-PT-0001`), and free text

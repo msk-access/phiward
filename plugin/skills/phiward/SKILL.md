@@ -21,7 +21,8 @@ as a login service) runs the command and sends back its sanitized output.
    it: no `cd`, no pipe, no redirect, no `$(...)`, no `&&`. Globs, braces and `~` are allowed.
    The broker finds the program on the operator's PATH and uses its own environment, not
    yours: give a path (`./tools/x.py`, `.venv/bin/python`) for a program that only you have.
-3. Write scripts that print aggregates (counts, summaries, tables). Do not print raw records.
+3. First see if there is a program for the task (the project's README may name one). Else write a script that
+   prints aggregates (counts, summaries, tables). Do not print raw records.
    Suppress counts of 7 or fewer and round the rest to 5 (see `docs/daily-use.md`, Small counts).
    The sanitizer masks identifiers and the names of protected entries. It does not mask other
    content. Content that you print is content that the provider receives.
@@ -41,8 +42,8 @@ as a login service) runs the command and sends back its sanitized output.
 7. The operator may list the programs gateway commands may run (`[broker] commands`). Then
    only those run on protected data: use them, and ask the operator for others; do not try an
    interpreter or a shell instead.
-8. Use `phiward check -- CMD` to see the decision for a command (`allow`, `ask` or
-   `deny`) before you run it.
+8. A command on protected data goes straight to `phiward run -- CMD`. For another command, `phiward check -- CMD`
+   prints the decision (`allow`, `ask` or `deny`) and runs nothing.
 9. For an HPC cluster, do not use `ssh` yourself: the session cannot use the operator's ticket,
    key or connection. Run `phiward run --remote HOST -- CMD [ARG]...`, and move files with
    `phiward copy`. The gateway is the intended route, not a way around the guards. Only the hosts and
@@ -189,10 +190,10 @@ phiward copy ~/data/patients/run1 cluster:/data/work/project/run1
 ### Check a command first
 
 ```bash
-phiward check -- grep -r finding ~/data/patients
+phiward check -- git clean -n
 ```
 
-The answer is `deny` with a reason. Use `phiward run` instead.
+The answer is `allow`, `ask` or `deny`, with a reason. For a command on protected data you need no check: use `phiward run`.
 
 ### A command is refused and you do not know why
 

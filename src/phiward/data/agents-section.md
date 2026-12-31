@@ -15,7 +15,8 @@ Rules:
 3. Write analysis scripts that print aggregates: counts, summaries, tables. Do not print raw
    records, sample names or identifiers. Suppress counts of 7 or fewer, round the rest to 5,
    and do not let two tables differ by one small cell. The sanitizer masks identifiers. It does not mask
-   other content. Draft a script in the project, then ask the operator to read it and move it
+   other content. First see if there is a program for it (the project's README may name one): run that.
+   Else draft a script in the project, then ask the operator to read it and move it
    into their scripts folder; after that, run it by its full path:
    `phiward run -- /full/path/NAME.py ARGS`.
 4. To copy protected data, use `phiward copy SRC... DST`. The destination must be
@@ -27,7 +28,8 @@ Rules:
    exists, never run `phiward setup`, `broker`, `pin`, `carryover` or `pseudonymize`: they are
    for the operator, in their own terminal. The only exception is the guided first setup
    (`/phiward:setup`), before any config exists.
-6. Use `phiward check -- CMD` to see if a command is allowed, before you run it.
+6. A command on protected data goes straight to `phiward run -- CMD`. To see if another command is
+   allowed, use `phiward check -- CMD`: it runs nothing.
 7. For an HPC cluster, do not use `ssh` yourself: your session cannot use the operator's ticket,
    key or connection. Run `phiward run --remote HOST -- CMD [ARG]...`, and move files with
    `phiward copy` to or from the approved remotes. The gateway is the intended route, not a way

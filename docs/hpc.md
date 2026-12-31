@@ -201,7 +201,9 @@ resolves it once, opens it without following links, and sends what it reads as a
   pushed before you run git there;
 - the remote side cannot ask for anything: the stream goes one way;
 - `src` lands as `DEST/src`, `src/` and `src/.` land as its contents; the destination is a
-  folder. A login folder given as its contents (`sub/.ssh/`, `sub/.config/.`) is refused, since
+  folder. One file with a destination that ends in its own name (`copy results.tsv
+  cluster:/work/results.tsv`) is refused, since it would land in a new folder `results.tsv`: name the folder (`cluster:/work`).
+  A login folder given as its contents (`sub/.ssh/`, `sub/.config/.`) is refused, since
   its files would land without its name: push the files you need by name, or copy them into a
   folder with another name first. The rules above still apply to what you send that way: a file
   of the list (`.envrc`) is skipped at any depth, and one whose name starts with `.` is skipped
@@ -220,7 +222,8 @@ remote streams through the shared connection into phiward's own extractor, a fil
 installed package (`phiward/tar_extract.py`, run by path with phiward's Python), in the gateway
 profile. It writes only inside protected roots, reads no credential and has no network at all.
 Every pull sends everything named (no resume); files that exist in the protected folder are
-kept, never replaced. What the remote sends lands inside the protected
+kept, never replaced. The destination is a folder, but one file with a destination that ends in its own name (`copy cluster:/work/results.tsv
+~/data/patients/results.tsv`) lands under that name, unless a folder has it. Under another name (`count1.tsv`) it lands in a folder of that name. What the remote sends lands inside the protected
 folder: plain files and folders only; links and special files are skipped. A file or folder
 that cannot be made or written in full there (no permission, no space) fails the pull. A
 partly written file is removed, and the rest is still written. A stream that ends early (a

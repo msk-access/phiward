@@ -6,7 +6,7 @@ It builds two things from the phiward config:
   Python with `-I -m phiward ...` are its arguments (exec form; no inline code);
 - the same hook on the replies of Grep, Glob and MCP tools (PostToolUse): identifiers are masked;
 - the UserPromptSubmit hook (`phiward prompt-scan claude`, `onFailure: "block"`): a prompt that
-  holds an identifier or a path below a protected root is not sent;
+  holds an identifier is not sent;
 - with --user, `env.CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1"`: an `@path` mention is then a Read
   the hook sees (Claude Code v2.1.299+ reads it; it ignores it in a project's settings);
 - the sandbox block: `enabled: true`, `allowUnsandboxedCommands: false`;
@@ -1708,8 +1708,8 @@ def prepare(argv: List[str]) -> "Prepared | int":
     notes = [
         "Claude Code 2.1.295 or newer is needed for onFailure.",
         "The UserPromptSubmit entry checks each prompt before it is sent: a prompt that holds a "
-        "match of your packs or [sanitize] patterns, or a path below a protected root, is not "
-        "sent. Other prompt hooks run beside it (doctor warns).",
+        "match of your packs or [sanitize] patterns, or the name of a protected file that may be an "
+        "ID, is not sent. Other prompt hooks run beside it (doctor warns).",
         "Strong form: put the same settings in managed settings. A repository can set "
         "\"disableAllHooks\": true, or add sandbox.excludedCommands, unless managed settings "
         "set allowUnsandboxedCommands to false.",

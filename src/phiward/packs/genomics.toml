@@ -37,8 +37,9 @@ identifiers = [
 ]
 
 positions = [
-  # chr1:123, 12:123456, chr2:1,234,567-1,300,000
-  '\b(?:[Cc]hr(?:\d{1,2}|[XYM]|MT)|\d{1,2}|X|Y|MT)\s*:\s*\d[\d,]*(?:\s*-\s*\d[\d,]*)? => <LOCUS>',
+  # chr1:123, 12:123456, chr2:1,234,567-1,300,000; with no `chr`, three digits or more, so that an exit code (1:0) and a
+  # time (12:46, 00:12:31, 00:12:31,250) stay
+  '\b(?:(?:[Cc]hr(?:\d{1,2}|[XYM]|MT)|X|Y|MT)\s*:\s*|(?!(?<=\d\d:)\d\d:\d\d,\d{3}\b)\d{1,2}\s*:\s*(?=\d{3}|\d{1,2},\d{3}\b))\d[\d,]*(?:\s*-\s*\d[\d,]*)? => <LOCUS>',
   # chrX 12345
   '\b(?:[Cc]hr(?:\d{1,2}|[XYM]|MT)|X|Y|MT)[\t ]+\d{3,} => <LOCUS>',
   # 1_1234_A_C and chr7-55249071-C-T style variant IDs
