@@ -15,7 +15,7 @@ def _plain(text: str) -> str:
 
 MESSAGES = {
     "hook, a file with an identifier": filecheck.NOT_OPENED.split(". ")[0],
-    "hook, a plain grep": filecheck.GREP.split(". ")[1],
+    "hook, a plain grep": filecheck.PIPE.split(". ")[1],
     "launch, no protected paths": wholetool.NO_PATHS,
     "launch, a wrapper": wholetool.CLAUDE_STEP,
     "launch, `--` on Linux": wholetool.DASH_DASH,

@@ -63,6 +63,7 @@ ORDINARY = [
     "review MR #12345 and MR# 1234", "clone mail:git@host.org:a/b.git", "ssn = row[3]", "pt_name: str",
     "accession NM_000546.6 and GSE99-hg38", "TCGA-02-0001 is public", "CVE-2021-44228",
     '{"full_name": "FAKEORG/made-up-repo", "private": false}',  # of a GitHub repository
+    '{"first": 1, "last": "10"}', '{"first": "step one"}', "first: Monday", 'fname = "Data"', "fname: Path",
 ]
 
 
@@ -105,7 +106,8 @@ def test_pack_ids_and_user_patterns_block(place):
                                  "call +1 212 555 0143")],
     *[(t, "<NAME>") for t in ("Patient: JANE EXAMPLE", "Patient Name: EXAMPLE, JANE", '{"last_name": "EXAMPLE"}',
                               'df["last_name"] == "Example"', "**Patient:** Jane Example", "lastName: Example",
-                              "pt name: Omar Sampleton", "pt_name=SAMPLETON")],
+                              "pt name: Omar Sampleton", "pt_name=SAMPLETON", '{"first": "Jane"}', '{\n  "last": "EXAMPLE"\n}',
+                              "{'fname': 'Jane'}", '{\\"first\\":\\"Jane\\"}')],
     # a cell under a header that is such a label
     ("why does this fail?\nmrn,assay\n99900012,IM6", "<MRNID>"),
     ("n\tlast_name\n2\tExample", "<NAME>"),

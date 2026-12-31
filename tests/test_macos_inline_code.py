@@ -43,7 +43,7 @@ ALLOWED = {
     # repositories that also run on Linux (its clean-up of the variables, CLEAN_ENV, with it)
     ("src/phiward/remote.py", "receive_script", "sh -c"): EXCEPTION,
     ("src/phiward/run.py", "_remote_argv", "sh -c"): EXCEPTION,  # the watchdog, REMOTE_WATCH
-    ("src/phiward/remotenames.py", "_listed", "sh -c"): EXCEPTION,  # lists the names there
+    ("src/phiward/remotenames.py", "_ask", "sh -c"): EXCEPTION,  # lists names and reads header lines there
     ("src/phiward/install.py", "PROJECT_HOOK", "sh -c"): EXCEPTION,
     ("src/phiward/install.py", "PROJECT_PROMPT_HOOK", "sh -c"): EXCEPTION,  # the same form as PROJECT_HOOK
     ("src/phiward/install.py", "PROJECT_NOTE", "sh -c"): EXCEPTION,

@@ -146,12 +146,16 @@ the detail rules, positions, names and entries (`Sanitizer.from_config(identifie
 and refuses the prompt when the sanitizer would change a line of it, or the absolute form of a
 path-like word in it.
 
-Before Read, Edit, Write, NotebookEdit and a plain `grep` of one file, `hook claude` reads that file itself
-and refuses the call when a line of it holds an identifier (`filecheck.py`), under `launch` too.
+Before Read, Edit, Write, NotebookEdit and a plain shell command that makes Claude Code keep its file (`grep`,
+`head`, `tail`, `sed -n`, a long `cat`), `hook claude` reads that file itself and refuses the call when a line of it
+holds an identifier (`filecheck.py`), under `launch` too. `tablefiles.py` reads the header line of the table files
+that a command names or makes, for the rows printed without it.
 
 After a call of Grep, Glob or an MCP tool, `hook claude` gets the reply (`PostToolUse`) and answers with
 the masked one (`replymask.py`), under `launch` too. It uses the masks of the shell's output
-(`sanitize.text_sanitizer`). `hook claude` and the fast hook refuse any other event; the `--failed` hook answers
+(`sanitize.text_sanitizer`). For an error, Claude Code takes no answer of a hook: a hooks module
+(`data/mcp-errors.js`, a copy in `plugin/hooks/`) runs `hook claude` on it, in a plugin that `replymod.py` writes.
+`hook claude` and the fast hook refuse any other event; the `--failed` hook answers
 `PostToolUseFailure` only, and is silent for any other event.
 
 ## One gateway request

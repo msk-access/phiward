@@ -100,7 +100,7 @@ phiward launch --tool claude
   `onFailure: "block"`. A third hook runs after a call the kernel refused
   (`PostToolUseFailure`): it only adds the step for a file that runs later, so it has no
   `onFailure`. A fourth masks what the Grep, Glob and MCP tools give back (`PostToolUse`); Claude Code
-  ignores `onFailure` there. So `launch --tool claude` refuses, on macOS and Linux, a Claude Code
+  ignores `onFailure` there. A small plugin in the session's config folder does the same for their errors. So `launch --tool claude` refuses, on macOS and Linux, a Claude Code
   older than 2.1.295, which would not honour them. It never starts a program inside the
   project or the session's folders to learn the version. It asks the native binary
   `TOOL --version`, from `/`. It never starts a script (the npm build): the script's

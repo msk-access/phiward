@@ -22,7 +22,7 @@ import signal
 import sys
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from phiward import inventory
+from phiward import inventory, tablefiles
 
 PREFIX = "CLAUDE_CODE_SHELL_PREFIX"
 MAX_LINE = 1 << 20  # bytes; a longer line is withheld, not held in memory
@@ -128,14 +128,16 @@ class _Out:
     """One output of the command: what it writes to the pipe `r` is masked by line and goes to
     the file descriptor `fd`."""
 
-    def __init__(self, r: int, fd: int, san: "object"):
+    def __init__(self, r: int, fd: int, san: "object", files: "Optional[tablefiles.Files]" = None):
         from phiward import sanitize
-        self.r, self.fd, self.buf, self.long = r, fd, b"", False
-        self.lines = sanitize.Lines(sanitize.TextTable(san))  # type: ignore[arg-type]
+        self.r, self.fd, self.buf, self.long, self.files = r, fd, b"", False, files
+        self.lines = sanitize.Lines(sanitize.TextTable(san, files=files))  # type: ignore[arg-type]
 
     def read(self) -> bool:
         """Take what is there; False at the end of the output."""
         data = os.read(self.r, 1 << 16)
+        if self.files:
+            self.files.again()  # a file that these lines come from was there before them
         lines = _LINE_ENDS.split(self.buf + data)
         self.buf = lines.pop()
         out = b"".join(map(self.shown, lines))
@@ -205,7 +207,7 @@ def _while_read(outs: List[_Out], step: Callable[[], object]) -> None:
         del outs[:]
 
 
-def _run(command: str, san: "object") -> int:
+def _run(command: str, san: "object", files: "tablefiles.Files") -> int:
     shell = os.environ.get("CLAUDE_CODE_SHELL") or "/bin/bash"
     one = os.fstat(1)[:3] == os.fstat(2)[:3]  # both go to one place: one pipe keeps their order
     pipes = [os.pipe() for _ in ([1] if one else [1, 2])]
@@ -227,7 +229,7 @@ def _run(command: str, san: "object") -> int:
         os.close(w)
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, lambda n, _f: os.kill(pid, n))
-    outs = [_Out(r, fd, san) for (r, _w), fd in zip(pipes, (1, 2))]
+    outs = [_Out(r, fd, san, files) for (r, _w), fd in zip(pipes, (1, 2))]
     status = None
     while status is None:
         _while_read(outs, lambda: _pump(outs, ended))
@@ -281,9 +283,10 @@ def main(argv: List[str]) -> int:
         from phiward import config, sanitize
         cfg = config.load(os.getcwd())
         san = sanitize.text_sanitizer(cfg)
+        files = tablefiles.Files(tablefiles.words(argv[3]), os.getcwd())  # before the command changes them
     except Exception as exc:  # noqa: BLE001 - fail closed on anything
         print("phiward: this command did not run: what it prints could not be checked for "
               f"identifiers ({type(exc).__name__}). The operator runs `phiward doctor` in a "
               "terminal.", file=sys.stderr)
         return 3
-    return _run(argv[3], san)
+    return _run(argv[3], san, files)

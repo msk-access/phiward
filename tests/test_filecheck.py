@@ -66,15 +66,37 @@ def test_other_files_open_as_before(opens, tree):
 
 
 @pytest.mark.parametrize("command,refused", [
-    # Claude Code keeps the file that a plain grep names, and can send it again as it is
+    # Claude Code keeps the file that a plain command reads when it finds its own lines in the output, or does not
+    # look (a grep, an output of over 30,000 characters), and can send it again as it is: measured with 2.1.327
     ("grep -n case notes.md", True), ("rg case ./notes.md", True), ("\\grep 'a|case' notes.md", True), ("X=1 egrep -i case 'notes.md'", True),
+    ("# where's it\ngrep -n case notes.md", True), ("grep -n case notes.md;", True), ("grep -n '# case' notes.md  # it\n", True),
+    ("sed -n '1,20p' late.md", True), ("sed -n 4p late.md", True), ("head -20 late.md", True), ("head late.md", True), ("tail -n 3 late.md", True),
+    ("echo part; sed -n '1,9p' late.md", True), ("head -3 clean.md && head --lines=9 late.md", True), ("cat run.log", True), ("cat -n run.log", True),
     ("grep -n case notes.md | cat", False), ("grep -n case clean.md", False), ("cat -n notes.md", False),
-    ("cd src && grep -n case ../notes.md", False), ("grep -rn case .", False)])
-def test_a_plain_grep_of_such_a_file_is_sent_through_a_pipe(opens, tree, command, refused):
-    (tree / "repo" / "notes.md").write_text(MRN)
-    (tree / "repo" / "clean.md").write_text("a case\n")
+    ("cd src && grep -n case ../notes.md", False), ("grep -rn case .", False), ("head -50 late.md", False), ("tail -7 late.md", False),
+    ("sed -n '1,80p' late.md", False), ("head -20 late.md | cat", False), ("cat late.md", False), ("cat run.log | cat", False),
+    ("ls; sed -n '1,20p' late.md", False), ("cd . && head late.md", False), ("sed -i 's/a/b/' late.md", False), ("head big.log", False),
+    ("tail -n 1 rows.csv", False), ("grep -n Sampleton rows.csv", True)])  # a row without its header is masked too
+def test_a_plain_command_that_makes_claude_code_keep_such_a_file_needs_a_pipe(opens, tree, command, refused):
+    long = "step 1 done\n" * 3000
+    for name, text in {"notes.md": MRN, "clean.md": "a case\n" + long, "late.md": "a note\n" * 40 + MRN + "end\n" * 5, "run.log": long + MRN,
+                       "big.log": "a note\n" * 40 + MRN, "rows.csv": "last_name,n\nExample,1\nSampleton,2\n"}.items():
+        (tree / "repo" / name).write_text(text)
+    os.truncate(tree / "repo" / "big.log", 11 << 20)  # Claude Code keeps no file of over 10 MiB
     why = opens("Bash", command)
     assert bool(why) == refused and ("| cat" in why) == refused
+
+
+def test_a_notebook_with_a_large_figure_opens(opens, tree):
+    f = tree / "repo" / "plot.ipynb"
+    out = {"data": {"image/png": "iVBORw0KGgo" * 120_000 + "=\n", "text/plain": ["<Figure>"]}, "output_type": "display_data"}
+    cell = {"cell_type": "code", "outputs": [out], "source": ["plt.plot(x)"]}
+    f.write_text(json.dumps({"cells": [cell]}, indent=1))
+    assert not opens("Read", f) and not opens("NotebookEdit", f)
+    f.write_text(json.dumps({"cells": [cell, {"source": ["# MRN: 99900012"]}]}, indent=1))
+    assert "<MRNID>" in opens("Read", f)
+    f.write_text(json.dumps({"a": "x y " * 300_000}))
+    assert "longer than 1 MiB" in opens("Read", f)
 
 
 @pytest.mark.parametrize("why", ["config", "time", "size"])

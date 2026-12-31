@@ -5,14 +5,15 @@ the reply (`updatedToolOutput`), in the same shape. The rules are those of the s
 (`sanitize.text_sanitizer`). A text inside a JSON reply is read by its own lines: a tool that returns
 a text gives `{"result": "<the text>"}`. When the reply cannot be checked, a note takes its place.
 
-Not covered, as Claude Code lets no hook change it: a reply that is an error (PostToolUseFailure).
-When the hook itself is stopped or runs out of its time, Claude Code sends the reply as it was: so
+Claude Code lets no hook of a settings file change a reply that is an error: a small plugin runs the same
+hook on it (`replymod`). When the hook itself is stopped or runs out of its time, Claude Code sends the reply as it was: so
 the masking has a shorter time of its own, also inside one long line."""
 
 import json
+import os
 import re
 import signal
-from typing import Any, Callable, Dict, TextIO
+from typing import Any, Callable, Dict, List, TextIO
 
 SECONDS = 7.0  # of the hook's 10
 NOT_SHOWN = ("[phiward: this reply could not be checked for identifiers, so it is not shown. The operator runs "
@@ -42,8 +43,15 @@ def _each(value: Any, shown: Callable[[str], str]) -> Any:
 
 
 def _masked(payload: Dict[str, Any]) -> Any:
-    from phiward import config, inventory, sanitize, shellmask
-    san = sanitize.text_sanitizer(config.load(payload["cwd"]))
+    from phiward import config, inventory, sanitize, shellmask, tablefiles
+    cwd = payload.get("cwd") or os.getcwd()
+    san = sanitize.text_sanitizer(config.load(cwd))
+    inp: Any = payload.get("tool_input")
+    said: List[str] = []
+    if payload.get("tool_name") in ("Grep", "Glob"):  # its patterns may name each file of the project
+        inp = inp.get("path") if isinstance(inp, dict) else None
+    _each(inp, lambda text: said.extend((text, *tablefiles.words(text))) or text)
+    files = tablefiles.Files([w for w in said if len(w) < 4096], cwd)
 
     def inside(m: "re.Match[str]") -> str:
         text = json.loads(m.group())
@@ -58,7 +66,7 @@ def _masked(payload: Dict[str, Any]) -> Any:
                 pass
             else:
                 text = _JSON_TEXT.sub(inside, text)
-        lines, out = sanitize.Lines(sanitize.TextTable(san)), []
+        lines, out = sanitize.Lines(sanitize.TextTable(san, files=files)), []
         for line in re.split(r"(?<=\n)", text):
             body = line.rstrip("\r\n")
             out += lines.feed(body, line) if len(body) <= shellmask.MAX_LINE else \

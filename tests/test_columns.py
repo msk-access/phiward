@@ -654,6 +654,12 @@ CLINICAL_TABLES = [  # (as printed, as shown)
     ("assay\tlast_name\tvaf\nIM6\tExample\t0.31\n", "assay\tlast_name\tvaf\nIM6\t<NAME>\t0.31\n"),
     ("Patient Name,DOB\nJane Example,1950-01-02\n", "Patient Name,DOB\n<NAME>,<DATE>\n"),
     ("phone,n\n2125550143,2\n", "phone,n\n<NUM>,2\n"),
+    # short headers of names: `first` and `last` when both are there
+    ("id,first,last,n\n7,Jane,Example,2\n", "id,first,last,n\n7,<NAME>,<NAME>,2\n"),
+    ("   first       last  n\n0   Jane    Example  2\n1   Omar  Sampleton  1\n",
+     "   first       last  n\n0   <NAME>    <NAME>  2\n1   <NAME>  <NAME>  1\n"),
+    ("fname\tn\nJane\t2\nreports/a.pdf\t3\n", "fname\tn\n<NAME>\t2\nreports/a.pdf\t3\n"),
+    ("first,n\nExample,2\n", "first,n\nExample,2\n"),
     # as `df.to_csv()` writes it: a first column with no header, and a cell with a comma in quotes
     (',patient_name,n\n0,"Example, Jane",2\n', ',patient_name,n\n0,"<NAME>",2\n'),
     # as pandas prints it: an index before the first column, cells apart by two spaces or more

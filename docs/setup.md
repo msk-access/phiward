@@ -670,7 +670,7 @@ none, `setup` offers to tie them to the first one.
    ~ includeGitInstructions off: Claude Code sends no git status at the start
    ~ env: CLAUDE_CODE_SHELL set, CLAUDE_CODE_DISABLE_FILE_MENTIONS set, CLAUDE_CODE_SHELL_PREFIX set
    ! env.CLAUDE_CODE_SHELL was 'zsh'; it becomes '/bin/bash' (the hook reads commands as bash)
-   It also writes the file for `claude --settings` and phiward's state folders.
+   It also writes the file for `claude --settings`, phiward's state folders, and a small plugin that masks the errors of MCP servers (skills/phiward-errors).
    Write these changes? (? shows the full diff) [y/N]
    ```
 
@@ -794,7 +794,9 @@ The block has six parts.
    user config's packs or `[sanitize]` keys, or a path below a protected root. The message names the kind, never
    the value. What it does not see: [threat-model.md](threat-model.md#known-prompt-scan).
 4. A `PostToolUse` hook (the first hook's command) for the Grep, Glob and MCP tools. It masks identifiers in
-   what they give back ([configuration.md](configuration.md#what-shell-commands-print)).
+   what they give back ([configuration.md](configuration.md#what-shell-commands-print)). No hook of a settings file can
+   change an error of these tools. So `--write` also puts a small plugin beside the settings file,
+   `skills/phiward-errors`, which runs the same command on errors.
 5. `permissions.deny`: `Read(...)` and `Edit(...)` rules for every protected root and every entry
    of the hidden list (credentials, tickets, histories), and `Edit(...)` rules for phiward's own
    files and folders (`~/.phiward`, `~/claude-env`) and for Claude Code's own install
@@ -1220,7 +1222,8 @@ and aliases, write `phiward`.
    the backup, if there is one, is beside each `settings.json`. A hook left in one refuses every
    tool call there once phiward is gone, and with `env.CLAUDE_CODE_SHELL_PREFIX` left in one, every
    shell command fails. With `includeGitInstructions: false` left in one, Claude Code sends no git
-   status when a session starts.
+   status when a session starts. Delete the folder `skills/phiward-errors` beside each `settings.json` too: left
+   there, it hides the text of each error that an MCP server gives back.
 3. Stop the broker. If it runs as a login service: `launchctl bootout gui/$(id -u)
    ~/Library/LaunchAgents/org.phiward.broker.plist` and remove that file (macOS), or
    `systemctl --user disable --now phiward-broker.service` and remove the unit (Linux).
@@ -1228,8 +1231,8 @@ and aliases, write `phiward`.
    hooks (`pre-commit` and `pre-push` in the folder that `git rev-parse --git-path hooks` prints;
    while they are there without phiward, they refuse every commit and push). Delete only a file
    that holds the line `# phiward managed hook`: another one is your own. Remove also the
-   phiward section of `AGENTS.md`, and the phiward entries of `.claude/settings.json` and
-   `.claude/settings.local.json`.
+   phiward section of `AGENTS.md`, the phiward entries of `.claude/settings.json` and
+   `.claude/settings.local.json`, and the folder `.claude/skills/phiward-errors`.
 5. Uninstall: `uv tool uninstall phiward` (or `pipx uninstall phiward`), and the plugin if you
    added it (`/plugin uninstall phiward`).
 6. Remove `~/.config/phiward`, `~/.phiward`, `~/.cache/phiward`, `~/.phiward-spool` and the

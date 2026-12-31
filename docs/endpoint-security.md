@@ -34,6 +34,8 @@ All of it is in the user's home folder, written by the user's own account:
   inside one folder per running broker, removed when the broker stops.
 - **The user config** `~/.config/phiward/config.toml`, and `~/.config/phiward/claude-settings.json`.
 - **Claude Code's settings** `~/.claude/settings.json`: the hook entries and the sandbox settings.
+  Beside it, `~/.claude/skills/phiward-errors/`: a small Claude Code plugin (one JavaScript file and two JSON
+  files). Claude Code loads it itself; it starts the first H1 command below for an error of an MCP server.
 - **The login service** `~/Library/LaunchAgents/org.phiward.broker.plist`, if the user sets it up,
   and its log `~/Library/Logs/phiward/broker.log`.
 - **The decision log** `~/Library/Logs/phiward/decisions.jsonl`: one line for each refusal
@@ -107,6 +109,9 @@ DEST`; a dry run runs `/usr/bin/true`; a git hook that 0.2.0b3 or older wrote, w
 on `PATH`, runs `python3 -m phiward git-hook NAME`; `phiward run --remote` runs `/usr/bin/sandbox-exec -f <profile>
 /usr/bin/ssh ... HOST -- WORDS` (the C3 or C8 ssh words; without the shared connection, with
 `-o StdinNull=no` after `-T` on OpenSSH 8.7 and later), where WORDS are the agent's own, quoted for the remote shell.
+Before such a run, phiward's own reads on the host have the same form, with `sh -c SCRIPT sh PATHS` as the words:
+one lists the names below the `[remote]` roots (`SCRIPT` in `remotenames.py`), one reads the first lines of the
+files that the command names (`HEADS` there). Both are fixed code that writes nothing.
 
 G1 and L1 match any command under any file in `~/.phiward/profiles`. The account that runs
 phiward can write that folder, so a process of that account could start `sandbox-exec` there

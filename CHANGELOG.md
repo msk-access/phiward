@@ -17,6 +17,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   that pandas, polars, R, psql and sqlite3 print, HTML tables (a notebook file holds one for each table
   it shows), one pandas column alone, several columns below one header (`agg`, `pivot`), and a label
   beside its values (`df.T`, `df.to_dict("list")`, R's `str()`).
+- A table row that a command prints without its header line (`tail cohort.csv`, `grep -n`, `sed -n`, the Grep
+  tool) is read under the header of its file, in the shell, the gateway (on a cluster too) and the answers of
+  the Grep tool and of MCP tools whose call names the file.
 - `[sanitize] mrn_digits` (user config): how many digits your site's MRNs have. A prompt with such
   a number alone on a line or in a table cell is stopped; a genome position is not.
 - A pack rule may name a group `masked_part`: only that part is replaced.
@@ -26,23 +29,34 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - **A prompt with a name of such a list, or with the name of a file or folder under a protected
   root, is stopped** when the name is long enough and not an everyday one. The names are kept as
   salted digests in `~/.phiward/names`, made when a session starts.
+- **With your own table of patients as a `names_from` list, its MRNs, birth dates and names are masked
+  with no label near them** (`df["mrn"].tolist()`, an R vector, the names that `table()` counts), and a prompt
+  with one is stopped. A first or a last name counts beside another one, or on three lines in a row
+  (docs/configuration.md). Numbers in a list were left out before. The table may be split by tabs, commas, `|` or
+  `;`; `doctor` warns when it can read no value of an MRN or birth date column.
+- A name after the quoted keys `first`, `last` and `fname` (`{"first": "Jane"}`) is masked, and so are the
+  cells under the headers `fname`, and `first` and `last` in one table.
 
 ### Changed
 
 - **The output of `phiward run --remote` is masked for names printed without their path** (`ls`, a
   job's name in `squeue`), as `<ENTRY>`. The broker lists the names under the host's `[remote] roots`
   over the shared connection, for 45 seconds at most, and keeps them in its memory. A run whose
-  names cannot be listed is refused; one whose listing was cut short says so (docs/hpc.md).
+  names cannot be listed is refused; one whose listing was cut short, or that names a folder it cannot read, says
+  so (docs/hpc.md). A job's name that `squeue` or `sacct` cut to its column is masked too.
 - **What a session's shell commands print is masked**: an MRN, a name or an ID in a project file, a
   job log or a traceback shows as `<MRNID>`, `<NAME>` and so on. `install` sets
   `env.CLAUDE_CODE_SHELL_PREFIX` for it (docs/configuration.md). Run `phiward install claude --user
   --write` again.
 - **The Read and Edit tools do not open a project file that holds an identifier**: Claude Code keeps a file it
   opened, and can send it later as it is. The refusal names the line and the kind, and points to the
-  shell (`cat -n`), where the file is masked. The same goes for Write on such a file and for a plain `grep` of one
-  file (add `| cat`). `[sanitize] scan_allow` spares files of made-up values.
+  shell (`cat -n FILE | cat`), where the file is masked. The same goes for Write on such a file, and for a plain
+  `grep`, `head`, `tail`, `sed -n` or long `cat` of one (add `| cat`). `[sanitize] scan_allow` spares files of made-up
+  values.
 - **What the Grep and Glob tools and MCP servers give back is masked** by the same rules (a `PostToolUse`
-  hook; `install`, `launch` and the plugin have it). An MCP reply that is an error cannot be changed.
+  hook; `install`, `launch` and the plugin have it). Their errors, which no hook of a settings file can
+  change, are masked by a small Claude Code plugin that `install` writes beside the settings
+  (`skills/phiward-errors`); `launch` and phiward's plugin have it too.
 - **The hook refuses programs that submit a cluster job (`sbatch`, `srun`, `qsub`, ...) while
   `sandbox.excludedCommands` is not empty.** A job runs with no sandbox and its log lands in the
   project. Submit it in your own terminal (docs/refusals.md).

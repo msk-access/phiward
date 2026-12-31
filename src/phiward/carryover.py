@@ -1182,6 +1182,9 @@ class Store:
             else:
                 settings.pop(self.spec.memory_setting, None)
             _write_json(os.path.join(config, SETTINGS), settings)
+            if edit is not None:  # the launcher's hook on replies: the plugin for error replies
+                from phiward import replymod
+                replymod.write(config, settings)
         main_json = _read_json(os.path.join(config, self.spec.json_main)) if self.spec.json_main else None
         built_json = {}
         for n in os.listdir(config):

@@ -1289,6 +1289,8 @@ def write_others(pv: Preview) -> int:
             c = 3
         elif not c and after != current:
             c = _put(t, before_text, _text(after))
+        elif not c:
+            _write_files(t, after)
         if c:
             print(f"install: {t} was not written; run "
                   "`(cd ~ && phiward install claude --user --write)` to write it.")
@@ -1395,7 +1397,7 @@ def _put(target: str, before_text: str, after_text: str) -> int:
         # leaves the backup as it is
         if seen and (not before_text or safeio.snapshot(target) != seen):
             raise safeio.Changed(f"{target} changed since it was read")
-        _write_launcher(json.loads(after_text))  # first: a setting that names a missing file stops the shell
+        _write_files(target, json.loads(after_text))  # first: a setting that names a missing file stops the shell
         said = _keep_original(target, before_text)
         # a private file stays private: its own bits, never more than 0644
         mode = stat.S_IMODE(os.lstat(target).st_mode) & 0o644 if seen is not None else 0o644
@@ -1411,11 +1413,18 @@ def _put(target: str, before_text: str, after_text: str) -> int:
     return 0
 
 
-def _write_launcher(settings: Dict[str, Any]) -> None:
-    """Write the file that masks what shell commands print, when these settings name it."""
-    from phiward import shellmask
+def _write_files(target: str, settings: Dict[str, Any]) -> None:
+    """Write what these settings (the file `target`) need beside them: the file that masks what
+    shell commands print, when they name it, and the plugin that masks error replies. Without the
+    plugin all else works, so one that cannot be written is said and stops nothing."""
+    from phiward import replymod, shellmask
     if (settings.get("env") or {}).get(shellmask.PREFIX) == shellmask.launcher_path():
         shellmask.write_launcher()
+    try:
+        replymod.write(os.path.dirname(target), settings)
+    except OSError as exc:
+        print(f"install: the error replies of MCP servers are not masked: phiward's small plugin "
+              f"cannot be written ({exc})", file=sys.stderr)
 
 
 def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str]) -> int:
@@ -1428,7 +1437,7 @@ def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str])
         return 3
     after_text = _text(after)
     if after_text == before_text or after == current:
-        _write_launcher(after)
+        _write_files(target, after)
         print(f"{target} already has the phiward wiring.")
         return 0
     notes = notes + _env_notes(current, after) + _network_notes(current, after)
@@ -1525,7 +1534,9 @@ Options:
                wait on a prompt is refused). Defence in depth around the project
   --write      merge the wiring into the settings file, show the difference, and write it
                after a yes on a terminal. The file from before phiward is kept as
-               .phiward.bak; a later install does not replace it with a wired file.
+               .phiward.bak; a later install does not replace it with a wired file. It also
+               writes a small Claude Code plugin beside the settings file
+               (skills/phiward-errors), which masks the error replies of MCP servers
   --yes        with --write: write without the question
   --json       print the user wiring as one JSON object and change nothing: for an Agent SDK
                app (its `settings` option) or `claude -p --settings FILE`, so the session is
@@ -1682,6 +1693,7 @@ def prepare(argv: List[str]) -> "Prepared | int":
               f"{claude_settings.version_text(claude_settings.VERSION_BLOCK_READS)} or newer "
               "(`claude --version` gave none or older)", file=sys.stderr)
         return 2
+    from phiward import replymod
     want = wiring(cfg, project, cwd, version, block_reads)
     if block_reads and "denyInsteadOfPrompting" not in want["permissions"]:
         print("Note: permissions.denyInsteadOfPrompting needs Claude Code "
@@ -1695,6 +1707,8 @@ def prepare(argv: List[str]) -> "Prepared | int":
         "Strong form: put the same settings in managed settings. A repository can set "
         "\"disableAllHooks\": true, or add sandbox.excludedCommands, unless managed settings "
         "set allowUnsandboxedCommands to false.",
+        f"--write also puts a small plugin beside the settings file, skills/{replymod.NAME}: it masks the "
+        "error replies of MCP servers, which no hook of a settings file can change.",
     ]
     notes.append("sandbox.excludedCommands must be empty, and sandbox.network.allowAllUnixSockets "
                  "off and allowUnixSockets empty, for the shell to count as confined (with an "

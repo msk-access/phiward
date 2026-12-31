@@ -48,7 +48,7 @@ version = {attr = "phiward.__version__"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-phiward = ["packs/*.toml", "data/*.md", "data/*.sh", "data/*.awk"]
+phiward = ["packs/*.toml", "data/*.md", "data/*.sh", "data/*.awk", "data/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

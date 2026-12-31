@@ -23,8 +23,9 @@ phiward also uses these places. You do not configure them in a file.
 | `~/.phiward-spool` (or `$PHIWARD_SPOOL`) | requests from clients to the broker | write requests (it must) |
 | `~/.phiward/status/` | the brokers' status files, one per spool and host: each broker's phiward version, and the config, cache folder, roots and patterns it uses. (`~/.phiward/broker.json` is an older broker's, read only while it runs) | not write it |
 | `~/.phiward/profiles` | macOS: the gateway's kernel profile for each request, one file (mode 0600) that `sandbox-exec -f` reads, removed when the request ends; files left for over a day are removed when the broker starts. The folder is made 0700; a request is refused when `~/.phiward` is a link, another account's, or writable by other accounts | not read or write it |
-| `~/.phiward/names` | the names a prompt is checked for (those of `names_from` and of the entries under the roots), as salted digests, never as text: one file for each set of roots and lists, made anew when a session starts | not write it |
+| `~/.phiward/names` | what a prompt and a session's output are checked for (the names, MRNs and birth dates of `names_from`, and the names of the entries under the roots), as salted digests, never as text: one file for each set of roots and lists, made anew when a session starts | not write it |
 | `~/.phiward/bin/mask-output` | the file Claude Code starts each shell command through, so that [what it prints is masked](#what-shell-commands-print) | not write it |
+| `~/.claude/skills/phiward-errors` | the small Claude Code plugin that [masks the errors of MCP servers](#what-shell-commands-print); one beside each settings file that `install` writes | not write it without your yes |
 | `~/.phiward/held` | for each session, whether its prompts are held for an [instruction file](daily-use.md#an-instruction-file-that-holds-an-identifier); the file's path, the line and the kind, never the value | not write it |
 | `~/.phiward/backups/keys` | the keys of `phiward pseudonymize` (ID, a tab, the code), mode 0700; made on first use inside `~/.phiward/backups`, which install makes | not read or write it |
 
@@ -44,7 +45,7 @@ what a repo config may do with it. Each key links to its section below.
 | [`[protected_paths] unresolved`](#protected_paths) | one of `"allow"`, `"ask"`, `"deny"` | `"deny"` | only stricter | What the hook's text check does with a variable it cannot see. |
 | [`[protected_paths] snapshot_names`](#protected_paths) | list of folder names | none (the usual names are always found) | adds | More names of snapshot folders, which are protected too. |
 | [`[sanitize] packs`](#sanitize) | list | `["genomics"]` | adds built-in names to the user's list or to the default, never replacing it; pack files are ignored | The pattern packs that mask output, beside the `clinical` pack, which is always on. |
-| [`[sanitize] names_from`](#sanitize) | list of files | none | ignored | Lists of names or IDs, or index files with paths: masked as `<NAME>`, and a prompt with such a name is not sent. Keep them inside a protected root. |
+| [`[sanitize] names_from`](#sanitize) | list of files | none | ignored | Your own table of patients, lists of names or IDs, or index files with paths: what they hold is masked, also with no label near it, and a prompt with it is not sent. Keep them inside a protected root. |
 | [`[sanitize] patterns`](#sanitize) | list | none | ignored | Extra rules, each `REGEX => <PLACEHOLDER>`. |
 | [`[sanitize] subjects`](#sanitize) | text: only `"none"` | not set | ignored | Your record that the data holds no subject or sample IDs beyond the names under the roots. |
 | [`[sanitize] inventory_limit`](#sanitize) | whole number | 200000 | only lower | The most entries under the roots. With more, the sanitizer stops (fails closed). |
@@ -225,10 +226,28 @@ listed in the
     letter and 8 characters, or 6 with three digits. When the first line is a header (`mrn`,
     `patient_name`) with a column for people's names, only such columns and those of IDs are read.
     Without a header every cell counts: the words of another column (`Kappa Clinic`) are masked too,
-    so keep the header. Bare numbers are left out.
+    so keep the header.
   - **An index file's line:** in each tab-separated field that holds a `/`, every path part of 4
     or more characters, the part before its first dot, and its `-`/`_`/`.` pieces are masked as
     `<NAME>` (never a stop word or a bare number).
+
+  <a id="own-table"></a>**The values of your own table are masked with no label near them**
+  (`df["mrn"].tolist()`, an R vector, the names that `table()` counts), in output, in what the tools
+  give back and in a file that Read opens; a prompt with one is not sent. The best list is the table itself, with
+  its header (`mrn,first_name,last_name,dob`), its columns split by tabs, commas, `|` or `;`, as Excel, R, pandas and
+  psql write them. `doctor` warns when it can read no value of an MRN or birth date column. Of it count:
+  - a number of 6 to 12 digits below a header such as `mrn` or `patient_id` (without a header, in any
+    column), as `<MRNID>`; not a genome position (`chr7:99900012`) or a part of a decimal number;
+  - a full birth date, below a header such as `dob` or without one, as `<DATE>`, also in another
+    form (`01/02/1950`, `2 Jan 1950`, `02-JAN-50`), and with a midnight after it; not the time of a log line;
+  - a first or a last name with a capital letter, beside another one (only marks, digits or a middle
+    initial between them), or at the same place on three lines in a row. A line with such a name
+    waits for the two lines after it, at most one second;
+  - the first and the last name of one person, on two lines in a row or with a key between them
+    (`first='Jane', last='Example'`).
+
+  One first or last name alone stays, as many are ordinary words (`Grace period`): so do two lines
+  of last names of two people, and a name alone in small letters.
 
   A file must be a regular file, not a link. Keep these files inside a protected root: elsewhere the
   agent can read the list. `--names-from FILE` on `run` follows the same rules, and its file
@@ -312,7 +331,7 @@ itself gives away, in the gateway's output and in the prompt check:
 | It masks | Examples (made up) | Shown as |
 |---|---|---|
 | an MRN (5 to 12 digits; 7 or more after `MR#`) after its label | `MRN: 99900012`, `df["mrn"] == "99900012"`, `MR# 99900012` | `MRN: <MRNID>` |
-| a name in a name field | `Patient: Jane Example`, `last_name=EXAMPLE`, `full_name: Jane Example`, `EXAMPLE^JANE` | `Patient: <NAME>` |
+| a name in a name field | `Patient: Jane Example`, `last_name=EXAMPLE`, `full_name: Jane Example`, `{"first": "Jane", "last": "Example"}`, `EXAMPLE^JANE` | `Patient: <NAME>` |
 | a date after what it is the date of (birth, death, visit, admission, discharge) | `DOB: 1950-01-02`, `admitted on 2 Jan 1950` | `DOB: <DATE>` |
 | a phone number | `(212) 555-0143`, `+1 212 555 0143`, `phone: 2125550143` | `<PHONENO>` |
 | an e-mail address | `jane@example.org` | `<EMAILADDR>` |
@@ -330,16 +349,31 @@ A column header counts as the label of the cells below it: `1950-01-02` under `d
   and in R `t()`, `str()`, `glimpse()`, `summary()` and `dput()`;
 - one pandas column (`print(df["dob"])`). Its name comes last, so lines that may be its values wait
   for the line after them, at most one second (in `phiward sanitize`, for the next line);
-- the names that a merge, a repeated column and R's `read.csv()` give (`dob_x`, `dob.1`, `Date.of.Birth`).
+- the names that a merge, a repeated column and R's `read.csv()` give (`dob_x`, `dob.1`, `Date.of.Birth`);
+- the short headers `fname`, and `first` and `last` when a table has both.
 
 The same value again in the row, in a file name, is masked with it. A count such as `41` under
 `n_patients` stays. An empty line ends a table.
 
-**A value with no label near it is not masked:** `df["dob"].unique()`, `.tolist()`, `df.values`, an R
-vector, and names that are row names or that `table()` counts. Nor is a table split by `;`, nor a
-first name under `fname`, which mostly means a file name. In the
-gateway's output a number of five digits or more is masked there too. A name is masked when it is on a
-[`names_from`](#sanitize) list.
+<a id="rows-without-header"></a>**A row that a command prints without the header line** (`tail cohort.csv`,
+`grep TP53 cohort.csv`, `sed -n '81,160p' cohort.csv`) is masked too. phiward reads the first lines of each
+file that the command names (also one that the command itself makes), and of each file whose name stands before a
+line (`grep -rn`), and takes the header from there: one of the first ten lines. The tools of an MCP server are covered
+when the call names the file. A line of the same command with as many cells is read under that header too, so a word in
+another line can show as `<NAME>`. Files on a cluster are covered as well ([hpc.md](hpc.md#remote-names)). Not covered:
+- a file that a program opens without the command naming it, or that the command puts together (`{a,b}.csv`,
+  `$(cat list.txt)`, `for n in a b; do tail $n.csv; done`);
+- a command that picks columns (`awk '{print $1, $4}'`, `cut`), sets two files side by side (`paste`), puts another
+  sign between the columns (`tr , ';'`), or prints text before the row (`echo "row: $line"`);
+- a file whose columns are set apart by spaces only;
+- the files that phiward did not get to, when a pattern names thousands: it looks for at most two seconds.
+
+There, print the header line first: `(head -1 FILE; tail -5 FILE) | cat`.
+
+**A value with no label near it is masked only when it is in your own table:** `df["dob"].unique()`,
+`.tolist()`, `df.values`, an R vector, and names that are row names or that `table()` counts. Name
+that table in [`names_from`](#own-table). Without it, only the gateway masks some of these: a
+number of five digits or more. A table split by `;` is not read.
 
 It does not mask a name in free text, a name written in small letters, a date with no such label
 (turn on `dates`), an accession number in small letters with no label, or, in a prompt, ten digits in a row or
@@ -360,7 +394,7 @@ whether the sanitizer would change it; if so, the prompt is not sent. Seven grou
 - a path at or below a protected root or pattern (also `~/...`, `$HOME/...` and a relative path
   with a `/`, read from the session's folder; a root with a space in its path too), and below a
   `[remote] roots` entry;
-- a name of a `names_from` list: a person's name, or an ID with a digit;
+- what a `names_from` list holds: a person's name, an ID with a digit, an MRN, a birth date;
 - the name of a file or folder under a protected root, when no ordinary prompt would hold it: 8
   characters or more (6 with three digits) with a letter and a digit (`FAKE-PT-0001`,
   `visit3_kappa.csv`), or two or more capitalised words (`Example_Jane`). `README.md`,
@@ -717,13 +751,19 @@ a reply, a note takes its place.
 
 **The Read and Edit tools do not open a file that holds an identifier**, by the same rules: Claude Code keeps
 a file it opened, and can send it again later as it is. phiward's hook refuses the call and names the
-line and the kind, never the text. The agent then reads the file in the shell (`cat -n`), masked, and changes it there
-([refusals.md](refusals.md#files-that-hold-an-identifier)). The same goes for Write and
-NotebookEdit on a file that is there, and for a plain `grep` of one file, which goes through with `| cat` at its end. The files of
+line and the kind, never the text. The agent then reads the file in the shell (`cat -n FILE | cat`), masked, and changes
+it there ([refusals.md](refusals.md#files-that-hold-an-identifier)). The same goes for Write and
+NotebookEdit on a file that is there. Claude Code also keeps the file of some plain shell commands: a `grep` of one file,
+a `head`, `tail` or `sed -n` of a part with nothing to mask, and a `cat` of a long file. With an identifier anywhere in
+the file, such a command is refused too, and goes through with `| cat` at its end. The files of
 [`[sanitize] scan_allow`](#sanitize) are not checked, nor are images and PDFs. A file that takes more
 than 7 seconds to check is not opened.
 
-An MCP reply that is an error is not masked ([threat-model.md](threat-model.md#known-shell-output)).
+**An error that one of these tools gives back** is masked by a small Claude Code plugin, `phiward-errors`, since
+Claude Code lets no hook of a settings file change an error. `install` writes it beside the settings file
+(`~/.claude/skills/phiward-errors`), `launch` puts it into the session, and phiward's own plugin holds the same
+code. `/plugin` lists it. An organization's managed settings can keep it from loading: `doctor` says whether these errors are
+masked ([limits](threat-model.md#known-shell-output)).
 
 ### `[no_phi]`
 

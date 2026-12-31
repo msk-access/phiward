@@ -399,8 +399,10 @@ the prompt without a tool call the hook sees. Ask the agent to read the file wit
 <a id="files-that-hold-an-identifier"></a>**Files that hold an identifier.** Read, Edit, Write and
 NotebookEdit do not open a project file with an MRN, a labelled name or date, a sample ID or a name of your
 lists in it. The message names the line and the kind: Claude Code's own file tools would send it as it is, so
-they do not open it. The agent reads the file in the shell instead (`cat -n FILE`), where it is masked, and changes it
-there (`sed` by line number, a short script). For a plain `grep` of one such file the step is: Run it with `| cat` at its end.
+they do not open it. The agent reads the file in the shell instead (`cat -n FILE | cat`), where it is masked, and changes
+it there (`sed` by line number, a short script). Claude Code also keeps the file that a plain `grep`, `head`, `tail`,
+`sed -n` or long `cat` reads. When such a command is refused, the step is: Run it with `| cat` at its end.
+A file with a line of over 1 MiB that is not a notebook's figure could not be checked, and is not opened either.
 When the values are made up (test fixtures), add the file or its folder to `[sanitize] scan_allow` in your
 user config ([configuration.md](configuration.md#sanitize)).
 

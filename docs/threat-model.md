@@ -647,16 +647,28 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     a PDF that Read opens, and a file that gets an identifier after Read, Edit or Write opened it
     (Claude Code can send its changed lines). Read and Edit do not open a file that holds an
     identifier already ([configuration.md](configuration.md#what-shell-commands-print));
-  - an identifier that no rule or list knows, such as a name or a date printed with no label near it
-    (`df["dob"].tolist()`, an R vector; [what is read](configuration.md#sanitize)), a line over 1 MiB
-    (it is left out), and an ID broken across lines;
+  - an identifier that no rule or list knows. A value printed with no label near it
+    (`df["dob"].tolist()`, an R vector) is masked only when your own table is a `names_from` list
+    ([what is found](configuration.md#own-table)), and then not a first or a last name that stands
+    alone. A row of a table printed without its header line is masked when the command names its file, and
+    not in [some cases](configuration.md#rows-without-header) (a command that prints only some columns).
+    Also not hidden: an ID broken across lines. A line over 1 MiB is left out;
   - a session whose settings do not name phiward's file: only the plugin installed, a prefix of
     your own, or a `--settings` file with another value (doctor warns about the first two).
 
   What Grep, Glob and MCP tools give back is masked by a hook, with the same limits. Also not hidden: an
-  MCP reply that is an error (Claude Code lets no hook change it), an image, and a reply whose hook
-  is killed or cannot start: Claude Code then sends the reply as it was. The hook stops itself after 7 of its 10
-  seconds and withholds the reply.
+  image, and a reply whose hook is killed or cannot start: Claude Code then sends the reply as it was. The hook
+  stops itself after 7 of its 10 seconds and withholds the reply.
+
+  Their errors are masked by a small plugin ([configuration.md](configuration.md#what-shell-commands-print)), which
+  withholds an error it cannot check. Not hidden: an error in a session that does not load this plugin. That is so with
+  only `install --json` (an Agent SDK app), in a project you have not trusted when only the project is wired, and where an
+  organization's managed settings keep users' plugins of this kind out (`allowManagedHooksOnly`, `disableAllHooks`,
+  `allowManagedModsOnly`, `strictPluginOnlyCustomization`, `strictKnownMarketplaces`, `blockedMarketplaces`). phiward's
+  own plugin, turned on in the managed settings, runs under the settings named `allowManaged...`. `doctor` names such a
+  setting when it is in a file on this machine; it does not see settings that the organization sends from its server.
+  A session under `launch` can
+  change its own copy of the plugin; phiward says so when the session ends.
 - <a id="known-instruction-files"></a>**Instruction files are checked when a session starts.** With an identifier in one, or with one in a
   protected folder, no prompt is sent (Mode A) or `launch` does not start
   ([daily-use.md](daily-use.md#an-instruction-file-that-holds-an-identifier)). What it does not see:
@@ -1013,10 +1025,13 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   (only rules catch those). The pack rules know only `-` as a separator: `P_9990002_T01_IM6` is
   not an `msk` ID.
 - <a id="known-names-from-files"></a>**`names_from` files** are themselves protected data. Keep them inside a protected root.
-- <a id="known-names-index"></a>**The names a prompt is checked for** are kept in `~/.phiward/names` as salted digests. The masks of a session's shell output read
-  them inside the sandbox, so the agent can too: it can test whether a name it already has, or
-  guesses, is a file name under the roots or in a list. It can test a million guesses in a second:
-  short numbered IDs, or common first and last names. The gateway's masked
+- <a id="known-names-index"></a>**What a prompt is checked for** (names, and the MRNs and birth dates of a `names_from` list) is kept in
+  `~/.phiward/names` as salted digests. The masks of a session's shell output read them inside the
+  sandbox, so the agent can too: it can test whether a value it already has, or guesses, is a file
+  name under the roots or in a list. It can test a million guesses in a second: every MRN of eight
+  digits in about a minute, every birth date, short numbered IDs, or common first and last names. So
+  the digests keep these values from an accident, not from code written to find them. They do not
+  say which MRN, date and name belong together. The gateway's masked
   output tells it the same, more slowly. A name that a rule knows (an `msk` ID, say) is left out.
 - <a id="known-git-work-tree-root"></a>**A git work tree that holds a root** is closed to the agent's git.
 - <a id="known-claude-settings-in-write-place"></a>**Claude Code and git files in a write place.** The gateway may not write a `.claude` folder,

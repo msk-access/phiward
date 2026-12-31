@@ -47,6 +47,7 @@ usage:
 import bisect
 import csv
 import fnmatch
+import itertools
 import os
 import re
 import sys
@@ -54,7 +55,7 @@ import time
 from typing import (Any, BinaryIO, Dict, Iterable, Iterator, List, NamedTuple, Optional, Pattern, Sequence,
                     Set, TextIO, Tuple, Union)
 
-from phiward import _toml, config, inventory, nameindex, paths, pathmatch
+from phiward import _toml, config, inventory, nameindex, paths, pathmatch, tablefiles
 
 WITHHELD = "[line withheld by the sanitizer]"
 KEEP_PLACEHOLDER = "<BAMFILE>"  # the placeholder whose matches `keep_files` can spare
@@ -325,7 +326,7 @@ def read_names_file(path: str) -> List[str]:
 
 def has_names(lines: Sequence[str]) -> bool:
     """Whether the lines of a names file give something to mask."""
-    return bool(name_tokens(lines) or any(nameindex.of_list(lines, STOP_WORDS)))
+    return bool(name_tokens(lines) or any(nameindex.of_list(lines, STOP_WORDS).values()))
 
 
 # ---- the sanitizer -----------------------------------------------------------------------------
@@ -369,6 +370,7 @@ class Sanitizer:
                                                                        key=len, reverse=True)))
         self.tokens = sorted(set(tokens), key=len, reverse=True)
         self.index = nameindex.Index()  # names of a plain list, and in the prompt check of entries
+        self.cut: List[str] = []  # `cut_entries`
         self.re_names: Optional[Pattern[str]] = None
         if self.tokens:
             alt = "|".join(re.escape(t) for t in self.tokens)
@@ -421,9 +423,7 @@ class Sanitizer:
             tokens: Set[str] = set()
             index = nameindex.Index()
             for listed in lists:
-                forms, singles = nameindex.of_list(listed, stop)
-                index.add(forms, nameindex.NAME)
-                tokens |= name_tokens(listed, stop) | singles
+                tokens |= name_tokens(listed, stop) | index.add_list(listed, stop)
             # with the inventory (a gateway run): every folder a pattern matches now, looked up
             # in a set (a regex of tens of thousands of paths takes minutes to build)
             known = {f for p in cfg.patterns for m in pathmatch.matches(p)
@@ -481,6 +481,19 @@ class Sanitizer:
     def _mask(self, line: str, table: bool, cells: Sequence[Tuple[int, int, str, int]] = ()) -> str:
         return self._more(line, self._steps(line, table), table, cells)
 
+    def cut_entries(self, names: Iterable[str]) -> None:
+        """Mask one of `names` also when a program cut its end off, to the width of a column (SLURM's `squeue`
+        prints 8 characters of a job's name, `sacct` 10 with a `+`): a word of 8 characters or more that such
+        a name starts with."""
+        self.cut = sorted({inventory.fold(n).casefold() for n in names if len(n) > 8})
+
+    def _cut(self, folded: str) -> Iterator[Tuple[int, int, str, int]]:
+        for m in re.finditer(r"[^\s|]{8,}", folded) if self.cut else ():
+            word = m.group().rstrip("+").casefold()
+            i = bisect.bisect_left(self.cut, word)
+            if len(word) > 7 and self.cut[i:] and self.cut[i].startswith(word):
+                yield m.start(), m.start() + len(word), "<ENTRY>", -1
+
     def _more(self, line: str, out: str, table: bool,
               cells: Sequence[Tuple[int, int, str, int]] = ()) -> str:
         """`out`, the steps' output for `line`, with the protected paths and names in other
@@ -494,6 +507,7 @@ class Sanitizer:
         found = self._paths(folded) if self.protected is not None and (
             folded != line or self.dashed_roots) else []
         found += cells
+        found += self._cut(folded)
         found += [(s, e, r, -1 if r == nameindex.ENTRY else _LISTED)
                   for s, e, r in self.index.spans(folded)]
         dashed = folded.replace("_", "-") if self.user_rules and "_" in folded else folded
@@ -720,10 +734,10 @@ def _words(norm: str, delim: str) -> bool:
         _HEADER_FIELD.fullmatch(f.strip()) and not re.search(r"\d{3}", f) for f in fields)
 
 
-def _csv_cells(line: str) -> List[str]:
+def _csv_cells(line: str, sep: str = ",") -> List[str]:
     """The cells of a CSV line, one in double quotes without them (none past csv's own limit)."""
     try:
-        return next(csv.reader([line]), [])
+        return next(csv.reader([line], delimiter=sep, skipinitialspace=True), [])
     except csv.Error:
         return []
 
@@ -734,6 +748,7 @@ _TEXT_CELLS = tuple(map(re.compile, (
     r"(?:^|(?<=\t))[^\t]*", r'(?:^[+\-]?|(?<=,))(?: ?"[^"]*(?:""[^"]*)*"(?=,|$)|[^,]*)', r"(?:^|(?<=\|))[^|]*",
     r"(?:^|(?<=[^\\]&))[^&]*", r"\S+(?: \S+)*")))
 _COMMAS = _TEXT_CELLS[1]
+_OPEN_COMMAS = re.compile(_COMMAS.pattern.replace('"(?=,|$)', '(?:"(?=,|$)|$)'))  # a quote that goes on in the next line
 # in a header's cell: LaTeX's backslashes, and the type that a notebook of R writes after a name
 _MARKUP = re.compile(r"(?<!\\)\\{1,4}(?=_|$)| ?&lt;\w{1,8}&gt;")
 _DRAWN = str.maketrans("\u2502\u2506\u2503\u2551", "||||")
@@ -744,8 +759,9 @@ _TYPES = re.compile(r"\s*(?:(?:<\w+>|-+)(?:\s+|$)){2,}")  # below a header of a 
 # above a table with a column for each record (`df.T`; in R, `t(m)`)
 _NUMBERED = re.compile(r"\s+\d+(?:\s+(?:\d+|\.\.\.))*|(?:\s+\[,\d+\])+|(?:,\w+)+")
 # what stands before a line: `12:`, `path:12:`, `12-`, `path.csv-12-` (`grep -n`, the Grep tool),
-# `path.csv:` (`grep` over several files), a number and a tab (`cat -n`); not a date's year
-_PLACE = re.compile(r"(?:[^:]+:)?\d+:|\d+-(?!\d\d-\d\d)|[^:]+?\.\w+-\d+-| *\d+\t|(?=[^:\s,|./]*[./])[^:\s,|]*:")
+# `path.csv:` (`grep` over several files), a number and a tab (`cat -n`), `< ` (`diff`); not a date's year
+_PLACE = re.compile(r"(?:[^:]+:)?\d+:|\d+-(?!\d\d-\d\d)|[^:]+?\.\w+-\d+-| *\d+\t|(?=[^:\s,|./]*[./])[^:\s,|]*:"
+                    r"|[^:,|\t]*/[^:,|\t/]*\.\w+:(?=\S)|[<>] ")
 # a line that is one JSON string, as a notebook file keeps the lines of a table
 _QUOTED = re.compile(r'\s*"((?:[^"\\]|\\.)*?)(?:\\n)?",?\s*')
 # where an HTML table or a row of it starts, or a cell: its attributes, and its text after the tags in it
@@ -779,12 +795,21 @@ _COLUMN = {"type", "code", "status", "id", "date", "age", "race", "ethnicity", "
            "count", "number", "name", "group", "notes", "comment", "comments", "description", "table", "column"}
 # what a merge or a CSV with a column twice adds to a header: `dob_x`, `dob_2`, `dob.1`
 _AGAIN = re.compile(r"(?<=[^\W\d_])[_.](?:[xy]|\d{1,2})$")
+# headers that are a label in a table only (`first` and `last` when both are there): in code `fname` is
+# a file's name, `first` a position
+_SHORT = {"fname": "first_name", "first": "first_name", "last": "last_name"}
 _ROW_NO = re.compile(r"(?:\[\d+,\])?[ \t\"+\-]*")  # before the value of a column alone; a row of an R matrix
 _END = 1 << 30  # past the end of any line
 _WORD_START = re.compile(r"(?<![^\W_])(?=\S)")
 # made-up values: a header is a clinical label when a clinical rule masks one of them after it
 _PROBES = ("99900012", "Jane Example", "Example", "1950-01-02", "2125550143", "900123456", "s99-12")
 _MOST = 1000  # of what is kept of one line: labels, columns
+
+
+def _label(header: str) -> str:
+    """A column's header as the clinical rules read it."""
+    header = _AGAIN.sub("", header)
+    return _SHORT.get(header.casefold(), header)
 
 
 def _found(texts: Set[str], line: str) -> Iterator[Tuple[int, int]]:
@@ -806,7 +831,8 @@ class _Place(NamedTuple):
     "left": a cell starts where its header starts, in a row with two spaces in it, or with a cell
     below the start of each header in `starts`
     "index": so too, in any row (below the names of a pandas index, or a line of types)
-    "line": the whole line is the cell (one column alone)"""
+    "line": the whole line is the cell (one column alone)
+    "alone": so too, in a file with one column (`TextTable._from_files`): beside it, a count at most"""
     label: str
     start: int  # of the column: up to the header before it
     head: int  # where the header ends
@@ -850,10 +876,11 @@ class TextTable:
     such as `Deceased`. pandas and R set columns one space apart: there a cell is found by its
     place (`places`). A line of two cells is a label and its value (one record, as `df.iloc[0]`
     prints it), or a label and the list of its values (`_beside`). A cell of an HTML table goes by
-    its column too (`_web`): a notebook file holds each table it shows as text and as HTML. Made
+    its column too (`_web`): a notebook file holds each table it shows as text and as HTML. A row
+    printed without its header (`tail`, `grep`) is read below the one of its file (`files`). Made
     fresh for each text."""
 
-    def __init__(self, san: Sanitizer, table: bool = False):
+    def __init__(self, san: Sanitizer, table: bool = False, files: "Optional[tablefiles.Files]" = None):
         self.san = san
         self.table = table  # as `clean`'s
         self.cells = _TEXT_CELLS[0]
@@ -865,6 +892,7 @@ class TextTable:
         self.last, self.width, self.at = "", 0, 0
         self.records = False  # each line is a label and a value for each record
         self.series = ""  # the name of the pandas Series the line is a row of (`Lines`)
+        self.named: List[Tuple[int, int]] = []  # names of a list in the line (`Lines`)
         # the list whose values the line goes on with: its label, its brackets ("": it ends with
         # the line; a line break: with an empty line), and how many are open
         self.open = ("", "", 0)
@@ -874,6 +902,8 @@ class TextTable:
         self.web: Dict[int, Dict[int, str]] = {}
         self.column, self.spanned, self.beside = 0, {}, ("", -1)  # type: int, Dict[int, int], Tuple[str, int]
         self.labels: Dict[str, List[int]] = {}  # header cells looked at before
+        self.people = False  # the last header has the columns `first` and `last`
+        self.files = files
         self.heads = [re.compile(rx.pattern.split(f"(?P<{PART}>")[0], rx.flags)
                       for rx, _r in san.clinical_rules if PART in rx.groupindex]
 
@@ -881,6 +911,8 @@ class TextTable:
         """The line as shown. Never raises."""
         try:
             whole, at, norm = self.parts(text)
+            if self.files:
+                self._from_files(self.files, whole[:at])
             moved = self.width - len(norm)
             if moved > 0 and at <= self.at and "\t" not in norm and \
                     self.last[moved:moved + 2] == "  " and norm[:1].strip():
@@ -912,9 +944,46 @@ class TextTable:
             self.last, self.width, self.at = norm, width, at
         except Exception:  # noqa: BLE001 - fail closed on anything
             return WITHHELD
-        out = self.san.clean(text, self.table, cells)
+        named = [(s, e, nameindex.NAME, _LISTED) for s, e in self.named]
+        out = self.san.clean(text, self.table, cells + named)
         shown = self.san.holes.sub("<>", inventory.fold(out).translate(_DRAWN)) if cells else ""
         return WITHHELD if any(_found({whole[s:e] for s, e, _r, _k in cells}, shown)) else out
+
+    def _from_files(self, files: "tablefiles.Files", prefix: str) -> None:
+        """Take in the headers of the files looked at since the last line, also of the one in `prefix`."""
+        if prefix:
+            files.before(prefix)
+        heads, files.heads = files.heads, []
+        until = time.monotonic() + 0.5
+        for found in heads:
+            if len(files.known) >= 200 or time.monotonic() > until:
+                break
+            if not files.told.isdisjoint(found):
+                continue  # one more file with a header that is known
+            lines = [self.parts(x)[2].rstrip(" ") for x in found]
+            first = next((i for i, x in enumerate(lines) if x and not x.startswith("#")), len(lines))
+            head = TextTable(self.san)
+            head._header("".join(lines[first:first + 1]))
+            for place in head.places if not head.names else ():  # one column
+                if place.how == "line" and any(
+                        x not in _MISSING and self._whole(place.label, x) for x in lines[first + 1:]):
+                    files.alone[place._replace(how="alone")] = None
+                    files.told.add(found[first])
+            if not any(re.search(r"[\t,|&]|  ", x) for x in found):
+                continue  # no table
+            for i, line in enumerate(lines[:-1]):
+                head = TextTable(self.san)
+                head.labels = self.labels
+                head._header(line)
+                n = len(head.names)
+                # its first row may have a line break in a cell, or stand below a comment
+                if n and (self._cells(head.cells, n, lines[i + 1]) or any(
+                        len(head.cells.findall(x)) == n for x in lines[i + 2:])):
+                    files.told.add(found[i])
+                    for cells in _TEXT_CELLS if files.changed else (head.cells,):
+                        same = files.known.setdefault((cells, n, cells is not head.cells), [])
+                        if head.names not in same and len(same) < 20:
+                            same.append(head.names)
 
     @staticmethod
     def parts(text: str) -> Tuple[str, int, str]:
@@ -935,7 +1004,7 @@ class TextTable:
     def _kinds(self, name: str) -> List[int]:
         """Which of _PROBES the clinical rules mask after the label `name` (none when it is long,
         or holds a value itself)."""
-        if len(name) > 64:
+        if len(name) > 64 or not self.people and name.casefold() in ("first", "last"):
             return []
         got = self.labels.get(name)
         if got is None:
@@ -943,11 +1012,14 @@ class TextTable:
                 self.labels.clear()
             got = self.labels[name] = [
                 i for i, p in enumerate(_PROBES) if any(self._told(name, p))] if any(
-                    rx.search(_AGAIN.sub("", name) + ": ") for rx in self.heads) and \
+                    rx.search(_label(name) + ": ") for rx in self.heads) and \
                 self.san._apply(self.san.clinical_rules, name) == name else []
         return got
 
     def _header(self, norm: str) -> None:
+        words = re.findall(r"[a-z]+", norm.casefold())  # not in a long sentence
+        self.people = {"first", "last"} <= set(words) and (
+            len(words) <= 12 or re.search(r"[\t|]|,\S|  ", norm.strip()) is not None)
         if _TYPED.fullmatch(norm):
             return
         polars = _POLARS.fullmatch(norm)
@@ -976,6 +1048,18 @@ class TextTable:
             self._by_place(norm, "index")  # below the header's own line
         else:
             self._by_place(norm, "left")
+
+    @staticmethod
+    def _cells(cells: "re.Pattern[str]", n: int, norm: str) -> List[Tuple[int, int]]:
+        """Where the cells of the row `norm` stand, below a header of `n` cells; none: it is no such row."""
+        row = [m.span() for m in cells.finditer(norm)]
+        if cells is _COMMAS and len(row) > n and norm.count('"') % 2:
+            going_on = [m.span() for m in _OPEN_COMMAS.finditer(norm)]
+            row = going_on if len(going_on) == n else row
+        if len(row) == n + 1:
+            return row[1:]  # row numbers, with no header
+        # a row with tabs may lack the empty cells at its end
+        return row if len(row) == n or 1 < len(row) < n and "\t" in norm else []
 
     def _by_place(self, norm: str, left: str) -> None:
         """Read the header `norm` by place; `left`: how its cells count that start with it. Those
@@ -1035,7 +1119,7 @@ class TextTable:
 
     def _told(self, name: str, cell: str) -> Iterator[Tuple[int, int, str, int]]:
         """What the clinical rules mask in `cell` after the label `name`."""
-        name = _AGAIN.sub("", name)
+        name = _label(name)
         at = len(name) + 2
         for k, (rx, repl) in enumerate(self.san.clinical_rules):
             for m in rx.finditer(f"{name}: {cell}"):
@@ -1049,13 +1133,11 @@ class TextTable:
         line = norm.rstrip(" ")
         stats = list(_STAT.finditer(line)) if self.places and table and ":" in line else []
         stats = stats if any(m.group(1) in _STATS for m in stats) else []
-        if self.names and table and not stats:
-            cells = [m.span() for m in self.cells.finditer(norm)]
-            if len(cells) == len(self.names) + 1:
-                cells = cells[1:]  # row numbers, with no header
-            # a row with tabs may lack the empty cells at its end
-            if len(cells) == len(self.names) or 1 < len(cells) < len(self.names) and "\t" in norm:
-                for labels, (s, e) in zip(self.names, cells):
+        above = [((self.cells, len(self.names), False), [self.names])] if self.names and table and not stats else []
+        for (cells, n, exact), headers in itertools.chain(above, self.files.known.items() if self.files else ()):
+            row = self._cells(cells, n, norm)
+            for names in headers if row and not (exact and len(cells.findall(norm)) != n) else ():
+                for labels, (s, e) in zip(names, row):
                     yield from ((name, s, e) for name in labels.values())
         for cells in _TEXT_CELLS:
             row = [(m.group().strip(' "'), *m.span()) for m in cells.finditer(norm)]
@@ -1071,7 +1153,7 @@ class TextTable:
                 yield from ((label, s, e) for c, s, e in rest if not self._kinds(c))  # not another label
         if self.series:
             yield self.series, line.rfind("  ") + 2, len(line)
-        for place in self.places if table else ():
+        for place in itertools.chain(self.places if table else (), self.files.alone if self.files else ()):
             if stats:
                 for m in stats:
                     if m.start() < place.head and place.start < m.end():  # its header is centred above it
@@ -1079,11 +1161,11 @@ class TextTable:
                         if m.group(1) not in _STATS:  # a value, and how often it is there
                             yield place.label, *m.span(1)
                 continue
-            if place.how == "line":
+            if place.how in ("line", "alone"):
                 s = _ROW_NO.match(line).end()
                 told = {i for a, b, _r, _k in self._told(place.label, line[s:]) for i in range(a, b)}
                 rest = "".join(c for i, c in enumerate(line[s:]) if i not in told)
-                if told and not re.search(r"[^\W\d_]|:$", rest):
+                if told and not re.search(r"[^\W\d_]|:$" if place.how == "line" else r"[^\s\d\",;]", rest):
                     yield place.label, s, len(line)
                 continue
             s, e = place.cell(line, len(norm))
@@ -1186,54 +1268,108 @@ class TextTable:
         return [(s, e, r, k) for (s, e), (r, k) in found.items()]
 
 
+class _Near:
+    """A line that `Lines` got: where names of a list stand in it, and those that are names by the
+    lines around it."""
+
+    def __init__(self, tag: Any, text: str, whole: str, places: Dict[Tuple[str, int], Tuple[int, int]]):
+        self.tag, self.text, self.whole, self.places = tag, text, whole, places
+        self.names: List[Tuple[int, int]] = []
+        self.sent = False
+
+
 class Lines:
     """The lines of one text in turn, each as `table` (a TextTable, a Columns) shows it. pandas
     prints the name of a Series below its values: a line that may be a row of one waits here for
-    the line after the rows. Who reads a program that runs asks for the lines that wait (`rest`)
-    when nothing more is there to read and the first waits WAIT seconds (`left`)."""
+    the line after the rows. A line with a first or a last name of a list waits for the two lines
+    after it: three with such a name at one place are a column of names. Who reads a program that
+    runs asks for the lines that wait (`rest`) when nothing more is there to read and the first
+    waits WAIT seconds (`left`)."""
     WAIT = 1.0
 
     def __init__(self, table: "Union[TextTable, Columns]"):
         self.table = table
         self.text = table.text if isinstance(table, Columns) else table
-        self.held: List[Tuple[Any, str, str]] = []  # what `feed` got, and the row in the text
-        self.since = 0.0  # when the first of them came
+        # what `_feed` got, and the row in the text
+        self.held: List[Tuple[Any, str, str, List[Tuple[int, int]]]] = []
+        self.near: List[_Near] = []  # the lines before with a name of a list (at most two)
+        self.since = 0.0  # when the first of those that wait came
 
     def feed(self, text: str, tag: Any = None) -> List[Tuple[Any, str, str]]:
         """(tag, line, line as shown) of each line that need not wait any more."""
+        try:
+            whole, at, _norm = self.text.parts(text)
+            places = self.text.san.index.places(whole, at)
+        except Exception:  # noqa: BLE001 - `line` withholds what cannot be read
+            whole, places = "", {}
+        if self.left() is None:
+            self.since = time.monotonic()
+        self.near.append(_Near(tag, text, whole, places))
+        if len(self.near) == 3 and places:
+            for place in self.text.san.index.column([(n.whole, n.places) for n in self.near]):
+                for n in self.near:
+                    n.names.append(n.places[place])
+        if len(self.near) > 1 and places:  # the first and the last name of one person, on two lines
+            a, b = self.near[-2:]
+            for p, q in itertools.product(set(a.places.values()), set(places.values())) if len(a.places) < 100 else ():
+                if self.text.san.index.one(a.whole[slice(*p)], whole[slice(*q)]):
+                    a.names.append(p)
+                    b.names.append(q)
+        ready = self._passed(1 if len(self.near) == 3 else 0) if places else self._passed(len(self.near))
+        self.near = self.near[-2:] if places else []
+        return ready
+
+    def _passed(self, n: int) -> List[Tuple[Any, str, str]]:
+        """The first `n` lines of `near`, passed on unless they were before."""
+        out = []
+        for line in self.near[:n]:
+            if not line.sent:
+                line.sent = True
+                out += self._feed(line.text, line.tag, line.names)
+        return out
+
+    def _feed(self, text: str, tag: Any, names: List[Tuple[int, int]]) -> List[Tuple[Any, str, str]]:
         try:
             row = self.text.parts(text)[2] if "  " in text or "dtype:" in text else ""
         except Exception:  # noqa: BLE001 - `line` withholds what cannot be read
             row = ""
         if _SERIES_ROW.fullmatch(row):
-            if not self.held:
-                self.since = time.monotonic()
-            self.held.append((tag, text, row.rstrip(" ")))
-            return self.rest(len(self.held) - 10_000)
+            self.held.append((tag, text, row.rstrip(" "), names))
+            return self._rest(len(self.held) - 10_000)
         named, k, out = _SERIES.fullmatch(row.rstrip(" ")), len(self.held), []
         if named and k:
             # the rows of the Series end at one place, but for one with no value; above them there may
             # be another table's, and the first may stand after a word (`print("dob:", df["dob"])`)
-            width = next((len(r) for _t, _l, r in reversed(self.held) if not _NO_VALUE.fullmatch(r)), 0)
+            width = next((len(r) for _t, _l, r, _n in reversed(self.held) if not _NO_VALUE.fullmatch(r)), 0)
             while k and (len(self.held[k - 1][2]) == width or _NO_VALUE.fullmatch(self.held[k - 1][2])):
                 k -= 1
             first = self.held[k - 1][2] if k and width else ""
             if first[-width - 1:-width] in (" ", ":", "=") and _SERIES_ROW.fullmatch(first[-width:]):
                 k -= 1
-            out = self.rest(k)
+            out = self._rest(k)
             self.text.series = named.group(1)
-        out += self.rest()
+        out += self._rest(_END)
         self.text.series = ""
-        return out + [(tag, text, self.table.line(text))]
+        return out + [(tag, text, self._shown(text, names))]
 
     def left(self) -> Optional[float]:
         """The seconds until the lines that wait are due, or None when none waits."""
-        return max(self.since + self.WAIT - time.monotonic(), 0.0) if self.held else None
+        waits = self.held or any(not n.sent for n in self.near)
+        return max(self.since + self.WAIT - time.monotonic(), 0.0) if waits else None
 
-    def rest(self, n: int = _END) -> List[Tuple[Any, str, str]]:
-        """The first `n` lines that wait, as `feed` gives them."""
+    def rest(self) -> List[Tuple[Any, str, str]]:
+        """The lines that wait, as `feed` gives them."""
+        return self._passed(len(self.near)) + self._rest(_END)
+
+    def _rest(self, n: int) -> List[Tuple[Any, str, str]]:
         ready, self.held = self.held[:max(n, 0)], self.held[max(n, 0):]
-        return [(tag, text, self.table.line(text)) for tag, text, _row in ready]
+        return [(tag, text, self._shown(text, names)) for tag, text, _row, names in ready]
+
+    def _shown(self, text: str, names: List[Tuple[int, int]]) -> str:
+        self.text.named = names
+        out = self.table.line(text)
+        self.text.named = []
+        return out
 
     def read(self, lines: Iterable[str]) -> Iterator[Tuple[str, str]]:
         """(line, line as shown) for a text that is all there."""
@@ -1257,7 +1393,8 @@ class Columns:
     column mode: it and every later line are masked as text (`TextTable`). Made fresh for
     each run."""
 
-    def __init__(self, san: Sanitizer, extra_globs: Iterable[str] = ()):
+    def __init__(self, san: Sanitizer, extra_globs: Iterable[str] = (),
+                 files: Optional[tablefiles.Files] = None):
         self.san = san
         self.globs = list(BUILTIN_ID_COLUMNS) + [col_key(g) for g in extra_globs]
         # an ID cell that is exactly one of these is kept (the masks of the line already
@@ -1270,7 +1407,7 @@ class Columns:
         self.headers = 0  # header lines found (0 or 1)
         self.rows = 0  # rows read by column
         self._plain = ""  # the last row as the steps alone show it (`_row`)
-        self.text = TextTable(san)  # for the lines masked as text
+        self.text = TextTable(san, files=files)  # for the lines masked as text
 
     def reset(self) -> None:
         """Text mode to the end (after a line too long to read)."""

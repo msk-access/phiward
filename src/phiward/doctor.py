@@ -11,7 +11,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from phiward import __version__, claude_settings, config, confine, decisionlog, install, pathid
+from phiward import __version__, claude_settings, config, confine, decisionlog, install, nameindex, pathid
 
 
 def _hook_words(h: Dict[str, Any]) -> List[str]:
@@ -880,7 +880,8 @@ _FOLDED = ("  WARNING: no Claude Code settings file runs phiward", "  mode: none
            "  WARNING: sandbox confines the shell: NO", "  NOTE: Claude Code's shell is not pinned",
            "  NOTE: no `--settings` file yet", "  WARNING: env.CLAUDE_CODE_DISABLE_FILE_MENTIONS is not",
            "  WARNING: includeGitInstructions is not false in your user settings",
-           "  WARNING: what shell commands print is not masked")
+           "  WARNING: what shell commands print is not masked",
+           "  WARNING: error replies of MCP servers are not masked")
 
 
 def _ssh_includes(cfg: config.Config, aliases: List[str], show: bool) -> None:
@@ -1011,12 +1012,17 @@ def main(argv: List[str]) -> int:
             return 1  # nothing else applies yet; a running broker is reported below
     for line in where_lines(os.environ.get("CLAUDE_PROJECT_DIR") or cwd, home):
         print(line)
-    from phiward.sanitize import Sanitizer, SanitizerError
+    from phiward.sanitize import Sanitizer, SanitizerError, read_names_file
     try:
         Sanitizer.from_config(cfg)
         print(f"sanitizer: ok (packs: {', '.join(cfg.packs) or 'default'})")
         for line in pack_lines(cfg):
             print(line)
+        for i, f in enumerate(cfg.names_from, 1):
+            for title in nameindex.unread(read_names_file(f)):
+                print(f"WARNING: [sanitize] names_from entry {i}: phiward can read no value of its column `{title}`, so "
+                      "these are masked only with a label near them. Write MRNs as digits (99900012) and birth dates "
+                      "in full (1950-01-02).")
     except SanitizerError as exc:
         print(f"PROBLEM: the sanitizer cannot start: {exc}")
         return 1
@@ -1311,6 +1317,8 @@ def main(argv: List[str]) -> int:
             say("  WARNING: env.CLAUDE_CODE_SHELL_PREFIX names the shell prefix of an older "
                   "phiward, which is gone: every shell command fails. Run `phiward install claude "
                   "--user --write` again; it replaces the setting.")
+        from phiward import replymod
+        say(replymod.report(project, home))
         say("  Claude Code's shell is /bin/bash: yes"
               if claude_settings.bash_pinned(project, home) else
               "  NOTE: Claude Code's shell is not pinned to /bin/bash (env.CLAUDE_CODE_SHELL); "

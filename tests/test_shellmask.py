@@ -1,8 +1,11 @@
 """What a shell command of a session prints is masked (shellmask.py): Claude Code runs each shell
 command through the file CLAUDE_CODE_SHELL_PREFIX names. Made-up values only."""
 
+import gzip
+import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -10,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from phiward import adapters, claude_settings, config, core, doctor, install, nameindex, shellmask, wholetool
+from phiward import adapters, claude_settings, config, core, doctor, install, nameindex, run, shellmask, wholetool
 from helpers import needs_confine, protect, tool_py
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
@@ -265,3 +268,144 @@ def test_a_folder_with_roots_of_its_own_gets_its_names_before_the_call(tree, mon
     adapters.decide(core.Action(core.SHELL, tool="Bash", command="ls", cwd=str(tree / "repo")),
                     claude_sandbox=True, claude_code=True)
     assert os.path.exists(nameindex._file(cfg))
+
+
+# --- rows that a command prints without the header line of their file --------------------------------
+
+ROWS = ["mrn,last_name,dob,gene,reads", "99900012,Example,1950-01-02,TP53,20000000", "99900013,Sampleton,1961-11-30,TP53,30000000"]
+PRINTS = [
+    "tail -n 2 c.csv", "grep -n TP53 c.csv", "sed -n '2,3p' c.csv | cat", "awk -F, '$4 == \"TP53\"' ./c.csv", "sort c.csv", "cd data && tail -2 t.tsv",
+    "grep -rn TP53 data", "grep -h TP53 *.csv", "bash -c \"grep TP53 'my file.csv'\"", "gzip -dc c.csv.gz | tail -n 1", "tail -n 2 data/portal.txt",
+    "echo; echo 'a,b,c,d,e'; tail -n 1 c.csv", "F=c.csv; tail -n 1 $F",
+    # the path is absolute, holds a variable or a space, or stands in quotes
+    "grep -rn TP53 $PWD/data", "grep -r TP53 \"${PWD}/data\"", "tail -n 2 $HOME/h.csv", "D=data; tail -n 2 $D/t.tsv",
+    "PYTHON -c \"print(open('c.csv').readlines()[-1])\"", "grep -r TP53 'My Data'", "tail -n 1 'c [v2].csv'",
+    # the command makes the file, or writes another table over it
+    "PYTHON export.py && tail -n 2 out.csv", "cut -d, -f1-6 c.csv > small.csv; tail -n 2 small.csv",
+    "cp c.csv words.csv; tail -n 2 words.csv", "PYTHON new.py && tail -n 2 res/*.csv", "PYTHON new.py hits; tail -n 2 hits",
+    "mkdir -p res && cd res && PYTHON ../new.py cohort.xls && tail -n 2 cohort.xls",
+    # many files and folders with no table in them come first
+    "cat many/*.txt | wc -l; tail -n 2 c.csv", "grep -rn TP53 many data", "ls -d */; cd data; tail -n 2 t.tsv",
+    # lines above the header, and a cell with a line break
+    "tail -n 1 data/groups.csv", "tail -n 1 data/names.txt", "tail -n 1 data/note.csv",
+    # the command changes what stands between the cells, or before the row
+    "COLUMN; tail -n 2 c.csv | column -t -s,", "COLUMN; tail -n 2 data/t.tsv | column -t", "tail -n 2 c.csv | tr , '\\t'",
+    "diff c.csv d.csv; true", "diff data/t.tsv d.tsv; true", "diff -u d.tsv data/t.tsv; true"]
+
+
+@pytest.fixture()
+def tables(tree):
+    """The same made-up table in files of the project, with its name, date and numbers."""
+    repo, text = tree / "repo", "\n".join(ROWS) + "\n"
+    (repo / "data").mkdir()
+    for name in ("c.csv", "my file.csv"):
+        (repo / name).write_text(text)
+    (repo / "c.csv.gz").write_bytes(gzip.compress(text.encode()))
+    (repo / "data" / "t.tsv").write_text(text.replace(",", "\t"))
+    (repo / "data" / "portal.txt").write_text("#Made-up export\n#version 2\n" + text.replace(",", "\t"))
+    (repo / "data" / "groups.csv").write_text(",".join(["Patient"] * 3 + ["Tumor"] * (ROWS[0].count(",") - 2)) + "\n" + text)
+    (repo / "data" / "names.txt").write_text(  # as cBioPortal has it: names to show above the header
+        ("#" + ROWS[0].replace("mrn", "Patient Identifier").replace("dob", "Birth") + "\n#" + ROWS[0] + "\n#1" + ",1" * ROWS[0].count(",") + "\n" + text).replace(",", "\t"))
+    (repo / "data" / "note.csv").write_text("\n".join([ROWS[0] + ",note", ROWS[1] + ',"Well, stable, no pain.\nBack in May"', ROWS[2] + ",ok"]) + "\n")
+    (repo / "My Data").mkdir()
+    for path in (repo / "My Data" / "m.csv", repo / "c [v2].csv", tree / "home" / "h.csv"):
+        path.write_text(text)
+    (repo / "d.csv").write_text(text.replace("TP53", "KRAS TP53"))
+    (repo / "d.tsv").write_text(text.replace("TP53", "KRAS").replace(",", "\t"))
+    (repo / "words.csv").write_text("last_name,n\n")  # a header with no row
+    (repo / "in.dat").write_text(text)
+    (repo / "export.py").write_text("open('out.csv', 'w').write(open('in.dat').read())\n")
+    (repo / "new.py").write_text("import os, sys\nout = [*sys.argv, 'res/cohort.csv'][1]\nos.makedirs(os.path.dirname(out) or '.', exist_ok=True)\n"
+                                 "open(out, 'w').write(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'in.dat')).read())\n")
+    (repo / "many").mkdir()
+    for i in range(300, 501):
+        (repo / "many" / f"r{i}.txt").write_text("gene TP53\n")
+        if i < 309:
+            (repo / f"d{i}").mkdir()
+    return repo
+
+
+@pytest.mark.parametrize("command", PRINTS)
+def test_a_row_without_its_header_is_read_under_the_one_of_its_file(tables, shell, command):
+    # not every machine has `column`, or `python3` on PATH
+    command = command.replace("PYTHON", sys.executable).replace("COLUMN", "column() { tr '\\t,' '~~' | sed 's/~/  /g'; }")
+    got = shell(command)
+    plain = shell.plain(command)
+    assert plain.stdout.count("9990001") and not re.search("9990001|Example|Sampleton|19[56]", got.stdout), got.stdout
+    assert got.returncode == 0 and "TP53" in got.stdout and "0000000" in got.stdout  # a count of eight digits stays
+    assert len(got.stdout.splitlines()) == len(plain.stdout.splitlines())
+
+
+@pytest.mark.parametrize("text,command", [
+    ("mrn\n99900012\n99900013\n", "tail -n 2 f.txt"), ("mrn\n99900012\n99900013\n", "sort f.txt | uniq -c"),
+    ("# export\ndob\n1950-01-02\n1961-11-30\n", "grep -n 19 f.txt"),
+    ("patient_name\nJane Example\nOmar Sampleton\n", "tail -n 2 f.txt"), ('patient_name\n"Example, Jane"\n"Sampleton, Omar"\n', "tail -n 2 f.txt"),
+    # a quote that is never closed
+    ('note,mrn,last_name\nok,99900013,Sampleton\n"no pain,99900012,Example\n', "cat f.txt"),
+    ('note,mrn,last_name\nok,99900013,Sampleton\n",99900012,Example\n', "tail -n 1 f.txt")])
+def test_one_column_and_an_open_quote_show_no_value(tree, shell, text, command):
+    (tree / "repo" / "f.txt").write_text(text)
+    assert re.search("Example|Sampleton|9990001|19[56]", shell.plain(command).stdout)
+    got = shell(command).stdout
+    assert got.strip() and not re.search("Example|Sampleton|9990001|19[56]", got), got
+
+
+def test_a_file_that_a_command_names_changes_no_other_line(tables, shell):
+    (tables / "notes.md").write_text("# Columns\nlast_name, dob\n\nThe rows, the sites, and the day.\n")
+    (tables / "ids.txt").write_text("mrn\n99900012\n")
+    (tables / "people.txt").write_text("last_name\nExample\n")
+    for command in ("tail c.csv >/dev/null; echo 'loss,0.1,2,TP53,99900012'", "seq 99900012 99900014 | paste -s -d, - c.csv.gz words.csv | head -1",
+                    "wc -l words.csv; echo Done, 5 files", "wc -l notes.md; echo Done, 5 files",
+                    "wc -l ids.txt; echo Done; echo 12 rows; echo 99900012 reads", "wc -l notes.md; echo Done",
+                    "wc -l people.txt; echo 'Succeeded : 48'; echo 'Mem:   263841512  18423312'; echo 'Total = 9999'"):
+        assert shell(command).stdout == shell.plain(command).stdout
+
+
+def test_a_file_that_cannot_be_read_stops_no_command(tables, shell):
+    (tables / "bad.csv.gz").write_bytes(b"\x1f\x8b\x08\x00" + b"\x00" * 6 + b"\xff" * 100)  # damaged
+    (tables / "report.sh").write_text("echo 'bad.csv.gz: 3 rows'\n")
+    for command in ("ls bad.csv.gz", "gzip -t bad.csv.gz; echo $?", "sh report.sh", "rm bad.csv.gz; ls *.gz",
+                    r"grep -cE '[\w\-.]+' notes.md"):  # Python before 3.11 cannot read this pattern
+        assert shell(command, tail=False).stdout == shell.plain(command).stdout or command.startswith("rm")
+    assert not (tables / "bad.csv.gz").exists()
+
+
+@pytest.mark.parametrize("command", [
+    "cd wide; : <<'EOF'\n" + "".join(f"b[{i}] = a[{i}] * c[{i + 1}]\nif d[{i}] > e[{i}]: f[{i}] = *g[{i}]\n" for i in range(50)) + "EOF",
+    "cd wide; for i in {1..1000}; do echo \"items[$i].name: ok\"; done", "ls wide/s*.txt | tail -n 1",
+    "cd wide; wc -l " + " ".join(f"sample_{i:05}.txt" for i in range(50)) + " >/dev/null; seq 1 40000"], ids=["words", "output", "pattern", "files"])
+def test_a_large_folder_does_not_hold_a_command_up(tables, shell, command):
+    (tables / "wide").mkdir()
+    for i in range(10_000):
+        (tables / "wide" / f"sample_{i:05}.txt").write_text(f"mrn,last_name,n\n999{i:05},Example,{i}\n")
+    took = []
+    for run_it in (shell.plain, shell):
+        began = time.monotonic()
+        assert run_it(command).returncode == 0
+        took.append(time.monotonic() - began)
+    assert took[1] < took[0] + 2, took
+
+
+@needs_confine
+def test_the_gateway_reads_the_header_of_a_protected_table(tree, tables):
+    root = tree / "phi"
+    (root / "c.csv").write_text("\n".join(ROWS) + "\n")
+    out = io.StringIO()
+    assert run.execute(["--", "tail", "-n", "2", str(root / "c.csv")], str(tree / "repo"), dict(os.environ), out) == 0
+    assert "TP53" in out.getvalue() and not re.search("9990001|Example|Sampleton|19[56]", out.getvalue()), out.getvalue()
+    (root / "t.tsv").write_text("\n".join(ROWS).replace(",", "\t") + "\n")
+    assert run.execute(["--", "grep", "-rn", "TP53", str(root)], str(tree / "repo"), dict(os.environ), out) == 0
+    assert "TP53" in out.getvalue() and not re.search("9990001|Example|Sampleton|19[56]", out.getvalue()), out.getvalue()
+
+
+@needs_confine
+def test_a_file_that_the_gateway_hides_changes_no_other_line(tree):
+    """Else the masks of another line say whether it is a table with a column of names."""
+    f, said = tree / "home" / ".ssh" / "x.csv", []
+    f.parent.mkdir(exist_ok=True)
+    for text in ("a,b,c\n1,2,3\n", "mrn,last_name,n\n99900012,Example,3\n"):
+        f.write_text(text)
+        out = io.StringIO()
+        run.execute(["--", "sh", "-c", f"cat {f}; echo Aaa,Qqqrr,zz"], str(tree / "repo"), dict(os.environ), out)
+        said.append(out.getvalue())
+    assert "Aaa,Qqqrr,zz" in said[0] == said[1], said

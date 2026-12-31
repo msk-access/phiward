@@ -1,5 +1,6 @@
 {
-  "description": "phiward: the guard on every tool call, the mask on what Grep, Glob and MCP tools give back, the check of each prompt before it is sent, and the start-of-session note",
+  "description": "phiward: the guard on every tool call, the mask on what Grep, Glob and MCP tools give back (their errors: mcp-errors.js), the check of each prompt before it is sent, and the start-of-session note",
+  "modules": ["./mcp-errors.js"],
   "hooks": {
     "PreToolUse": [
       {

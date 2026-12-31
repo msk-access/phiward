@@ -1130,7 +1130,7 @@ def wire(pv: Any) -> Optional[bool]:
     # a file that already has the wiring is not written again (no new backup)
     code = 0
     if pv.unchanged:  # the file these settings name may be gone, or name a Python that moved
-        install._write_launcher(install._read(pv.target)[2])
+        install._write_files(pv.target, install._read(pv.target)[2])
     else:
         code = install._write_shown(pv.target, pv.want, pv.before_text)
     if code == install.CHANGED:
@@ -1160,7 +1160,8 @@ def _wiring_screen(ask: Ask, pv: Any, home: str) -> None:
     if pv.others:
         ask.say("  The same wiring goes into the settings of your other Claude Code profiles:")
         ask.items([f"  {o}" for o in pv.others], hang=4)
-    ask.say("  It also writes the file for `claude --settings` and phiward's state folders.")
+    ask.say("  It also writes the file for `claude --settings`, phiward's state folders, and a small "
+            "plugin that masks the errors of MCP servers (skills/phiward-errors).")
 
 
 def _ask_wiring(ask: Ask, pv: Any) -> bool:

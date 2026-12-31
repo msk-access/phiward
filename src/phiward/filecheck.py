@@ -2,8 +2,11 @@
 
 What Read gives back could be masked by a hook, but Claude Code keeps the file: it can send it, or its
 changed lines, again later as it is (after `/compact`, after a change), and no hook runs then. So the
-PreToolUse hook does not let such a file be opened. The shell shows it masked, and Claude Code does not
-keep what `cat` prints. A plain `grep` of one file makes Claude Code keep that file too.
+PreToolUse hook does not let such a file be opened. The shell shows it masked.
+
+A plain command in the shell can make Claude Code keep its file too: a `grep` of one file, a `head`, `tail`
+or `sed -n` when the lines it prints are the file's own (nothing in them was masked), and a `cat` whose
+output is too long for that comparison. A pipe or a redirect in the command prevents it.
 
 The rules are those of the shell's output (`sanitize.text_sanitizer`). `[sanitize] scan_allow` names files
 that the operator knows to be clean. When a file cannot be checked in time, it is not opened.
@@ -15,15 +18,20 @@ import os
 import re
 import shlex
 from collections import Counter
-from typing import Any, Dict, Iterator, List, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from phiward import replymask
 
 TOOLS = {"Read", "NotebookRead", "Edit", "MultiEdit", "Write", "NotebookEdit"}
 PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf")  # Read shows these as pictures
 LIMIT = 16 << 20  # bytes; the time ends before it
+KEPT = 10 << 20  # bytes; Claude Code keeps no larger file after a shell command
+COMPARED = 20_000  # characters; it compares an output of up to 30,000 with the file (`cat -n`, marks: longer)
 _GREP = {"grep", "egrep", "fgrep", "rg"}
-_QUOTED = re.compile(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"", re.DOTALL)
+_CAT = {"cat", "nl", "bat", "batcat"}
+_BESIDE = {"echo", "printf", "true", ":"}  # next to another command, Claude Code looks at none of them
+_QUOTED = re.compile(r"(?<![^\s;&|])#[^\n]*|\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"", re.DOTALL)  # or a comment
+_FIGURE = re.compile(r'\s*(?:"[\w./+-]+":\s*)?"?[A-Za-z0-9+/]+={0,2}(?:\\n)?"?,?\s*')  # base64, in a notebook
 _LINE_END = re.compile(r"\r\n|\r|\n")
 _MARK = re.compile(r"<[A-Z][A-Z0-9_]*>")
 
@@ -32,32 +40,82 @@ UNCHECKED = "phiward: this file could not be checked for identifiers ({why}). "
 NOT_OPENED = ("Claude Code's own file tools would send it as it is, so they do not open it. {step} If the "
               "values are made up, the operator can add the file or its folder to `[sanitize] scan_allow` "
               "in phiward's user config.")
-SHELL = ("Read it in the shell, where it is masked (`cat -n FILE`, `sed -n '1,80p' FILE`), and change it there "
-         "(`sed` by line number, a short script); never write a mark such as `<MRNID>` into it.")
+SHELL = ("Read it in the shell, where it is masked (`cat -n FILE | cat`, `sed -n '1,80p' FILE | cat`), and "
+         "change it there (`sed` by line number, a short script); never write a mark such as `<MRNID>` into it.")
 NO_SHELL = ("What shell commands print is not masked in this session either: ask the operator to run "
             "`phiward install claude` in their own terminal, then to start Claude Code again.")
-GREP = ("Claude Code keeps a file that a plain `grep` names, and can send it later as it is. Run it with "
-        "`| cat` at its end.")
+PIPE = ("Claude Code keeps the file that a plain command such as this one reads, and can send it later as it "
+        "is. Run it with `| cat` at its end.")
 
 
-def _grepped(command: str) -> List[str]:
-    """The words of a plain `grep` command that may name its file; none for any other command."""
-    if re.search(r"[|;&<>\n]", _QUOTED.sub("_", command)):
+def _kept(command: str) -> List[Tuple[str, Optional[slice]]]:
+    """The words of a shell command that may name a file which Claude Code keeps, each with the lines of the
+    file that the command prints; None for `cat`, no line for `grep` (it is kept whatever it prints)."""
+    text = _QUOTED.sub(lambda m: "" if m[0][0] == "#" else m[0], command)
+    bare = _QUOTED.sub(lambda m: "_" * len(m[0]), text)
+    if re.search(r"[|<>]", bare):
         return []
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return []  # bash does not run it either
-    while words and re.match(r"\w+=", words[0]):
-        del words[0]
-    return words[1:] if words and words[0] in _GREP else []
+    parts, start = [], 0
+    for m in re.finditer(r"[;&\n]+|\Z", bare):
+        try:
+            words = shlex.split(text[start:m.start()])
+        except ValueError:
+            return []  # bash does not run it either
+        start = m.end()
+        while words and re.match(r"\w+=", words[0]):
+            del words[0]
+        if words:
+            parts.append(words)
+    out: List[Tuple[str, Optional[slice]]] = []
+    for name, *words in parts:
+        count = re.findall(r"(?<!\S)-(?:n ?|-lines[= ])?(\d+)", " ".join(words)) or ["10"]
+        lines = next(filter(None, (re.fullmatch(r"(\d+)(?:,(\d+))?p", w) for w in words)), None)
+        if name in _GREP and len(parts) == 1:
+            printed: Optional[slice] = slice(0)
+        elif name in ("head", "tail"):
+            printed = slice(int(count[-1])) if name == "head" else slice(-int(count[-1]), None)
+        elif name == "sed" and lines:
+            printed = slice(max(int(lines[1]) - 1, 0), int(lines[2] or lines[1]))
+        elif name in _CAT:
+            printed = None
+        elif name in _BESIDE:
+            continue
+        else:
+            return []
+        out += [(w, printed) for w in words]
+    return out
 
 
-def _why_not(path: str, cwd: str) -> str:
-    """What is in the file `path` that no tool may send, or "" (also for what is no file)."""
-    from phiward import config, inventory, safeio, sanitize, shellmask
+def _found(lines: List[str], mask: Any, path: str) -> str:
+    """The first of `lines`, all from the file `path`, that `mask` changes, as the reason; or ""."""
+    from phiward import inventory, sanitize, shellmask, tablefiles
+    table = sanitize.Lines(sanitize.TextTable(mask, files=tablefiles.Files([path], "/")))
+
+    def shown() -> Iterator[Tuple[int, str, str]]:
+        for n, line in enumerate(lines, 1):
+            if len(line) <= shellmask.MAX_LINE:
+                yield from table.feed(line, n)
+            elif not _FIGURE.fullmatch(line):
+                yield n, line, sanitize.WITHHELD
+        yield from table.rest()
+    for n, line, out in shown():
+        if len(line) > shellmask.MAX_LINE:
+            return UNCHECKED.format(why=f"line {n} is longer than 1 MiB")
+        if out not in (line, inventory.unfolded(line)):
+            had = Counter(_MARK.findall(line))
+            kinds = [k for k, many in Counter(_MARK.findall(out)).items() if many > had[k]]
+            return FOUND.format(line=n, kinds=", ".join(kinds) or "a line that the masks withhold")
+    return ""
+
+
+def _why_not(path: str, cwd: str, printed: Optional[slice], limit: int) -> str:
+    """What is in the file `path` that no tool may send, or "" (also for what is no file). `printed`: the lines
+    that a shell command prints of it, None for `cat`."""
+    from phiward import config, safeio, sanitize
     path = os.path.realpath(os.path.join(cwd, os.path.expanduser(path)))
     if path.lower().endswith(PICTURES) or not os.path.isfile(path):
+        return ""
+    if limit == KEPT < os.path.getsize(path):
         return ""
     cfg = config.load(cwd)
     if any((path + "/").startswith(os.path.realpath(a) + "/") for a in cfg.sanitize_scan_allow):
@@ -69,18 +127,13 @@ def _why_not(path: str, cwd: str) -> str:
     except safeio.UnsafeFile as exc:
         return UNCHECKED.format(why=exc)
     text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "replace")
-    lines = sanitize.Lines(sanitize.TextTable(sanitize.text_sanitizer(cfg)))
-
-    def shown() -> Iterator[Tuple[int, str, str]]:
-        for n, line in enumerate(_LINE_END.split(text), 1):
-            yield from lines.feed(line, n) if len(line) <= shellmask.MAX_LINE else [(n, line, sanitize.WITHHELD)]
-        yield from lines.rest()
-    for n, line, out in shown():
-        if out not in (line, inventory.unfolded(line)):
-            had = Counter(_MARK.findall(line))
-            kinds = [k for k, many in Counter(_MARK.findall(out)).items() if many > had[k]]
-            return FOUND.format(line=n, kinds=", ".join(kinds) or "a line that the masks withhold")
-    return ""
+    lines = _LINE_END.split(text)
+    if not lines[-1]:
+        del lines[-1]
+    mask = sanitize.text_sanitizer(cfg)
+    if len(text) + 8 * len(lines) < COMPARED if printed is None else _found(lines[printed], mask, path):
+        return ""  # what the command prints is not the file's own text: Claude Code sees that
+    return _found(lines, mask, path)
 
 
 def refusal(payload: Dict[str, Any]) -> str:
@@ -89,16 +142,17 @@ def refusal(payload: Dict[str, Any]) -> str:
     tool, inp = payload.get("tool_name"), payload.get("tool_input")
     if not isinstance(inp, dict):
         return ""
-    grep = tool == "Bash"
-    named = _grepped(str(inp.get("command", ""))) if grep else \
-        [inp.get(k) for k in ("file_path", "notebook_path")] if tool in TOOLS else []
+    shell = tool == "Bash"
+    named = _kept(str(inp.get("command", ""))) if shell else \
+        [(inp.get(k), slice(0)) for k in ("file_path", "notebook_path")] if tool in TOOLS else []
     cwd = payload.get("cwd") or os.getcwd()
 
     def check() -> str:
-        return next(filter(None, (_why_not(p, cwd) for p in named if p and isinstance(p, str))), "")
+        return next(filter(None, (_why_not(p, cwd, printed, KEPT if shell else LIMIT)
+                                  for p, printed in named if p and isinstance(p, str))), "")
     why = replymask.in_time(check, lambda why: UNCHECKED.format(why=why)) if named else ""
     if not why:
         return ""
     masked = os.environ.get(shellmask.PREFIX) == shellmask.launcher_path()
-    return why + (NOT_OPENED.format(step=SHELL) if masked and not grep else GREP if masked else
+    return why + (NOT_OPENED.format(step=SHELL) if masked and not shell else PIPE if masked else
                   NOT_OPENED.format(step=NO_SHELL))

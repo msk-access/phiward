@@ -4,6 +4,7 @@ A fake ssh prints lines: no test connects anywhere."""
 
 import io
 import os
+import re
 import subprocess
 import sys
 import stat
@@ -446,6 +447,9 @@ def test_remote_output_is_masked(tree, monkeypatch):
 CLUSTER = ["Reyes_Omar/tumor.bam", "12345678/panel/final/deep/old/Achebe-Tanaka.vcf.gz",
            "S19-20482.pdf", "lindqvist/notes.txt"]
 SQUEUE = "squeue() { echo '  JOBID PARTITION NAME ST'; echo '  771 cpu align_Reyes_Omar R'; }; "
+# a job's name in SLURM's default width: 8 characters in `squeue`, 10 with a `+` in `sacct`
+NARROW = ("squeue() { printf '%7s %9.9s %8.8s %2s\\n' JOBID PARTITION NAME ST 771 cpu Reyes_Omar R 772 cpu relabel_all R; }; "
+          "sacct() { printf '%-7s %-9.9s+ %10s\\n' 771 Reyes_Omar cpu 772 relabel_all cpu; }; ")
 
 
 @pytest.fixture()
@@ -458,7 +462,7 @@ def cluster(tree, monkeypatch):
     for name in CLUSTER:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text("made up\n")
-    user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["ls", "squeue", "echo"]\n'
+    user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["ls", "squeue", "sacct", "echo", "tail", "grep", "zgrep"]\n'
              f'roots = ["hpc-test:{root}"]\nuse_shared_connection = false\n')
     _fake_sshd(tree, monkeypatch, ["/bin/bash", "-c", SQUEUE + 'eval "$0"'])
 
@@ -519,6 +523,126 @@ def test_a_listing_cut_short_masks_the_upper_names_and_says_so(cluster, tree, mo
     code, said = ask("ls", str(root))
     assert code == 0 and "not all names" in said and time.monotonic() - began < 30, said
     assert "Reyes" not in said and "S19-20482" not in said, said
+
+
+@needs_confine
+@pytest.mark.parametrize("how", ["not there", "not readable"])
+def test_a_root_that_cannot_be_listed_is_said(cluster, how):
+    root, ask = cluster
+    if how == "not there":
+        root.rename(root.parent / "elsewhere")
+    else:
+        root.chmod(0)
+    try:
+        code, said = ask("squeue")
+    finally:
+        (root if root.exists() else root.parent).chmod(0o755)
+    assert code == 0 and "not all names" in said, said
+
+
+@needs_confine
+@pytest.mark.parametrize("program", ["squeue", "sacct"])
+def test_a_name_cut_to_the_width_of_its_column_is_masked(cluster, tree, monkeypatch, program):
+    _root, ask = cluster
+    _fake_sshd(tree, monkeypatch, ["/bin/bash", "-c", NARROW + 'eval "$0"'])
+    code, said = ask(program)
+    assert code == 0 and "<ENTRY>" in said and "relabel_" in said and "Reyes" not in said, said
+
+
+@needs_confine
+def test_a_run_that_waits_for_a_listing_can_be_cancelled(cluster, tree, monkeypatch):
+    import threading
+    from phiward import remotenames
+    _root, ask = cluster
+    monkeypatch.setattr(remotenames, "SCRIPT", remotenames.SCRIPT.replace("for d in", "sleep 5; for d in", 1))
+    began, real, gone, out, code = [], run.start, threading.Event(), io.StringIO(), []
+    monkeypatch.setattr(run, "start", lambda argv, *a, **k: (began.append(" ".join(argv)), real(argv, *a, **k))[1])
+    first = threading.Thread(target=ask, args=("squeue",))
+    first.start()
+    until = time.monotonic() + 30
+    while not began and time.monotonic() < until:
+        time.sleep(0.05)
+    second = threading.Thread(target=lambda: code.append(run.execute(
+        ["--remote", "hpc-test", "--", "echo", "FAKE-second"], str(tree / "repo"), dict(os.environ), out,
+        cancelled=gone.is_set)))
+    second.start()
+    time.sleep(0.5)
+    gone.set()
+    second.join(3)
+    waits = second.is_alive()
+    first.join()
+    second.join()
+    assert not waits and code == [130] and not [c for c in began if "FAKE-second" in c], out.getvalue()
+
+
+@needs_confine
+def test_a_new_listing_makes_its_masks_before_a_run_needs_them(cluster, monkeypatch):
+    """With 200,000 names they take 15 seconds."""
+    import threading
+    from phiward import inventory, remotenames
+    root, ask = cluster
+    ask("squeue")
+    (root / "Novak_Silva").mkdir()
+    monkeypatch.setattr(remotenames, "_KNOWN", {k: v._replace(due=0.0) for k, v in remotenames._KNOWN.items()})
+    made, real = [], inventory._trie_regex
+    monkeypatch.setattr(inventory, "_trie_regex",
+                        lambda w: (made.append(threading.current_thread() is threading.main_thread()), real(w))[1])
+    until = time.monotonic() + 30
+    while "Novak_Silva" in ask("ls", str(root))[1]:
+        assert time.monotonic() < until
+        time.sleep(0.2)
+    assert made and not any(made)
+
+
+@needs_confine
+@pytest.mark.parametrize("words", [
+    ["tail", "-n", "2", "{root}/c.csv"], ["grep", "-n", "TP53", "{root}/old/c.tsv"], ["grep", "-rhn", "TP53", "{root}"],
+    ["grep", "-rn", "TP53", "{work}"], ["grep", "-rn", "TP53", "{work}/deep"], ["zgrep", "TP53", "{work}/x y.csv.gz"], ["--table", "tail", "-n", "2", "{root}/c.csv"]])
+def test_a_row_of_a_file_on_a_host_is_read_under_its_header(cluster, tree, words):
+    import gzip
+    root, _ask = cluster
+    user_cfg("[sanitize]\ntable = true\n")
+    text = "mrn,last_name,dob,gene,vaf\n" + "99900012,Example,1950-01-02,TP53,0.25\n99900013,Sampleton,1961-11-30,TP53,0.25\n"
+    work = tree / "cluster" / "work"
+    deep = work / "deep" / "2024" / "site1" / "batch2" / "run"
+    for p, body in ((root / "c.csv", text), (root / "old" / "c.tsv", text.replace(",", "\t")), (work / "runs" / "c.csv", text),
+                    (deep / "c.tab", text.replace(",", "\t")), (work / "deep" / "C.CSV", text), (work / "deep" / "cohort", text)):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body)
+    (work / "x y.csv.gz").write_bytes(gzip.compress(text.encode()))
+    table = words[:1] == ["--table"]
+    out = io.StringIO()
+    code = run.execute(["--remote", "hpc-test", *["--table"][:table], "--",
+                        *(w.format(root=root, work=work) for w in words[table:])], str(tree / "repo"), dict(os.environ), out)
+    said = out.getvalue()
+    assert code == 0 and "TP53" in said and "0.25" in said, said
+    assert not re.search("9990001|Example|Sampleton|19[56]", said), said
+
+
+@needs_confine
+def test_many_files_with_no_ending_hide_no_table_on_a_host(cluster, tree):
+    _root, ask = cluster
+    work = tree / "cluster" / "work"
+    for i in range(1200):  # of git, and the programs of an environment
+        f = work / (f".git/objects/{i % 20:02x}/{i:038x}" if i % 2 else f"env/bin/tool{i}")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x\n")
+    (work / "results").mkdir()
+    (work / "results" / "c.csv").write_text("mrn,last_name,dob,gene\n99900012,Example,1950-01-02,TP53\n")
+    _code, said = ask("grep", "-rn", "TP53", str(work))
+    assert "TP53" in said and not re.search("9990001|Example|1950", said), said
+
+
+@needs_confine
+def test_a_run_that_names_more_files_than_are_read_says_so(cluster, tree):
+    _root, ask = cluster
+    names = [tree / "cluster" / "work" / f"n{i:03}.csv" for i in range(501)]
+    names[0].parent.mkdir()
+    for n in names:
+        n.write_text("gene,n\nTP53,1\n")
+    for many, said_so in ((3, False), (501, True)):
+        _code, said = ask("tail", "-n", "1", *map(str, names[:many]))
+        assert ("header lines" in said) == said_so, said[-400:]
 
 
 @needs_confine
