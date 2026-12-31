@@ -55,6 +55,7 @@ known-hooks-fail-open
 known-managed-settings
 known-long-lived-shells
 known-linux-landlock
+known-short-ids
 known-sanitizer-short-names
 known-names-from-files
 known-names-index

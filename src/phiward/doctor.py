@@ -1023,6 +1023,11 @@ def main(argv: List[str]) -> int:
                 print(f"WARNING: [sanitize] names_from entry {i}: phiward can read no value of its column `{title}`, so "
                       "these are masked only with a label near them. Write MRNs as digits (99900012) and birth dates "
                       "in full (1950-01-02).")
+        for i, n in nameindex.short_ids(cfg) if cfg.sanitize_subjects != "none" else ():
+            where = f"in [sanitize] names_from entry {i}" if i else "under the protected paths"
+            print(f"WARNING: short IDs (in the form of `PT7`, `AB12` or `1234`): {n} {where}. phiward shows such an ID in "
+                  "a session's output and does not stop a prompt for it. To mask them, add a rule for their form to [sanitize] patterns in "
+                  "your user config, for example '\\bPT[0-9]+\\b => <SUBJECTID>'.")
     except SanitizerError as exc:
         print(f"PROBLEM: the sanitizer cannot start: {exc}")
         return 1

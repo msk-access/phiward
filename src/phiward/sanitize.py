@@ -55,7 +55,7 @@ import time
 from typing import (Any, BinaryIO, Dict, Iterable, Iterator, List, NamedTuple, Optional, Pattern, Sequence,
                     Set, TextIO, Tuple, Union)
 
-from phiward import _toml, config, inventory, nameindex, paths, pathmatch, tablefiles
+from phiward import _toml, config, inventory, nameindex, paths, pathmatch, samplenames, tablefiles
 
 WITHHELD = "[line withheld by the sanitizer]"
 KEEP_PLACEHOLDER = "<BAMFILE>"  # the placeholder whose matches `keep_files` can spare
@@ -320,7 +320,8 @@ def read_names_file(path: str) -> List[str]:
     except (OSError, UnicodeDecodeError) as exc:
         raise SanitizerError(f"a names file cannot be read ({type(exc).__name__})")
     if not has_names(lines):
-        raise SanitizerError("a names file yields no token")
+        raise SanitizerError("a names file (names_from) gives nothing to mask: an ID in it needs 8 characters, or 6 with three "
+                             "digits. For shorter ones (`PT7`), take the file out and add a rule for their form to [sanitize] patterns")
     return lines
 
 
@@ -453,7 +454,7 @@ class Sanitizer:
         """Every placeholder this sanitizer writes (computed when asked: remote roots are added
         after the build)."""
         rules = self.first_rules + self.path_rules + self.id_rules + self.pos_rules
-        return {r for _rx, r in rules} | {"<PROTECTED>", "<ENTRY>", "<NAME>"}
+        return {r for _rx, r in rules} | {"<PROTECTED>", "<ENTRY>", "<NAME>", samplenames.SAMPLE}
 
     def identifier_placeholders(self) -> "Set[str]":
         """The placeholders that stand for a subject, a sample or a protected name: identifier
@@ -759,9 +760,10 @@ _TYPES = re.compile(r"\s*(?:(?:<\w+>|-+)(?:\s+|$)){2,}")  # below a header of a 
 # above a table with a column for each record (`df.T`; in R, `t(m)`)
 _NUMBERED = re.compile(r"\s+\d+(?:\s+(?:\d+|\.\.\.))*|(?:\s+\[,\d+\])+|(?:,\w+)+")
 # what stands before a line: `12:`, `path:12:`, `12-`, `path.csv-12-` (`grep -n`, the Grep tool),
-# `path.csv:` (`grep` over several files), a number and a tab (`cat -n`), `< ` (`diff`); not a date's year
-_PLACE = re.compile(r"(?:[^:]+:)?\d+:|\d+-(?!\d\d-\d\d)|[^:]+?\.\w+-\d+-| *\d+\t|(?=[^:\s,|./]*[./])[^:\s,|]*:"
-                    r"|[^:,|\t]*/[^:,|\t/]*\.\w+:(?=\S)|[<>] ")
+# `path.csv:` (`grep` over several files), a number and a tab (`cat -n`), `< ` (`diff`), the `+` of `git diff` before a
+# header line of a VCF or SAM file; not a date's year, nor in such a line
+_PLACE = re.compile(r"(?!##|@RG\s)(?:(?:[^:]+:)?\d+:|\d+-(?!\d\d-\d\d)|[^:]+?\.\w+-\d+-| *\d+\t|(?=[^:\s,|./]*[./])[^:\s,|]*:"
+                    r"|[^:,|\t]*/[^:,|\t/]*\.\w+:(?=\S)|[<>] |[+-](?=##|#CHROM\t|@[A-Z]{2}\t))")
 # a line that is one JSON string, as a notebook file keeps the lines of a table
 _QUOTED = re.compile(r'\s*"((?:[^"\\]|\\.)*?)(?:\\n)?",?\s*')
 # where an HTML table or a row of it starts, or a cell: its attributes, and its text after the tags in it
@@ -772,6 +774,7 @@ _SPAN = re.compile(r"\b(col|row)span=\W{0,2}(\d{1,3})", re.I)
 # spaces apart or more (or no value), and the dots for the rows left out; polars writes the name first
 _SERIES = re.compile(r"(?:Freq: \S+, )?Name: (.{1,64}?), (?:Length: \d+, )?dtype: .+")
 _SERIES_ROW = re.compile(r"(?!.{500}) *\S.*?  .*| +\.{2,3} *")
+_HEADER = re.compile(r"##[\w.-]+=|@(?:RG|PG|CO)\s")  # a line of a VCF or SAM file's header with another below it
 _NO_VALUE = re.compile(r" *(?:\S+|\S.*  +\.{2,3})")
 _MISSING = {"", "NaN", "NaT", "null", "NA", "<NA>", "None"}
 _POLARS = re.compile(r"Series: '(.{1,64})' \[.+\]")
@@ -904,6 +907,7 @@ class TextTable:
         self.labels: Dict[str, List[int]] = {}  # header cells looked at before
         self.people = False  # the last header has the columns `first` and `last`
         self.files = files
+        self.samples = files.samples if files else samplenames.Names()
         self.heads = [re.compile(rx.pattern.split(f"(?P<{PART}>")[0], rx.flags)
                       for rx, _r in san.clinical_rules if PART in rx.groupindex]
 
@@ -942,12 +946,23 @@ class TextTable:
             elif self.inner or not whole.strip(" "):
                 self.names, self.places, self.records = [], {}, False
             self.last, self.width, self.at = norm, width, at
+            samples = self._samples(whole, at, norm)
         except Exception:  # noqa: BLE001 - fail closed on anything
             return WITHHELD
         named = [(s, e, nameindex.NAME, _LISTED) for s, e in self.named]
+        named += [(s, e, samplenames.SAMPLE, _LISTED) for s, e in samples]
         out = self.san.clean(text, self.table, cells + named)
         shown = self.san.holes.sub("<>", inventory.fold(out).translate(_DRAWN)) if cells else ""
         return WITHHELD if any(_found({whole[s:e] for s, e, _r, _k in cells}, shown)) else out
+
+    def _samples(self, whole: str, at: int, norm: str) -> List[Tuple[int, int]]:
+        """Where the line has a sample's name: by the form of a header line, or one found before."""
+        found = list(samplenames.spans(norm))
+        self.samples.add(norm[s:e] for s, e, own in found if own)
+        first = whole.split("\t")[0]
+        if self.files and self.files.lists and first[:1] != "#" and 0 < len(first.split()) < 4:  # more: an error's text
+            return [(0, len(first))]
+        return [(s + at, e + at) for s, e, _own in found] + [*self.samples.spans(whole, whole.startswith(("#", "@"), at))]
 
     def _from_files(self, files: "tablefiles.Files", prefix: str) -> None:
         """Take in the headers of the files looked at since the last line, also of the one in `prefix`."""
@@ -1282,9 +1297,10 @@ class Lines:
     """The lines of one text in turn, each as `table` (a TextTable, a Columns) shows it. pandas
     prints the name of a Series below its values: a line that may be a row of one waits here for
     the line after the rows. A line with a first or a last name of a list waits for the two lines
-    after it: three with such a name at one place are a column of names. Who reads a program that
-    runs asks for the lines that wait (`rest`) when nothing more is there to read and the first
-    waits WAIT seconds (`left`)."""
+    after it: three with such a name at one place are a column of names. A line of a VCF or SAM
+    file's header waits for the lines of the header after it: they may give the sample's name that
+    a command line in it holds. Who reads a program that runs asks for the lines that wait (`rest`)
+    when nothing more is there to read and the first waits WAIT seconds (`left`)."""
     WAIT = 1.0
 
     def __init__(self, table: "Union[TextTable, Columns]"):
@@ -1330,9 +1346,13 @@ class Lines:
 
     def _feed(self, text: str, tag: Any, names: List[Tuple[int, int]]) -> List[Tuple[Any, str, str]]:
         try:
-            row = self.text.parts(text)[2] if "  " in text or "dtype:" in text else ""
+            row = self.text.parts(text)[2] if "  " in text or "dtype:" in text or "#" in text or "@" in text else ""
         except Exception:  # noqa: BLE001 - `line` withholds what cannot be read
             row = ""
+        self.text.samples.add(row[s:e] for s, e, own in samplenames.spans(row) if own)
+        if _HEADER.match(row):  # a command line in it may hold a name that a later line gives
+            self.held.append((tag, text, "", names))
+            return self._rest(len(self.held) - 10_000)
         if _SERIES_ROW.fullmatch(row):
             self.held.append((tag, text, row.rstrip(" "), names))
             return self._rest(len(self.held) - 10_000)
@@ -1426,6 +1446,8 @@ class Columns:
                         self.headers += 1
                 return shown
             if self.state == "table":
+                for s, e in reversed([*self.text.samples.spans(inventory.fold(norm), False)]):
+                    norm = norm[:s] + samplenames.SAMPLE + norm[e:]
                 try:
                     out = self._row(norm)
                 except _Misfit:
@@ -1455,9 +1477,11 @@ class Columns:
             return WITHHELD
 
     def _header(self, norm: str, shown: str) -> bool:
-        if shown != norm:  # a field holds an identifier, a protected path or a name
-            return False
         delim = "\t" if "\t" in norm else "," if "," in norm else ""
+        # a field holds an identifier, a protected path or a name, but for the names of a VCF file's samples
+        if shown != norm and any(a != b != samplenames.SAMPLE for a, b in itertools.zip_longest(
+                norm.split(delim or None), shown.split(delim or None))):
+            return False
         # every field looks like a column name, and nothing a path or identifier rule matches
         # is in it: a first line of data is not a header
         if not delim or not _words(norm, delim):

@@ -4,6 +4,7 @@
 says which column holds an MRN, a name or a birth date. So phiward reads the first lines of each file that the
 command names, also of one that the command makes, and of each file whose name stands before a printed line
 (`grep -r`, the Grep tool), and reads a row below them (`sanitize.TextTable`). Nothing of these lines is shown.
+Of a VCF, BCF, SAM, BAM or CRAM file it reads the sample names in the header (`samplenames`).
 
 Not covered: a file that a program opens without the command naming it, rows whose
 columns the command changes (`awk '{print $1, $4}'`), and a table with only spaces between its columns
@@ -23,6 +24,8 @@ import time
 import urllib.parse
 import zlib
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+from phiward import samplenames
 
 LINES = 10  # a header stands in the first lines of a file (a title or comments may be above it)
 SIZE = 1 << 16  # bytes read of a file
@@ -61,12 +64,15 @@ class Files:
     """The first lines of the files that `words`, each a path as `cwd` sees it, name. `env`: the variables of
     the command; `hidden`: folders that the command cannot read, so nothing in them is looked at."""
 
+    lists = False  # each line of the output starts with a sample's name (`Read`)
+
     def __init__(self, words: Iterable[str], cwd: str, env: Optional[Dict[str, str]] = None,
                  hidden: Sequence[str] = ()):
         self.heads: List[List[str]] = []  # of each file read since `TextTable` last took them
         self.known: Dict[Any, List[Any]] = {}  # the headers found in them (`TextTable._from_files`),
         self.alone: Dict[Any, None] = {}  # those of files with one column,
         self.told: Set[str] = set()  # and the lines that they stand in
+        self.samples = samplenames.Names()  # in the headers of the VCF, BAM and CRAM files
         self._hidden = tuple(os.path.realpath(h) for h in hidden)
         self._folders = [cwd]
         self._seen: Dict[str, Optional[Tuple[int, ...]]] = {}  # each path, and the state its file was read in
@@ -237,9 +243,16 @@ class Files:
             return
         try:
             with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as fh:
-                data = (gzip.GzipFile(fileobj=fh) if path.endswith(".gz") else fh).read(SIZE)
+                zipped = fh.read(2) == b"\x1f\x8b"  # a BAM file too
+                fh.seek(0)
+                src: Any = gzip.GzipFile(fileobj=fh) if zipped else fh
+                data = src.read(SIZE)
+                samples = samplenames.read(data, src)
         except (OSError, EOFError, ValueError, zlib.error):
             return  # what cannot be read here has no header to add
+        if samples is not None:
+            self.samples.add(samples)
+            return
         text = io.StringIO(data.decode("utf-8-sig", "replace"), newline=None)
         lines = [line.rstrip("\n") for line in itertools.islice(text, LINES)]
         if hash(tuple(lines)) not in self._had:  # a log that grows, or many files with one header
@@ -253,7 +266,12 @@ class Read(Files):
 
     def __init__(self, heads: List[List[str]], words: Iterable[str] = ()):
         self.heads, self.known, self.alone, self.told = heads, {}, {}, set()
-        self.changed = not _CHANGES.isdisjoint(words)
+        said = list(words)
+        self.changed = not _CHANGES.isdisjoint(said)
+        self.samples = samplenames.Names()
+        tool = [os.path.basename(w) for w in said[:2]]
+        self.lists = tool == ["samtools", "samples"] or tool == ["bcftools", "query"] and any(
+            w == "--list-samples" or re.fullmatch(r"-[A-Za-z]*l", w) for w in said[2:])
 
     def before(self, prefix: str) -> None:
         """No file of this machine."""

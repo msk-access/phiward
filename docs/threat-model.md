@@ -652,6 +652,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     ([what is found](configuration.md#own-table)), and then not a first or a last name that stands
     alone. A row of a table printed without its header line is masked when the command names its file, and
     not in [some cases](configuration.md#rows-without-header) (a command that prints only some columns).
+    A sample's name in the header of a VCF or BAM file is masked when the command names the file; the file
+    names inside an archive (`tar tf`, `unzip -l`) are [not](configuration.md#sample-names).
     Also not hidden: an ID broken across lines. A line over 1 MiB is left out;
   - a session whose settings do not name phiward's file: only the plugin installed, a prefix of
     your own, or a `--settings` file with another value (doctor warns about the first two).
@@ -1004,6 +1006,9 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   it is the same file found at that name before the start (a link not followed), mounted at its
   name; anything it cannot confirm stops the request. So a write place must not be at or below
   a hidden path (credentials, traces): such a request stops.
+- <a id="known-short-ids"></a>**Short IDs** (`PT7`, `AB12`, `1234`) that are names under a protected root or in a `names_from` list
+  are shown in a session's own output and sent in a prompt, unless a rule in `[sanitize] patterns` has their form. `doctor` warns
+  when there are some ([configuration.md](configuration.md#short-ids)).
 - <a id="known-sanitizer-short-names"></a>**The sanitizer** does not mask entry names shorter than 4 characters (6 when only digits), both as written and
   without their invisible marks (a stem ends at the first dot, or at a character read as a dot,
   such as the full-width `．`, both ways), or

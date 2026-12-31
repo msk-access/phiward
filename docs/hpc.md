@@ -299,6 +299,8 @@ phiward run --remote cluster -- squeue -u yourname
   files below its folders whose name holds `.csv`, `.tsv`, `.tab`, `.txt` or `.maf`, and then of those with no ending.
   It reads 500 files and takes 10 seconds at most. When there are more, or it cannot read them, the run says so
   ([what is not covered](configuration.md#rows-without-header)).
+- **A sample's name in the header of a VCF or BAM file** is masked in the header's lines, and in what
+  `bcftools query -l` and `samtools samples` print ([configuration.md](configuration.md#sample-names)).
 - It uses the system `ssh` through the shared connection's socket with no ssh config
   (`-F /dev/null`: the socket is all it needs), or, with `use_shared_connection = false`, with
   `-F` your `[copy] ssh_config`. Either way with `BatchMode=yes`, no proxy or local command, no

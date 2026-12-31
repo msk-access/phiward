@@ -20,6 +20,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - A table row that a command prints without its header line (`tail cohort.csv`, `grep -n`, `sed -n`, the Grep
   tool) is read under the header of its file, in the shell, the gateway (on a cluster too) and the answers of
   the Grep tool and of MCP tools whose call names the file.
+- The sample names in the header of a VCF, BCF, SAM, BAM or CRAM file that a command names are masked in what the command
+  prints (`samtools view -H`, `bcftools query -l`), and so is a header line by its form
+  ([what is not covered](docs/configuration.md#sample-names)).
 - `[sanitize] mrn_digits` (user config): how many digits your site's MRNs have. A prompt with such
   a number alone on a line or in a table cell is stopped; a genome position is not.
 - A pack rule may name a group `masked_part`: only that part is replaced.
@@ -34,6 +37,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   with one is stopped. A first or a last name counts beside another one, or on three lines in a row
   (docs/configuration.md). Numbers in a list were left out before. The table may be split by tabs, commas, `|` or
   `;`; `doctor` warns when it can read no value of an MRN or birth date column.
+- `doctor` warns of short IDs (`PT7`, `AB12`, `1234`) under the protected paths and in a `names_from` list: a session's output
+  and prompts show them unless a rule in `[sanitize] patterns` has their form
+  ([short IDs](docs/configuration.md#short-ids)). A list with nothing that phiward can mask is refused, as before, now with what to do.
 - A name after the quoted keys `first`, `last` and `fname` (`{"first": "Jane"}`) is masked, and so are the
   cells under the headers `fname`, and `first` and `last` in one table.
 

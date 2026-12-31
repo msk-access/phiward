@@ -132,9 +132,10 @@ def test_the_header_of_an_index_file_is_no_name(home, header, line):
     assert san.clean(line) == line and not ask(home, line).blocked
 
 
-def test_a_list_with_nothing_to_mask_is_still_refused(home):
-    with pytest.raises(SanitizerError, match="no token"):
-        Sanitizer.from_config(cfg_with(home, "12\n--\n"))
+@pytest.mark.parametrize("listed", ["12\n--\n", "PT8\nPT9\n"])
+def test_a_list_with_nothing_to_mask_is_refused_with_what_to_do(home, listed):
+    with pytest.raises(SanitizerError, match=r"nothing to mask.*8 characters, or 6 with three digits.*\[sanitize\] patterns"):
+        Sanitizer.from_config(cfg_with(home, listed))
 
 
 # --- entry names in prompts ----------------------------------------------------------------------
@@ -385,3 +386,26 @@ def test_doctor_names_a_column_of_the_table_that_is_not_read(home, capsys, liste
     doctor.main([])
     out = capsys.readouterr().out
     assert re.findall(r"no value of its column `([^`]*)`", out) == said and "M-9990" not in out and "Hill" not in out
+
+
+@pytest.mark.parametrize("entries, listed, extra, said", [
+    (["PT7", "AB12.bam", "HN_07", "1234"], None, "", ["4 under the protected paths"]),
+    ([], "patient_id,site\nPT7,North\nJD1,North\nFAKE-PT-0001,North\n", "", ["2 in [sanitize] names_from entry 1"]),
+    (["PT7"], "PT8\nPT9\nFAKE-PT-0001\n", "", ["1 under the protected paths", "2 in [sanitize] names_from entry 1"]),
+    # found already, or no ID by its form: a year, a date, a run, a genome, a word
+    (["FAKE-PT-0001", "2026", "202612", "20261229", "run1", "hg19", "chr7", "S1", "relapse"], None, "", []),
+    # a rule finds them, or the user recorded that the data has none
+    (["PT7", "HN_07"], "PT8\nFAKE-PT-0001\n", "patterns = ['\\b(?:PT|HN-)[0-9]+\\b => <SUBJECTID>']\n", []),
+    (["PT7"], "PT8\nFAKE-PT-0001\n", 'subjects = "none"\n', []),
+])
+def test_doctor_warns_of_short_ids_that_output_shows(home, capsys, entries, listed, extra, said):
+    from phiward import doctor
+    for n in entries:
+        (home / "my data" / n).mkdir()
+    cfg_with(home, listed)
+    with open(home / "user.toml", "a") as fh:
+        fh.write(("" if listed else "[sanitize]\n") + extra)
+    doctor.main([])
+    out = capsys.readouterr().out
+    assert re.findall(r"WARNING: short IDs .*?: (\d+ .*?)\. ", out) == said and out.count("short IDs") == len(said)
+    assert not re.search(r"PT[89]|HN_07|JD1", out)  # a count, never a name

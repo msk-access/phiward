@@ -450,6 +450,38 @@ def build(cfg: config.Config, budget: float = BUDGET) -> Index:
     return index
 
 
+# a short ID (`PT7`, `HN_07`, `1234`): no year or date (`2026`, `20261229`), and with letters only
+# beside a capital one (not `run1`, `hg19`)
+_SHORT = re.compile(r"(?!(?:19|20)\d\d(?:[01]\d(?:[0-3]\d)?)?$)\d{3,}|(?=.*[A-Z])(?=.*\d).{3,7}")
+
+
+def short_ids(cfg: config.Config, budget: float = BUDGET) -> List[Tuple[int, int]]:
+    """For `doctor`: how many short IDs the index leaves out and no rule of the config finds, so that
+    a session's output shows them: (0, how many) for the names under the roots, (i, how many) for
+    entry i of `names_from`. Of roots that cannot be read, or not in time, what was seen counts."""
+    from phiward import sanitize
+    from phiward.promptscan import prompt_sanitizer
+    stop = {w.casefold() for w in sanitize.STOP_WORDS}
+    known = prompt_sanitizer(cfg).id_rules
+
+    def is_short(name: str) -> bool:
+        t = inventory.unfolded(name).split(".")[0]
+        return bool(_SHORT.fullmatch(t)) and t.casefold() not in stop and not _id_forms(t, stop) and \
+            not any(rx.search(x) for rx, _r in known for x in (t, t.replace("_", "-")))
+
+    found = [(i, {p for _titles, head, cells in _rows(sanitize.read_names_file(f)) for n, cell in enumerate(cells)
+                  if "/" not in cell and (not head or n < len(head) and head[n][1]) for p in cell.split()
+                  if not _bare(p, None)[0] and is_short(p)}) for i, f in enumerate(cfg.names_from, 1)]
+    under: Set[str] = set()
+    try:
+        for name in inventory.names(cfg.roots, cfg.patterns, cfg.inventory_limit, time.monotonic() + budget):
+            if is_short(name):
+                under.add(name.split(".")[0])
+    except (inventory.InventoryError, TimeoutError):
+        pass
+    return [(i, len(ids)) for i, ids in [(0, under), *found] if ids]
+
+
 def _file(cfg: config.Config) -> str:
     """The index file of this set of roots and lists."""
     what = json.dumps([sorted(cfg.roots), sorted(cfg.patterns), sorted(cfg.names_from)])

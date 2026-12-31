@@ -196,6 +196,17 @@ it split or with `?`. What is not matched is
 listed in the
 [threat model](threat-model.md#known-sanitizer-short-names).
 
+<a id="short-ids"></a>**A short ID (`PT7`, `AB12`, `HN_07`, `1234`) needs a rule of its own.** The gateway masks such an entry name
+from the lengths above on. The output of a session's own shell, what its tools give back and your prompts show it, also when a
+`names_from` list has it: there a name or an ID counts from 8 characters, or 6 with three digits, as shorter ones are often
+ordinary words (`TP53`, `run1`). `phiward doctor` warns when the protected paths or a list hold short IDs; it gives how many,
+not which. Run it in your own terminal: a session cannot read those folders. To mask them everywhere, write their form in your user config:
+
+```toml
+[sanitize]
+patterns = ['\bPT[0-9]{1,3}\b => <SUBJECTID>']
+```
+
 - **`packs`** (list). Built-in packs are `clinical` (always on, also when this list does not
   name it), `genomics` (the default), `dates` and `msk` (one institution's identifiers; an
   example, not a default). No pack masks a folder layout: list your clinical
@@ -369,6 +380,24 @@ another line can show as `<NAME>`. Files on a cluster are covered as well ([hpc.
 - the files that phiward did not get to, when a pattern names thousands: it looks for at most two seconds.
 
 There, print the header line first: `(head -1 FILE; tail -5 FILE) | cat`.
+
+<a id="sample-names"></a>**A sample's name that stands only inside a VCF, BCF, SAM, BAM or CRAM file** is masked as
+`<SAMPLEID>`. phiward reads the header of each such file that the command names, and masks its sample names where the
+command prints them as a word: `samtools view -H`, `bcftools query -l`, the columns after `FORMAT`, the command lines that
+tools record in a header, a file name, an error message. A header line is known by its form too, also as pandas prints it
+or a notebook file keeps it. So a header line that you paste into a prompt stops the prompt, and Read and Edit do not open
+a text file with one. That can be source code too: for a test file with made-up names, use [`scan_allow`](#sanitize).
+- Shown: a role (`TUMOR`, `normal`, `sample_1`), and a name of one letter or of one or two digits. The names of public
+  samples (`NA12878`) are masked.
+- A number of three to five digits, and a name of the letters A, C, G, T and N alone (`AG`), could be a count or bases. They
+  are masked in a header and at the start of a line, as a list of samples prints them, and not elsewhere.
+- When a sample's name is an everyday word (`relapse`), that word is masked in all that such a command prints.
+- On a cluster: header lines, with the names in them also in the lines below, `bcftools query -l` and `samtools samples`.
+- **Not covered:** the file names inside an archive (`tar tf`, `unzip -l`), a file that the command does not name, and the
+  files that phiward did not get to when a pattern names thousands: it looks for at most two seconds.
+
+For those, write a rule for the form of your sample IDs in [`patterns`](#sanitize), or put the IDs in a
+[`names_from`](#sanitize) list. A list does not find a [short ID](#short-ids) (`PT7`).
 
 **A value with no label near it is masked only when it is in your own table:** `df["dob"].unique()`,
 `.tolist()`, `df.values`, an R vector, and names that are row names or that `table()` counts. Name
