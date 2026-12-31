@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from helpers import CONFINE_WHY, fake_native_claude, landlock_abi, ready_line, records_fd, \
-    tool_py
+from helpers import CONFINE_WHY, fake_native_claude, landlock_abi, launch_settings, ready_line, \
+    records_fd, tool_py
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 PY = sys.executable
@@ -309,7 +309,7 @@ def test_claude_does_not_start_when_settings_open_its_sandbox(tree, sandbox):
     assert code == 126 and "RAN" not in out, out
 
 
-# what launch passes: the file `install` writes for `claude --settings`
+# the file `install` writes for `claude --settings`; launch passes it with the spool added
 INNER = {"sandbox": {"enabled": True, "failIfUnavailable": True,
                      "allowUnsandboxedCommands": False},
          "env": {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"}}
@@ -337,7 +337,7 @@ def test_claude_gets_settings_that_keep_its_sandbox_on(tree):
     native(tree)
     code, out = launch(tree, "", "claude", extra_env=on_path(tree), program=[])
     argv = argv_of(out)
-    assert argv[-2] == "--settings" and json.loads(argv[-1]) == INNER, argv
+    assert argv[-2] == "--settings" and json.loads(argv[-1]) == launch_settings(), argv
 
 
 @below9
@@ -412,7 +412,7 @@ def test_claude_gets_the_settings_whatever_its_path(tree):
     code, out = launch(tree, "", "claude", program=["--", str(real), "-p", "hello"])
     argv = argv_of(out)
     assert argv[:2] == ["-p", "hello"], argv
-    assert argv[-2] == "--settings" and json.loads(argv[-1]) == INNER, argv
+    assert argv[-2] == "--settings" and json.loads(argv[-1]) == launch_settings(), argv
 
 
 @below9
@@ -457,7 +457,7 @@ def test_settings_that_say_what_launch_passes_are_passed_once(tree, form):
     code, out = launch(tree, "", "claude", program=["--", str(claude), "-p", "x", *given])
     argv = argv_of(out)
     assert argv[:2] == ["-p", "x"] and argv.count("--settings") == 1, argv
-    assert argv[-2] == "--settings" and json.loads(argv[-1]) == INNER, argv
+    assert argv[-2] == "--settings" and json.loads(argv[-1]) == launch_settings(), argv
 
 
 @below9
@@ -472,7 +472,7 @@ def test_the_file_install_writes_is_passed_once(tree):
     code, out = launch(tree, "", "claude", program=["--", str(claude), "--settings", str(f)])
     argv = argv_of(out)
     assert argv.count("--settings") == 1, argv
-    assert argv[-2] == "--settings" and json.loads(argv[-1]) == INNER, argv
+    assert argv[-2] == "--settings" and json.loads(argv[-1]) == launch_settings(), argv
 
 
 @below9

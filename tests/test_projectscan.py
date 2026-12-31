@@ -240,6 +240,15 @@ def test_an_escaped_id_is_found(tree):
     assert ("x.json", 1) in hits(scan(tree))
 
 
+def test_an_escaped_backslash_before_a_space_is_no_finding(tree):
+    """As Python's own `re` and `tomllib` write one: it stopped `launch` with `<WITHHELD>`."""
+    scan_cfg()
+    (tree / "repo" / "a.py").write_text('"""\n    \\\\       Matches a literal backslash.\n"""\n'
+                                        'ok = escape_id in {"\\\\ ", "\\\\\\t"}\n'
+                                        'ID = "x \\\\ FAKE-PT-0001"\n')
+    assert hits(scan(tree)) == {("a.py", 5): ("<SUBJECT>",)}
+
+
 # --- 4. scan_allow ------------------------------------------------------------------------------
 
 def test_scan_allow_a_folder_allows_the_files_below_it(tree):

@@ -326,6 +326,18 @@ CLAUDE_HIDDEN = ("daemon", "sandbox", "self-hosted-runner")
 CLAUDE_REMOTE = ("rc", "remote-control", "remote", "sync", "bridge")
 
 
+def launch_settings():
+    """What `phiward launch --tool claude` passes by --settings below Landlock ABI 9: the file
+    `install` writes for `claude --settings`, and the spool writable in Claude Code's sandbox
+    (without it, each gateway command of the session failed there)."""
+    import copy
+
+    from phiward import install
+    want = copy.deepcopy(install.LAUNCH_SETTINGS)
+    want["sandbox"]["filesystem"] = {"allowWrite": [os.path.realpath(config.spool_dir())]}
+    return want
+
+
 def fake_native_claude(path, works=True, runs=True, python=False, help=CLAUDE_HELP, bad=None):
     """A made-up stand-in for Claude Code's native build at `path`: started with
     ARGV0=apply-seccomp it is the filter (it denies socket(AF_UNIX), unless not `works`, and runs

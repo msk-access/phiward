@@ -938,6 +938,18 @@ OLDER_SETTINGS = {"sandbox": {"enabled": True, "failIfUnavailable": True,
                               "allowUnsandboxedCommands": False}}
 # Claude Code's sandbox has a seccomp filter for these only
 INNER_ARCH = ("x86_64", "aarch64")
+
+
+def _inner_settings(places: Sequence[str], env: Dict[str, str]) -> Dict[str, Any]:
+    """INNER_SETTINGS, with the spool (when it is one of the write `places`) writable in Claude
+    Code's sandbox too: a gateway command (`phiward run`) leaves its request there."""
+    spool = os.path.realpath(config.spool_dir(env))
+    if spool not in places:
+        return INNER_SETTINGS
+    return {**INNER_SETTINGS, "sandbox": {**INNER_SETTINGS["sandbox"],
+                                          "filesystem": {"allowWrite": [spool]}}}
+
+
 def _without_launch_settings(argv: List[str]) -> List[str]:
     """argv less a --settings that says just what launch passes (INNER_SETTINGS, the file
     `install` writes for `claude --settings`) or what an older install wrote (OLDER_SETTINGS),
@@ -3279,7 +3291,7 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
             if "--" in argv[1:]:
                 raise LaunchError(DASH_DASH)
             argv = _without_launch_settings(argv)
-            argv = list(argv) + ["--settings", json.dumps(INNER_SETTINGS)]
+            argv = list(argv) + ["--settings", json.dumps(_inner_settings(places, env))]
         else:
             unix = "deny"
         # the session reaches the proxy through the relay on its own 127.0.0.1, which asks for

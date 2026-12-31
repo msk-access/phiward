@@ -3,6 +3,15 @@
 All notable changes to phiward. Dates are UTC. Versions follow semantic versioning; until
 1.0, a minor version may change behaviour.
 
+## [Unreleased]
+
+### Fixed
+
+- `launch` no longer refuses to start on a project file with an escaped backslash before a space
+  (`"\\ "`, as in Python's own `tomllib`): the project scan reported it as `<WITHHELD>`.
+- Under `launch --tool claude` on Linux before 7.1, gateway commands (`phiward run`, `phiward
+  copy`) work again: Claude Code's own sandbox could not write the spool.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added

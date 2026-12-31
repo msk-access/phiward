@@ -531,8 +531,9 @@ when in doubt, reinstall: the step names the command for the tool that installed
     (its seccomp filter, which the native build carries). `launch` turns that sandbox on with
     `--settings` (`sandbox.enabled`, `sandbox.failIfUnavailable`,
     `sandbox.allowUnsandboxedCommands` false, and `env.CLAUDE_CODE_DISABLE_FILE_MENTIONS`:
-    the file `install` writes for `claude --settings`), passed as the last arguments of whatever
-    `--tool claude` runs (`claude`, a versioned binary, a wrapper); a `--` among the arguments
+    the file `install` writes for `claude --settings`) and the spool in
+    `sandbox.filesystem.allowWrite`, so gateway commands work; passed as the last arguments of
+    whatever `--tool claude` runs (`claude`, a versioned binary, a wrapper); a `--` among the arguments
     stops the start (drop the `--` and put the prompt last). Claude Code keeps only one
     `--settings`, so your own stops the start too, unless its content is just the same (the file
     `install` writes, as a shell alias adds it, or the one v0.2.0b1's `install` wrote, with no

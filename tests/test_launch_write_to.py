@@ -32,7 +32,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import CONFINE_WHY, fake_native_claude, needs_confine, tool_py
+from helpers import CONFINE_WHY, fake_native_claude, launch_settings, needs_confine, tool_py
 from phiward import (carryover, claude_settings, config, confine, doctor, pathid, projectscan,
                      pseudonymize, service, wholetool)
 
@@ -1758,7 +1758,7 @@ def test_claude_gets_add_dir_for_a_listed_folder_after_its_arguments(tree):
     i = len(cmd) - 1 - cmd[::-1].index("--add-dir")
     assert cmd[i:i + 2] == ["--add-dir", str(s)], cmd
     assert cmd.index("hi") < i, cmd
-    assert cmd[i + 2:] in ([], ["--settings", json.dumps(wholetool.INNER_SETTINGS)]), cmd
+    assert cmd[i + 2:] in ([], ["--settings", json.dumps(launch_settings())]), cmd
 
 
 @linux
@@ -1768,7 +1768,8 @@ def test_in_the_inner_mode_add_dir_comes_before_settings(tree, monkeypatch):
     s = folder(tree)
     listed(s)
     cmd = _claude_cmd(tree, ["-p", "hi"])
-    assert cmd[-4:] == ["--add-dir", str(s), "--settings", json.dumps(wholetool.INNER_SETTINGS)]
+    assert cmd[-4:-1] == ["--add-dir", str(s), "--settings"], cmd
+    assert json.loads(cmd[-1]) == launch_settings()
 
 
 def test_a_dash_dash_with_a_listed_folder_refuses(tree):

@@ -107,7 +107,7 @@ class _Scan:
         if plain(line) and not any(s(line) for s in self.searches):
             return set()  # exact: no rule matches, and no form of the line differs from it
         norm = sanitize.normalize(line)
-        out = self.san.clean(norm)
+        out = self.san.clean(line)  # not `norm`: normalized twice, `\\ ` would look masked
         if out == norm:
             return set()
         if out == sanitize.WITHHELD:  # a form the masks cannot rewrite (an escape): its rules

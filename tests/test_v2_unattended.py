@@ -147,12 +147,11 @@ def test_launch_runs_headless_and_passes_the_arguments_through(tree):
                        cwd=str(tree / "repo"), capture_output=True, text=True, env=env(),
                        timeout=120, stdin=subprocess.DEVNULL)
     assert r.returncode == 0, r.stderr
-    from helpers import landlock_abi
+    from helpers import landlock_abi, launch_settings
     if sys.platform.startswith("linux") and landlock_abi() < 9:
         # below Landlock ABI 9 launch adds, last, the --settings that keep Claude Code's
-        # sandbox on (wholetool.INNER_SETTINGS); the operator's arguments come first, unchanged
-        from phiward import wholetool
-        want = ["-p", "summarize the counts", "--settings", json.dumps(wholetool.INNER_SETTINGS)]
+        # sandbox on; the operator's arguments come first, unchanged
+        want = ["-p", "summarize the counts", "--settings", json.dumps(launch_settings())]
         assert f"ARGS {want!r} TTY False" in r.stdout, r.stdout
     else:
         assert "ARGS ['-p', 'summarize the counts'] TTY False" in r.stdout
