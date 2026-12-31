@@ -29,6 +29,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ### Changed
 
+- **The output of `phiward run --remote` is masked for names printed without their path** (`ls`, a
+  job's name in `squeue`), as `<ENTRY>`. The broker lists the names under the host's `[remote] roots`
+  over the shared connection, for 45 seconds at most, and keeps them in its memory. A run whose
+  names cannot be listed is refused; one whose listing was cut short says so (docs/hpc.md).
 - **What a session's shell commands print is masked**: an MRN, a name or an ID in a project file, a
   job log or a traceback shows as `<MRNID>`, `<NAME>` and so on. `install` sets
   `env.CLAUDE_CODE_SHELL_PREFIX` for it (docs/configuration.md). Run `phiward install claude --user

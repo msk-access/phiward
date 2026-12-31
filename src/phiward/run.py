@@ -1240,6 +1240,14 @@ def _remote_argv(rt, host: str, cmd: Sequence[str]) -> List[str]:
                      + " ".join(shlex.quote(w) for w in cmd) + " </dev/null"]
 
 
+NAMES_UNKNOWN = ("run refused: phiward could not list the names under [remote] roots on {host}, so "
+                 "a name printed without its path would not be masked. Check that `ssh {host} true` "
+                 "works, then try again")
+NAMES_CUT = ("phiward: not all names under [remote] roots on {host} are listed (there are too many, or "
+             "it took too long), so a name in a deep folder may be shown when it is printed without "
+             "its path")
+
+
 def _execute_remote(a: RunArgs, cwd: str, env: Dict[str, str], out: TextIO, cfg: config.Config,
                     cancelled: Callable[[], bool]) -> int:
     if a.has_grants:
@@ -1281,8 +1289,16 @@ def _execute_remote(a: RunArgs, cwd: str, env: Dict[str, str], out: TextIO, cfg:
         out.write(f"run refused: {why}\n")
         return 2
     ssh = _remote_argv(rt, a.remote, a.cmd)
+    from phiward import remotenames
+    names = remotenames.of(cfg, a.remote, env, cancelled)
+    if names is None:
+        out.write(NAMES_UNKNOWN.format(host=a.remote) + "\n")
+        return 130 if cancelled() else 2
+    if names.cut:
+        out.write(NAMES_CUT.format(host=a.remote) + "\n")
     try:
-        san = Sanitizer.from_config(cfg, entries=True, names_lines=lines)
+        san = Sanitizer.from_config(cfg, entries=True, names_lines=lines,
+                                    remote_names=names.names)
     except SanitizerError:
         out.write(f"run refused: the sanitizer cannot start ({config.DOCTOR_STEP})\n")
         return 3

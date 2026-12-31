@@ -377,20 +377,23 @@ class Sanitizer:
     @classmethod
     def from_config(cls, cfg: "config.Config", extra_names_from: Sequence[str] = (),
                     entries: bool = False, names_lines: Sequence[str] = (),
-                    identifiers_only: bool = False, clinical: bool = True) -> "Sanitizer":
+                    identifiers_only: bool = False, clinical: bool = True,
+                    remote_names: Iterable[str] = ()) -> "Sanitizer":
         """Build from a loaded config (and extra names files). With `entries`, it also lists the
-        protected roots and masks every entry name (the caller must be able to read the roots).
+        protected roots and masks every entry name (the caller must be able to read the roots),
+        and the `remote_names` (remotenames).
         With `identifiers_only` (the prompt scan): no detail rules of a built-in pack, no
         positions, no names, no entries, and only the configured roots and patterns.
         `clinical=False` (the project scan, the commit check) leaves the CLINICAL pack out.
         Raises SanitizerError."""
         return cls._build(cfg, list(extra_names_from), list(names_lines), entries,
-                          identifiers_only, clinical)
+                          identifiers_only, clinical, remote_names)
 
     @classmethod
     def _build(cls, cfg: "config.Config", names_files: Sequence[str],
                name_lines: Iterable[str], entries: bool = False,
-               identifiers_only: bool = False, clinical: bool = True) -> "Sanitizer":
+               identifiers_only: bool = False, clinical: bool = True,
+               remote_names: Iterable[str] = ()) -> "Sanitizer":
         try:
             if identifiers_only:
                 names_files, name_lines, entries = [], [], False
@@ -433,7 +436,7 @@ class Sanitizer:
             if entries:
                 try:
                     ents = inventory.build(cfg.roots, cfg.patterns, cfg.inventory_limit,
-                                           {w.casefold() for w in stop})
+                                           {w.casefold() for w in stop}, remote_names)
                 except inventory.InventoryError as exc:
                     raise SanitizerError(str(exc))
             san = cls(pset, path_rules, id_rules, pos_rules, keep, tokens, ents, known,

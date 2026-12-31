@@ -300,7 +300,8 @@ listed in the
   its default (Enter there leaves the key unset). A repo config or a team template cannot set it.
 - **`inventory_limit`** (whole number, default 200000). The sanitizer lists every entry under the
   roots each time a gateway command starts. With more entries than this, it stops (fails
-  closed). Raise it for a very large root, or narrow the root.
+  closed). Raise it for a very large root, or narrow the root. For the names under `[remote] roots`
+  it is where the listing stops; the run goes on and says so ([hpc.md](hpc.md#remote-names)).
 
 Built-in packs: `genomics` (the default), `msk`, and `dates` (v0.2, off by default: dates and
 times become `<DATE>`, for example the dates `ls -l` prints).
@@ -400,7 +401,8 @@ For `phiward run --remote HOST -- CMD` ([hpc.md](hpc.md)). User config only.
 - **`roots`** (list of absolute paths on the remote host, each as `/path` for every host or
   `HOST:/path` for that host only; a `~/` or relative entry, or one that names no folder such
   as `/`, is refused when the config loads): masked in the output as `<PROTECTED>`, every root
-  on every host. A push (`phiward copy` to a remote) goes only under a root for that host, and
+  on every host, and the names of the files and folders under it as `<ENTRY>`
+  ([hpc.md](hpc.md#remote-names)). A push (`phiward copy` to a remote) goes only under a root for that host, and
   a remote run needs one for its host: with none, it is refused, as no remote path would be
   masked. `phiward setup` makes each new copy remote's folder one, as `HOST:/path`; add the
   other protected folders on the host yourself ([hpc.md](hpc.md#remote-roots-and-hosts)).

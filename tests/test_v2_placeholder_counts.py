@@ -189,7 +189,8 @@ def test_remote_run_reports_counts(tree, monkeypatch):
     user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["wc"]\nroots = ["/data/protected"]\n'
              "use_shared_connection = false\n")
     fake = tree / "pub" / "fake-ssh"
-    fake.write_text("#!/bin/sh\ncase \" $* \" in *\" -G \"*) echo hostname hpc-test; exit 0;; esac\n"
+    fake.write_text("#!/bin/sh\ncase \" $* \" in *\" -G \"*) echo hostname hpc-test; exit 0;; "
+                    "*phiward-names*) echo phiward-names; echo phiward-end; exit 0;; esac\n"
                     "echo '42 /data/protected/x.bam'\n")
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(copying, "system_program", lambda name: str(fake))

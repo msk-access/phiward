@@ -30,7 +30,7 @@ sequenceDiagram
   S->>C: runs as you
   Note over C: Nothing confines the command on the cluster: keep to counts
   C-->>B: output
-  B-->>A: output, with protected paths masked (not bare names)
+  B-->>A: output, with protected paths and names masked
 ```
 
 ## One-time setup
@@ -273,12 +273,24 @@ phiward run --remote cluster -- squeue -u yourname
   identifier patterns, names files and packs, plus every path under `[remote] roots`, in its
   absolute spellings (`//`, `/./`). A word with a `..` part is refused. After a remote root, the rest of the path up to a
   tab or the end of the line is masked, since a name may hold spaces: put counts before paths
-  (`wc`, `du` do). **Not covered:** a path relative to the remote folder (`../share/P1`), a
-  remote link to a protected folder, and bare names (below).
-- **Bare names are not masked.** phiward cannot list what is under a remote root, so a name
-  printed without its path (`ls /data/protected`, `find -printf %f`) passes unless a pack, a
-  pattern or a names file catches it. Do not list commands such as `ls` or `find` in
-  `[remote] commands` for protected folders.
+  (`wc`, `du` do).
+- <a id="remote-names"></a>**A name printed without its path is masked too**, as `<ENTRY>`: what
+  `ls /data/protected` prints, or a sample's name inside a job's name (`squeue`, `sacct`). For this
+  the broker lists the names of the files and folders under the host's `[remote] roots`, with
+  `find` over the same connection. It reads names only, never what a file holds. The names stay in
+  the broker's memory: they are in no file, and neither the agent nor the log gets them.
+  - The listing runs on the login node, for 45 seconds at most. The first remote run on a host
+    waits for it. A later run starts a new one beside it when the last is older than 10 minutes
+    (longer when the last one took more than 30 seconds).
+  - The upper four levels come first. When the listing is cut short, after 45 seconds or at
+    [`[sanitize] inventory_limit`](configuration.md#sanitize) names, each run says so: a name in a
+    deep folder may then be shown.
+  - When nothing can be listed (the connection is down), the run is refused.
+  - **Not covered:** a file or folder made since the last listing, a name shorter than 4 characters
+    (6 when it is only digits), and what is in a folder you cannot list or behind a link that
+    leads out of the root.
+  - An everyday word that is also the name of a file or folder there is masked as well, as in local
+    output. So name the protected folder in `roots`, not a whole project with its code.
 - It uses the system `ssh` through the shared connection's socket with no ssh config
   (`-F /dev/null`: the socket is all it needs), or, with `use_shared_connection = false`, with
   `-F` your `[copy] ssh_config`. Either way with `BatchMode=yes`, no proxy or local command, no

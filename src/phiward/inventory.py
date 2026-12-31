@@ -24,6 +24,7 @@ import re
 import time
 import unicodedata
 from collections import deque
+from itertools import chain
 from typing import Callable, Dict, Iterable, Iterator, List, Optional, Pattern, Sequence, Set, Tuple
 
 from phiward import pathmatch
@@ -233,10 +234,12 @@ def names(roots: Sequence[str], patterns: Sequence[str], limit: int,
                 todo.append(e.path)
 
 
-def build(roots: Sequence[str], patterns: Sequence[str], limit: int, stop: Set[str]) -> Set[str]:
+def build(roots: Sequence[str], patterns: Sequence[str], limit: int, stop: Set[str],
+          also: Iterable[str] = ()) -> Set[str]:
+    """The mask strings of every entry name; `also`: names listed elsewhere (remotenames)."""
     found: Set[str] = set()
     skey = hash(frozenset(stop))
-    for name in names(roots, patterns, limit):
+    for name in chain(names(roots, patterns, limit), also):
         found.update(_strings_cached(name, stop, skey))
     return found
 
@@ -427,6 +430,9 @@ def matcher(strings: Iterable[str], stop: Iterable[str] = (),
     got = Matcher(re.compile(_trie_regex(words), re.IGNORECASE),
                   re.compile(_trie_regex(other), re.IGNORECASE) if other else None,
                   re.compile(_trie_regex(sorted(glued)), re.IGNORECASE) if glued else None)
-    _MATCHER.clear()  # keep only the latest set: memory stays one matcher's worth
+    # keep the two latest sets (this machine's names, and those with a remote host's): memory
+    # stays two matchers' worth
+    for old in list(_MATCHER)[:-1]:
+        _MATCHER.pop(old, None)
     _MATCHER[key] = got
     return got
