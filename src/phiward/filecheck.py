@@ -11,8 +11,10 @@ output is too long for that comparison. A pipe or a redirect in the command prev
 The rules are those of the shell's output (`sanitize.text_sanitizer`). `[sanitize] scan_allow` names files
 that the operator knows to be clean. When a file cannot be checked in time, it is not opened.
 
-Not covered: an image or a PDF, which has no text to read here, and a file that gets an identifier after
-Claude Code opened it."""
+A picture or a PDF has no text to read here, so no rule checks it: before Read opens one, the person is asked;
+`[sanitize] pictures` makes that a warning or a refusal (`picture`).
+
+Not covered: a file that gets an identifier after Claude Code opened it, and a picture inside a notebook."""
 
 import os
 import re
@@ -46,6 +48,11 @@ NO_SHELL = ("What shell commands print is not masked in this session either: ask
             "`phiward install claude` in their own terminal, then to start Claude Code again.")
 PIPE = ("Claude Code keeps the file that a plain command such as this one reads, and can send it later as it "
         "is. Run it with `| cat` at its end.")
+
+UNSEEN = "phiward cannot look inside a picture or a PDF for names and IDs. "
+CHOOSE = {"warn": "`phiward setup --pictures warn` (a warning, no question)", "block": "`phiward setup --pictures block` (never sent)"}
+NEXT = "For next time you can choose, in your own terminal: "
+PDF = "The text of a PDF can be read in the shell, where it is masked: `pdftotext FILE -`. "
 
 
 def _kept(command: str) -> List[Tuple[str, Optional[slice]]]:
@@ -108,6 +115,53 @@ def _found(lines: List[str], mask: Any, path: str) -> str:
     return ""
 
 
+def _allowed(path: str, cfg: Any) -> bool:
+    """Whether the operator named the file, or a folder above it, in `[sanitize] scan_allow`."""
+    return any((path + "/").startswith(os.path.realpath(a) + "/") for a in cfg.sanitize_scan_allow)
+
+
+def _shown(name: str, path: str) -> bool:
+    """Whether Read may show this file as a picture or a PDF. It goes by the name it is given (a link's own), and by the
+    first bytes when that has no extension. For a name that is not there it tries another spelling (the narrow space
+    before AM and PM in a macOS screenshot's name), so such a name counts too."""
+    if name.lower().endswith(PICTURES) or path.lower().endswith(PICTURES):
+        return True
+    if os.path.splitext(name)[1] or not os.path.isfile(path):
+        return False
+    with open(path, "rb") as fh:
+        return bool(re.match(rb"\x89PNG|\xff\xd8\xff|GIF8|RIFF....WEBP|%PDF-", fh.read(16), re.DOTALL))
+
+
+def picture(payload: Dict[str, Any]) -> Tuple[str, str]:
+    """What to do with a Read of a picture or a PDF, and what to say: ("ask" | "warn" | "block", text), or
+    ("", "") for any other call. A config that cannot be used asks. Claude Code shows the question in every
+    permission mode, and refuses the call where nobody can answer (measured with 2.1.327)."""
+    from phiward import config, shellmask
+    inp, cwd = payload.get("tool_input"), payload.get("cwd") or os.getcwd()
+    name = inp.get("file_path") if payload.get("tool_name") == "Read" and isinstance(inp, dict) else None
+    if not name or not isinstance(name, str):
+        return "", ""
+    path, what = name, "ask"
+    try:
+        path = os.path.realpath(os.path.join(cwd, os.path.expanduser(name)))
+        if not _shown(name, path):
+            return "", ""
+        cfg = config.load(cwd)
+        if _allowed(path, cfg):
+            return "", ""
+        what = "ask" if cfg.problem else cfg.sanitize_pictures
+    except Exception:  # noqa: BLE001, S110 - then the question is put
+        pass
+    masked = os.environ.get(shellmask.PREFIX) == shellmask.launcher_path()
+    text = PDF if masked and path.lower().endswith(".pdf") else ""
+    if what == "block":
+        return what, (UNSEEN + "The operator chose that none is opened ([sanitize] pictures). " + text +
+                      "The operator can allow a file or a folder with `[sanitize] scan_allow` in phiward's user config.")
+    if what == "warn":
+        return what, f"{UNSEEN}The one that Claude opened now is sent as it is. To stop them next time, in your own terminal: {CHOOSE['block']}."
+    return what, f"{UNSEEN}If you allow this one, it is sent as it is. {text}{NEXT}{CHOOSE['warn']} or {CHOOSE['block']}."
+
+
 def _why_not(path: str, cwd: str, printed: Optional[slice], limit: int) -> str:
     """What is in the file `path` that no tool may send, or "" (also for what is no file). `printed`: the lines
     that a shell command prints of it, None for `cat`."""
@@ -118,7 +172,7 @@ def _why_not(path: str, cwd: str, printed: Optional[slice], limit: int) -> str:
     if limit == KEPT < os.path.getsize(path):
         return ""
     cfg = config.load(cwd)
-    if any((path + "/").startswith(os.path.realpath(a) + "/") for a in cfg.sanitize_scan_allow):
+    if _allowed(path, cfg):
         return ""
     try:
         data = safeio._read_bytes(path, LIMIT, follow=True)

@@ -36,8 +36,8 @@ The rules:
 
 | Layer | Rules |
 |---|---|
-| `hook` | `protected-paths` (the guard), `identifier` (a file that Read or Edit may not open), `error` (the hook could not decide, so it refused) |
-| `prompt_scan` | `protected` (a path below a root), `identifier` (a pack or a pattern of yours matched), `withheld` (text the sanitizer withholds), `unchecked` (the check could not run, or the prompt was too long); several are joined with `+` |
+| `hook` | `protected-paths` (the guard), `identifier` (a file that Read or Edit may not open), `picture` (a picture or a PDF that Read would open: asked or refused), `error` (the hook could not decide, so it refused) |
+| `prompt_scan` | `protected` (a path below a root), `identifier` (a pack or a pattern of yours matched), `withheld` (text the sanitizer withholds), `picture` (a pasted picture or PDF, with `[sanitize] pictures = "block"`), `unchecked` (the check could not run, or the prompt was too long); several are joined with `+` |
 | `broker` | `output_exists`, `gateway_unavailable`, `busy`, `bad_request`, `unapproved_programs`, `masking_check`, `config_changed`, `code_changed`, `cancelled`, `error`, and `run` or `copy` for a request it handed to `run` or `copy` (`ran`) |
 | `launch_proxy` | `not_listed` (not in `[network] allowed_domains`), `no_resolve`, `own_address`, `local`, `not_public`, `private`, `translated`, `not_an_address`, `no_own_addresses` |
 | any layer | `size_limit`, on the `rotated` line that starts a new file |

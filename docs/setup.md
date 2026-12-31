@@ -875,7 +875,8 @@ them with one more tool call. Claude Code ignores the setting in a project's set
 do not know it). `doctor` reports a missing or different value, and a Claude Code older than
 v2.1.299. It does not cover what an IDE adds to the prompt (the open file and the selection): set
 `claudeCode.attachSelection` and `claudeCode.attachOpenFile` to false in the VS Code settings
-when protected files are open in the editor; `doctor` cannot see them. A session started by the
+when protected files are open in the editor. `doctor` warns when VS Code or Cursor on this computer has Claude Code's
+extension and these are not off; it does not see the settings of a remote window or of JetBrains. A session started by the
 Desktop app or a runner whose own environment sets the variable takes that value instead.
 
 **No git status at the start.** By default Claude Code sends the names of changed files and the

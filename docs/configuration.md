@@ -48,6 +48,7 @@ what a repo config may do with it. Each key links to its section below.
 | [`[sanitize] names_from`](#sanitize) | list of files | none | ignored | Your own table of patients, lists of names or IDs, or index files with paths: what they hold is masked, also with no label near it, and a prompt with it is not sent. Keep them inside a protected root. |
 | [`[sanitize] patterns`](#sanitize) | list | none | ignored | Extra rules, each `REGEX => <PLACEHOLDER>`. |
 | [`[sanitize] subjects`](#sanitize) | text: only `"none"` | not set | ignored | Your record that the data holds no subject or sample IDs beyond the names under the roots. |
+| [`[sanitize] pictures`](#pictures) | text: `"ask"`, `"warn"` or `"block"` | `"ask"` | ignored | What to do with a picture or a PDF, which no rule can check. |
 | [`[sanitize] inventory_limit`](#sanitize) | whole number | 200000 | only lower | The most entries under the roots. With more, the sanitizer stops (fails closed). |
 | [`[sanitize] table`](#sanitize) | true or false | false | ignored | Whether `phiward run --table` may be used (it lets numbers through). |
 | [`[sanitize] id_columns`](#sanitize) | list | none | ignored | More column headers whose cells `phiward run --table` masks whole. |
@@ -323,6 +324,20 @@ patterns = ['\bPT[0-9]{1,3}\b => <SUBJECTID>']
   files of made-up IDs, such as a `tests/` or `fixtures/` folder: an allowed file that later
   gets a real ID is not seen. A relative entry is a bad config; a repo config's value is
   ignored. `phiward doctor` counts the allowed entries.
+- <a id="pictures"></a>**`pictures`** (user config only). phiward cannot look inside a picture or a PDF, so no rule finds a name in
+  a scanned report or a screenshot. Set it with `phiward setup --pictures VALUE` in your own terminal:
+
+  | Value | Claude opens a PNG, JPEG, GIF, WebP or PDF file | You paste one into a prompt (Claude Code 2.1.348 or newer) |
+  |---|---|---|
+  | `"ask"` (the default) | Claude Code asks you first, in every permission mode; where nobody can answer (`claude -p`), it is not opened | it is sent, with a warning: a prompt hook cannot ask |
+  | `"warn"` | it is opened, with a warning | it is sent, with a warning |
+  | `"block"` | it is not opened | the prompt is not sent |
+
+  A file or folder in `scan_allow` opens with no question. That turns off the identifier check of every file there too, so list
+  only a folder with nothing but such pictures (your figures, papers, manuals). The text of a PDF can be read in the shell, where it
+  is masked: `pdftotext report.pdf -` (a scan has no text). **Not covered:** a picture inside a notebook or in the answer of an MCP
+  tool (a browser's screenshot), one pasted with an older Claude Code, and one that you name with `@` where mentions are on
+  (`phiward launch` on macOS and on Linux 7.1 or newer, [why](threat-model.md#known-file-mentions)).
 - **`subjects`** (user config only). Only `"none"`: your record that the protected data holds no
   subject or sample identifiers beyond the names under the roots. Without it, and without a
   rule that masks them (the `msk` pack, a pack file of your own with an identifier rule whose

@@ -37,6 +37,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   with one is stopped. A first or a last name counts beside another one, or on three lines in a row
   (docs/configuration.md). Numbers in a list were left out before. The table may be split by tabs, commas, `|` or
   `;`; `doctor` warns when it can read no value of an MRN or birth date column.
+- **phiward asks before Claude opens a picture or a PDF**, which no rule can check: they were sent with no word. `phiward setup
+  --pictures warn` or `block` changes that, also for one pasted into a prompt, which is sent with a warning by default
+  ([pictures](docs/configuration.md#pictures)).
+- `doctor` warns when VS Code or Cursor adds the text you select to your prompts, and names the two settings that stop it.
 - `doctor` warns of short IDs (`PT7`, `AB12`, `1234`) under the protected paths and in a `names_from` list: a session's output
   and prompts show them unless a rule in `[sanitize] patterns` has their form
   ([short IDs](docs/configuration.md#short-ids)). A list with nothing that phiward can mask is refused, as before, now with what to do.

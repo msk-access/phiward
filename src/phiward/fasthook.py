@@ -105,9 +105,13 @@ def main() -> int:
     # a project file that holds an identifier: no kernel rule keeps it from being sent
     from phiward import filecheck
     why = filecheck.refusal(payload)
-    if why:
-        sys.stderr.write(why + "\n")
+    what, said = ("", "") if why else filecheck.picture(payload)
+    if why or what == "block":
+        sys.stderr.write((why or said) + "\n")
         return 2
+    if what:
+        sys.stdout.write(json.dumps({"systemMessage": said} if what == "warn" else {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": said}}) + "\n")
     return 0
 
 

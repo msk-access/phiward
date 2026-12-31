@@ -108,7 +108,8 @@ Options:
 
 Read a Claude Code hook payload on stdin and reply as Claude Code expects. Claude Code runs it
 before each tool call; `phiward install claude` writes the wiring. It refuses a tool call that
-would read protected data, and a Read or an Edit of a file that holds an identifier. After a
+would read protected data, and a Read or an Edit of a file that holds an identifier. It has Claude
+Code ask you before a Read of a picture or a PDF ([sanitize] pictures changes that). After a
 Grep, Glob or MCP call it masks identifiers in the reply.
 claude is the only tool for now.
 """

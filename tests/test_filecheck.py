@@ -55,7 +55,7 @@ def test_a_file_with_an_identifier_is_not_opened(opens, tree, text, line, kind):
 def test_other_files_open_as_before(opens, tree):
     repo = tree / "repo"
     (repo / "made_up").mkdir()
-    for name, text in {"a.py": "last_name = args.name\nprint(1)\n", "made_up/b.csv": MRN, "plot.png": "\x89PNG " + MRN,
+    for name, text in {"a.py": "last_name = args.name\nprint(1)\n", "made_up/b.csv": MRN, "made_up/plot.png": "\x89PNG " + MRN,
                        "calls.vcf": "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tTUMOR\tNORMAL\n"}.items():
         (repo / name).write_text(text)
         os.symlink(repo / name, repo / ("link_" + os.path.basename(name)))

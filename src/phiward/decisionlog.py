@@ -29,10 +29,10 @@ DECISIONS = {
     "launch_proxy": {"refuse"},
 }
 RULES = {
-    # the guards' names (adapters.GUARDS), a file with an identifier (filecheck), and the hook's own
-    # refusal when it cannot decide
-    "hook": {"protected-paths", "identifier", "error"},
-    "prompt_scan": {"protected", "withheld", "identifier", "unchecked"},
+    # the guards' names (adapters.GUARDS), a file with an identifier and a picture or a PDF
+    # (filecheck), and the hook's own refusal when it cannot decide
+    "hook": {"protected-paths", "identifier", "picture", "error"},
+    "prompt_scan": {"protected", "withheld", "identifier", "picture", "unchecked"},
     "broker": {"output_exists", "gateway_unavailable", "busy", "bad_request",
                "unapproved_programs", "masking_check", "config_changed", "code_changed",
                "cancelled", "error",

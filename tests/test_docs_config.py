@@ -62,6 +62,7 @@ FIELD = {
     ("protected_paths", "snapshot_names"): "snapshot_names",
     ("sanitize", "packs"): "packs", ("sanitize", "names_from"): "names_from",
     ("sanitize", "patterns"): "sanitize_patterns", ("sanitize", "subjects"): "sanitize_subjects",
+    ("sanitize", "pictures"): "sanitize_pictures",
     ("sanitize", "inventory_limit"): "inventory_limit", ("sanitize", "table"): "sanitize_table",
     ("sanitize", "id_columns"): "sanitize_id_columns", ("sanitize", "examples"): "sanitize_examples",
     ("sanitize", "scan_allow"): "sanitize_scan_allow",

@@ -25,6 +25,7 @@ Guide: [Set up](quickstart.md#2-set-it-up). Detail: [setup.md](setup.md#3-the-us
 ```text
 usage: phiward setup [--from TEAM.toml]
        phiward setup --first-run --root PATH [--root PATH]... [--remote HOST:/PATH]...
+       phiward setup --pictures ask|warn|block
        phiward setup --bubblewrap-bundle FILE | --bubblewrap-from FILE
 ```
 
@@ -34,6 +35,7 @@ usage: phiward setup [--from TEAM.toml]
 | `--first-run` | Write the first user config without questions. Only when none exists. |
 | `--root PATH` | With `--first-run`: a protected root. |
 | `--remote HOST:/PATH` | With `--first-run`: a copy remote. |
+| `--pictures CHOICE` | `ask`, `warn` or `block`: what phiward does with a picture or a PDF, which it cannot check for names and IDs: it asks you before Claude opens one (the default), only warns, or lets none be opened or sent ([configuration.md](configuration.md#pictures)). It shows the change and writes it after a yes |
 | `--bubblewrap-bundle FILE` | On x86_64 Linux with internet: make `~/claude-env`'s bubblewrap and socat into a bundle file, and print its code ([hpc.md](hpc.md#no-internet-on-the-node-the-bundle)). |
 | `--bubblewrap-from FILE` | On a node with no internet: make `~/claude-env` from the bundle, after you type its code. |
 | `-h`, `--help` | Show the help. |

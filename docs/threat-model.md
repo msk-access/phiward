@@ -40,7 +40,7 @@ This page says what is protected, against whom, and where the limits are.
 | An MCP server or a hook of the tool reads them | nothing, unless the server is wrapped in `phiward launch --` | the kernel | not wrapped, they run with your rights ([gaps of the hook alone](#gaps-of-the-hook-alone)) |
 | A gateway command prints protected data | masking of names and identifiers | the same | other content, and a command written to leak ([the gateway](#the-gateway-a-controlled-opening)) |
 | It asks the broker for more: a write place, the network, a host, a program | the broker: only what your user config grants | the same | what a grant you gave carries away ([grants](#grants-and-the-safe-setting)); with no `[broker] commands` list, any program runs, with masked output |
-| You type or paste an identifier the built-in rules or those in your user config know, or a protected path, into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a short or everyday file name typed alone, an image, the IDE's selection and other tools pass ([the prompt scan](#known-prompt-scan)) |
+| You type or paste an identifier the built-in rules or those in your user config know, or a protected path, into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a short or everyday file name typed alone, the IDE's selection and other tools pass, and a pasted picture or PDF passes with a warning ([the prompt scan](#known-prompt-scan)) |
 | Claude Code sends files at the start (`CLAUDE.md`, rules, the memory index) that hold an identifier the built-in rules or yours know | no prompt is sent until the file is mended and read again | refuses to start | what the scan does not read; with no rule for your subject IDs there is no scan ([the project scan](#known-project-scan)) |
 | It sends out what it can read (a shell command, WebFetch, an MCP server) | nothing by default; `[network] limit` for shell commands only | its proxy: public addresses only, not this machine's services; with `[network] limit`, only the listed hosts | each host that can be reached is itself a way out |
 | It uses credentials that are not files (the Keychain, tokens in the environment) | nothing: a file list does not hide them | Linux: the kernel keyrings are blocked; macOS: the Keychain stays reachable. Only a short list of environment variables is passed | [Mode A](#mode-a-a-claude-code-session), [Mode B](#mode-b-phiward-launch) |
@@ -527,7 +527,7 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   deny rules judge. `doctor` reports a missing value and an older Claude Code. Not covered: the
   IDE's open file and selection, which Claude Code adds to the prompt (only its best-effort
   `Read` deny rules apply; set `claudeCode.attachSelection` and `claudeCode.attachOpenFile` to
-  false in VS Code); a session whose own launch environment sets the variable (the Desktop app,
+  false in VS Code: `doctor` warns when they are not); a session whose own launch environment sets the variable (the Desktop app,
   a runner); and any Claude Code older than v2.1.299. Under `phiward launch`, Claude Code reads
   a config folder of its own, so the setting that `install --user` writes does not reach it.
   `launch` passes the setting itself only on Linux before 7.1 (Landlock ABI below 9), with
@@ -540,6 +540,12 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   into Claude Code is checked by [the prompt scan](#known-prompt-scan); in another tool that
   runs the same hooks, it may not be.
 
+- <a id="known-pictures"></a>**Pictures and PDFs are not checked.** phiward has no rule for what stands inside one. By default
+  Claude Code asks you before Read opens one, in every permission mode, and does not open it where nobody can answer (measured with
+  2.1.327 on Linux). After your yes, the file is sent as it is. One that you paste into a prompt is sent with a warning; a Claude Code
+  older than 2.1.348 does not tell phiward about it, so there is no warning. `[sanitize] pictures = "block"` stops both
+  ([configuration.md](configuration.md#pictures)). A picture inside a notebook, one in the answer of an MCP tool, and one that you
+  name with `@` where mentions are on ([above](#known-file-mentions)) are sent, with `"block"` too.
 - <a id="known-prompt-scan"></a>**The prompt scan is a tripwire for honest pasting, not a
   boundary.** phiward's `UserPromptSubmit` hook (`phiward prompt-scan claude`, in both modes)
   refuses a prompt that the sanitizer would change: a match of the always-on `clinical` rules, of
@@ -563,7 +569,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     prompt entry. A settings `env` that sets `PHIWARD_CONFIG` changes the config the scan reads
     (doctor names it in a project's settings; under launch, the session's own settings can set
     it).
-  - It does not see pasted images, the clipboard or other programs, the IDE's selection and
+  - It cannot look inside a pasted picture or PDF ([above](#known-pictures)), and does not see the
+    clipboard or other programs, the IDE's selection and
     open file (only the best-effort `Read` deny rules apply), or what a skill, a custom command,
     a `!` command or an MCP prompt expands to: it sees the prompt as typed.
   - Relative paths with no `/`, and a link spelling of a root whose target does not exist, are not

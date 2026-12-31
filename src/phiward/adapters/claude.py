@@ -13,7 +13,7 @@ from typing import Any, Dict, Iterable, List, Optional, TextIO, Tuple
 
 from phiward import decisionlog, pathid
 from phiward.core import (ASK, DENY, DOCTOR_STEP, FILE_READ, FILE_SEARCH, FILE_WRITE, OTHER,
-                           REWIRE_STEP, SHELL, Action)
+                           REWIRE_STEP, SHELL, Action, Decision)
 
 # phiward's own MCP tools, as a user server (`phiward`) or from the plugin
 PHIWARD_MCP = re.compile(r"mcp__(?:plugin_phiward_)?phiward__phiward_(?:run|copy|remote|check|doctor)")
@@ -451,6 +451,15 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
         ferr.write(why + "\n")
         decisionlog.record("hook", DENY, "identifier")
         return 2
+    what, said = ("", "") if camel else filecheck.picture(payload)
+    if what == "block":
+        ferr.write(said + "\n")
+        decisionlog.record("hook", DENY, "picture")
+        return 2
+    if what == "warn" and d.verdict != ASK:
+        fout.write(json.dumps({"systemMessage": said}) + "\n")
+    elif what:
+        d = Decision(ASK, said + (" " + d.reason if d.verdict == ASK else ""), "picture")
     if d.verdict == ASK:
         if camel:
             reply = {"permissionDecision": "ask", "permissionDecisionReason": d.reason}

@@ -24,13 +24,14 @@ import os
 import re
 import sys
 from collections import Counter
-from typing import List, NamedTuple, Optional, Tuple
+from typing import Any, List, NamedTuple, Optional, Tuple
 
 from phiward import config, decisionlog, inventory, nameindex, pathid, sanitize
 
 MAX_BYTES = 1 << 20
 PROTECTED = "<PROTECTED>"
 WITHHELD_KIND = "text the sanitizer withholds"
+PICTURE = "a picture or a PDF"
 DOCTOR = config.DOCTOR_STEP + "."
 _WORD = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'|\S+")
 _HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\})(?=/)")
@@ -44,7 +45,7 @@ _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
 class Verdict(NamedTuple):
     blocked: bool
     kinds: Tuple[str, ...]  # placeholders ("<SAMPLEID>", "<PROTECTED>"), or WITHHELD_KIND
-    why: str  # a sentence written by phiward; "" when clear
+    why: str  # a sentence written by phiward; "" when clear; a warning when it is not blocked
 
 
 def reason(kinds: Tuple[str, ...]) -> str:
@@ -204,7 +205,7 @@ def log_rule(kinds: Tuple[str, ...]) -> str:
     """The decision log's rule for a block: the kinds by class, never a placeholder's name (a
     user pattern's placeholder is the user's own text); `unchecked` when no kind was found."""
     found = {"protected" if k == PROTECTED else "withheld" if k == WITHHELD_KIND
-             else "identifier" for k in kinds}
+             else "picture" if k == PICTURE else "identifier" for k in kinds}
     return "+".join(sorted(found)) or "unchecked"
 
 
@@ -223,7 +224,8 @@ Claude Code runs it as a UserPromptSubmit hook, before each prompt is sent; `phi
 claude` writes the wiring. A prompt the sanitizer would change (a match of the built-in rules
 for MRNs, names, dates, phone numbers and the like, of a pack or of a [sanitize] key of the
 user config, a path below a protected root, or the name of a file there) is not sent: the reply names the kind, never the
-value. A clear prompt gets no output. Anything it cannot read is blocked.
+value. A prompt with a picture or a PDF, which no rule can check, is sent with a warning, or not at all
+with `[sanitize] pictures = "block"`. A clear prompt gets no output. Anything it cannot read is blocked.
 """
 _UNREAD = ("phiward: this prompt was not sent: the hook payload could not be read; " + DOCTOR)
 
@@ -244,7 +246,22 @@ def _claude_verdict(raw: str) -> Verdict:
         why = startfiles.held(cfg, payload)
     except Exception:  # noqa: BLE001 - fail closed on anything
         return _UNCHECKED
-    return Verdict(bool(why), (), why and "phiward: this prompt was not sent: " + why)
+    if why:
+        return Verdict(True, (), "phiward: this prompt was not sent: " + why)
+    return _pasted(payload.get("attachments"), cfg)
+
+
+def _pasted(attachments: Any, cfg: config.Config) -> Verdict:
+    """The pictures and PDFs sent with the prompt (`attachments`, from Claude Code 2.1.348 on), which no rule can
+    check: stopped with `[sanitize] pictures = "block"`, else sent with a warning (a prompt hook cannot ask)."""
+    from phiward.filecheck import CHOOSE, UNSEEN
+    if not attachments:
+        return Verdict(False, (), "")
+    if cfg.sanitize_pictures == "block":
+        return Verdict(True, (PICTURE,), "phiward: this prompt was not sent: it has a picture or a PDF. " + UNSEEN +
+                       "You chose that none is sent ([sanitize] pictures).")
+    return Verdict(False, (), UNSEEN + "The one in this prompt is sent as it is. To stop them next time, run "
+                   + CHOOSE["block"] + " in your own terminal.")
 
 
 def main(argv: List[str]) -> int:
@@ -260,6 +277,8 @@ def main(argv: List[str]) -> int:
     except Exception:  # noqa: BLE001 - fail closed on anything
         v = Verdict(True, (), _UNREAD)
     if not v.blocked:
+        if v.why:
+            sys.stdout.write(json.dumps({"systemMessage": v.why}) + "\n")
         return 0
     # stdout is never empty on a block: an exit 2 with an empty stdout from a plugin is no block
     sys.stdout.write(json.dumps({"decision": "block", "reason": v.why, "hookSpecificOutput": {

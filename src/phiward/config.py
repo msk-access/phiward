@@ -40,6 +40,7 @@ from phiward.names import MODULES, PROGRAMS  # noqa: E402,F401
 LEGACY_REPO_FILE = ".agent-guards.toml"
 LEGACY_STATE = ".agent-guards"
 UNRESOLVED = ("allow", "ask", "deny")  # weakest first
+PICTURES = ("ask", "warn", "block")
 
 # section -> key -> kind ("list" of strings, or "choice" from UNRESOLVED)
 SCHEMA: Dict[str, Dict[str, str]] = {
@@ -48,7 +49,7 @@ SCHEMA: Dict[str, Dict[str, str]] = {
     "sanitize": {"packs": "list", "names_from": "list", "patterns": "list",
                  "inventory_limit": "int", "table": "bool", "subjects": "str",
                  "id_columns": "list", "examples": "list", "scan_allow": "list",
-                 "mrn_digits": "int"},
+                 "mrn_digits": "int", "pictures": "str"},
     "copy": {"remotes": "list", "ssh_config": "str", "push_limit_gib": "int"},
     "git": {"protected_branches": "list"},
     "broker": {"write_to": "list", "net": "bool", "max_output_lines": "int", "commands": "list"},
@@ -120,7 +121,7 @@ USER_ONLY = {("copy", "remotes"), ("copy", "ssh_config"), ("sanitize", "patterns
              ("remote", "hosts"), ("remote", "commands"), ("remote", "roots"),
              ("sanitize", "names_from"), ("sanitize", "table"), ("sanitize", "subjects"),
              ("sanitize", "id_columns"),
-             ("sanitize", "examples"), ("sanitize", "scan_allow"), ("sanitize", "mrn_digits"),
+             ("sanitize", "examples"), ("sanitize", "scan_allow"), ("sanitize", "mrn_digits"), ("sanitize", "pictures"),
              ("broker", "write_to"), ("broker", "net"), ("launch", "pass_env"),
              ("launch", "private_networks"), ("launch", "keep_transcripts"),
              ("launch", "write_to"),
@@ -303,6 +304,8 @@ class Config:
     # "none": the operator's record that the protected data holds no subject or sample IDs
     # beyond the names under the roots ([sanitize] subjects, user config only)
     sanitize_subjects: str = ""
+    # what to do with a picture or a PDF, which no rule can check: one of PICTURES (user config only)
+    sanitize_pictures: str = "ask"
     names_from: List[str] = field(default_factory=list)
     sanitize_patterns: List[str] = field(default_factory=list)  # "REGEX => <PLACEHOLDER>"
     # made-up values of the user's own rules, for the masking check (phicheck; user config only)
@@ -904,6 +907,8 @@ def _check(data: Dict[str, Any], where: str) -> Tuple[Dict[str, Dict[str, Any]],
                 return {}, (f"{where}: 'sanitize.subjects' can only be \"none\" (your record "
                             "that the protected data holds no subject or sample identifiers "
                             "beyond the names under the roots)")
+            if (section, key) == ("sanitize", "pictures") and value not in PICTURES:
+                return {}, f"{where}: 'sanitize.pictures' must be one of {', '.join(PICTURES)}"
             if (section, key) == ("sanitize", "mrn_digits") and not 5 <= value <= 12:
                 return {}, f"{where}: 'sanitize.mrn_digits' must be a whole number from 5 to 12"
             if (section, key) == ("sanitize", "id_columns"):
@@ -1227,6 +1232,7 @@ def _merge(cfg: Config, data: Dict[str, Dict[str, Any]], home: str, repo: bool) 
             if col_key(v) not in cfg.sanitize_id_columns:
                 cfg.sanitize_id_columns.append(col_key(v))
     cfg.sanitize_mrn_digits = san.get("mrn_digits", cfg.sanitize_mrn_digits)  # USER_ONLY
+    cfg.sanitize_pictures = san.get("pictures", cfg.sanitize_pictures)  # USER_ONLY
     cfg.sanitize_examples.extend(san.get("examples", []))  # USER_ONLY: made-up values
     for v in san.get("scan_allow", []):  # USER_ONLY; absolute (checked in _check_paths)
         v = _expand_root(v, home)

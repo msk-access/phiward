@@ -32,6 +32,7 @@ known-leftover-processes
 known-pseudonymized-tables
 known-no-phi-folders
 known-file-mentions
+known-pictures
 known-prompt-scan
 known-masking-check
 known-leak-test

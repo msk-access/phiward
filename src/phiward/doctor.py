@@ -4,6 +4,7 @@ It reads settings files and never writes them. Paths from the config are shown o
 unless `--show-paths` is given (this output may reach the model).
 """
 
+import glob
 import json
 import os
 import re
@@ -1035,7 +1036,7 @@ def main(argv: List[str]) -> int:
         print(SUBJECTS_WARNING)
     for line in masking_lines(cfg, cwd):
         print(line)
-    for line in project_scan_lines(cfg, cwd, show):
+    for line in project_scan_lines(cfg, cwd, show) + editor_lines(home):
         print(line)
     rel = None
     if cfg.has_protected_paths:
@@ -1932,6 +1933,27 @@ def mentions_report(project: Optional[str], home: str, version: Any = _UNREAD) -
                    f"{claude_settings.version_text(MENTIONS_MIN_VERSION)} on): an @-mention still "
                    "puts a file's text into the prompt without a tool call the hook sees. Update "
                    "Claude Code.")
+    return out
+
+
+def editor_lines(home: str) -> List[str]:
+    """A WARNING for VS Code and Cursor when they have Claude Code's extension and their user settings do not turn
+    off what it adds to a prompt: the text selected in the editor and the open file's path. No hook sees those."""
+    out: List[str] = []
+    base = os.path.join(home, *(("Library", "Application Support") if sys.platform == "darwin" else (".config",)))
+    for editor, name, folder in (("VS Code", "Code", ".vscode"), ("Cursor", "Cursor", ".cursor")):
+        if not glob.glob(os.path.join(glob.escape(home), folder, "extensions", "anthropic.claude-code-*")):
+            continue
+        try:
+            with open(os.path.join(base, name, "User", "settings.json"), encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            text = ""
+        if not all(re.search(rf'(?m)(?:^|[{{,])\s*"claudeCode\.{key}"\s*:\s*false\b', text)
+                   for key in ("attachSelection", "attachOpenFile")):
+            out.append(f"WARNING: {editor} adds the text you select, and the path of the open file, to your prompts; phiward "
+                       f"cannot see or stop that. Set `claudeCode.attachSelection` and `claudeCode.attachOpenFile` to false "
+                       f"in {editor}'s user settings.")
     return out
 
 
