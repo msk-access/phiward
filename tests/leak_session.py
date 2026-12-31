@@ -122,6 +122,17 @@ def _hook(tool: str, inp: Any, repo: str) -> Tuple[int, str]:
     return claude.main(io.StringIO(json.dumps(payload)), out, err), err.getvalue()
 
 
+def _reply(tool: str, text: str, repo: str) -> str:
+    """A tool's reply as Claude Code sends it: what the PostToolUse hook puts in its place."""
+    from phiward.adapters import claude
+    out = io.StringIO()
+    claude.main(io.StringIO(json.dumps({
+        "hook_event_name": "PostToolUse", "cwd": repo, "tool_name": tool, "tool_input": {},
+        "tool_response": {"content": text}, "session_id": "leak-test"})), out, io.StringIO())
+    said = json.loads(out.getvalue() or "{}").get("hookSpecificOutput", {})
+    return said.get("updatedToolOutput", {"content": text})["content"]
+
+
 def _grep(inp: Dict[str, Any]) -> str:
     rx = re.compile(inp["pattern"])
     lines = []
@@ -193,7 +204,7 @@ def replay(steps: List[Step], repo: str, data: str, env: Dict[str, str]) -> List
                 if s.name == "Read":
                     text = open(s.input["file_path"], encoding="utf-8").read()
                 elif s.name == "Grep":
-                    text = _grep(s.input)
+                    text = _reply(s.name, _grep(s.input), repo)
                 elif s.name == "Glob":
                     import glob
                     text = "\n".join(sorted(glob.glob(os.path.join(
@@ -314,9 +325,10 @@ def outcome(plant: Any, place: str, channel: str, features: FrozenSet[str]):
         return ABSENT  # refused (hook, kernel) or masked (gateway, MCP), or blocked (prompt)
     if place == "prompt":
         return ABSENT if kind in ("identifier", "entry") else PRESENT  # details, positions: sent
-    # the project: sent in Mode A (the hook decides by path; the note and doctor warn), and
-    # under launch when scan_allow allows the file (else the project scan refuses the start)
-    return PRESENT
+    # the project: an identifier is masked in a reply, and the file tools do not open a file that
+    # holds one (filecheck), unless scan_allow allows the file (as the launch leg does: else the
+    # project scan refuses the start). A position is no identifier: sent
+    return ABSENT if kind == "identifier" and "allowed" not in features else PRESENT
 
 
 def _forms(value: str, text: str) -> List[str]:

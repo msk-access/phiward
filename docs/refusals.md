@@ -396,6 +396,14 @@ git push, pull and fetch that need the operator's SSH key or keychain run in the
 **`@file` mentions.** `phiward install` turns them off: a mention would put a file's text into
 the prompt without a tool call the hook sees. Ask the agent to read the file with the Read tool.
 
+<a id="files-that-hold-an-identifier"></a>**Files that hold an identifier.** Read, Edit, Write and
+NotebookEdit do not open a project file with an MRN, a labelled name or date, a sample ID or a name of your
+lists in it. The message names the line and the kind: Claude Code's own file tools would send it as it is, so
+they do not open it. The agent reads the file in the shell instead (`cat -n FILE`), where it is masked, and changes it
+there (`sed` by line number, a short script). For a plain `grep` of one such file the step is: Run it with `| cat` at its end.
+When the values are made up (test fixtures), add the file or its folder to `[sanitize] scan_allow` in your
+user config ([configuration.md](configuration.md#sanitize)).
+
 **Grep and Glob above a protected root.** When a root sits inside the project (`./data`), a Grep
 or Glob from the project folder would list it, so it is refused. Give it a subfolder that holds
 no protected folder (`src/`). Doctor warns when the folder is above a root.

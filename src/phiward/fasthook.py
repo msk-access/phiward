@@ -2,9 +2,10 @@
 
 Under `launch` the kernel decides about every file the tool touches, so the hook only has to
 turn an attempt at a protected path into a helpful refusal (use the gateway) before the tool
-wastes a turn on a kernel error. It loads only `json`, `os` and the gateway's command parser
-(to allow a whole `phiward run|copy` call) and, after a call, `replymask`: the protected paths come from
-`PHIWARD_HOOK_ROOTS`, which `launch` sets in the tool's environment. Allow is
+wastes a turn on a kernel error. For that it loads only `json`, `os` and the gateway's command parser
+(to allow a whole `phiward run|copy` call): the protected paths come from
+`PHIWARD_HOOK_ROOTS`, which `launch` sets in the tool's environment. Then `filecheck` looks for an
+identifier in a file that a tool is about to open, and `replymask` in what a call gave back. Allow is
 silence; deny is exit 2 with one short line. A payload it cannot read is allowed: the kernel is
 the boundary here, and this layer must never stop work by mistake.
 """
@@ -101,6 +102,12 @@ def main() -> int:
         if _protected(s, keys, cwd, fold):
             sys.stderr.write(REASON + "\n")
             return 2
+    # a project file that holds an identifier: no kernel rule keeps it from being sent
+    from phiward import filecheck
+    why = filecheck.refusal(payload)
+    if why:
+        sys.stderr.write(why + "\n")
+        return 2
     return 0
 
 

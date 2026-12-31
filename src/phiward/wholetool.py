@@ -198,7 +198,7 @@ class Adapter:
 
         pre = others("PreToolUse", "hook claude")
         pre.append({"matcher": "Read|Grep|Glob|Bash|Edit|Write|NotebookEdit|MultiEdit",
-                    "hooks": [launched(["hook", "claude", "--launched"], 5)]})
+                    "hooks": [launched(["hook", "claude", "--launched"], 10)]})
         hooks["PreToolUse"] = pre
         # the replies of Grep, Glob and MCP tools, masked; `onFailure` stops nothing there
         reply = dict(launched(["hook", "claude", "--launched"], 10))

@@ -68,18 +68,25 @@ def _masked(payload: Dict[str, Any]) -> Any:
     return _each(payload["tool_response"], shown)
 
 
-def answer(payload: Dict[str, Any], fout: TextIO) -> int:
-    """The PostToolUse hook: write the masked reply, or nothing when there is nothing to mask."""
-    reply = payload.get("tool_response")
+def in_time(step: Callable[[], Any], failed: Callable[[str], Any]) -> Any:
+    """`step()`, or `failed(why)` when it fails or takes more than SECONDS."""
     signal.signal(signal.SIGALRM, _late)
     try:
         signal.setitimer(signal.ITIMER_REAL, SECONDS)
         try:
-            new = _masked(payload)
+            return step()
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
-    except (Exception, _Late):  # noqa: BLE001 - fail closed on anything
-        new = _each(reply, lambda _text: NOT_SHOWN)
+    except _Late:
+        return failed(f"it takes more than {SECONDS:g} seconds")
+    except Exception as exc:  # noqa: BLE001 - fail closed on anything
+        return failed(type(exc).__name__)
+
+
+def answer(payload: Dict[str, Any], fout: TextIO) -> int:
+    """The PostToolUse hook: write the masked reply, or nothing when there is nothing to mask."""
+    reply = payload.get("tool_response")
+    new = in_time(lambda: _masked(payload), lambda _why: _each(reply, lambda _text: NOT_SHOWN))
     if new != reply:
         fout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
                                                       "updatedToolOutput": new}}) + "\n")

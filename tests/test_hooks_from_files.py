@@ -108,7 +108,7 @@ def test_the_launched_hooks_run_phiwards_module_file():
     pre = [h for g in s["hooks"]["PreToolUse"] for h in g["hooks"]]
     assert pre == [{"type": "command", "command": sys.executable,
                     "args": ["-I", "-S", entry, "hook", "claude", "--launched"],
-                    "timeout": 5, "onFailure": "block"}], pre
+                    "timeout": 10, "onFailure": "block"}], pre
     scan = [h for g in s["hooks"]["UserPromptSubmit"] for h in g["hooks"]]
     assert scan == [{"type": "command", "command": sys.executable,
                      "args": ["-I", "-S", entry, "prompt-scan", "claude"],

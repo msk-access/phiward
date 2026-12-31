@@ -47,7 +47,8 @@ def note(cfg: config.Config, project: str = "", no_phi: bool = False,
     from phiward import shellmask
     if os.environ.get(shellmask.PREFIX) == shellmask.launcher_path():
         lines.append(f"{len(lines) - 1}. phiward masks identifiers in what shell commands print and in "
-                     "what Grep and MCP tools give back. "
+                     "what Grep and MCP tools give back; Read and Edit do not open a file that holds "
+                     "one, so read it with `cat`. "
                      "A mark such as `<MRNID>` stands for text the file really holds: never write "
                      "a mark into a file, and change such a line with a command that does not "
                      "need the text (`sed` by line number).")

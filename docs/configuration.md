@@ -51,7 +51,7 @@ what a repo config may do with it. Each key links to its section below.
 | [`[sanitize] table`](#sanitize) | true or false | false | ignored | Whether `phiward run --table` may be used (it lets numbers through). |
 | [`[sanitize] id_columns`](#sanitize) | list | none | ignored | More column headers whose cells `phiward run --table` masks whole. |
 | [`[sanitize] examples`](#sanitize) | list | none | ignored | Made-up values in the form of your own rules, for the masking check. Never a real value. |
-| [`[sanitize] scan_allow`](#sanitize) | list of absolute paths | none | ignored | Files and folders the project scan does not read. Only for made-up data. |
+| [`[sanitize] scan_allow`](#sanitize) | list of absolute paths | none | ignored | Files and folders the project scan and the check before Read and Edit skip. Only for made-up data. |
 | [`[sanitize] mrn_digits`](#sanitize) | whole number, 5 to 12 | none | ignored | How many digits your site's MRNs have: a prompt with such a number alone on a line or in a table cell is not sent. |
 | [`[copy] remotes`](#copy) | list of `host:/absolute/prefix` | none | ignored | Places on other machines that `phiward copy` may use. |
 | [`[copy] ssh_config`](#copy) | text: a file | none | ignored | The ssh config that every HPC request uses. |
@@ -286,7 +286,8 @@ listed in the
   such a value only proves that the regex matches itself.
 - **`scan_allow`** (list of absolute paths, or starting with `~/`; user config only). Files and
   folders the project scan does not read, name or content ([launch.md](launch.md#the-project-scan)),
-  nor the [check of instruction files](daily-use.md#an-instruction-file-that-holds-an-identifier).
+  nor the [check of instruction files](daily-use.md#an-instruction-file-that-holds-an-identifier),
+  nor the check before Read and Edit ([below](#what-shell-commands-print)).
   A path is allowed when it, as resolved, is an entry or lies below one. No globs. An instruction
   file in a protected folder must be listed itself or by its folder. Allow only
   files of made-up IDs, such as a `tests/` or `fixtures/` folder: an allowed file that later
@@ -712,8 +713,15 @@ shell lines of a custom command, and a `!` command that you type.
 (`PostToolUse`). It covers tables, JSON (a text inside it too) and resources of an MCP server. When the hook cannot check
 a reply, a note takes its place.
 
-What the Read and Edit tools give back is not masked, nor is an MCP reply that is an error
-([threat-model.md](threat-model.md#known-shell-output)).
+**The Read and Edit tools do not open a file that holds an identifier**, by the same rules: Claude Code keeps
+a file it opened, and can send it again later as it is. phiward's hook refuses the call and names the
+line and the kind, never the text. The agent then reads the file in the shell (`cat -n`), masked, and changes it there
+([refusals.md](refusals.md#files-that-hold-an-identifier)). The same goes for Write and
+NotebookEdit on a file that is there, and for a plain `grep` of one file, which goes through with `| cat` at its end. The files of
+[`[sanitize] scan_allow`](#sanitize) are not checked, nor are images and PDFs. A file that takes more
+than 7 seconds to check is not opened.
+
+An MCP reply that is an error is not masked ([threat-model.md](threat-model.md#known-shell-output)).
 
 ### `[no_phi]`
 

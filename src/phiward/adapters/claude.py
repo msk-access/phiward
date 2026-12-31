@@ -444,6 +444,13 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
         ferr.write(f"phiward [{d.guard}]: {d.reason}\n")
         decisionlog.record("hook", DENY, d.guard)
         return 2
+    # Claude Code only: Copilot's shell output is not masked, so there is no other way to point to
+    from phiward import filecheck
+    why = "" if camel else filecheck.refusal(payload)
+    if why:
+        ferr.write(why + "\n")
+        decisionlog.record("hook", DENY, "identifier")
+        return 2
     if d.verdict == ASK:
         if camel:
             reply = {"permissionDecision": "ask", "permissionDecisionReason": d.reason}

@@ -146,6 +146,9 @@ the detail rules, positions, names and entries (`Sanitizer.from_config(identifie
 and refuses the prompt when the sanitizer would change a line of it, or the absolute form of a
 path-like word in it.
 
+Before Read, Edit, Write, NotebookEdit and a plain `grep` of one file, `hook claude` reads that file itself
+and refuses the call when a line of it holds an identifier (`filecheck.py`), under `launch` too.
+
 After a call of Grep, Glob or an MCP tool, `hook claude` gets the reply (`PostToolUse`) and answers with
 the masked one (`replymask.py`), under `launch` too. It uses the masks of the shell's output
 (`sanitize.text_sanitizer`). `hook claude` and the fast hook refuse any other event; the `--failed` hook answers

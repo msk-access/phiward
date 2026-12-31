@@ -32,7 +32,11 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - **What a session's shell commands print is masked**: an MRN, a name or an ID in a project file, a
   job log or a traceback shows as `<MRNID>`, `<NAME>` and so on. `install` sets
   `env.CLAUDE_CODE_SHELL_PREFIX` for it (docs/configuration.md). Run `phiward install claude --user
-  --write` again. The Read and Edit tools are not covered.
+  --write` again.
+- **The Read and Edit tools do not open a project file that holds an identifier**: Claude Code keeps a file it
+  opened, and can send it later as it is. The refusal names the line and the kind, and points to the
+  shell (`cat -n`), where the file is masked. The same goes for Write on such a file and for a plain `grep` of one
+  file (add `| cat`). `[sanitize] scan_allow` spares files of made-up values.
 - **What the Grep and Glob tools and MCP servers give back is masked** by the same rules (a `PostToolUse`
   hook; `install`, `launch` and the plugin have it). An MCP reply that is an error cannot be changed.
 - **The hook refuses programs that submit a cluster job (`sbatch`, `srun`, `qsub`, ...) while

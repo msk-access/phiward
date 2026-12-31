@@ -614,8 +614,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   - Claude Code's own sandbox in Mode A: the replay cannot run it (the launch leg and the
     sandbox check cover the kernel);
   - identifiers in project files outside the roots (a `notes.md` with a study ID) in Mode A: the
-    hook decides by path, so a Read in the project sends them (what a shell command prints and
-    what a Grep finds is masked); the session note and doctor warn. Under `phiward launch` the project scan refuses the start (the
+    hook does not let Read or Edit open a file with one that a rule or a list knows (what a shell command
+    prints and what a Grep finds is masked); the session note and doctor warn. Under `phiward launch` the project scan refuses the start (the
     test's launch step checks it). Keep such files under a protected root, or pseudonymize them;
   - Claude Code's own Read, Grep and Glob: the replay uses models of them. A hook's ask is
     played as a yes, so the test sees what a yes would send.
@@ -643,8 +643,10 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   ([configuration.md](configuration.md#what-shell-commands-print)) What it does not hide:
   - what a command encodes, or writes past the mask on purpose (`cat x | base64`, a write to the
     parent's output); the sandbox and the hook, not this mask, keep a command from protected data;
-  - text of project files that reaches the model by another way: the Read and Edit tools (the
-    [project scan](#known-project-scan) finds such files), and what your own hooks print;
+  - text of project files that reaches the model by another way: what your own hooks print, an image or
+    a PDF that Read opens, and a file that gets an identifier after Read, Edit or Write opened it
+    (Claude Code can send its changed lines). Read and Edit do not open a file that holds an
+    identifier already ([configuration.md](configuration.md#what-shell-commands-print));
   - an identifier that no rule or list knows, such as a name or a date printed with no label near it
     (`df["dob"].tolist()`, an R vector; [what is read](configuration.md#sanitize)), a line over 1 MiB
     (it is left out), and an ID broken across lines;

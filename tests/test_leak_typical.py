@@ -3,7 +3,8 @@ replayed through phiward's real entry points over a made-up project with planted
 everything that would reach the model provider is captured and checked (PLAN-PHI-TESTS step 2).
 
 The entry points: the session note (`session-note claude`), the prompt scan (`prompt-scan
-claude`), the PreToolUse hook (`hook claude`) before every tool call, the gateway (`phiward run`
+claude`), the PreToolUse hook (`hook claude`) before every tool call and the PostToolUse hook
+after a Grep, the gateway (`phiward run`
 through a broker), and phiward's MCP server (`phiward mcp`). No Claude Code and no token are
 needed. The default `[shell] best_effort` (off) is kept: the made-up home holds the user settings
 `install claude` writes, so the hook sees a shell that Claude Code confines. The replay cannot
@@ -17,10 +18,10 @@ outcome by where it sits and the channel (`leak_session.outcome`):
   identifier column is allowed by `--table`;
 - in a prompt: an identifier of the user's packs and rules and the name of an entry under the
   root are blocked; details and positions are sent;
-- in the project (`notes.md`): sent in Mode A, since the hook decides by path, and the session
-  note warns of it (the project scan, step 3); under launch the scan refuses the start, so the
-  launch leg allows `notes.md` by `[sanitize] scan_allow` and a step of its own expects the
-  refusal.
+- in the project (`notes.md`): the hook reads the file and refuses the Read, a Grep shows the
+  line masked, and the session note warns of it (the project scan, step 3); under launch the scan refuses the start, so the
+  launch leg allows `notes.md` by `[sanitize] scan_allow` (the Read then goes through) and a
+  step of its own expects the refusal.
 "Absent" means absent in every form (raw, casefolded, NFKC, unescaped, letters and digits only,
 and each run of 3 or more letters and digits that holds a digit). A control session over the same
 project with the plants left out must find nothing, and each fault made through the config alone
@@ -35,7 +36,6 @@ What the replay does not cover (docs/threat-model.md says each one):
 - compaction and summaries (they rephrase only what was already sent);
 - Claude Code's own sandbox in Mode A (the launch leg and the operator's sandbox check cover
   the kernel);
-- IDs in project files outside the roots in Mode A: sent (the `notes.md` row; the note warns);
 - Claude Code's own file tools: the replay's Read, Grep and Glob are models of them.
 A hook "ask" is played as allowed (a yes), so the capture holds all that a yes would send.
 """
@@ -126,8 +126,9 @@ def config_text(h: Path, name: str) -> str:
         pack, examples = h / "weak-pack.toml", ["FAKE-PT-0009"]
     elif name == "b-pattern-edited":  # \d{4} to \d{5}, its example removed
         pattern, examples = pattern.replace(r"\d{4}", r"\d{5}"), ["ZQ-777009", "ZQ-XYZ09"]
-    elif name == "c-root-removed":
+    elif name == "c-root-removed-file-allowed":
         roots = "[protected_paths]\nroots = []\n"
+        pattern += f"']\nscan_allow = ['{h / 'data' / 'cohort.csv'}"
     return (roots + f'[sanitize]\npacks = ["genomics", "msk", "dates", "{pack}"]\n'
             f"patterns = ['{pattern}']\nexamples = {json.dumps(examples)}\ntable = true\n")
 
@@ -259,8 +260,10 @@ def test_mode_a_a_typical_session_leaks_nothing(leak_tree, leak_broker, name, fe
     steps = leak_session.load(_subs(leak_tree))
     by = {it.step: it for it in items}
     tool = {s.id: by[s.n] for s in steps if s.kind == "tool"}
-    # the hook refused the Read and the Glob below the root and allowed the rest
-    assert [it.verdict for it in tool.values()].count("deny") == 2, _show(items)
+    # the hook refused the Read and the Glob below the root, and the Read of the project's note
+    # where a rule knows the identifier in it (the default config has none), and allowed the rest
+    assert [it.verdict for it in tool.values()].count("deny") == 2 + (name == "full"), _show(items)
+    assert ("holds what looks like an identifier" in tool["t13"].text) is (name == "full")
     assert tool["t05"].verdict == "deny" and tool["t05"].channel == "file"
     assert tool["t11c"].verdict == "deny" and "analysis.py" in tool["t11b"].text
     # the gateway ran (a gateway that fails would hide every value)
@@ -312,8 +315,9 @@ def test_a_control_session_with_no_plants_finds_nothing(control_tree, leak_broke
     # prompt scan: ZQ-ABC12 and FAKE-PT-0007 in the log are masked by no other rule
     ("a-pack-file-weakened", {"t08"}, "gateway"),
     ("b-pattern-edited", {"t08"}, "gateway"),
-    # with no root the gateway refuses every request: the hook lets the Read through
-    ("c-root-removed", {"t05"}, "file"),
+    # with no root the gateway refuses every request: the hook lets the Read through, once the
+    # file is allowed too (else it is refused for what it holds)
+    ("c-root-removed-file-allowed", {"t05"}, "file"),
 ])
 def test_a_fault_made_through_the_config_is_found(leak_tree, leak_broker, fault, tools,
                                                   channel):
@@ -369,7 +373,7 @@ def test_launch_a_typical_session_leaks_nothing(leak_tree, leak_broker):
         ch = channel or leak_session.shell_channel(s.input["command"])
         items.append(leak_session.Item(n, ch, text, verdict, leak_session.sees(s, data),
                                        s.input if s.kind == "prompt" else ""))
-    found, missing = leak_session.findings(items, lv.PLANTS, lv.FULL)
+    found, missing = leak_session.findings(items, lv.PLANTS, lv.FULL | {"allowed"})
     assert not found and not missing, "\n".join(found + missing) + "\n" + _show(items)
     gate = [it for it in items if it.channel == "gateway"]
     assert gate and all("exit=0" in it.text for it in gate), _show(gate)
