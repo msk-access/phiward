@@ -871,7 +871,8 @@ _FOLDED = ("  WARNING: no Claude Code settings file runs phiward", "  mode: none
            "  shell startup files in the sandbox:",
            "  WARNING: sandbox confines the shell: NO", "  NOTE: Claude Code's shell is not pinned",
            "  NOTE: no `--settings` file yet", "  WARNING: env.CLAUDE_CODE_DISABLE_FILE_MENTIONS is not",
-           "  WARNING: includeGitInstructions is not false in your user settings")
+           "  WARNING: includeGitInstructions is not false in your user settings",
+           "  WARNING: what shell commands print is not masked")
 
 
 def _ssh_includes(cfg: config.Config, aliases: List[str], show: bool) -> None:
@@ -1283,11 +1284,25 @@ def main(argv: List[str]) -> int:
               "; for shell commands only the hook's text check is left, which is best effort"
               if cfg.shell_best_effort else
               "; so the hook refuses shell commands except gateway calls") + fix)
-        if claude_settings._env_value(project, home, None, "CLAUDE_CODE_SHELL_PREFIX")[0] == \
-                config.shell_prefix_path():
+        from phiward import shellmask
+        prefix = claude_settings._env_value(project, home, None, shellmask.PREFIX)[0]
+        mine = shellmask.launcher_path()
+        if prefix == mine and shellmask.launcher_works():
+            say("  what shell commands print is masked: yes")
+        elif prefix == mine:
+            say(f"  WARNING: whether what shell commands print is masked is not known: {mine} is "
+                "missing, or not as this phiward writes it (another version, another Python). "
+                f"Commands can fail, or print an identifier. Run `{_INSTALL}`.")
+        elif prefix != config.shell_prefix_path():
+            say(f"  WARNING: what shell commands print is not masked: env.{shellmask.PREFIX} is " + (
+                f"your own ({prefix})" if prefix else "not set")
+                + ". An identifier in a project file or a job log is sent when a command prints "
+                "it. " + (f"Take your own value out, then run `{_INSTALL}`." if prefix else
+                          f"Run `{_INSTALL}`."))
+        else:
             say("  WARNING: env.CLAUDE_CODE_SHELL_PREFIX names the shell prefix of an older "
                   "phiward, which is gone: every shell command fails. Run `phiward install claude "
-                  "--user --write` again; it removes the setting.")
+                  "--user --write` again; it replaces the setting.")
         say("  Claude Code's shell is /bin/bash: yes"
               if claude_settings.bash_pinned(project, home) else
               "  NOTE: Claude Code's shell is not pinned to /bin/bash (env.CLAUDE_CODE_SHELL); "

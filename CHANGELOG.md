@@ -13,7 +13,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   scan and the pre-commit hook do not use them.
 - The same rules read a table's column header as the label of the cells below it, in the gateway's
   output without `--table`, in `phiward sanitize` and in the prompt check: a name under
-  `patient_name`, a date under `dob`. Tabs, commas, `|` and runs of spaces are read.
+  `patient_name`, a date under `dob`. Tables with tabs, commas, `|` or runs of spaces are read, and
+  those that pandas, polars, R, psql and sqlite3 print.
 - `[sanitize] mrn_digits` (user config): how many digits your site's MRNs have. A prompt with such
   a number alone on a line or in a table cell is stopped; a genome position is not.
 - A pack rule may name a group `masked_part`: only that part is replaced.
@@ -21,16 +22,20 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   tab-separated cells. A person's name is masked in both orders and any separators.
 - **A prompt with a name of such a list, or with the name of a file or folder under a protected
   root, is stopped** when the name is long enough and not an everyday one. The names are kept as
-  salted digests in `~/.phiward/names`, made when a session starts. Run `phiward install claude
-  --user --write` again: it hides that folder from the agent.
+  salted digests in `~/.phiward/names`, made when a session starts.
 
 ### Changed
 
+- **What a session's shell commands print is masked**: an MRN, a name or an ID in a project file, a
+  job log or a traceback shows as `<MRNID>`, `<NAME>` and so on. `install` sets
+  `env.CLAUDE_CODE_SHELL_PREFIX` for it (docs/configuration.md). Run `phiward install claude --user
+  --write` again. The Read and Grep tools are not covered.
 - **The hook refuses programs that submit a cluster job (`sbatch`, `srun`, `qsub`, ...) while
   `sandbox.excludedCommands` is not empty.** A job runs with no sandbox and its log lands in the
   project. Submit it in your own terminal (docs/refusals.md).
-- **With an identifier in an instruction file that Claude Code sends by itself (`CLAUDE.md`, rules,
-  their imports, the memory index), no prompt is sent, and `launch` does not start.** The message
+- **With an identifier in an instruction file that Claude Code sends by itself (`CLAUDE.md`,
+  `AGENTS.md`, rules, their imports, the memory index), no prompt is sent, and `launch` does not
+  start.** The message
   names the file, the line and the kind. Mend the file, then `/clear` (docs/daily-use.md).
 - **Claude Code no longer sends the git status and the last commit subjects when a session starts**
   (`includeGitInstructions: false`, written by `install`; `launch` too). They hold file names and
@@ -46,6 +51,7 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 ### Fixed
 
 - A `names_from` file without a `/` in it (a plain list) made the gateway refuse every command.
+- Gateway output: a name right before a form feed or a NUL (`find -print0`) was shown.
 - The prompt check missed a protected path with a space in it when it was written from the home
   folder (`~/my data/a.csv`) or from the session's folder.
 - `launch` no longer refuses to start on a project file with an escaped backslash before a space

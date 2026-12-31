@@ -184,9 +184,11 @@ def test_a_name_with_any_control_character_is_masked_piece_by_piece():
     for ctl in ("\r", "\x0b", "\x0c", "\x1b", "\x1f", "\x7f", "\x85"):
         got = inventory._strings_of(f"FAKE{ctl}PT0001xyz", set())
         assert "fake" in got and "pt0001xyz" in got, (ascii(ctl), got)
-    # a piece joined once a carriage return or an escape sequence is removed is masked too
-    for name in ("Zq\rPt\nFAKE-PT-0001", "Zq\x1b[1mPt\nFAKE-PT-0001"):
-        assert "zqpt" in inventory._strings_of(name, set()), ascii(name)
+    # so is a piece as unfolding writes it: a carriage return ends a word there (a line drawn
+    # again), an escape sequence does not
+    for name, shown in (("Zq\rPt\nFAKE-PT-0001", "zq pt"), ("Zq\x1b[1mPt\nFAKE-PT-0001", "zqpt")):
+        assert shown in inventory._strings_of(name, set()), ascii(name)
+        assert inventory.unfolded(name).casefold().startswith(shown)
 
 
 def test_the_written_stem_ends_where_the_unfolded_stem_ends():

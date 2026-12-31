@@ -25,6 +25,7 @@ from typing import Dict, Iterable, List, Optional, Set, Tuple
 from phiward import config, inventory, pathid
 
 NAME, ENTRY = "<NAME>", "<ENTRY>"
+SINGLE = "single"  # a list's single word: masked in output, no reason to stop a prompt
 BUDGET = 3.0  # seconds for the walk of the roots at a session's start
 PROMPT_BUDGET = 2.0  # and in the prompt check, when there is no index yet
 WORDS = 8  # the most words of a name that count
@@ -107,11 +108,17 @@ class Index:
     def __init__(self, salt: bytes = b"", cut: bool = False):
         self.salt = salt or secrets.token_bytes(16)
         self.cut = cut  # the walk of the roots stopped at its time limit
+        self.singles = False  # whether `spans` finds the single words too
         self.kinds: Dict[str, str] = {}  # digest -> placeholder
 
     def _digest(self, form: str) -> str:
         return hashlib.blake2b(form.encode("utf-8", "surrogatepass"), key=self.salt,
                                digest_size=8).hexdigest()
+
+    def _kind(self, form: str) -> str:
+        """The placeholder of a name written so, or ""."""
+        kind = self.kinds.get(self._digest(form), "")
+        return kind if kind != SINGLE else NAME if self.singles else ""
 
     def add(self, forms: Iterable[str], kind: str) -> None:
         for f in forms:
@@ -133,8 +140,11 @@ class Index:
                 w = line[s:e].casefold()
                 joined += w
                 short += w if len(w) > 1 or j == i else ""  # without a middle initial
-                for form in {joined, short, "=" + line[start:e]}:
-                    kind = self.kinds.get(self._digest(form))
+                forms = set() if joined.isdigit() else {joined, short}  # a name has a letter
+                if j > i and line[start].isupper():  # as `_id_forms` makes them
+                    forms.add("=" + line[start:e])
+                for form in forms:
+                    kind = self._kind(form)
                     if kind:
                         hit = (j, (start, e, kind))
             if hit:
@@ -153,8 +163,9 @@ def build(cfg: config.Config, budget: float = BUDGET) -> Index:
     stop = {w.casefold() for w in sanitize.STOP_WORDS}
     for f in cfg.names_from:
         lines = sanitize.read_names_file(f)
-        forms, _singles = of_list(lines, stop)
+        forms, singles = of_list(lines, stop)
         index.add(forms, NAME)
+        index.add(singles, SINGLE)
         for token in sanitize.name_tokens(lines, stop):
             index.add(_id_forms(token, stop), NAME)
     from phiward.promptscan import prompt_sanitizer
@@ -190,6 +201,17 @@ def refresh(cfg: config.Config, budget: Optional[float] = None) -> Index:
     index = build(cfg, BUDGET if budget is None else budget)
     _store(_file(cfg), index)
     return index
+
+
+def ensure(cfg: config.Config) -> None:
+    """Make the index of `cfg` when there is none: a command in Claude Code's sandbox reads it
+    (shellmask) and cannot read the roots. The hook calls this before a shell call, for a folder
+    whose repo config names roots of its own. An error is the command's to report."""
+    try:
+        if (cfg.roots or cfg.patterns or cfg.names_from) and not os.path.lexists(_file(cfg)):
+            refresh(cfg, PROMPT_BUDGET)
+    except Exception:  # noqa: BLE001 - shellmask then runs nothing and says why
+        pass
 
 
 def current(cfg: config.Config) -> Index:

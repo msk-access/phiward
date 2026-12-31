@@ -89,7 +89,9 @@ def test_typical_calls_pass_with_an_entry(tree, monkeypatch, docker, command):
     "sbatch job.sh", "/opt/slurm/bin/sbatch job.sh", "srun --pty hostname", "salloc -n 1",
     "qsub job.sh", "bsub -q short ./job.sh", "cd sub && sbatch job.sh", "ls | xargs -n1 sbatch",
     "FOO=1 sbatch job.sh", "env sbatch job.sh", "timeout 60 srun ./step.sh",
-    "bash -lc 'sbatch job.sh'", "id=$(sbatch --parsable job.sh)", "sb''atch job.sh"])
+    "bash -lc 'sbatch job.sh'", "id=$(sbatch --parsable job.sh)", "sb''atch job.sh",
+    "command sbatch job.sh", "command -v sbatch && sbatch job.sh", "git add job.sh; sbatch job.sh",
+    "sbatch --wrap 'grep x y'"])
 def test_a_job_program_is_refused_with_an_entry(tree, monkeypatch, docker, command):
     """A job runs on a node with no sandbox, as the operator; its log lands in the project."""
     (tree / "repo" / "sub").mkdir()
@@ -101,6 +103,9 @@ def test_a_job_program_is_refused_with_an_entry(tree, monkeypatch, docker, comma
 @pytest.mark.parametrize("command", [
     "squeue --me", "sacct -j 12", "scancel 12", "cat sbatch.log", "grep -n sbatch README.md",
     "which sbatch", "echo sbatch", 'git commit -m "sbatch: more memory"', "bash -n job.sh",
+    "git grep -n sbatch", "git commit -m sbatch", "command -v sbatch", "head -20 scripts/srun",
+    "timeout 5 grep -r sbatch .", "find . -name '*.sh' | xargs grep -l sbatch",
+    "[ -x /opt/slurm/bin/sbatch ]", "command -v sbatch && squeue --me",
     "phiward run --remote node1 -- sbatch job.sh"])
 def test_a_command_that_submits_nothing_passes_with_an_entry(tree, monkeypatch, docker, command):
     code, text = _hook(tree, monkeypatch, command)

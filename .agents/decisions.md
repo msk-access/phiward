@@ -143,7 +143,9 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   profile, server-managed settings or `--settings` are not seen.)
 - **While an entry is set, the job programs (`sbatch`, `srun`, ...) are refused by name**
   (`JOB_PROGRAMS`): any word of a command counts, whichever entry it is, so this too predicts
-  nothing. A gateway command that submits jobs was turned down: RHEL 8 has no gateway, and the
+  nothing. From a program that only reads or prints its words (`_ONLY_TEXT`: `grep`, `git`), or
+  `command -v`, the rest is text. What that lets by (`git bisect run sbatch`) and a name built one
+  shell deeper (`echo 'sbatch x' | bash`) are rare; the hook is a first layer. A gateway command that submits jobs was turned down: RHEL 8 has no gateway, and the
   operator can submit in a terminal of their own.
 - **`sandbox.network.allowLocalBinding` opens the sandbox on macOS only,** decided when the
   check runs (`sys.platform`), not at import. (Why: Claude Code's docs say it reaches every
@@ -192,10 +194,15 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   `Makefile`, `Dockerfile`, `environment.yml` and `requirements.txt` stopped 5 of 400 ordinary
   prompts; with this rule, none. The names are salted digests in `~/.phiward/names`, made at the
   start of a session: a prompt check has 10 seconds, and under `launch` it cannot read the roots.
-  That folder is hidden in Mode A and from the gateway; under `launch` the check needs it.
+  A session can read that folder: the masks of its shell output need it in the sandbox.
 - **A line of `names_from` with no `/` is a plain list** (a person or an ID): before, it gave no
   name and the gateway refused every command. A person's name counts in both orders; one name
   alone (`Example`) is masked in output only, as many are ordinary words.
+- **Shell output is masked by wrapping the command, not by a hook** (`shellmask`): a PostToolUse hook
+  does not run for a failed command, and Claude Code sends the original when such a hook crashes or is late.
+  The wrapper masks everything but what Claude Code gives `CLAUDE_PROJECT_DIR` to (hooks, servers): the
+  other way round, a command without the expected text around it was shown raw. A `[no_phi]` folder is
+  masked too: a command there can print another project's file.
 - **An identifier in an instruction file holds the session, it does not warn** (`startfiles`):
   Claude Code sends these files with each request and no hook can change them. The answer is made
   when Claude Code reads the files (SessionStart) and kept until it reads them again: a check of

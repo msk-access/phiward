@@ -10,6 +10,7 @@ import random
 import re
 import stat
 import sys
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -657,6 +658,49 @@ CLINICAL_TABLES = [  # (as printed, as shown)
     ("last_name,n\n# a note\nExample,2\n", "last_name,n\n# a note\n<NAME>,2\n"),
     ("patient_name,n\nJane Example 9990001,2\n", "patient_name,n\n<NAME> <NUM>,2\n"),
     ("chrom\tpos\tlast_name\n7\t55249071\tExample\n", "chrom\tpos\tlast_name\n<LOCUS>\t<NAME>\n"),
+    # pandas with a column of dates: one space before it
+    ("        mrn    patient_name        dob  n\n0  99900012    Jane Example 1950-01-02  3\n"
+     "1  99900013  Omar Sampleton 1951-02-03  4\n",
+     "        mrn    patient_name        dob  n\n0  <NUM>    <NAME> <DATE>  3\n"
+     "1  <NUM>  <NAME> <DATE>  4\n"),
+    ("        mrn date_of_birth\n0  99900012    1950-01-02\n", "        mrn date_of_birth\n0  <NUM>    <DATE>\n"),
+    # pandas over 20 columns, and over the width of a terminal
+    ("     patient_name         dob  ...  gene_23\n0    Jane Example  1950-01-02  ...       23\n",
+     "     patient_name         dob  ...  gene_23\n0    <NAME>  <DATE>  ...       23\n"),
+    ("     patient_name         dob  \\\n0    Jane Example  1950-01-02   \n",
+     "     patient_name         dob  \\\n0    <NAME>  <DATE>   \n"),
+    # R: a data frame, `write.table` (quoted, no header over the row names), a tibble
+    ("    patient_name        dob n\n1   Jane Example 1950-01-02 3\n2 Omar Sampleton 1951-02-03 4\n",
+     "    patient_name        dob n\n1   <NAME> <DATE> 3\n2 <NAME> <DATE> 4\n"),
+    ('"n"\t"patient_name"\t"dob"\n"1"\t3\t"Jane Example"\t"1950-01-02"\n',
+     '"n"\t"patient_name"\t"dob"\n"1"\t3\t"<NAME>"\t"<DATE>"\n'),
+    ("  patient_name   dob            n\n  <chr>          <date>     <dbl>\n"
+     "1 Jane Example   1950-01-02     3\n2 Omar Sampleton 1951-02-03     4\n",
+     "  patient_name   dob            n\n  <chr>          <date>     <dbl>\n"
+     "1 <NAME>   <DATE>     3\n2 <NAME> <DATE>     4\n"),
+    # polars and `sqlite3 -box`
+    ("│ n   ┆ patient_name ┆ dob        │\n│ i64 ┆ str          ┆ str        │\n"
+     "│ 3   ┆ Jane Example ┆ 1950-01-02 │\n",
+     "│ n   ┆ patient_name ┆ dob        │\n│ i64 ┆ str          ┆ str        │\n"
+     "│ 3   ┆ <NAME> ┆ <DATE> │\n"),
+    ("Age?\tPatient Name\tDOB #\n70\tJane Example\t1950-01-02\n",
+     "Age?\tPatient Name\tDOB #\n70\t<NAME>\t<DATE>\n"),
+    # one record, a line for each column: `df.iloc[0]`, psql's `\\x`, Markdown
+    ("mrn                    99900012\npatient_name       Jane Example\ndob                  1950-01-02\n",
+     "mrn                    <NUM>\npatient_name       <NAME>\ndob                  <DATE>\n"),
+    ("patient_name | Jane Example\ndob          | 1950-01-02\n", "patient_name | <NAME>\ndob          | <DATE>\n"),
+    ("| Patient | Jane Example |\n|---|---|\n| DOB | 1950-01-02 |\n",
+     "| Patient | <NAME> |\n|---|---|\n| DOB | <DATE> |\n"),
+    # a row of words with a label among them is a row, also where no table is open for its width
+    ("site\tlast_name\tfirst_name\tstatus\nNY\tExample\tJane\tDeceased\nLA\tSampleton\tOmar\tAlive\n",
+     "site\tlast_name\tfirst_name\tstatus\nNY\t<NAME>\t<NAME>\tDeceased\nLA\t<NAME>\t<NAME>\tAlive\n"),
+    ("last_name,n\nExample,2\ndob,n\n1950-01-02,3\nlast_name,n\n",
+     "last_name,n\n<NAME>,2\ndob,n\n<DATE>,3\nlast_name,n\n"),
+    # an age or a count beside a date, and one date twice, withhold nothing
+    ("mrn\tage\tdob\n99900012\t70\t1950-01-02\n", "mrn\tage\tdob\n<NUM>\t70\t<DATE>\n"),
+    ("gene\tn\tvisit_date\nEGFR\t12\t2024-01-02\n", "gene\tn\tvisit_date\nEGFR\t12\t<DATE>\n"),
+    ("admission_date\tdischarge_date\n2024-01-02\t2024-01-02\n",
+     "admission_date\tdischarge_date\n<DATE>\t<DATE>\n"),
 ]
 
 
@@ -673,9 +717,24 @@ def test_a_cell_under_a_clinical_header_is_masked_in_text(genomics, text, shown)
     "sample_name,last_name_length\nLung Tumor,7\n",
     "last_name,n\n\nExample,2\n",  # an empty line ends the table
     "First, load the patient\nThen, Run it\n",
+    # indented text is no table, though a word of it is a label
+    "    the patient was seen by the team\n    and Random Forest gave the rest\n",
+    "Last Name\tFirst Name\nLast Name\tFirst Name\n",
 ])
 def test_a_count_or_a_word_under_a_header_stays_in_text(genomics, text):
     assert as_text(genomics, text) == text
+
+
+def test_what_a_text_table_keeps_has_a_limit(genomics):
+    def size(n):
+        lined = sanitize.TextTable(genomics)
+        tracemalloc.start()
+        for i in range(n):
+            lined.line(f"cellbarcode{i}\tcell{i} born")
+        got = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        return got
+    assert size(24_000) < 1.5 * size(12_000)
 
 
 def test_the_table_flag_falls_back_to_the_text_table(genomics):

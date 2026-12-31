@@ -423,11 +423,16 @@ What the check does not see: [threat-model.md](threat-model.md#known-prompt-scan
 
 ### An instruction file that holds an identifier
 
-Claude Code sends some files with every request, and no hook can change them: `CLAUDE.md`,
-`CLAUDE.local.md` and `.claude/rules` of the project and of the folders above it, your own
-`~/.claude/CLAUDE.md` and rules, the files they import with `@path`, and the memory folder's
-`MEMORY.md`. Deeper `CLAUDE.md` files and the project's skills, commands and agents follow when they
-are used. phiward checks them when a session starts. With an identifier in one, no prompt is sent:
+Claude Code sends some files with every request, and no hook can change them:
+
+- `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules` of the project and of the folders above it, and
+  `AGENTS.md` where there is no `CLAUDE.md`;
+- your own `~/.claude/CLAUDE.md`, rules and output styles;
+- the files they import with `@path`, and the memory folder's `MEMORY.md`.
+
+Files of these names deeper in the project, and the project's skills, commands and agents, follow
+when they are used. phiward checks them all when a session starts, and those of another folder when
+you move there with `/cd`. With an identifier in one, no prompt is sent:
 
 `phiward: this prompt was not sent: Claude Code sends this file with each request, and it holds an
 identifier: ~/work/repo/CLAUDE.md, line 3 (<MRNID>). ...`
@@ -436,6 +441,8 @@ identifier: ~/work/repo/CLAUDE.md, line 3 (<MRNID>). ...`
    [`[sanitize] scan_allow`](configuration.md#sanitize) instead.
 2. Type `/clear`, or start a new session. Claude Code keeps the text it read until then, so
    mending the file is not enough.
+
+A file over 1 MiB is not checked, and holds the prompts too: make it smaller, or list it there.
 
 The rules are those for your subject and sample IDs, the names a prompt is checked for (your
 lists, the entries under the roots), and the built-in ones for MRNs, names and dates with a label,

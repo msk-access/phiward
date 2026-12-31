@@ -118,12 +118,13 @@ def test_a_name_that_a_rule_knows_is_left_out_of_the_index(home):
     assert not nameindex.build(cfg).spans("see P-9990001-T01-IM6")
 
 
-def test_only_a_launched_session_can_read_the_index(home):
-    """There the prompt check runs inside the session; elsewhere nothing of a session needs it."""
-    from phiward import hidden, run, wholetool
+def test_a_session_can_read_the_index_and_not_write_it(home):
+    """The masks of its shell output run inside the sandbox (shellmask)."""
+    from phiward import hidden, install
     cfg, names = cfg_with(home), str(home / ".phiward" / "names")
-    assert names in hidden.paths(None, cfg, session=True) and names in run.gateway_hidden(cfg)
-    assert names not in wholetool._credentials(dict(os.environ), cfg)
+    assert names not in hidden.paths(None, cfg, session=True)
+    fs = install.wiring(cfg)["sandbox"]["filesystem"]
+    assert "~/.phiward" in fs["denyWrite"] and "~/.phiward" not in fs["denyRead"]
 
 
 def test_the_session_start_hook_makes_the_index_anew(home):

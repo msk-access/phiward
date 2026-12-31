@@ -30,7 +30,8 @@ def decide(action: Action, claude_sandbox: bool = False, claude_code: bool = Fal
     unsafe = None
     if (claude_sandbox or (claude_code and action.tool in ("Bash", "Monitor"))) and \
             action.kind == SHELL and not cfg.problem:
-        from phiward import claude_settings
+        from phiward import claude_settings, nameindex
+        nameindex.ensure(cfg)
         unsafe = claude_settings.path_reason(
             os.environ.get("CLAUDE_PROJECT_DIR") or action.cwd, pathid.home(), cfg.write_to)
     bwrap_why = False  # the bwrap and socat check refused too: both are named

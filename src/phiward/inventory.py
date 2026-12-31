@@ -37,6 +37,10 @@ class InventoryError(Exception):
 _ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-_]?"
                       r"|\x9b[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
+# those that end a word: a line drawn again, a new page, the NUL after each name of `find -print0`
+# (not the NUL beside each letter of UTF-16 text)
+_WORD_ENDS = re.compile(r"[\r\f\v]|(?<=[^\0]{2})\0(?=[^\0]{2})")
+
 
 # every dash (Unicode category Pd, as of Unicode 16) and the look-alikes outside it, as `-`.
 # Listed, not computed: a scan of every code point costs a tenth of a second at each import (the
@@ -107,7 +111,7 @@ def unfolded(text: str) -> str:
     does not keep them apart, and a second call changes nothing (NFKC makes no mark from a
     character that is kept: a test checks). The escaped space goes last, after NFKC has made
     any full-width `\\` or space a plain one."""
-    text = _ESCAPES.sub("", text)
+    text = _ESCAPES.sub("", _WORD_ENDS.sub(" ", text))
     if not text.isascii():  # NFKC leaves ASCII text as it is
         text = unicodedata.normalize("NFKC", drop_invisible(text))
     return text.replace("\\ ", " ")  # `ls -b`, `printf %q`: an escaped space is a space

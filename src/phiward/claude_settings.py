@@ -299,9 +299,11 @@ def confining_folders(cwd: str, home: str) -> List[str]:
 def project_redirects(project: str, home: str) -> List[str]:
     """The `env` keys of the project's settings that are REDIRECTs, and "unreadable:<file>"
     for a settings file that exists but does not parse (its `env` cannot be seen)."""
+    from phiward import shellmask
+    mine = (shellmask.PREFIX, shellmask.launcher_path())  # `install --project` writes it
     return _project_env(project, home,
-                        lambda k: k.startswith(REDIRECT_PREFIXES) or k in REDIRECT_NAMES,
-                        unreadable=True)
+                        lambda k, v: (k.startswith(REDIRECT_PREFIXES) or k in REDIRECT_NAMES)
+                        and (k, v) != mine, unreadable=True)
 
 
 # cleared by the hooks, but read by sh and awk before they are cleared: the dynamic loader's and
@@ -315,11 +317,11 @@ def project_loader_keys(project: str, home: str) -> List[str]:
     """The `env` keys of the project's settings that the hook's shell reads before they are
     cleared."""
     return _project_env(project, home,
-                        lambda k: k.startswith(LOADER_PREFIXES) or k in LOADER_NAMES,
+                        lambda k, _v: k.startswith(LOADER_PREFIXES) or k in LOADER_NAMES,
                         unreadable=False)
 
 
-def _project_env(project: str, home: str, wanted: Callable[[str], bool], *,
+def _project_env(project: str, home: str, wanted: Callable[[str, Any], bool], *,
                  unreadable: bool) -> List[str]:
     found: List[str] = []
     for f in project_files(project, home):
@@ -330,7 +332,7 @@ def _project_env(project: str, home: str, wanted: Callable[[str], bool], *,
             continue
         env = data.get("env")
         if isinstance(env, dict):
-            found += [k for k in env if wanted(k) and k not in found]
+            found += [k for k, v in env.items() if wanted(k, v) and k not in found]
     return found
 
 

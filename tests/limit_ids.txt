@@ -26,6 +26,7 @@ l7
 l8
 l9
 l10
+known-shell-output
 known-instruction-files
 known-leftover-processes
 known-pseudonymized-tables

@@ -668,7 +668,7 @@ none, `setup` offers to tie them to the first one.
    + 22 sandbox paths (denyRead, denyWrite, allowWrite)
    ~ sandbox: enabled on, failIfUnavailable on, allowUnsandboxedCommands off
    ~ includeGitInstructions off: Claude Code sends no git status at the start
-   ~ env: CLAUDE_CODE_SHELL set, CLAUDE_CODE_DISABLE_FILE_MENTIONS set
+   ~ env: CLAUDE_CODE_SHELL set, CLAUDE_CODE_DISABLE_FILE_MENTIONS set, CLAUDE_CODE_SHELL_PREFIX set
    ! env.CLAUDE_CODE_SHELL was 'zsh'; it becomes '/bin/bash' (the hook reads commands as bash)
    It also writes the file for `claude --settings` and phiward's state folders.
    Write these changes? (? shows the full diff) [y/N]
@@ -856,8 +856,8 @@ and the hook refuses shell commands (`doctor` says so).
 
 **The shell is pinned to bash.** `install --user` sets `env.CLAUDE_CODE_SHELL` to `/bin/bash`:
 the hook reads commands as bash does. A project's settings that
-set `CLAUDE_CODE_SHELL` or `CLAUDE_CODE_SHELL_PREFIX` make the hook refuse every call (a
-project's value wins over yours in Claude Code). So does a project's `CLAUDE_ENV_FILE`: Claude
+set `CLAUDE_CODE_SHELL` or `CLAUDE_CODE_SHELL_PREFIX` (to another file than phiward's) make the
+hook refuse every call (a project's value wins over yours in Claude Code). So does a project's `CLAUDE_ENV_FILE`: Claude
 Code runs the file it names as shell code before every command. Put those variables in the
 project's `env` directly, or in a SessionStart hook in your user settings.
 
@@ -881,9 +881,14 @@ last commit subjects to the model when a session starts, before any hook can che
 `git status` itself, and Claude Code's built-in instructions for commits and pull requests are
 gone; put your own in `CLAUDE.md`. A project's settings can turn it on again: `doctor` then warns.
 
+**What shell commands print is masked.** `install` sets `env.CLAUDE_CODE_SHELL_PREFIX` to a small file
+of phiward's, which masks identifiers in the output of each command
+([configuration.md](configuration.md#what-shell-commands-print)). A project's settings may name that
+file only.
+
 An older phiward offered `--shell-prefix`, which ran every shell command through its own kernel
 profile. It is gone: Claude Code's sandbox confines the shell. If you used it, run
-`(cd ~ && phiward install claude --user --write)` again; it removes the prefix setting (`doctor` warns
+`(cd ~ && phiward install claude --user --write)` again; it replaces the setting (`doctor` warns
 while it is there, because every shell command would fail).
 
 **`--block-outside-reads`** (optional, `--user`): sets
@@ -892,7 +897,9 @@ Glob refuse paths outside the working folders, in every permission mode) and
 `permissions.denyInsteadOfPrompting` (2.1.319 or newer: a call that would wait on a prompt is
 refused). Each is written only when `claude --version` is new enough. They are defence in depth
 around the project, not a protected-path rule: phiward's own checks are the same with or
-without them. `doctor` shows which are on.
+without them. `doctor` shows which are on. The first one also hides your home folder from shell
+commands, so `install` keeps phiward's own files readable for them (`sandbox.filesystem.allowRead`): do
+not set it by hand, or every shell command fails.
 
 **Bash stops asking.** With the sandbox on, Claude Code runs sandboxed Bash commands without a
 permission prompt (its `sandbox.autoAllowBashIfSandboxed`, true by default): the sandbox takes
@@ -1209,7 +1216,8 @@ and aliases, write `phiward`.
    Do this for each Claude Code config folder that you use: `~/.claude`, the one that
    `CLAUDE_CONFIG_DIR` names, and any other. `install` also wrote to each one it had recorded, and
    the backup, if there is one, is beside each `settings.json`. A hook left in one refuses every
-   tool call there once phiward is gone.
+   tool call there once phiward is gone, and with `env.CLAUDE_CODE_SHELL_PREFIX` left in one, every
+   shell command fails.
 3. Stop the broker. If it runs as a login service: `launchctl bootout gui/$(id -u)
    ~/Library/LaunchAgents/org.phiward.broker.plist` and remove that file (macOS), or
    `systemctl --user disable --now phiward-broker.service` and remove the unit (Linux).

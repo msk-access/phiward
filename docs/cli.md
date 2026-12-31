@@ -437,6 +437,21 @@ usage: phiward prompt-scan claude   (reads the hook payload on stdin)
 |---|---|
 | `-h`, `--help` | Show the help (`phiward prompt-scan --help`). |
 
+### phiward shell-mask
+
+Runs one shell command of a Claude Code session and masks the identifiers in what it prints. The file
+that `phiward install claude` writes starts it; you do not run it yourself.
+Detail: [configuration.md](configuration.md#what-shell-commands-print).
+
+```text
+usage: phiward shell-mask --locale LC_CTYPE -- COMMAND   (run by the file that `phiward install claude` writes)
+```
+
+| Option | What it does |
+|---|---|
+| `--locale` | The variable `LC_CTYPE` as the command must see it; empty when it is not set. |
+| `-h`, `--help` | Show the help. |
+
 ### phiward mcp
 
 phiward's gateway as an MCP server on stdin and stdout, which Claude Code starts.

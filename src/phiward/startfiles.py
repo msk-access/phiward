@@ -1,10 +1,12 @@
 """The files Claude Code sends to the model as instructions, checked for identifiers.
 
-Claude Code reads them itself, at the start of a session and again after `/clear` or a compaction,
-and no hook can change or stop that: `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules` of the
-project and of the folders above it, the operator's own, what they import with `@path`, and the
-memory folder's `MEMORY.md`. The `CLAUDE.md` files deeper in the project and the project's skills,
-commands and agents follow when they are used.
+Claude Code reads them itself, at the start of a session and again after `/clear`, a compaction or
+a move to another folder (`/cd`), and no hook can change or stop that: `CLAUDE.md` (`AGENTS.md`
+where there is none), `CLAUDE.local.md` and `.claude/rules` of the project and of the folders above
+it, the operator's own, what they import with `@path`, a chosen output style, and the memory
+folder's `MEMORY.md`. The files of these names deeper in the project, and the skills, commands and
+agents of the project and up to the top of its repository, follow when they are used. Measured with
+Claude Code 2.1.327: links to files and folders are followed too.
 
 So with an identifier in one, no request may be made. In Mode A the session-start hook checks them
 and keeps the answer for the session in `~/.phiward/held`, and the prompt check holds each prompt.
@@ -24,12 +26,14 @@ from typing import Any, Dict, Iterable, Iterator, NamedTuple, Optional, Sequence
 from phiward import claude_settings, config, pathid, safeio, sanitize
 
 BUDGET = 1.5  # seconds for the walk below the project
+OWN = 2.0  # seconds for the skills, commands and agents of the project and the folders above it
 LIMIT = 1 << 20  # bytes of one file; Claude Code itself reads far less
 IMPORTS = 5  # how deep Claude Code follows `@path`
 KEEP_DAYS = 30
-NAMES = ("CLAUDE.md", "CLAUDE.local.md")
-USED = ("rules", "skills", "commands", "agents")  # folders of `.claude` whose text is sent
-_IMPORT = re.compile(r"(?<![\w`@])@((?:~/|\.{0,2}/)?[\w.\-][^\s`,;:)\]]*)")
+NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
+# folders of `.claude` whose text is sent when it is used
+USED = ("output-styles", "skills", "commands", "agents", "agent-memory")
+_IMPORT = re.compile(r"(?<![\w`@])@((?:~/|\.{0,2}/)?[\w.\-](?:\\ |[^\s`,;:)\]])*)")
 _TOO_LARGE = "too large to check"
 
 
@@ -40,10 +44,16 @@ class Finding(NamedTuple):
 
 
 def _texts(folder: str, until: Optional[float] = None) -> Iterator[str]:
-    """Every Markdown file below `folder`."""
-    for d, _dirs, files in os.walk(folder):
+    """Every Markdown file below `folder`, through links too, each folder once."""
+    seen: Set[str] = set()
+    for d, dirs, files in os.walk(folder, followlinks=True):
         if until is not None and time.monotonic() > until:
             return
+        real = os.path.realpath(d)
+        if real in seen:
+            dirs[:] = []
+            continue
+        seen.add(real)
         yield from (os.path.join(d, f) for f in sorted(files) if f.endswith(".md"))
 
 
@@ -57,7 +67,7 @@ def _nested(project: str, until: float) -> Iterator[str]:
             os.path.join(d, x), wholetool.SKIP_TREES)]
         yield from (os.path.join(d, f) for f in files if f in NAMES)
         if os.path.basename(d) == ".claude":
-            for used in USED:
+            for used in ("rules",) + USED:
                 yield from _texts(os.path.join(d, used), until)
 
 
@@ -84,15 +94,23 @@ def files(project: str, conf: str, memory: Iterable[str] = ()) -> Iterator[str]:
     """The instruction files of a session in `project` with the Claude Code config folder `conf`
     and the `memory` files; some may not exist."""
     project = os.path.realpath(project)
-    folder = project
+    # skills and the like count up to the top of the repository, the rest up to `/`
+    top = next((os.path.dirname(g) for g in config.enclosing_git_dirs(project)), project)
+    folder, own = project, []
     while folder != os.path.dirname(folder):  # Claude Code leaves `/` itself out
-        yield from (os.path.join(folder, n) for n in NAMES)
-        yield os.path.join(folder, ".claude", "CLAUDE.md")
-        yield from _texts(os.path.join(folder, ".claude", "rules"))
+        dot = os.path.join(folder, ".claude")
+        yield from (os.path.join(d, n) for d in (folder, dot) for n in NAMES)
+        yield from _texts(os.path.join(dot, "rules"))
+        if pathid.inside(folder, top):
+            own += [os.path.join(dot, used) for used in USED]
         folder = os.path.dirname(folder)
-    yield os.path.join(conf, "CLAUDE.md")
+    yield from (os.path.join(conf, n) for n in NAMES)
     yield from _texts(os.path.join(conf, "rules"))
+    yield from _texts(os.path.join(conf, "output-styles"))
     yield from memory
+    until = time.monotonic() + OWN
+    for place in own:
+        yield from _texts(place, until)
     if not pathid.inside(pathid.home(), project):  # a session in the home folder: no walk of it
         yield from _nested(project, time.monotonic() + BUDGET)
 
@@ -112,7 +130,7 @@ def _read(path: str) -> Optional[str]:
 def check(cfg: config.Config, project: str, conf: str,
           memory: Iterable[str] = ()) -> Optional[Finding]:
     """The first identifier in an instruction file of this session, or None. `[sanitize]
-    scan_allow` spares a file. Raises SanitizerError when the rules cannot be used."""
+    scan_allow` spares a file, not what it imports. Raises SanitizerError when the rules cannot be used."""
     from phiward.promptscan import _kinds
     san = sanitize.text_sanitizer(cfg)
     allow = [os.path.realpath(a) for a in cfg.sanitize_scan_allow]
@@ -122,12 +140,15 @@ def check(cfg: config.Config, project: str, conf: str,
         while todo:
             path, depth = todo.pop()
             real = os.path.realpath(path)
-            if real in seen or any(pathid.inside(real, a) for a in allow):
+            if real in seen:
                 continue
             seen.add(real)
+            spared = any(pathid.inside(real, a) for a in allow)
             try:
                 text = _read(real)
             except safeio.UnsafeFile:
+                if spared:
+                    continue
                 return Finding(path, 0, (_TOO_LARGE,))
             if text is None:
                 continue
@@ -135,11 +156,11 @@ def check(cfg: config.Config, project: str, conf: str,
             for n, line in enumerate(text.splitlines(), 1):
                 plain, out = sanitize.normalize(line), table.line(line)
                 kinds = tuple(_kinds(out, plain)) if out != plain else ()
-                if kinds:
+                if kinds and not spared:
                     return Finding(path, n, kinds)
                 if depth < IMPORTS:
                     todo += [(os.path.join(os.path.dirname(path), os.path.expanduser(
-                        m.group(1).rstrip("."))), depth + 1) for m in _IMPORT.finditer(line)]
+                        m.group(1).replace("\\ ", " ").rstrip("."))), depth + 1) for m in _IMPORT.finditer(line)]
     return None
 
 
@@ -152,8 +173,13 @@ def where(cfg: config.Config, f: Finding) -> str:
             + f" ({', '.join(f.kinds)})")
 
 
-STEP = ("Take it out of the file, or list the file in [sanitize] scan_allow when its data is made up"
-        " (docs/configuration.md)")
+def _why(cfg: config.Config, f: Finding) -> str:
+    """Why no request may go out, and the step for it."""
+    if _TOO_LARGE in f.kinds:
+        return (f"it is over 1 MiB: {where(cfg, f)}. Make it smaller, or list it in [sanitize] "
+                "scan_allow when you know what it holds (docs/configuration.md)")
+    return (f"it holds an identifier: {where(cfg, f)}. Take it out of the file, or list the file "
+            "in [sanitize] scan_allow when its data is made up (docs/configuration.md)")
 
 
 # ---- Mode A: the answer kept for a session --------------------------------------------------------
@@ -166,27 +192,44 @@ def _record(session: str) -> str:
     return os.path.join(_folder(), hashlib.sha256(session.encode("utf-8", "replace")).hexdigest()[:32])
 
 
-def _reason(cfg: config.Config, payload: Dict[str, Any]) -> str:
+def _reason(cfg: config.Config, payload: Dict[str, Any], tops: Sequence[str]) -> str:
+    """Why a session in the folders `tops` is held, or ""."""
     transcript = payload.get("transcript_path")
-    project = os.environ.get("CLAUDE_PROJECT_DIR") or payload["cwd"]  # as the hook judges
     conf = pathid.claude_config_dir() or os.path.join(pathid.home(), ".claude")
-    f = check(cfg, project, conf,
-              _memory(project, conf, transcript if isinstance(transcript, str) else ""))
-    return "" if f is None else (
-        "Claude Code sends this file with each request, and it holds an identifier: "
-        f"{where(cfg, f)}. {STEP}. Then type /clear or start a new session: until then no "
-        "prompt is sent.")
+    for top in tops:
+        f = check(cfg, top, conf,
+                  _memory(top, conf, transcript if isinstance(transcript, str) else ""))
+        if f is not None:
+            return (f"Claude Code sends this file with each request, and {_why(cfg, f)}. Then type "
+                    "/clear or start a new session: until then no prompt is sent.")
+    return ""
+
+
+def _places(payload: Dict[str, Any]) -> Tuple[str, str]:
+    """(the project's folder, the folder the session is in). `/cd` moves only the second, and
+    Claude Code then sends that folder's files too."""
+    cwd = os.path.realpath(payload["cwd"])
+    return os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or cwd), cwd
+
+
+def _store(session: str, why: str, tops: Sequence[str]) -> None:
+    safeio.write_new(_record(session), json.dumps({"why": why, "tops": list(tops)}))
 
 
 def at_start(cfg: config.Config, payload: Dict[str, Any]) -> str:
-    """The session-start hook: check the files, keep the answer for the prompts that follow, and
-    return why they are held ("" when they are not)."""
-    why = _reason(cfg, payload)
+    """The session-start hook: check the files, keep the answer for the prompts that follow (with
+    a session ID), and return why they are held ("" when they are not)."""
     session = payload.get("session_id")
-    if isinstance(session, str) and session:
+    keep = isinstance(session, str) and bool(session)
+    if keep:
         os.makedirs(_folder(), mode=0o700, exist_ok=True)
-        path = _record(session)
-        safeio.replace_checked(path, safeio.snapshot(path), json.dumps({"why": why}))
+        if os.path.lexists(_record(session)):
+            os.unlink(_record(session))  # when this check fails, the prompt check makes its own
+    project, cwd = _places(payload)
+    tops = [project] + ([] if pathid.inside(cwd, project) else [cwd])
+    why = _reason(cfg, payload, tops)
+    if keep:
+        _store(session, why, tops)
         old = time.time() - KEEP_DAYS * 86400
         for e in list(os.scandir(_folder())):
             if e.stat(follow_symlinks=False).st_mtime < old:
@@ -196,17 +239,26 @@ def at_start(cfg: config.Config, payload: Dict[str, Any]) -> str:
 
 def held(cfg: config.Config, payload: Dict[str, Any]) -> str:
     """The prompt hook: why this session's prompts are held, or "". Without an answer from the
-    session's start the files are checked now. Under `launch` they were, before the start."""
+    session's start the files are checked now, and so are those of a folder the session moved to.
+    `launch` checked its folders before the start, and its session can keep no answer."""
     from phiward import wholetool
-    if cfg.problem or not cfg.has_protected_paths or wholetool.already_confined(dict(os.environ)):
+    if cfg.problem or not cfg.has_protected_paths:
         return ""
+    project, cwd = _places(payload)
+    if wholetool.already_confined(dict(os.environ)):
+        return "" if pathid.inside(cwd, project) else _reason(cfg, payload, [cwd])
     session = payload.get("session_id")
-    if isinstance(session, str) and session:
-        try:
-            return str(json.loads(safeio.read_text(_record(session)))["why"])
-        except FileNotFoundError:
-            pass
-    return at_start(cfg, payload)
+    if not (isinstance(session, str) and session):
+        return at_start(cfg, payload)
+    try:
+        kept = json.loads(safeio.read_text(_record(session)))
+    except FileNotFoundError:
+        return at_start(cfg, payload)
+    why, tops = str(kept["why"]), list(kept["tops"])
+    if not why and not any(pathid.inside(cwd, t) for t in tops):
+        why = _reason(cfg, payload, [cwd])
+        _store(session, why, tops + [cwd])
+    return why
 
 
 def refuse_launch(cfg: config.Config, tops: Sequence[str], conf: str, memory: bool) -> str:
@@ -216,7 +268,5 @@ def refuse_launch(cfg: config.Config, tops: Sequence[str], conf: str, memory: bo
     for top in tops:
         f = check(cfg, top, conf, index)
         if f is not None:
-            return ("Claude Code would send this file with each request, and it holds an "
-                    f"identifier: {where(cfg, f)}. {STEP}")
+            return f"Claude Code would send this file with each request, and {_why(cfg, f)}"
     return ""
-

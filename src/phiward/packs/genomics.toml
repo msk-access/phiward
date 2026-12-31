@@ -43,8 +43,8 @@ positions = [
   '\b(?:[Cc]hr(?:\d{1,2}|[XYM]|MT)|X|Y|MT)[\t ]+\d{3,} => <LOCUS>',
   # 1_1234_A_C and chr7-55249071-C-T style variant IDs
   '\b(?:[Cc]hr)?(?:\d{1,2}|X|Y|MT)[_.\-]\d{3,}(?:[_\-][ACGTN]+)+ => <LOCUS>',
-  # VCF-like rows: a chromosome cell, a tab, a position cell
-  '(?:^|(?<=\t))\d{1,2}\t\d{3,} => <LOCUS>',
+  # VCF-like rows: a chromosome cell, a tab, a position cell (not a date)
+  '(?:^|(?<=\t))\d{1,2}\t\d{3,}(?![\d\-/.]) => <LOCUS>',
   # a long whole number as a table library prints it (99900012.0, 9.9900012e+07), and eight digits
   # in groups (999-00012, 9990 0012, 99.900.012)
   '(?<![\d.])\d{5,}\.0+(?!\d) => <NUM>',

@@ -44,6 +44,12 @@ def note(cfg: config.Config, project: str = "", no_phi: bool = False,
         "3. Through the gateway, print counts and summaries, never records, names or "
         "identifiers: masking hides names and identifiers, not other content.",
     ]
+    from phiward import shellmask
+    if os.environ.get(shellmask.PREFIX) == shellmask.launcher_path():
+        lines.append(f"{len(lines) - 1}. phiward masks identifiers in what shell commands print. "
+                     "A mark such as `<MRNID>` stands for text the file really holds: never write "
+                     "a mark into a file, and change such a line with a command that does not "
+                     "need the text (`sed` by line number).")
     if no_phi:
         lines.append(f"{len(lines) - 1}. {NO_PHI_CONTEXT}")
     elif cfg.has_protected_paths and not cfg.shell_best_effort:

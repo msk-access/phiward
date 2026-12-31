@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from phiward import config, promptscan, session_note, startfiles, wholetool
+from phiward import promptscan, session_note, startfiles, wholetool
 
 BAD = "Our cohort\n\nFirst patient MRN: 99900012, seen by the team\n"
 
@@ -59,17 +59,33 @@ def write(path, text=BAD):
 PLACES = ["work/repo/CLAUDE.md", "work/repo/CLAUDE.local.md", "work/CLAUDE.md",
           "work/repo/.claude/CLAUDE.md", "work/repo/.claude/rules/deep/style.md",
           "work/repo/sub/CLAUDE.md", "work/repo/.claude/skills/qc/SKILL.md",
-          "work/repo/.claude/commands/run.md", ".claude/CLAUDE.md", ".claude/rules/mine.md"]
+          "work/repo/.claude/commands/run.md", ".claude/CLAUDE.md", ".claude/rules/mine.md",
+          # sent in place of a CLAUDE.md that is missing (measured with Claude Code 2.1.327)
+          "work/repo/AGENTS.md", "work/repo/.claude/AGENTS.md", "work/AGENTS.md",
+          "work/repo/sub/AGENTS.md", ".claude/AGENTS.md",
+          "work/repo/.claude/output-styles/brief.md", ".claude/output-styles/mine.md",
+          "work/repo/.claude/agent-memory/qc/MEMORY.md", "work/.claude/skills/qc/SKILL.md"]
 
 
-@pytest.mark.parametrize("where", PLACES + ["memory", "import", "link"])
+@pytest.mark.parametrize("where", PLACES + ["memory", "import", "import with a space", "link",
+                                            "linked rules", "linked skill"])
 def test_an_identifier_in_an_instruction_file_holds_the_prompts(place, hook, where):
+    (place / "work" / ".git").mkdir()  # the top of the repository: skills count up to there
     if where == "memory":
         f = write(hook.memory)
     elif where == "import":
         f = write(place / "work" / "repo" / "notes" / "plan.md")
         write(place / "work" / "repo" / "CLAUDE.md", "Read @docs/start.md first\n")
         write(place / "work" / "repo" / "docs" / "start.md", "See @../notes/plan.md.\n")
+    elif where == "import with a space":
+        f = write(place / "work" / "repo" / "Design Docs" / "api.md")
+        write(place / "work" / "repo" / "CLAUDE.md", "- see @Design\\ Docs/api.md\n")
+    elif where.startswith("linked"):
+        f = write(place / "elsewhere" / "shared" / "SKILL.md")
+        at = place / "work" / "repo" / ".claude" / ("rules" if "rules" in where else "skills")
+        at.mkdir(parents=True)
+        os.symlink(f.parent, at / "shared")
+        os.symlink(at, f.parent / "back")  # and a link back up ends the walk
     elif where == "link":
         f = place / "work" / "repo" / "CLAUDE.md"
         os.symlink(write(place / "elsewhere.md"), f)
@@ -110,6 +126,61 @@ def test_the_hold_lasts_until_the_file_is_read_again(place, hook):
     assert hook.prompt()["decision"] == "block"
 
 
+@pytest.mark.parametrize("under_launch", [False, True])
+def test_after_a_move_to_another_folder_its_files_are_checked(place, hook, monkeypatch,
+                                                              under_launch):
+    """`/cd` keeps the session and sends the new folder's CLAUDE.md: the hook's `cwd` moves,
+    $CLAUDE_PROJECT_DIR stays (measured with Claude Code 2.1.327)."""
+    write(place / "clean" / "CLAUDE.md", "Our cohort\n")
+    other = write(place / "other" / "CLAUDE.md").parent
+    hook.start()
+    monkeypatch.setattr(wholetool, "already_confined", lambda env: under_launch)
+
+    def ask(cwd):
+        return hook(promptscan, "UserPromptSubmit", prompt="fix the tests", cwd=str(cwd))
+    assert ask(place / "work" / "repo" / "sub") is None and ask(place / "clean") is None
+    assert "CLAUDE.md, line 3" in ask(other)["reason"]
+    if not under_launch:  # Claude Code still holds what it read there
+        assert ask(place / "work" / "repo")["decision"] == "block"
+
+
+@pytest.mark.parametrize("source", ["compact", "resume"])
+def test_a_check_that_fails_later_does_not_leave_the_old_answer(place, hook, monkeypatch, source):
+    f = write(place / "work" / "repo" / "CLAUDE.md", "Our cohort\n")
+    hook.start()
+    assert hook.prompt() is None
+    f.write_text(BAD)
+    with monkeypatch.context() as m:
+        m.setattr(startfiles, "check", lambda *_a, **_k: 1 / 0)
+        hook.start(source)
+    assert hook.prompt()["decision"] == "block"
+
+
+def test_a_home_folder_without_hard_links_holds_no_clean_session(place, hook, monkeypatch):
+    write(place / "work" / "repo" / "CLAUDE.md", "Our cohort\n")
+
+    def no_link(*_a, **_k):
+        raise OSError(95, "not supported")
+    monkeypatch.setattr(os, "link", no_link)
+    hook.start()
+    assert hook.prompt() is None
+
+
+def test_the_projects_own_skills_do_not_wait_for_the_walk(place, hook, monkeypatch):
+    monkeypatch.setattr(startfiles, "BUDGET", 0.0)
+    write(place / "work" / "repo" / ".claude" / "skills" / "qc" / "SKILL.md")
+    hook.start()
+    assert hook.prompt()["decision"] == "block"
+
+
+def test_a_file_too_large_to_check_is_said_to_be_that(place, hook):
+    write(place / "work" / "repo" / "docs" / "all.md", "plain words\n" * 100_000)
+    write(place / "work" / "repo" / "CLAUDE.md", "See @docs/all.md\n")
+    hook.start()
+    why = hook.prompt()["reason"]
+    assert "all.md" in why and "too large to check" in why and "identifier" not in why
+
+
 def test_a_prompt_with_no_start_before_it_is_checked_too(place, hook):
     write(place / "work" / "repo" / "CLAUDE.md")
     assert hook.prompt()["decision"] == "block"
@@ -122,12 +193,28 @@ def test_an_ordinary_instruction_file_holds_nothing(place, hook):
     assert "systemMessage" not in hook.start() and hook.prompt() is None
 
 
+def test_a_skill_above_the_repository_holds_nothing(place, hook):
+    (place / "work" / "repo" / ".git").mkdir()
+    write(place / "work" / ".claude" / "skills" / "qc" / "SKILL.md")
+    hook.start()
+    assert hook.prompt() is None
+
+
 def test_scan_allow_spares_a_file(place, hook):
     f = write(place / "work" / "repo" / "CLAUDE.md")
     cfg = place / "user.toml"
     cfg.write_text(cfg.read_text() + f'[sanitize]\nscan_allow = ["{f}"]\n')
     hook.start()
     assert hook.prompt() is None
+
+
+def test_what_a_spared_file_imports_is_still_checked(place, hook):
+    write(place / "work" / "repo" / "docs" / "plan.md")
+    f = write(place / "work" / "repo" / "CLAUDE.md", "MRN: 99900099 is made up\nSee @docs/plan.md\n")
+    cfg = place / "user.toml"
+    cfg.write_text(cfg.read_text() + f'[sanitize]\nscan_allow = ["{f}"]\n')
+    hook.start()
+    assert "plan.md, line 3" in hook.prompt()["reason"]
 
 
 def test_a_check_that_fails_holds_the_prompts(place, hook, monkeypatch):
@@ -137,12 +224,13 @@ def test_a_check_that_fails_holds_the_prompts(place, hook, monkeypatch):
     assert hook.prompt()["decision"] == "block"
 
 
-@pytest.mark.parametrize("where", ["project", "parent", "carried over"])
+@pytest.mark.parametrize("where", ["project", "parent", "agents", "carried over"])
 def test_launch_refuses_to_start(place, monkeypatch, where):
-    trusted = place / ".phiward" / "carryover" / "claude" / "trusted"
-    f = write({"project": place / "work" / "repo", "parent": place / "work",
-               "carried over": trusted}[where] / "CLAUDE.md")
-    cfg = config.load(str(place / "work" / "repo"))
-    with pytest.raises(wholetool.LaunchError, match=r"CLAUDE\.md, line 3.*<MRNID>") as e:
-        wholetool._check_start_files(cfg, [str(place / "work" / "repo")], str(trusted))
-    assert "99900012" not in str(e.value) and "scan_allow" in str(e.value) and f.exists()
+    monkeypatch.setenv("PHIWARD_DEV", "1")
+    f = write({"project": place / "work" / "repo" / "CLAUDE.md", "parent": place / "work" / "CLAUDE.md",
+               "agents": place / "work" / "repo" / "AGENTS.md",
+               "carried over": place / ".phiward" / "carryover" / "claude" / "trusted" / "CLAUDE.md"}[where])
+    with pytest.raises(wholetool.LaunchError, match=rf"{f.name}, line 3.*<MRNID>") as e:
+        wholetool.build(["claude"], str(place / "work" / "repo"), dict(os.environ),
+                        wholetool.ADAPTERS["claude"])
+    assert "99900012" not in str(e.value) and "scan_allow" in str(e.value)

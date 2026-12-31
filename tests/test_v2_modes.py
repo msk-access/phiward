@@ -119,9 +119,7 @@ def test_doctor_under_launch_says_mode_b(tree, creds, monkeypatch):
 
 def test_the_one_list_is_shared():
     from phiward import run, wholetool
-    env, cfg = dict(os.environ), config.Config()
-    every = hidden.credentials(env, cfg)  # launch leaves one readable: its prompt check needs it
-    assert [c for c in every if not c.endswith(hidden.NAMES)] == wholetool._credentials(env, cfg)
+    assert wholetool._credentials is hidden.credentials
     assert set(hidden.paths()) <= set(run.gateway_hidden(config.Config()))
 
 

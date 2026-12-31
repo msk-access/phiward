@@ -49,7 +49,7 @@ from typing import (Any, Callable, Collection, Dict, Iterator, List, Optional, S
 from phiward import (carryover, claude_settings, config, confine, install, netproxy, pathid,
                      pathmatch, safeio)
 from phiward.hidden import IPC_PATHS, KRB5_CACHE_NAMES, KRB5_CACHE_PATTERNS
-from phiward.hidden import credentials as _all_credentials, NAMES  # noqa: E402
+from phiward.hidden import credentials as _credentials  # noqa: E402
 from phiward.hidden import RecordError, config_folders as _config_folders  # noqa: E402
 from phiward.hidden import record_config_dir as _record_config_dir  # noqa: E402
 
@@ -647,12 +647,6 @@ def folder_step(kind: str, what: str, env: Dict[str, str], shown: str = "") -> s
     if kind == "link":
         return LINK_STEP.format(what)
     return PROJECT_STEP.format(what or kind)
-
-
-def _credentials(env: Dict[str, str], cfg: config.Config) -> List[str]:
-    """`hidden.credentials` but the names a prompt is checked for: the prompt check runs inside
-    this session (the threat model says so)."""
-    return [c for c in _all_credentials(env, cfg) if not c.endswith("/" + NAMES)]
 
 
 def launch_write_problem(full: str, cfg: config.Config, env: Dict[str, str]) -> str:
@@ -3148,7 +3142,8 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         if info is not None:
             info["write_to"], info["notes"] = list(listed), notes
         _scan_tops(cfg, project, listed)
-        _list_names(cfg)
+        for top in [project] + listed:
+            _list_names(cfg if top == project else config.load(top))
         if adapter.name == "claude":
             _check_start_files(cfg, [project] + listed, carryover.Store(
                 adapter.name, _real_home(env)).trusted, memory)
@@ -3223,6 +3218,8 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
     child_env["TMUX_TMPDIR"] = tmp  # tmux's sockets in the session's folder
     child_env.update(adapter.extra_env)
     if adapter.name == "claude":  # auto memory off unless asked
+        from phiward import shellmask
+        child_env[shellmask.PREFIX] = shellmask.write_launcher()
         if memory:
             child_env.pop("CLAUDE_CODE_DISABLE_AUTO_MEMORY", None)
         else:

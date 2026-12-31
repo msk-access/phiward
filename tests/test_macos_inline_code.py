@@ -52,6 +52,9 @@ ALLOWED = {
     # command line and no private interface; the proxy needs it to refuse this machine's addresses
     ("src/phiward/netproxy.py", "own_addresses", "ctypes"): KEPT_IFADDRS,
     ("src/phiward/guards/protected_paths.py", "_check_shell", "sh -c"): MESSAGE,
+    # a session's shell command, as Claude Code itself starts it (`bash -c LINE`): its output is
+    # masked on the way; the line is the agent's or the user's, never phiward's
+    ("src/phiward/shellmask.py", "_run", "flag, program unknown"): EXCEPTION,
     # Claude Code's own `-c` (--continue), looked for in the operator's arguments for a NOTE;
     # nothing is started with it
     ("src/phiward/wholetool.py", "RESUME_FLAGS", "flag, program unknown"):

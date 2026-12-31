@@ -23,7 +23,8 @@ phiward also uses these places. You do not configure them in a file.
 | `~/.phiward-spool` (or `$PHIWARD_SPOOL`) | requests from clients to the broker | write requests (it must) |
 | `~/.phiward/status/` | the brokers' status files, one per spool and host: each broker's phiward version, and the config, cache folder, roots and patterns it uses. (`~/.phiward/broker.json` is an older broker's, read only while it runs) | not write it |
 | `~/.phiward/profiles` | macOS: the gateway's kernel profile for each request, one file (mode 0600) that `sandbox-exec -f` reads, removed when the request ends; files left for over a day are removed when the broker starts. The folder is made 0700; a request is refused when `~/.phiward` is a link, another account's, or writable by other accounts | not read or write it |
-| `~/.phiward/names` | the names a prompt is checked for (those of `names_from` and of the entries under the roots), as salted digests, never as text: one file for each set of roots and lists, made anew when a session starts | not read or write it (under `launch` it can read it) |
+| `~/.phiward/names` | the names a prompt is checked for (those of `names_from` and of the entries under the roots), as salted digests, never as text: one file for each set of roots and lists, made anew when a session starts | not write it |
+| `~/.phiward/bin/mask-output` | the file Claude Code starts each shell command through, so that [what it prints is masked](#what-shell-commands-print) | not write it |
 | `~/.phiward/held` | for each session, whether its prompts are held for an [instruction file](daily-use.md#an-instruction-file-that-holds-an-identifier); the file's path, the line and the kind, never the value | not write it |
 | `~/.phiward/backups/keys` | the keys of `phiward pseudonymize` (ID, a tab, the code), mode 0700; made on first use inside `~/.phiward/backups`, which install makes | not read or write it |
 
@@ -309,10 +310,12 @@ itself gives away, in the gateway's output and in the prompt check:
 | a pathology accession number | `S99-00012` | `<ACCESSIONID>` |
 | an SSN | `123-45-6789` | `<SSNID>` |
 
-A column header counts as the label of the cells below it: in a table split by tabs, commas, `|`
-or runs of spaces (as pandas and `column -t` print one), `1950-01-02` under `dob` is masked as
-`dob: 1950-01-02` is. This also holds without `--table`. A count such as `41` under `n_patients`
-stays.
+A column header counts as the label of the cells below it: `1950-01-02` under `dob` is masked as
+`dob: 1950-01-02` is. This holds for tables split by tabs, commas, `|` or runs of spaces, and for
+the tables that pandas, polars, R, psql, sqlite3 and `column -t` print; also for one record with a
+label and a value on each line (`df.iloc[0]`). It also holds without `--table`. A count such as `41`
+under `n_patients` stays. Not read: one column alone (`print(df["dob"])`), `df.values`, R's
+`str()`.
 
 It does not mask a name in free text, a name written in small letters, a date with no such label
 (turn on `dates`), or ten digits in a row with no label in a prompt. It says nothing about your
@@ -657,6 +660,32 @@ names no group and accepts none.
 
 `[shell] strict` and `[shell] commands` (strict mode, removed before release) still load and
 do nothing: the default refusal replaces strict mode. Remove them when you next edit the file.
+
+### What shell commands print
+
+A file in the project can hold an identifier: a cluster job's log, a notebook, a small table. phiward
+masks what a session's shell commands print, before Claude Code gets it: `cat run.log` shows
+`<MRNID>` where the file holds an MRN. This covers failed commands, commands in the background, the
+shell lines of a custom command, and a `!` command that you type.
+
+- **How:** `install` sets `env.CLAUDE_CODE_SHELL_PREFIX` to `~/.phiward/bin/mask-output`. Claude Code
+  starts each shell command through that file. Hooks and MCP servers go through it too, but only run.
+  `install --project` puts the setting in `.claude/settings.local.json`; `launch` sets it itself. A
+  plugin cannot set it: with only the plugin, run `(cd ~ && phiward install claude --user --write)`.
+- **The rules:** your subject and sample IDs (packs, `[sanitize] patterns`), the names of your lists and of
+  the entries under the roots, and the built-in rules for MRNs, names and dates with a label, phone
+  numbers, accession numbers and SSNs. Not e-mail addresses, positions, plain numbers, file names
+  or the paths of the roots: scripts must stay usable.
+- **What it does not change:** the exit status, the folder a `cd` leaves you in, pipes and redirects.
+  `cp a b` and `cmd > file` write the real text.
+- **When the masks cannot be built** (a broken config, or one the sandbox hides), the command does
+  not run and says so. `install` keeps the files it reads open to the sandbox
+  (`sandbox.filesystem.allowRead`).
+- **Your own prefix stays:** if you set `CLAUDE_CODE_SHELL_PREFIX` yourself, `install` leaves it and
+  `doctor` warns that nothing is masked.
+
+The Read, Edit and Grep tools do not go through it, nor do MCP tools
+([threat-model.md](threat-model.md#known-shell-output)).
 
 ### `[no_phi]`
 

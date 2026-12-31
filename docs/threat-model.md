@@ -219,9 +219,7 @@ add|accept|reset` refuse to run without a terminal, but a program can fake one. 
 agent from changing them is that Claude Code's sandbox (Mode A) or the kernel profile (Mode B)
 denies writes to the config, `~/.phiward` and the service file, and hides
 `~/.phiward/backups` (the pseudonymize keys) from every session and from every gateway command but
-the two kinds [named above](#the-gateway-a-controlled-opening). `~/.phiward/names` is hidden too,
-[but not under `launch`](#known-names-index). The hook
-also refuses a file tool's write into `~/.phiward` (setup's micromamba and its work folder are
+the two kinds [named above](#the-gateway-a-controlled-opening). The hook also refuses a file tool's write into `~/.phiward` (setup's micromamba and its work folder are
 there). setup downloads that micromamba itself, after the operator's yes: a file that is not the
 pinned one (by sha256) is never made runnable or moved into place, and nothing is written through
 a link. A plugin-only session, with no sandbox, has only the hook.
@@ -423,7 +421,8 @@ What phiward does with a project's `env`:
   names them too. The refusal comes after such a shell has run: it tells you, it does not undo.
   - `PHIWARD_*`, `KRB5*`, `USER`, `LOGNAME`, `CLAUDE_PROJECT_DIR`;
   - `PATH` (it chooses the `phiward` the plugin's and project hooks start);
-  - `CLAUDE_CODE_SHELL_PREFIX` and `CLAUDE_CODE_SHELL` (a project's would win over yours);
+  - `CLAUDE_CODE_SHELL_PREFIX` (but phiward's own file) and `CLAUDE_CODE_SHELL` (a project's would
+    win over yours);
   - `CLAUDE_ENV_FILE` (Claude Code sources the file it names before every Bash command). The
     refusal gives the safe way: put those variables in the project's `env` directly, or in a
     SessionStart hook in your user settings;
@@ -609,14 +608,15 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   - what the system prompt says of the project. The wiring turns the git status and the commit
     subjects off there (`includeGitInstructions`); a project's settings can turn them on again
     (doctor warns), and with only the plugin installed they are sent;
-  - your own `!` commands: their output is sent, and no PreToolUse hook runs;
+  - your own `!` commands: their output is sent, [masked](#known-shell-output), and no PreToolUse
+    hook runs;
   - MCP servers that are not wrapped in `phiward launch --` (doctor warns);
   - compaction and summaries, which rephrase only what was already sent;
   - Claude Code's own sandbox in Mode A: the replay cannot run it (the launch leg and the
     sandbox check cover the kernel);
   - identifiers in project files outside the roots (a `notes.md` with a study ID) in Mode A: the
-    hook decides by path, so a Read, a Grep or a shell command in the project sends them; the
-    session note and doctor warn. Under `phiward launch` the project scan refuses the start (the
+    hook decides by path, so a Read or a Grep in the project sends them (what a shell command
+    prints is masked); the session note and doctor warn. Under `phiward launch` the project scan refuses the start (the
     test's launch step checks it). Keep such files under a protected root, or pseudonymize them;
   - Claude Code's own Read, Grep and Glob: the replay uses models of them. A hook's ask is
     played as a yes, so the test sees what a yes would send.
@@ -640,16 +640,30 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   - under `launch`, a project larger than its 2 s budget is read only in part, and starts with a
     NOTE; in Mode A an ID is found only within the note's 2 s, or when someone runs doctor.
 
+- <a id="known-shell-output"></a>**What shell commands print is masked against accidents, not against intent.**
+  ([configuration.md](configuration.md#what-shell-commands-print)) What it does not hide:
+  - what a command encodes, or writes past the mask on purpose (`cat x | base64`, a write to the
+    parent's output); the sandbox and the hook, not this mask, keep a command from protected data;
+  - text of project files that reaches the model by another way: the Read, Edit and Grep tools and
+    MCP tools (the [project scan](#known-project-scan) finds such files), and what your own hooks
+    print;
+  - an identifier that no rule or list knows, a line over 1 MiB (it is left out), and an ID broken
+    across lines;
+  - a session whose settings do not name phiward's file: only the plugin installed, a prefix of
+    your own, or a `--settings` file with another value (doctor warns about the first two).
 - <a id="known-instruction-files"></a>**Instruction files are checked when a session starts.** With an identifier in one, no prompt is
   sent (Mode A) or `launch` does not start
   ([daily-use.md](daily-use.md#an-instruction-file-that-holds-an-identifier)). What it does not see:
   - an identifier written into such a file later in the session, until the next `/clear`,
-    compaction or start; a compaction goes on by itself before the next prompt is held;
+    compaction or start; a compaction goes on by itself before the next prompt is held. Under
+    `launch`, until the next start;
   - a request that is not a prompt: in Mode A, a `!` command that you type is answered at once, with
     the instruction files in the request;
-  - your own skills, commands and agents in `~/.claude`, and those of plugins; topic files in the
-    memory folder (a Read of one is a tool call); e-mail addresses, names without a label;
-  - files deeper in the project that a walk of 1.5 s did not reach.
+  - your own skills, commands and agents in `~/.claude`, those of plugins, and an instruction file
+    that your organization manages; topic files in the memory folder (a Read of one is a tool
+    call); e-mail addresses, names without a label;
+  - the project's skills, commands and agents past the first 2 s, and files deeper in the project
+    that a walk of 1.5 s did not reach.
 
 - <a id="known-leftover-processes"></a>**A gateway command's leftover processes (macOS).** A request ends when its command ends, and the
   broker ends the command's process group; a stop of the broker ends every running request and
@@ -993,11 +1007,11 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   (only rules catch those). The pack rules know only `-` as a separator: `P_9990002_T01_IM6` is
   not an `msk` ID.
 - <a id="known-names-from-files"></a>**`names_from` files** are themselves protected data. Keep them inside a protected root.
-- <a id="known-names-index"></a>**The names a prompt is checked for** are kept in `~/.phiward/names` as salted digests. Under
-  `phiward launch` the prompt check runs inside the session, so the agent can read that file, and
-  can test whether a name it already has (or guesses, for short numbered IDs) is a file name under
-  the roots or in a list. In Mode A no session can read it. A name that a rule knows (an `msk` ID,
-  say) is left out.
+- <a id="known-names-index"></a>**The names a prompt is checked for** are kept in `~/.phiward/names` as salted digests. The masks of a session's shell output read
+  them inside the sandbox, so the agent can too: it can test whether a name it already has, or
+  guesses, is a file name under the roots or in a list. It can test a million guesses in a second:
+  short numbered IDs, or common first and last names. The gateway's masked
+  output tells it the same, more slowly. A name that a rule knows (an `msk` ID, say) is left out.
 - <a id="known-git-work-tree-root"></a>**A git work tree that holds a root** is closed to the agent's git.
 - <a id="known-claude-settings-in-write-place"></a>**Claude Code and git files in a write place.** The gateway may not write a `.claude` folder,
   `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.mcp.json` (Claude Code reads them from a folder),

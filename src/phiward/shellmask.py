@@ -1,0 +1,278 @@
+"""What a shell command of a Claude Code session prints, masked before Claude Code gets it.
+
+A file in the project is outside the protected roots, and a cluster job's log or a notebook there
+can hold an identifier: `cat run.log` would send it. No hook can change the output of a failed
+command, so the command itself is wrapped. Claude Code starts each shell command through the
+file that `env.CLAUDE_CODE_SHELL_PREFIX` names, with the whole command line as its one argument:
+the Bash and Monitor tools, a `!` command that you type, the shell lines of a custom command, but
+also hooks, the status line and MCP servers. `install` writes that file (`write_launcher`): a hook or a
+server only runs, and everything else goes through `main`, which runs the command in bash and
+masks each line (`sanitize.text_sanitizer`).
+
+It guards against accidents, it is no boundary: a command that wants to can encode what it prints.
+The sandbox and the hook keep it away from protected data. When the masks cannot be built, the
+command does not run."""
+
+import errno
+import os
+import re
+import select
+import shlex
+import signal
+import sys
+from typing import Callable, Dict, List, Optional, Sequence
+
+from phiward import inventory
+
+PREFIX = "CLAUDE_CODE_SHELL_PREFIX"
+MAX_LINE = 1 << 20  # bytes; a longer line is withheld, not held in memory
+LONG = f"[phiward: a line over {MAX_LINE >> 20} MiB is not shown]\n".encode()
+
+# Claude Code gives hooks and MCP servers CLAUDE_PROJECT_DIR. A project's `env` can give it to a
+# tool's command too, but that one ends in the line that saves its folder
+LAUNCHER = """#!/bin/sh
+# Written by `phiward install claude`: Claude Code starts each shell command through this file
+# (env.CLAUDE_CODE_SHELL_PREFIX). What a command of the session prints is masked; a hook or an MCP
+# server only runs. See docs/configuration.md.
+if [ -n "${{CLAUDE_PROJECT_DIR:-}}" ]; then
+  case $1 in
+    *"pwd -P >|"* | */shell-snapshots/*) ;;
+    *) exec "${{CLAUDE_CODE_SHELL:-/bin/bash}}" -c "$1" ;;
+  esac
+fi
+{config}exec {python} -I -m phiward shell-mask --locale "${{LC_CTYPE-}}" -- "$1"
+"""
+# a sandbox that hides the user config leaves a folder with no config: no names, other rules
+HAS_CONFIG = """if [ ! -f {0} ] || [ ! -r {0} ]; then
+  echo "phiward: this command did not run: the config it is checked with cannot be read here. The operator runs 'phiward doctor' in a terminal." >&2
+  exit 3
+fi
+"""
+
+
+def launcher_text(python: str) -> str:
+    from phiward import config
+    user = config.user_config_path()
+    return LAUNCHER.format(python=shlex.quote(python), config=HAS_CONFIG.format(
+        shlex.quote(user)) if os.path.isfile(user) else "")
+
+
+def launcher_works() -> bool:
+    """Whether the file is there as `write_launcher` writes it, with a Python that is there."""
+    from phiward import safeio
+    path = launcher_path()
+    try:
+        text = safeio.read_text(path)
+        python = shlex.split(text.splitlines()[-1])[1]
+        return text == launcher_text(python) and os.access(path, os.X_OK) and \
+            os.access(python, os.X_OK)
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def launcher_path(env: Optional[Dict[str, str]] = None) -> str:
+    from phiward import pathid
+    return os.path.join(pathid.home(env), ".phiward", "bin", "mask-output")
+
+
+def reads(packs: Sequence[str] = ()) -> List[str]:
+    """What the launcher and `main` read in the home folder (`packs`: the config's). Claude Code
+    can hide that folder from shell commands (`install --block-outside-reads`); these stay
+    readable."""
+    from phiward import config, pathid
+    home, user = os.path.realpath(pathid.home()), config.user_config_path()
+    mine = os.path.dirname(os.path.dirname(launcher_path()))
+    out = [os.path.join(mine, "bin"), os.path.join(mine, "names"),
+           user if os.environ.get("PHIWARD_CONFIG") else os.path.dirname(user), os.path.realpath(user),
+           os.path.dirname(os.path.abspath(__file__)), sys.prefix, os.path.realpath(sys.base_prefix),
+           *(p for p in packs if os.path.isabs(p))]
+    # each link on the way to the interpreter: the sandbox shows a link only with its folder
+    at, seen = sys.executable, 0
+    while at not in ("", "/") and seen < 40:
+        seen += 1
+        if not os.path.islink(at):
+            up = os.path.dirname(at)
+            while up != "/" and not os.path.islink(up):
+                up = os.path.dirname(up)
+            if up in ("", "/"):
+                break
+            at, rest = up, os.path.relpath(at, up)
+        else:
+            rest = ""
+        out.append(os.path.dirname(at))
+        at = os.path.normpath(os.path.join(os.path.dirname(at), os.readlink(at), rest))
+    return [p for p in dict.fromkeys(out) if not (home + "/").startswith(os.path.realpath(p) + "/")]
+
+
+def write_launcher(python: str = "") -> str:
+    """Write the launcher file (only when it differs) and return its path."""
+    from phiward import safeio
+    path, text = launcher_path(), launcher_text(python or sys.executable)
+    try:
+        if safeio.read_text(path) == text and os.access(path, os.X_OK):
+            return path
+    except FileNotFoundError:
+        pass
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    new = f"{path}.{os.getpid()}"
+    safeio.write_new(new, text, mode=0o755)
+    os.replace(new, path)
+    return path
+
+
+# after a line's end, and after a carriage return alone (a progress line, drawn again)
+_LINE_ENDS = re.compile(rb"(?<=\n)|(?<=\r)(?=[^\n])")
+
+
+class _Out:
+    """One output of the command: what it writes to the pipe `r` is masked by line and goes to
+    the file descriptor `fd`."""
+
+    def __init__(self, r: int, fd: int, san: "object"):
+        from phiward import sanitize
+        self.r, self.fd, self.buf, self.long = r, fd, b"", False
+        self.table = sanitize.TextTable(san)  # type: ignore[arg-type]
+
+    def read(self) -> bool:
+        """Take what is there; False at the end of the output."""
+        data = os.read(self.r, 1 << 16)
+        lines = _LINE_ENDS.split(self.buf + data)
+        self.buf = lines.pop()
+        out = b"".join(map(self.shown, lines))
+        if len(self.buf) > MAX_LINE:
+            self.buf, self.long = b"", True  # the rest of this line goes too
+        self.write(out)
+        if not data:
+            self.end()
+        return bool(data)
+
+    def end(self) -> None:
+        """Pass on what is there of a line without its end."""
+        self.write(self.shown(self.buf) if self.buf or self.long else b"")
+        self.buf = b""
+
+    def write(self, out: bytes) -> None:
+        while out:
+            out = out[os.write(self.fd, out):]
+
+    def shown(self, line: bytes) -> bytes:
+        if self.long or len(line) > MAX_LINE:
+            self.long = False
+            return LONG
+        text = line.decode("utf-8", "surrogateescape")
+        body = text.rstrip("\r\n")
+        if not body and text == "\r":
+            return line
+        out = self.table.line(body)
+        if out in (body, inventory.unfolded(body)):  # nothing is masked: as it was written
+            return line
+        return (out + text[len(body):]).encode("utf-8", "surrogateescape")
+
+
+def _pump(outs: List[_Out], until: int = -1) -> None:
+    """Pass the outputs on until each one ends, or until `until` (a file descriptor) can be read:
+    then only what is there already."""
+    while outs:
+        ready = select.select([o.r for o in outs] + ([until] if until >= 0 else []), [], [])[0]
+        if until in ready:
+            for _ in range(4):  # a pipe holds 64 KiB: more is from a program in the background
+                ready = select.select([o.r for o in outs], [], [], 0)[0] if outs else []
+                outs[:] = [o for o in outs if o.r not in ready or o.read()]
+            return
+        outs[:] = [o for o in outs if o.r not in ready or o.read()]
+
+
+def _while_read(outs: List[_Out], step: Callable[[], object]) -> None:
+    """`step()`. When nobody reads the output any more, close it: the command gets that error."""
+    try:
+        step()
+    except OSError as exc:
+        if exc.errno != errno.EPIPE:
+            raise
+        for o in outs:
+            os.close(o.r)
+        del outs[:]
+
+
+def _run(command: str, san: "object") -> int:
+    shell = os.environ.get("CLAUDE_CODE_SHELL") or "/bin/bash"
+    one = os.fstat(1)[:3] == os.fstat(2)[:3]  # both go to one place: one pipe keeps their order
+    pipes = [os.pipe() for _ in ([1] if one else [1, 2])]
+    ended, wake = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.dup2(pipes[0][1], 1)
+            os.dup2(pipes[-1][1], 2)
+            for s in (signal.SIGPIPE, signal.SIGXFSZ):
+                signal.signal(s, signal.SIG_DFL)  # Python ignores them; the command must not
+            os.execv(shell, [shell, "-c", command])
+        finally:
+            os._exit(127)
+    for _r, w in pipes:
+        os.close(w)
+    os.set_blocking(wake, False)
+    signal.set_wakeup_fd(wake)
+    signal.signal(signal.SIGCHLD, lambda *_a: None)
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, lambda n, _f: os.kill(pid, n))
+    outs = [_Out(r, fd, san) for (r, _w), fd in zip(pipes, (1, 2))]
+    status = None
+    while status is None:
+        _while_read(outs, lambda: _pump(outs, ended))
+        got, st = os.waitpid(pid, os.WNOHANG if outs else 0)
+        if got:
+            status = st
+        elif outs:
+            os.read(ended, 64)  # another signal woke it
+    _while_read(outs, lambda: [o.end() for o in outs])  # the last line may have no end
+    if outs and os.fork() == 0:
+        # a program left in the background still holds the output: go on masking for it
+        os.setsid()
+        _while_read(outs, lambda: _pump(outs))
+        os._exit(0)
+    if os.WIFSIGNALED(status):  # end as the command did
+        import resource
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        n = os.WTERMSIG(status)
+        if n != signal.SIGKILL:
+            signal.signal(n, signal.SIG_DFL)
+        os.kill(os.getpid(), n)
+        return 128 + n
+    return os.WEXITSTATUS(status)
+
+
+HELP = """usage: phiward shell-mask --locale LC_CTYPE -- COMMAND   (run by the file that `phiward install claude` writes)
+
+Options:
+  --locale LC_CTYPE  that variable as the command must see it, empty when it is not set (Python
+                     may change it)
+  -h, --help         show this help
+
+Runs one shell command of a Claude Code session in bash and masks the identifiers in what it
+prints. Claude Code starts it (env.CLAUDE_CODE_SHELL_PREFIX); you do not run it yourself. The exit
+status is the command's own; 3 when the masks cannot be built and the command did not run.
+"""
+
+
+def main(argv: List[str]) -> int:
+    if argv in (["-h"], ["--help"]):
+        sys.stdout.write(HELP)
+        return 0
+    if len(argv) != 4 or argv[0] != "--locale" or argv[2] != "--":
+        print("usage: phiward shell-mask --locale LC_CTYPE -- COMMAND", file=sys.stderr)
+        return 2
+    if argv[1]:  # Python itself changes it, in the C locale
+        os.environ["LC_CTYPE"] = argv[1]
+    else:
+        os.environ.pop("LC_CTYPE", None)
+    try:
+        from phiward import config, sanitize
+        cfg = config.load(os.getcwd())
+        san = sanitize.text_sanitizer(cfg)
+    except Exception as exc:  # noqa: BLE001 - fail closed on anything
+        print("phiward: this command did not run: what it prints could not be checked for "
+              f"identifiers ({type(exc).__name__}). The operator runs `phiward doctor` in a "
+              "terminal.", file=sys.stderr)
+        return 3
+    return _run(argv[3], san)

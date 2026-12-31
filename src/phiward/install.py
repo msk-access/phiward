@@ -382,7 +382,14 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
         # and `@path` mentions off: a mention would put a file's text into the prompt with no
         # tool call the hook sees; with them off it is a Read. Claude Code ignores this in a
         # project's settings, so only the user form carries it
-        out["env"] = {"CLAUDE_CODE_SHELL": claude_settings.BASH, MENTIONS_OFF: "1"}
+        # and what a shell command prints is masked (shellmask)
+        from phiward import shellmask
+        out["env"] = {"CLAUDE_CODE_SHELL": claude_settings.BASH, MENTIONS_OFF: "1",
+                      shellmask.PREFIX: shellmask.launcher_path()}
+        # the settings may hide the home folder from shell commands (`block_reads`, or a deny of
+        # the operator's own): what masks their output stays readable
+        out["sandbox"]["filesystem"]["allowRead"] = [_home_short(p, home)
+                                                     for p in shellmask.reads(cfg.packs)]
     if cfg.network_limit and not project:
         # Claude Code honours strictAllowlist only from the user (or managed) settings, and
         # then ignores a repository's allowedDomains and WebFetch allow rules
@@ -733,11 +740,12 @@ def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
         out[GIT_INFO] = want[GIT_INFO]
     if want.get("env"):
         env = out.get("env") if isinstance(out.get("env"), dict) else {}
+        # a shell prefix the operator set is theirs and stays (doctor warns); an older phiward's goes
+        from phiward import shellmask
+        own = env.get(shellmask.PREFIX)
         env.update(want["env"])
-        # the shell prefix of an older phiward goes (it would wrap the hooks); a prefix the
-        # operator set is theirs and stays
-        if env.get("CLAUDE_CODE_SHELL_PREFIX") == config.shell_prefix_path():
-            del env["CLAUDE_CODE_SHELL_PREFIX"]
+        if own and own != config.shell_prefix_path():
+            env[shellmask.PREFIX] = own
         out["env"] = env
     perms = out.setdefault("permissions", {})
     for key, value in want.get("permissions", {}).items():
@@ -800,8 +808,8 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     everything the committed file leaves out: the user's own protected roots (and repo roots
     outside the project), phiward's own files (config, code, launcher), the hidden list entries
     of this machine outside the home folder, the ticket name globs, a spool that is not the
-    default."""
-    from phiward import claude_settings, hidden
+    default, the file that masks what shell commands print."""
+    from phiward import claude_settings, hidden, shellmask
     home = pathid.home()
     sp = (lambda xs: _sandbox_paths(list(xs), home))
     _rel, roots = _project_split(cfg, project_dir or os.getcwd())
@@ -826,6 +834,7 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
                                                            + _denied_paths(home)
                                                            + sp(claude_settings.shell_code_paths(home)), home),
                                    "allowWrite": allow}},
+        "env": {shellmask.PREFIX: shellmask.launcher_path()},  # a path of this home folder
     }
 
 
@@ -1380,6 +1389,7 @@ def _put(target: str, before_text: str, after_text: str) -> int:
         # leaves the backup as it is
         if seen and (not before_text or safeio.snapshot(target) != seen):
             raise safeio.Changed(f"{target} changed since it was read")
+        _write_launcher(json.loads(after_text))  # first: a setting that names a missing file stops the shell
         said = _keep_original(target, before_text)
         # a private file stays private: its own bits, never more than 0644
         mode = stat.S_IMODE(os.lstat(target).st_mode) & 0o644 if seen is not None else 0o644
@@ -1395,6 +1405,13 @@ def _put(target: str, before_text: str, after_text: str) -> int:
     return 0
 
 
+def _write_launcher(settings: Dict[str, Any]) -> None:
+    """Write the file that masks what shell commands print, when these settings name it."""
+    from phiward import shellmask
+    if (settings.get("env") or {}).get(shellmask.PREFIX) == shellmask.launcher_path():
+        shellmask.write_launcher()
+
+
 def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str]) -> int:
     """`install --write` by hand: the full diff and the notes, then the question (or --yes)."""
     code, before_text, current, _dup = _read(target)
@@ -1405,6 +1422,7 @@ def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str])
         return 3
     after_text = _text(after)
     if after_text == before_text or after == current:
+        _write_launcher(after)
         print(f"{target} already has the phiward wiring.")
         return 0
     notes = notes + _env_notes(current, after) + _network_notes(current, after)
