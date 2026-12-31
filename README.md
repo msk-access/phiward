@@ -74,10 +74,11 @@ newer; 2.1.299 or newer for `@` mentions off (`phiward doctor` warns below it).
 
 - Masking hides names and identifiers, not other content: through the gateway, print counts and
   summaries, not records, and hide small counts (see "Small counts" in docs/daily-use.md).
-- Out of the box, masking inside file contents covers only sequence and alignment file names,
-  read names and loci (the `genomics` pack). Subject and sample identifiers inside files are
+- Out of the box, masking inside file contents covers sequence and alignment file names, read
+  names and loci (the `genomics` pack), and labelled MRNs, names and dates, phone numbers, e-mail
+  addresses, accession numbers and SSNs. Your site's subject and sample IDs inside files are
   masked only with a pack that has them (the `msk` example), your own `[sanitize] patterns` or
-  `names_from`. The gateway masks entry names under the protected roots (4 characters or
+  a list of them (`names_from`). The gateway masks entry names under the protected roots (4 characters or
   longer). `phiward setup` asks which rules apply, `phiward doctor` warns while none does, and
   `phiward run` ends with a note that counts the placeholders shown
   ([#3](https://github.com/msk-access/phiward/issues/3),

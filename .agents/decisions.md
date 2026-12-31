@@ -169,6 +169,29 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   the cost (about 0.4 us per 40-character line per rule), so a line no rule matches as written
   skips the sanitizer's other steps only when it is plain (ASCII, no control character, `\` or
   `%`), where that skip is exact (a test checks it).
+- **The `clinical` rules are always on, and the project scan and the pre-commit hook leave them
+  out.** They need a label
+  or a form that ordinary text does not have (measured on made-up text: 0 of 400 ordinary
+  prompts, 1 of 100 near misses). `[sanitize] packs` cannot turn them off, as a list written before
+  0.2.1 would. They do not count as a rule for the site's sample IDs (doctor's warning, the
+  note of `run`). A bare MRN in a prompt is stopped only with the site's length and only alone on
+  a line or in a table cell: anywhere in the text it stopped 12 of 100 near misses. (Why not in the
+  project scan: `launch` stops on a finding, and an e-mail address is in 1 of 6 source files.)
+- **In text mode a column header is read as the label before each cell** (`sanitize.TextTable`):
+  `dob` over `1950-01-02` is masked as `dob: 1950-01-02` is, by the `clinical` rules alone. So
+  there is no second list of headers, and a count (`n_patients`, `41`) stays. The wide list of
+  `--table` is not used here: it hid ordinary counts. A CSV cell in quotes is read with the `csv`
+  module (names are written `"Last, First"`); `--table` itself still turns such a row into text.
+- **A prompt is stopped for the name of an entry under a root, but not for an everyday one**
+  (`nameindex`): 8 characters or more (6 with three digits) with a letter and a digit, or two or
+  more capitalised words. With every name that has a separator or a capital letter, `README.md`,
+  `Makefile`, `Dockerfile`, `environment.yml` and `requirements.txt` stopped 5 of 400 ordinary
+  prompts; with this rule, none. The names are salted digests in `~/.phiward/names`, made at the
+  start of a session: a prompt check has 10 seconds, and under `launch` it cannot read the roots.
+  That folder is hidden in Mode A and from the gateway; under `launch` the check needs it.
+- **A line of `names_from` with no `/` is a plain list** (a person or an ID): before, it gave no
+  name and the gateway refused every command. A person's name counts in both orders; one name
+  alone (`Example`) is masked in output only, as many are ordinary words.
 - **The masking check tests the user's own rules by their own examples.** `[sanitize]
   examples` is user config only and holds made-up values; phiward never makes examples from a
   regex (such a value only proves the regex matches itself), and the built-in packs' values live

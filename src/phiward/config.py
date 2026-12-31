@@ -47,7 +47,8 @@ SCHEMA: Dict[str, Dict[str, str]] = {
                         "snapshot_names": "list"},
     "sanitize": {"packs": "list", "names_from": "list", "patterns": "list",
                  "inventory_limit": "int", "table": "bool", "subjects": "str",
-                 "id_columns": "list", "examples": "list", "scan_allow": "list"},
+                 "id_columns": "list", "examples": "list", "scan_allow": "list",
+                 "mrn_digits": "int"},
     "copy": {"remotes": "list", "ssh_config": "str", "push_limit_gib": "int"},
     "git": {"protected_branches": "list"},
     "broker": {"write_to": "list", "net": "bool", "max_output_lines": "int", "commands": "list"},
@@ -119,7 +120,7 @@ USER_ONLY = {("copy", "remotes"), ("copy", "ssh_config"), ("sanitize", "patterns
              ("remote", "hosts"), ("remote", "commands"), ("remote", "roots"),
              ("sanitize", "names_from"), ("sanitize", "table"), ("sanitize", "subjects"),
              ("sanitize", "id_columns"),
-             ("sanitize", "examples"), ("sanitize", "scan_allow"),
+             ("sanitize", "examples"), ("sanitize", "scan_allow"), ("sanitize", "mrn_digits"),
              ("broker", "write_to"), ("broker", "net"), ("launch", "pass_env"),
              ("launch", "private_networks"), ("launch", "keep_transcripts"),
              ("launch", "write_to"),
@@ -308,6 +309,9 @@ class Config:
     sanitize_examples: List[str] = field(default_factory=list)
     # files and folders the project scan does not read (projectscan; user config only, absolute)
     sanitize_scan_allow: List[str] = field(default_factory=list)
+    # how many digits the site's MRNs have: the prompt scan stops such a number alone on a line
+    # or in a table cell (promptscan; user config only)
+    sanitize_mrn_digits: Optional[int] = None
     # table mode lets numbers through (an MRN in a column whose header is not an identifier
     # would pass): the operator's choice only
     sanitize_table: bool = False
@@ -900,6 +904,8 @@ def _check(data: Dict[str, Any], where: str) -> Tuple[Dict[str, Dict[str, Any]],
                 return {}, (f"{where}: 'sanitize.subjects' can only be \"none\" (your record "
                             "that the protected data holds no subject or sample identifiers "
                             "beyond the names under the roots)")
+            if (section, key) == ("sanitize", "mrn_digits") and not 5 <= value <= 12:
+                return {}, f"{where}: 'sanitize.mrn_digits' must be a whole number from 5 to 12"
             if (section, key) == ("sanitize", "id_columns"):
                 from phiward.sanitize import ID_COLUMN_ENTRY, col_key
                 for v in value:
@@ -1220,6 +1226,7 @@ def _merge(cfg: Config, data: Dict[str, Dict[str, Any]], home: str, repo: bool) 
         for v in san["id_columns"]:
             if col_key(v) not in cfg.sanitize_id_columns:
                 cfg.sanitize_id_columns.append(col_key(v))
+    cfg.sanitize_mrn_digits = san.get("mrn_digits", cfg.sanitize_mrn_digits)  # USER_ONLY
     cfg.sanitize_examples.extend(san.get("examples", []))  # USER_ONLY: made-up values
     for v in san.get("scan_allow", []):  # USER_ONLY; absolute (checked in _check_paths)
         v = _expand_root(v, home)

@@ -42,7 +42,8 @@ from typing import (TYPE_CHECKING, BinaryIO, Callable, Dict, Iterator, List, Opt
 
 from phiward import config, confine, paths, safeio
 from phiward.sanitize import (IDCOL, NO_HEADER_NOTE, WITHHELD, _PLACEHOLDER, Columns,
-                              Sanitizer, SanitizerError, fmt_n, placeholder_note)
+                              Sanitizer, SanitizerError, TextTable, fmt_n, has_names,
+                              placeholder_note)
 
 if TYPE_CHECKING:
     from phiward import broker
@@ -735,6 +736,7 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
         last, repeats, shown, withheld = None, 0, 0, 0
         # `--table`: the output read by column, with state for this call only
         cols = Columns(san, cfg.sanitize_id_columns) if table else None
+        shows = cols or TextTable(san)
         # the placeholders in the lines the agent is shown, counted where a line is written
         known = san.placeholders() | ({IDCOL} if cols else set())
         counts: Dict[str, int] = {}
@@ -758,7 +760,7 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
                     out.flush()
                     continue
                 text = raw.decode("utf-8", "replace").rstrip("\r\n")
-                clean = cols.line(text) if cols else san.clean(text)
+                clean = shows.line(text)
                 lines += 1
                 changed += clean != text
                 if quiet:
@@ -1145,8 +1147,7 @@ def _sanitizer_options(a: "RunArgs", cwd: str, cfg: config.Config) -> Tuple[str,
             text = _read_by_parts(full)
         except (OSError, UnicodeDecodeError):
             return NAMES_OUTSIDE, []
-        from phiward.sanitize import STOP_WORDS, name_tokens
-        if not name_tokens(text.splitlines(), set(STOP_WORDS)):
+        if not has_names(text.splitlines()):
             return "a --names-from file yields no name to mask", []
         lines += text.splitlines()
     return "", lines

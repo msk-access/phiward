@@ -212,7 +212,8 @@ def test_a_folder_named_after_an_id_counts_once(tree):
 
 
 def test_the_plain_skip_is_exact(tree):
-    """A plain line that no rule matches as written is one `clean` leaves as it is, over made-up
+    """A plain line that no rule matches as written (the user's own also with `_` read as `-`)
+    is one `clean` leaves as it is, over made-up
     lines built from pieces of IDs, separators, escapes and other characters."""
     import random
     scan_cfg(packs=["genomics", "msk", "dates"], patterns=(PATTERN, r"^ZQ\d{3}$ => <CODE>"))
@@ -220,7 +221,7 @@ def test_the_plain_skip_is_exact(tree):
     # what the skip rests on: no protected paths, entry names or name tokens in the scan's
     # sanitizer, so only its rules can change a plain line
     assert san.protected is None and san.entries is None and san.re_names is None
-    searches = [rx.search for rx, _r in san.path_rules + san.id_rules]
+    untouched = projectscan._Scan(san, str(tree / "repo"), config.Config(), None).untouched
     pieces = ["FAKE", "-", "PT", "0001", "P-", "9990001", "-T01", "-IM6", "C-", "FAKE01", "s_C_",
               "AB123456", "-T", "Donor", "x7", "ZQ", "123", " ", "\t", "_", ".", "/", ",", "a",
               "‐", "Ｆ", "\\x2d", "%2D", "\\u002d", "\x1b[0m", "​", "\x00", "\x7f"]
@@ -228,7 +229,7 @@ def test_the_plain_skip_is_exact(tree):
     skipped = 0
     for _ in range(20000):
         line = "".join(rnd.choice(pieces) for _k in range(rnd.randint(1, 8)))
-        if projectscan.plain(line) and not any(s(line) for s in searches):
+        if untouched(line):
             skipped += 1
             assert san.clean(line) == sanitize.normalize(line) == line, repr(line)
     assert 1000 < skipped < 20000, skipped
@@ -238,6 +239,20 @@ def test_an_escaped_id_is_found(tree):
     scan_cfg()
     (tree / "repo" / "x.json").write_text('{"id": "FAKE\\u002dPT-0001"}\n')
     assert ("x.json", 1) in hits(scan(tree))
+
+
+def test_an_id_written_with_underscores_is_a_finding(tree):
+    scan_cfg()
+    (tree / "repo" / "a.txt").write_text("wrote FAKE_PT_0001.svs\n")
+    (tree / "repo" / "b.txt").write_text("wrote P_9990001_T01_IM6.svs\n")
+    assert set(hits(scan(tree))) == {("a.txt", 1), ("b.txt", 1)}
+
+
+def test_the_scan_does_not_use_the_clinical_rules(tree):
+    """`launch` stops on a finding, and source code is full of e-mail addresses and made-up rows."""
+    scan_cfg()
+    (tree / "repo" / "a.py").write_text('AUTHOR = "jane@example.org"\nROW = {"mrn": "99900012"}\n')
+    assert hits(scan(tree)) == {}
 
 
 def test_an_escaped_backslash_before_a_space_is_no_finding(tree):

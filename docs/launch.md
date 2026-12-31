@@ -117,7 +117,8 @@ Claude Code also sends `CLAUDE.md` and the list of file names at the start, with
 So, before the tool starts, `launch` reads the project for subject and sample IDs.
 
 - **The rules:** the subject rules only: your `[sanitize] patterns`, your pack files, and the
-  built-in packs in force (a repo's `.phiward.toml` may add one, such as `msk`). Not file
+  built-in packs in force (a repo's `.phiward.toml` may add one, such as `msk`). Not the
+  always-on `clinical` rules (source code is full of e-mail addresses and made-up rows), file
   names, read names, positions, numbers, dates, protected paths or the entry names under the
   roots: a project holds those everywhere. With no subject rule, there is no scan.
 - **What it reads:** one walk of the project folder, git-ignored files too: first the

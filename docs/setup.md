@@ -789,8 +789,8 @@ The block has five parts.
    on the rules (the gateway is the intended route). It names no protected path.
 3. A `UserPromptSubmit` hook (`phiward prompt-scan claude`, `"onFailure": "block"`, the same
    command form as the first). It checks each prompt before Claude Code sends it. A prompt
-   that the sanitizer would change is not sent: a match of the user config's packs or
-   `[sanitize] patterns`, or a path below a protected root. The message names the kind, never
+   that the sanitizer would change is not sent: a match of the built-in `clinical` rules, of the
+   user config's packs or `[sanitize]` keys, or a path below a protected root. The message names the kind, never
    the value. What it does not see: [threat-model.md](threat-model.md#known-prompt-scan).
 4. `permissions.deny`: `Read(...)` and `Edit(...)` rules for every protected root and every entry
    of the hidden list (credentials, tickets, histories), and `Edit(...)` rules for phiward's own
@@ -1132,7 +1132,8 @@ This writes `pre-commit` and `pre-push` hooks in the current repository (it refu
 hook that is not its own, unless you add `--force`).
 
 - `pre-commit` refuses a staged file inside a protected path, and an added line or file name
-  that holds an identifier.
+  that holds an identifier of your packs or `[sanitize] patterns` (not of the built-in `clinical`
+  rules: source code is full of e-mail addresses).
 - `pre-push` refuses a push to a protected branch. It does nothing until you list branches in
   `[git] protected_branches` (by hand; `setup` does not ask).
 

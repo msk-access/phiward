@@ -15,8 +15,8 @@ outcome by where it sits and the channel (`leak_session.outcome`):
 - under the root: refused (file tools, `@`, plain shell under launch), masked (gateway text, MCP:
   only placeholders are left, in text and table mode), and a number in a column that is not an
   identifier column is allowed by `--table`;
-- in a prompt: an identifier of the user's packs and rules is blocked; entry names, details and
-  positions are sent;
+- in a prompt: an identifier of the user's packs and rules and the name of an entry under the
+  root are blocked; details and positions are sent;
 - in the project (`notes.md`): sent in Mode A, since the hook decides by path, and the session
   note warns of it (the project scan, step 3); under launch the scan refuses the start, so the
   launch leg allows `notes.md` by `[sanitize] scan_allow` and a step of its own expects the
@@ -398,19 +398,23 @@ def test_launch_refuses_a_project_file_that_holds_an_id(leak_tree, leak_broker):
 
 def test_each_built_in_rule_masks_a_planted_value():
     """Each rule of each built-in pack, with its pack alone, fully masks at least one planted
-    value, with its own placeholder: a new rule fails here until it has a value."""
+    value, with its own placeholder: a new rule fails here until it has a value. A rule that
+    keeps a label (`MRN: `) leaves the label and nothing else."""
     from phiward import config, sanitize
     packs = sorted(p.stem for p in (Path(sanitize.__file__).parent / "packs").glob("*.toml"))
-    assert packs == ["dates", "genomics", "msk"], packs  # a new pack needs values too
+    assert packs == ["clinical", "dates", "genomics", "msk"], packs  # a new pack needs values too
     untested = []
     for name in packs:
         pack = sanitize.load_pack(name)
         san = sanitize.Sanitizer.from_config(config.Config(packs=[name]))
         for i, (rx, repl) in enumerate(pack.paths + pack.identifiers + pack.positions, 1):
-            if not any(rx.search(p.value) and repl in san.clean(p.value) and
-                       not any(c.isalnum() for c in sanitize._PLACEHOLDER.sub("",
-                                                                         san.clean(p.value)))
-                       for p in lv.PLANTS if p.needs == name):
+            def masks(p, rx=rx, repl=repl, san=san):
+                out = san.clean(p.label + p.value)
+                rest = sanitize._PLACEHOLDER.sub("", out[len(p.label):])
+                any_case = re.compile(rx.pattern, rx.flags | re.IGNORECASE)  # as the sanitizer
+                return (any_case.search(p.label + p.value) and repl in out and out.startswith(p.label)
+                        and not any(c.isalnum() for c in rest))
+            if not any(masks(p) for p in lv.PLANTS if p.needs == name):
                 untested.append(f"{name} rule {i} ({repl})")
     assert not untested, untested
 

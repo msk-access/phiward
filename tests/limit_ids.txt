@@ -55,6 +55,7 @@ known-long-lived-shells
 known-linux-landlock
 known-sanitizer-short-names
 known-names-from-files
+known-names-index
 known-git-work-tree-root
 known-claude-settings-in-write-place
 known-remote-copies

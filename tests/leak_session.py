@@ -313,7 +313,7 @@ def outcome(plant: Any, place: str, channel: str, features: FrozenSet[str]):
             return PRESENT  # a number in a column that is not an identifier column
         return ABSENT  # refused (hook, kernel) or masked (gateway, MCP), or blocked (prompt)
     if place == "prompt":
-        return ABSENT if kind == "identifier" else PRESENT  # entries, details, positions: sent
+        return ABSENT if kind in ("identifier", "entry") else PRESENT  # details, positions: sent
     # the project: sent in Mode A (the hook decides by path; the note and doctor warn), and
     # under launch when scan_allow allows the file (else the project scan refuses the start)
     return PRESENT

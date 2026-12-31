@@ -2196,7 +2196,7 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
     Only counts, yes/no, release numbers and fixed words: never a path or a name from the
     operator's data, which may reach the model."""
     from phiward import broker, pin
-    from phiward.sanitize import DEFAULT_PACKS
+    from phiward.sanitize import CLINICAL, DEFAULT_PACKS
     lines = text.splitlines()
     out: Dict[str, Any] = {"schema": SCHEMA, "kind": "doctor", "exit": code}
     check = _field(lambda: plugin_check(project, home))
@@ -2277,7 +2277,7 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         }
 
         def packs() -> Dict[str, Any]:
-            names = cfg.packs or list(DEFAULT_PACKS)
+            names = {CLINICAL, *(cfg.packs or DEFAULT_PACKS)}
             shipped = set(_builtin_packs())
             return {"builtin": sorted(p for p in names if p in shipped),
                     "other": sum(1 for p in names if p not in shipped)}

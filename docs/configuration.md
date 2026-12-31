@@ -23,6 +23,7 @@ phiward also uses these places. You do not configure them in a file.
 | `~/.phiward-spool` (or `$PHIWARD_SPOOL`) | requests from clients to the broker | write requests (it must) |
 | `~/.phiward/status/` | the brokers' status files, one per spool and host: each broker's phiward version, and the config, cache folder, roots and patterns it uses. (`~/.phiward/broker.json` is an older broker's, read only while it runs) | not write it |
 | `~/.phiward/profiles` | macOS: the gateway's kernel profile for each request, one file (mode 0600) that `sandbox-exec -f` reads, removed when the request ends; files left for over a day are removed when the broker starts. The folder is made 0700; a request is refused when `~/.phiward` is a link, another account's, or writable by other accounts | not read or write it |
+| `~/.phiward/names` | the names a prompt is checked for (those of `names_from` and of the entries under the roots), as salted digests, never as text: one file for each set of roots and lists, made anew when a session starts | not read or write it (under `launch` it can read it) |
 | `~/.phiward/backups/keys` | the keys of `phiward pseudonymize` (ID, a tab, the code), mode 0700; made on first use inside `~/.phiward/backups`, which install makes | not read or write it |
 
 ## Who may set what
@@ -40,8 +41,8 @@ what a repo config may do with it. Each key links to its section below.
 | [`[protected_paths] patterns`](#protected_paths) | list of globs | none | adds | Protected places that are spread out. Prefer roots. |
 | [`[protected_paths] unresolved`](#protected_paths) | one of `"allow"`, `"ask"`, `"deny"` | `"deny"` | only stricter | What the hook's text check does with a variable it cannot see. |
 | [`[protected_paths] snapshot_names`](#protected_paths) | list of folder names | none (the usual names are always found) | adds | More names of snapshot folders, which are protected too. |
-| [`[sanitize] packs`](#sanitize) | list | `["genomics"]` | adds built-in names to the user's list or to the default, never replacing it; pack files are ignored | The pattern packs that mask output. |
-| [`[sanitize] names_from`](#sanitize) | list of files | none | ignored | Index files whose path parts are masked as `<NAME>`. Keep them inside a protected root. |
+| [`[sanitize] packs`](#sanitize) | list | `["genomics"]` | adds built-in names to the user's list or to the default, never replacing it; pack files are ignored | The pattern packs that mask output, beside the `clinical` pack, which is always on. |
+| [`[sanitize] names_from`](#sanitize) | list of files | none | ignored | Lists of names or IDs, or index files with paths: masked as `<NAME>`, and a prompt with such a name is not sent. Keep them inside a protected root. |
 | [`[sanitize] patterns`](#sanitize) | list | none | ignored | Extra rules, each `REGEX => <PLACEHOLDER>`. |
 | [`[sanitize] subjects`](#sanitize) | text: only `"none"` | not set | ignored | Your record that the data holds no subject or sample IDs beyond the names under the roots. |
 | [`[sanitize] inventory_limit`](#sanitize) | whole number | 200000 | only lower | The most entries under the roots. With more, the sanitizer stops (fails closed). |
@@ -49,6 +50,7 @@ what a repo config may do with it. Each key links to its section below.
 | [`[sanitize] id_columns`](#sanitize) | list | none | ignored | More column headers whose cells `phiward run --table` masks whole. |
 | [`[sanitize] examples`](#sanitize) | list | none | ignored | Made-up values in the form of your own rules, for the masking check. Never a real value. |
 | [`[sanitize] scan_allow`](#sanitize) | list of absolute paths | none | ignored | Files and folders the project scan does not read. Only for made-up data. |
+| [`[sanitize] mrn_digits`](#sanitize) | whole number, 5 to 12 | none | ignored | How many digits your site's MRNs have: a prompt with such a number alone on a line or in a table cell is not sent. |
 | [`[copy] remotes`](#copy) | list of `host:/absolute/prefix` | none | ignored | Places on other machines that `phiward copy` may use. |
 | [`[copy] ssh_config`](#copy) | text: a file | none | ignored | The ssh config that every HPC request uses. |
 | [`[copy] push_limit_gib`](#copy) | whole number | 5 | ignored | A larger push is refused. |
@@ -189,8 +191,9 @@ it split or with `?`. What is not matched is
 listed in the
 [threat model](threat-model.md#known-sanitizer-short-names).
 
-- **`packs`** (list). Built-in packs are `genomics` (the default) and `msk` (one institution's
-  identifiers; an example, not a default). No pack masks a folder layout: list your clinical
+- **`packs`** (list). Built-in packs are `clinical` (always on, also when this list does not
+  name it), `genomics` (the default), `dates` and `msk` (one institution's identifiers; an
+  example, not a default). No pack masks a folder layout: list your clinical
   folders in `[protected_paths]`, or add a `[sanitize] patterns` rule for a custom path shape.
   A name with `/` is the path of a pack file of your own (user config only). A pack file has the lists `paths`, `identifiers`,
   `positions` and `keep_files`; the format is at the top of
@@ -198,11 +201,28 @@ listed in the
   file, not a link. A built-in pack may also list `detail`: placeholders of its own `paths` and
   `identifiers` rules that are details, not identifiers (`genomics`: `<BAMFILE>` and `<READ>`).
   The prompt scan leaves them out; output masking does not. In a pack file of your own the key
-  is checked and has no effect: every rule of your pack files counts as an identifier.
-- **`names_from`** (list of files). Index files: each line is tab-separated fields; in each field
-  that holds a `/`, every path part of 4 or more characters, the part before its first dot, and
-  its `-`/`_`/`.` pieces are masked as `<NAME>` (never a stop word or a bare number). A file
-  must be a regular file, not a link. Keep these files inside a protected root: elsewhere the
+  is checked and has no effect: every rule of your pack files counts as an identifier. A rule
+  with a group named `masked_part` replaces only that group:
+  `MRN: (?P<masked_part>\d+) => <MRNID>` shows `MRN: <MRNID>`.
+- **`mrn_digits`** (whole number, 5 to 12; user config only). How many digits your site's MRNs
+  have. A prompt with a number of that length alone on a line or in a cell of a table (cells
+  split by tabs), also between quotes or with `.0` behind it, is then not sent. A position in a
+  VCF, BED or MAF row (`chr7`, a tab, `55249071`) is no reason to stop. A bare number inside a
+  sentence, a log line or a traceback is still sent: put `MRN` before it and it is stopped. In
+  the gateway's output every number of five or more digits is masked with or without this key.
+- **`names_from`** (list of files). Two kinds of line, and one file may hold both:
+  - **A plain list:** a person or an ID on each line, or tab-separated cells with no `/`
+    (`99900012`, a tab, `Jane Q. Example`). A person's name is masked as `<NAME>` in any letter
+    case, in both orders and with other separators or none: `Example, Jane`, `EXAMPLE^JANE`,
+    `jane_example`. First and last name may be in two cells. A single name of 4 or more letters
+    alone on a line is masked in output, but does not stop a prompt. An ID counts when it has a
+    letter and 8 characters, or 6 with three digits. Cells of a header line (`patient_name`,
+    `mrn`) and bare numbers are left out.
+  - **An index file's line:** in each tab-separated field that holds a `/`, every path part of 4
+    or more characters, the part before its first dot, and its `-`/`_`/`.` pieces are masked as
+    `<NAME>` (never a stop word or a bare number).
+
+  A file must be a regular file, not a link. Keep these files inside a protected root: elsewhere the
   agent can read the list. `--names-from FILE` on `run` follows the same rules, and its file
   must be inside a protected path of the user config: the broker reads it outside the sandbox,
   and a file elsewhere would let the agent test what it holds.
@@ -224,7 +244,10 @@ listed in the
   `hn`, `kit`, `tube`, a lab's own codes) belong in `id_columns`.
 - **`patterns`** (list). Each entry is `REGEX => <PLACEHOLDER>`. Like every identifier rule of a
   pack, it matches in any letter case; write `(?-i:...)` around a part that must keep its case.
-  So a word in an ID's shape is masked too (with the `msk` pack, `C-STRING` or `donor_v2`), the
+  Your patterns are also tried with each `_` read as `-`, so a rule for `FAKE-PT-0001` masks
+  `FAKE_PT_0001` too, also with `_` on either side of it. An ID joined to a letter
+  (`xFAKE-PT-0001`) is masked only when your rule has no `\b` at that end.
+  A word in an ID's shape is masked too (with the `msk` pack, `C-STRING` or `donor_v2`), the
   git hook refuses a commit that holds it as it would an identifier, and `phiward sanitize
   --check` counts it. To check that your rules match your data, run a command over it: the
   note at the end of `phiward run` counts the placeholders shown and says when no identifier
@@ -271,18 +294,53 @@ listed in the
 Built-in packs: `genomics` (the default), `msk`, and `dates` (v0.2, off by default: dates and
 times become `<DATE>`, for example the dates `ls -l` prints).
 
+**The `clinical` pack is always on.** No key turns it off. It masks what a label or the form
+itself gives away, in the gateway's output and in the prompt check:
+
+| It masks | Examples (made up) | Shown as |
+|---|---|---|
+| an MRN after its label | `MRN: 99900012`, `mrn 999-00012` | `MRN: <MRNID>` |
+| a name in a name field | `Patient: Jane Example`, `last_name=Example`, `EXAMPLE^JANE` | `Patient: <NAME>` |
+| a date after what it is the date of (birth, death, visit, admission, discharge) | `DOB: 1950-01-02`, `admitted on 2 Jan 1950` | `DOB: <DATE>` |
+| a phone number | `(212) 555-0143`, `phone: 2125550143` | `<PHONENO>` |
+| an e-mail address | `jane@example.org` | `<EMAILADDR>` |
+| a pathology accession number | `S99-00012` | `<ACCESSIONID>` |
+| an SSN | `123-45-6789` | `<SSNID>` |
+
+A column header counts as the label of the cells below it: in a table split by tabs, commas, `|`
+or runs of spaces (as pandas and `column -t` print one), `1950-01-02` under `dob` is masked as
+`dob: 1950-01-02` is. This also holds without `--table`. A count such as `41` under `n_patients`
+stays.
+
+It does not mask a name in free text, a name written in small letters, a date with no such label
+(turn on `dates`), or ten digits in a row with no label in a prompt. It says nothing about your
+site's subject or sample IDs, so `doctor` still asks for a rule for those. The project scan and
+the pre-commit hook do not use it: source code is full of e-mail addresses and made-up rows.
+
 **These keys also block prompts.** Before Claude Code sends a prompt, the prompt scan asks
-whether the sanitizer would change it; if so, the prompt is not sent. Three groups count:
+whether the sanitizer would change it; if so, the prompt is not sent. Seven groups count:
+- every rule of the `clinical` pack (above);
+- a number of `mrn_digits` digits alone on a line or in a table cell, when that key is set;
 - every rule of `[sanitize] patterns`, and every rule of a pack file named in `packs`;
 - the rules of the built-in packs in the user config's `packs` (the default `genomics` when it
   names none), except those a pack lists as `detail`. So `msk` IDs block, and with the `dates`
   pack on, a date blocks too (`the 2026-11-22 release`). With `genomics` alone, file names,
   read names, positions and numbers do not block;
 - a path at or below a protected root or pattern (also `~/...`, `$HOME/...` and a relative path
-  with a `/`, read from the session's folder), and below a `[remote] roots` entry.
+  with a `/`, read from the session's folder; a root with a space in its path too), and below a
+  `[remote] roots` entry;
+- a name of a `names_from` list: a person's name, or an ID with a digit;
+- the name of a file or folder under a protected root, when no ordinary prompt would hold it: 8
+  characters or more (6 with three digits) with a letter and a digit (`FAKE-PT-0001`,
+  `visit3_kappa.csv`), or two or more capitalised words (`Example_Jane`). `README.md`,
+  `raw_data`, `run2` and a name in small letters (`jane_example`) are sent.
 
-What does not count: entry names under the roots (`FAKE-PT-0001` typed alone is sent),
-`names_from`, a repo config's packs (`patterns` and pack files are user config only anyway),
+The last two are looked up in a list made when the session starts, so a file that arrives later
+is not in it. On folders too large to list in 4 seconds the list is cut, and the start of the
+session says so.
+
+What does not count: other names of files and folders under the roots, those on another machine
+(`[remote] roots`), a repo config's packs (`patterns` and pack files are user config only anyway),
 and the derived protected folders. Details and limits:
 [threat-model.md](threat-model.md#known-prompt-scan).
 

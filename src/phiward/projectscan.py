@@ -83,6 +83,7 @@ class _Scan:
         self.head_size = HEAD if until is None else HEAD_BUDGET
         self.rules = san.path_rules + san.id_rules
         self.searches = [rx.search for rx, _r in self.rules]
+        self.own = [rx.search for rx, _r in san.user_rules]  # also tried with `_` read as `-`
         self.pset = paths.ProtectedSet(list(cfg.all_roots) + hidden.paths(None, cfg, session=True),
                                        cfg.patterns)
         self.fold, self.inside = pathid.fold, paths.INSIDE
@@ -100,12 +101,18 @@ class _Scan:
         if self.until is not None and time.monotonic() > self.until:
             raise _Stop()
 
+    def untouched(self, line: str) -> bool:
+        """Whether the sanitizer leaves `line` as it is, without its other steps. Exact: no rule
+        matches the line, or its `-` for `_` form, and no other form of a plain line differs."""
+        return plain(line) and not any(s(line) for s in self.searches) and not (
+            "_" in line and any(s(line.replace("_", "-")) for s in self.own))
+
     def kinds(self, line: str) -> Set[str]:
         """The placeholders of what the scan's rules mask in `line` (empty: nothing)."""
         if not line:
             return set()
-        if plain(line) and not any(s(line) for s in self.searches):
-            return set()  # exact: no rule matches, and no form of the line differs from it
+        if self.untouched(line):
+            return set()
         norm = sanitize.normalize(line)
         out = self.san.clean(line)  # not `norm`: normalized twice, `\\ ` would look masked
         if out == norm:

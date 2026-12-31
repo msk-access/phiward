@@ -21,7 +21,9 @@ InventoryError, and the caller fails closed (a cut-off list would leave names un
 import bisect
 import os
 import re
+import time
 import unicodedata
+from collections import deque
 from typing import Callable, Dict, Iterable, Iterator, List, Optional, Pattern, Sequence, Set, Tuple
 
 from phiward import pathmatch
@@ -180,13 +182,15 @@ def _strings_cached(name: str, stop: Set[str], skey: int) -> List[str]:
     return got
 
 
-def build(roots: Sequence[str], patterns: Sequence[str], limit: int, stop: Set[str]) -> Set[str]:
-    found: Set[str] = set()
+def names(roots: Sequence[str], patterns: Sequence[str], limit: int,
+          until: Optional[float] = None) -> Iterator[str]:
+    """The name of every entry under the protected roots (and of what a pattern names), the upper
+    folders first. More than `limit` raises InventoryError; past the time `until`
+    (`time.monotonic`), TimeoutError."""
     count = 0
-    skey = hash(frozenset(stop))
     # start folders resolved: a root or pattern match written through a link is listed as the
     # folder it names
-    starts = [os.path.realpath(r) for r in roots if os.path.isdir(r)]
+    todo = deque(os.path.realpath(r) for r in roots if os.path.isdir(r))
     for p in patterns:
         # a name the pattern's last part leaves open is protected too (`phi_*` matches
         # `phi_Doe Jane`); a literal last part (`runs/*/panel`) is pattern text, not a name
@@ -194,29 +198,35 @@ def build(roots: Sequence[str], patterns: Sequence[str], limit: int, stop: Set[s
         named = bool(last and pathmatch.WILD.search(last[0]))
         for m in pathmatch.matches(p):
             if named:
-                found.update(_strings_cached(os.path.basename(m), stop, skey))
+                yield os.path.basename(m)
             if os.path.isdir(m):
-                starts.append(os.path.realpath(m))
+                todo.append(os.path.realpath(m))
     for r in roots:
         if os.path.isfile(r):
-            found.update(_strings_cached(os.path.basename(r), stop, skey))
-    for start in starts:
-        todo = [start]
-        while todo:
-            d = todo.pop()
-            try:
-                entries = list(os.scandir(d))
-            except OSError:
-                continue
-            count += len(entries)
-            if count > limit:
-                raise InventoryError(
-                    f"more than {limit} entries under the protected roots; raise "
-                    "[sanitize] inventory_limit in the user config, or protect a narrower root")
-            for e in entries:
-                found.update(_strings_cached(e.name, stop, skey))
-                if e.is_dir(follow_symlinks=False):
-                    todo.append(e.path)
+            yield os.path.basename(r)
+    while todo:
+        if until is not None and time.monotonic() > until:
+            raise TimeoutError
+        try:
+            entries = list(os.scandir(todo.popleft()))
+        except OSError:
+            continue
+        count += len(entries)
+        if count > limit:
+            raise InventoryError(
+                f"more than {limit} entries under the protected roots; raise "
+                "[sanitize] inventory_limit in the user config, or protect a narrower root")
+        for e in entries:
+            yield e.name
+            if e.is_dir(follow_symlinks=False):
+                todo.append(e.path)
+
+
+def build(roots: Sequence[str], patterns: Sequence[str], limit: int, stop: Set[str]) -> Set[str]:
+    found: Set[str] = set()
+    skey = hash(frozenset(stop))
+    for name in names(roots, patterns, limit):
+        found.update(_strings_cached(name, stop, skey))
     return found
 
 

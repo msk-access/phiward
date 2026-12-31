@@ -85,8 +85,9 @@ def _introduced(before: str, after: str) -> str:
 
 def _make_sanitizer(cfg: "config.Config"):
     from phiward.sanitize import Sanitizer
-    # With no packs configured, from_config uses the default pack: the scan always runs.
-    return Sanitizer.from_config(cfg)
+    # With no packs configured, from_config uses the default pack: the scan always runs. The
+    # `clinical` rules are left out, as in the project scan: source code is full of their forms.
+    return Sanitizer.from_config(cfg, clinical=False)
 
 
 def _added_lines(top: str, name: str) -> List[Tuple[int, str]]:

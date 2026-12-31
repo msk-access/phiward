@@ -16,6 +16,7 @@ from phiward import config, pathid
 def _inside(p: str, folder: str) -> bool:
     return pathid.inside(p, folder)
 
+NAMES = ".phiward/names"
 CREDENTIALS = (".ssh", ".aws", ".kube", ".config/gh", ".netrc", ".gnupg", ".docker/config.json",
                ".config/gcloud", ".azure", ".git-credentials", ".config/git/credentials",
                ".claude/.credentials.json", ".phiward/carryover", ".agent-guards", ".pgpass", ".npmrc", ".pypirc", ".irods",
@@ -50,6 +51,8 @@ CREDENTIALS = (".ssh", ".aws", ".kube", ".config/gh", ".netrc", ".gnupg", ".dock
                ".local/share/uv/credentials", ".kaggle",
                # copies of Claude Code's login file that `phiward mcp wrap` keeps
                ".phiward/backups",
+               # digests of the names a prompt is checked for (nameindex; `launch` leaves it readable)
+               NAMES,
                # more agent tools, database and service logins, and a shell history store
                ".copilot", ".cursor", ".my.cnf", ".mylogin.cnf", ".local/share/atuin",
                ".config/ngrok", ".gem/credentials", ".composer/auth.json",

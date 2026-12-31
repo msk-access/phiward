@@ -410,10 +410,11 @@ whole command, or `phiward copy`. Once a config exists, it also refuses `phiward
 
 ### A prompt that was not sent
 
-Before Claude Code sends a prompt, phiward checks it. A prompt that holds an identifier of
-your packs or `[sanitize] patterns`, or a path below a protected root, is not sent:
-`phiward: this prompt was not sent: it holds <SAMPLEID> (masked by your packs or [sanitize]
-patterns). ...`. The message names the kind, never the value, and the prompt does not reach
+Before Claude Code sends a prompt, phiward checks it. A prompt that holds an identifier the
+built-in rules know (a labelled MRN, name or date, a phone number, an e-mail address), one of your
+packs or `[sanitize] patterns`, or a path below a protected root, is not sent:
+`phiward: this prompt was not sent: it holds <SAMPLEID> (masked by the built-in rules, your
+packs or your [sanitize] keys). ...`. The message names the kind, never the value, and the prompt does not reach
 the model. To go on, send it again without that part: use the masked form (`<SAMPLEID>`), a
 pseudonymized ID (`phiward pseudonymize`), or let the agent reach the data through the gateway
 (`phiward run -- CMD`). A message that ends "run `phiward doctor`" means the check itself

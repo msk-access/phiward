@@ -53,9 +53,9 @@ ORDINARY = [
     "see pages 2–3 of the design doc",                      # an en dash (Review 3 H1)
     "why does Sample7.sorted.bam fail at chr1:1234567",     # details, positions (default packs)
     "the run printed 12345678 reads",
-    "FAKE-PT-0001",                                         # an entry name alone: not checked
+    "FAKE-PT-0007",                                         # looks like one, but names no entry
     "rename @src/main.py and fix @pytest.fixture usage; bump @types/node",
-    "mail a@b.org about https://x.org/a/b",
+    "push to git@x.org:a/b.git, see https://x.org/a/b",
     "git status shows src/main.py modified",
 ]
 
@@ -77,12 +77,47 @@ def test_pack_ids_and_user_patterns_block(place):
     assert v.blocked and v.kinds == ("<BAMFILE>",)
 
 
+@pytest.mark.parametrize("text,kind", [
+    ("is MRN 99900012 in the table?", "<MRNID>"), ("Patient: Jane Example was seen", "<NAME>"),
+    ("DOB: 1950-01-02", "<DATE>"), ("call (212) 555-0143", "<PHONENO>"),
+    ("mail jane@example.org about it", "<EMAILADDR>"), ("block S99-00012", "<ACCESSIONID>"),
+    ("ssn 123-45-6789", "<SSNID>"),
+    # a cell under a header that is such a label
+    ("why does this fail?\nmrn,assay\n99900012,IM6", "<MRNID>"),
+    ("n\tlast_name\n2\tExample", "<NAME>"), ("| dob | n |\n|---|---|\n| 1/2/50 | 2 |", "<DATE>")])
+def test_a_labelled_identifier_blocks_whatever_the_packs(place, text, kind):
+    for user in ("", '[sanitize]\npacks = ["msk"]\n'):
+        v = place(text, user)
+        assert v.blocked and v.kinds == (kind,) and "99900012" not in v.why, v
+
+
 @pytest.mark.parametrize("mark", ["​", "⁠", "­", "\U000E0041", "️",
                                   "\U000E0100", "͏", "ㅤ", "ﾠ", "ᅟ"],
                          ids=lambda m: f"U+{ord(m):04X}")
 def test_a_pack_id_with_an_invisible_mark_blocks(place, mark):
     v = place(f"check P-999{mark}0001-T01-IM6 please", MSK)
     assert v.blocked and v.kinds == ("<SAMPLEID>",)
+
+
+MRN8 = "[sanitize]\nmrn_digits = 8\n"
+
+
+@pytest.mark.parametrize("text", [
+    "99900012", "check these:\n  00099917\n", "'99900012'", "99917.0",  # pandas drops the zeros
+    "rowA\t99900012\tIM6\t0.31", "12\t99900012\tIM6", "chr7\t55249071\tC\tT\t99900012",
+    "chr7\t55249071\t55249072\t99900012", "chr7\t99912345\t99900012"])
+def test_a_number_of_the_sites_mrn_length_alone_or_in_a_cell_blocks(place, text):
+    assert not place(text).blocked  # only with the setting
+    v = place(text, MRN8)
+    assert v.blocked and v.kinds == ("<MRNID>",) and "999" not in v.why
+
+
+@pytest.mark.parametrize("text", [
+    "chr7:55249071", "chr7\t55249071\tC\tT", "7\t55249071\t.\tC\tT", "X\t10000001\t10000301\tpeak",
+    "EGFR\t1956\tGRCh37\t7\t55249071\t55249071\t+", "the run printed 12345678 reads",
+    "KeyError: '99900012'", "9990001", "999000123", "rowA\t12345678.5"])
+def test_a_position_or_another_number_does_not_block(place, text):
+    assert not place(text, MRN8).blocked
 
 
 def test_dates_block_when_the_dates_pack_is_on(place):
@@ -110,7 +145,7 @@ def test_paths_block_in_every_spelling(place):
                  "open ${HOME}/data/FAKE-PT-0001/x", "../data/FAKE-PT-0001/x",
                  f'look at @"{d}/x y"', "look at ./leak", "look at (./leak)."):
         v = place(text)
-        assert v.blocked and v.kinds == ("<PROTECTED>",), text
+        assert v.blocked and "<PROTECTED>" in v.kinds, text
     for text in ("open data/FAKE-PT-0001/x", "@data/FAKE-PT-0001.txt", "@data/f.txt#L1-5",
                  "see `data/FAKE-PT-0001/x`:"):
         assert place(text, cwd=place.home).blocked, text
@@ -134,17 +169,12 @@ def test_derived_roots_do_not_count(place):
     assert place("see data/FAKE-PT-0001/x", roots=(place.data, inner)).blocked
 
 
-def test_no_names_and_no_inventory(place, monkeypatch, tmp_path):
+def test_names_of_a_list_and_of_entries_block(place, tmp_path):
     names = tmp_path / "names.tsv"
     names.write_text("1\t/x/FAKE-PT-0007/y\n")
-
-    def boom(*_a, **_k):
-        raise AssertionError("must not run")
-
-    monkeypatch.setattr(inventory, "build", boom)
-    monkeypatch.setattr(sanitize, "_read_names_file", boom)
-    v = place("FAKE-PT-0007 and FAKE-PT-0001", f'[sanitize]\nnames_from = ["{names}"]\n')
-    assert not v.blocked
+    user = f'[sanitize]\nnames_from = ["{names}"]\n'
+    assert place("see FAKE-PT-0007", user).kinds == ("<NAME>",)
+    assert place("see FAKE-PT-0001", user).kinds == ("<ENTRY>",)
 
 
 def test_fails_closed_with_a_reason(place, monkeypatch, tmp_path):
@@ -282,10 +312,11 @@ def test_the_prompt_scan_is_quick(in_a_work_tree, capsys):
 
 
 def test_the_prompt_scan_does_not_walk_the_root(in_a_work_tree, monkeypatch):
-    """No folder at or below a root is listed (os.walk lists through os.scandir), and the
-    inventory never runs: the size of a root cannot matter."""
+    """Once the names are listed (at the session's start), no folder at or below a root is
+    listed, and the inventory never runs: the size of a root cannot matter."""
     place = in_a_work_tree
     (place.data / "sub").mkdir()
+    place("the names are listed here", MSK)
     listed = []
     for name in ("scandir", "listdir"):
         real = getattr(os, name)
@@ -512,9 +543,12 @@ def _user_config(text):
 @needs_confine
 def test_the_launched_prompt_scan_works_with_the_roots_unreadable(tree):
     _user_config('[sanitize]\npacks = ["genomics", "msk"]\n')
-    clear, pack = _launched(tree, "fix the bug in src/app.py", "check P-9990001-T01-IM6")
+    (tree / "phi" / "PT99A0012").mkdir()
+    clear, pack, entry = _launched(tree, "fix the bug in src/app.py", "check P-9990001-T01-IM6",
+                                   "check PT99A0012")
     assert clear == [0, ""]
     assert pack[0] == 2 and "<SAMPLEID>" in json.loads(pack[1])["reason"]
+    assert entry[0] == 2 and "<ENTRY>" in json.loads(entry[1])["reason"]
 
 
 @needs_confine

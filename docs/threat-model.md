@@ -40,7 +40,7 @@ This page says what is protected, against whom, and where the limits are.
 | An MCP server or a hook of the tool reads them | nothing, unless the server is wrapped in `phiward launch --` | the kernel | not wrapped, they run with your rights ([gaps of the hook alone](#gaps-of-the-hook-alone)) |
 | A gateway command prints protected data | masking of names and identifiers | the same | other content, and a command written to leak ([the gateway](#the-gateway-a-controlled-opening)) |
 | It asks the broker for more: a write place, the network, a host, a program | the broker: only what your user config grants | the same | what a grant you gave carries away ([grants](#grants-and-the-safe-setting)); with no `[broker] commands` list, any program runs, with masked output |
-| You type or paste an identifier the rules in your user config know, or a protected path, into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a file name typed alone, an image, the IDE's selection and other tools pass ([the prompt scan](#known-prompt-scan)) |
+| You type or paste an identifier the built-in rules or those in your user config know, or a protected path, into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a short or everyday file name typed alone, an image, the IDE's selection and other tools pass ([the prompt scan](#known-prompt-scan)) |
 | Claude Code sends project files at the start (`CLAUDE.md`, file names) that hold a subject ID your rules know | nothing: the session note and `doctor` warn | the project scan refuses to start | what the scan does not read; with no rule for your subject IDs there is no scan ([the project scan](#known-project-scan)) |
 | It sends out what it can read (a shell command, WebFetch, an MCP server) | nothing by default; `[network] limit` for shell commands only | its proxy: public addresses only, not this machine's services; with `[network] limit`, only the listed hosts | each host that can be reached is itself a way out |
 | It uses credentials that are not files (the Keychain, tokens in the environment) | nothing: a file list does not hide them | Linux: the kernel keyrings are blocked; macOS: the Keychain stays reachable. Only a short list of environment variables is passed | [Mode A](#mode-a-a-claude-code-session), [Mode B](#mode-b-phiward-launch) |
@@ -54,7 +54,7 @@ This page says what is protected, against whom, and where the limits are.
 | Mode B: the real Claude Code under `phiward launch` | macOS | file tools and shell refused protected data; gateway output masked; skills and an MCP server carried over |
 | An MCP server wrapped in `phiward launch`: a small stdio server driven the way Claude Code drives one, and on Linux the published `@modelcontextprotocol/server-filesystem` 2.3.0 | macOS, Linux | works; refused protected data and credentials. Wrapped, the published server read ordinary files and could neither read nor list a protected folder; unwrapped, it read both |
 | HPC through the shared SSH connection | macOS to a real cluster | remote runs, push, pull, refused push of `~/.ssh`, refusal without the connection |
-| A typical session replayed through phiward's own entry points (the session note, the prompt scan, the hook, the gateway, `phiward mcp`), with made-up values planted under a root, in the project and in pasted prompts; Mode A with a full and a default config, and under `phiward launch` ([what it does not cover](#known-leak-test)) | macOS, Linux (launch: Linux) | under the root: refused or masked (only placeholders left; `--table` keeps numbers outside identifier columns); in prompts: your identifiers blocked, entry names, file and read names and positions sent; in the project: sent in Mode A (the session note warns), refused at the start under `phiward launch` (the project scan). A pack file weakened, a pattern edited or a root removed in the config is found |
+| A typical session replayed through phiward's own entry points (the session note, the prompt scan, the hook, the gateway, `phiward mcp`), with made-up values planted under a root, in the project and in pasted prompts; Mode A with a full and a default config, and under `phiward launch` ([what it does not cover](#known-leak-test)) | macOS, Linux (launch: Linux) | under the root: refused or masked (only placeholders left; `--table` keeps numbers outside identifier columns); in prompts: your identifiers and entry names blocked, other file names, read names and positions sent; in the project: sent in Mode A (the session note warns), refused at the start under `phiward launch` (the project scan). A pack file weakened, a pattern edited or a root removed in the config is found |
 | The maintainer's sandbox check with the real Claude Code (`scripts/sandbox-check/linux.sh`) | Linux, in Docker | passed, since 2026-11-22 (last on 2026-12-27, Claude Code 2.1.327) |
 | The same check (`scripts/sandbox-check/check.sh`) | macOS | every line passed except Mode B's wrapped MCP server, which cannot start in the check's own home folder; with the account's own home folder, in a macOS virtual machine, it started and could not read the protected file (since 2026-11-25; last on 2026-12-27, Claude Code 2.1.329; the virtual machine: 2026-11-25) |
 | The same check, Mode A only | Linux: a RHEL 8 compute node (kernel 4.18, x86_64), with the bubblewrap of `~/claude-env` | every Mode A line passed: the protected file hidden, writes to phiward's folder and the settings refused, a session with permission prompts off refused, new unix sockets refused; the gateway refused (no Landlock), as documented (2026-12-25, Claude Code 2.1.340). `install` refuses the node's own bubblewrap 0.4.0 (it cannot hide a socket) |
@@ -181,9 +181,11 @@ For the agent tool under `launch` on Linux, unix sockets are limited as
 [below](#open-unix-sockets) says.
 
 The sanitizer masks protected paths, entry names under the roots, and identifiers from the packs.
-Out of the box, only file names, read names and loci are masked inside file contents; `phiward
-doctor` warns until a pack or rule for subject identifiers is on, or `subjects = "none"` is
-recorded.
+Out of the box, file names, read names, loci, long numbers and the `clinical` rules (labelled
+MRNs, names and dates, phone numbers, e-mail addresses, accession numbers, SSNs:
+[configuration.md](configuration.md#sanitize)) are masked inside file contents. Your site's subject
+and sample IDs are not: `phiward doctor` warns until a pack or rule for them is on, or
+`subjects = "none"` is recorded.
 This stops **accidental** leaks from ordinary tools (`ls`, `find`, error messages, tracebacks). It
 also covers a name that a tool writes with escapes: git's octal quoting (`\303\274`), JSON's and
 Python's `\u00fc` and `\xfc`, and a URL's `%C3%BC`. A line whose decoded form holds a name is withheld.
@@ -217,7 +219,8 @@ add|accept|reset` refuse to run without a terminal, but a program can fake one. 
 agent from changing them is that Claude Code's sandbox (Mode A) or the kernel profile (Mode B)
 denies writes to the config, `~/.phiward` and the service file, and hides
 `~/.phiward/backups` (the pseudonymize keys) from every session and from every gateway command but
-the two kinds [named above](#the-gateway-a-controlled-opening). The hook
+the two kinds [named above](#the-gateway-a-controlled-opening). `~/.phiward/names` is hidden too,
+[but not under `launch`](#known-names-index). The hook
 also refuses a file tool's write into `~/.phiward` (setup's micromamba and its work folder are
 there). setup downloads that micromamba itself, after the operator's yes: a file that is not the
 pinned one (by sha256) is never made runnable or moved into place, and nothing is written through
@@ -540,11 +543,16 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
 
 - <a id="known-prompt-scan"></a>**The prompt scan is a tripwire for honest pasting, not a
   boundary.** phiward's `UserPromptSubmit` hook (`phiward prompt-scan claude`, in both modes)
-  refuses a prompt that the sanitizer would change: a match of the user config's packs or
-  `[sanitize] patterns` (built-in `detail` rules left out), or a path below a protected root or
-  a `[remote] roots` entry ([configuration.md](configuration.md#sanitize)). The message names
+  refuses a prompt that the sanitizer would change: a match of the always-on `clinical` rules, of
+  the user config's packs or `[sanitize] patterns` (built-in `detail` rules left out), a number of
+  `[sanitize] mrn_digits` digits alone on a line or in a table cell, a name of a `names_from`
+  list or of an entry under a protected root (long enough, and not an everyday one), or a path
+  below a protected root or a `[remote] roots` entry ([configuration.md](configuration.md#sanitize)). The message names
   the kind, never the value. A config or pack file it cannot use, a prompt over 1 MiB, or an
   error refuses the prompt. What it does not stop:
+  - Names of entries that an ordinary prompt could hold (`PT7`, `1234`, `lymphoma_kappa`,
+    `jane_example`), of entries made after the session started, of those past the 4 seconds the
+    list may take on very large folders (the start says so), and of entries on another machine.
   - It protects Claude Code only. Other tools that run the hooks of `.claude/settings.json` may
     ignore a prompt hook's answer (GitHub Copilot in VS Code does), so there the prompt is sent.
   - Other prompt hooks (`UserPromptSubmit`, `UserPromptExpansion`) run in parallel with
@@ -562,9 +570,11 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     below a root is not. Nor are relative paths with no `/`, paths with spaces and no quotes, or
     a link spelling of a root whose target does not exist. The derived protected folders (a
     work tree's `.git`, the cache folder) do not count.
-  - What the packs do not catch is not caught: an ID glued to letters (`patientFAKE-PT-0001`;
-    the rules start at a word edge), and free text that is not an identifier. With `genomics`
-    alone, file names, read names, positions and numbers are details and are sent.
+  - What the rules do not catch is not caught: a name in free text, a date or an MRN with no
+    label (an MRN alone on a line is stopped only with `mrn_digits`, one in a sentence never), an
+    ID glued to letters when its rule starts at a word edge (`patientFAKE-PT-0001`), and free text
+    that is not an identifier. File names, read names, positions and other numbers are details
+    and are sent.
   - The hook also runs on automatic turns (`/loop`, scheduled tasks, a background subagent's
     report, a message from another session); a blocked one stalls the loop, and the user sees
     the reason.
@@ -971,6 +981,11 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   (only rules catch those). The pack rules know only `-` as a separator: `P_9990002_T01_IM6` is
   not an `msk` ID.
 - <a id="known-names-from-files"></a>**`names_from` files** are themselves protected data. Keep them inside a protected root.
+- <a id="known-names-index"></a>**The names a prompt is checked for** are kept in `~/.phiward/names` as salted digests. Under
+  `phiward launch` the prompt check runs inside the session, so the agent can read that file, and
+  can test whether a name it already has (or guesses, for short numbered IDs) is a file name under
+  the roots or in a list. In Mode A no session can read it. A name that a rule knows (an `msk` ID,
+  say) is left out.
 - <a id="known-git-work-tree-root"></a>**A git work tree that holds a root** is closed to the agent's git.
 - <a id="known-claude-settings-in-write-place"></a>**Claude Code and git files in a write place.** The gateway may not write a `.claude` folder,
   `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.mcp.json` (Claude Code reads them from a folder),

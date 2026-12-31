@@ -5,11 +5,13 @@ tripwire for honest pasting, not a boundary (docs/threat-model.md).
 
 The sanitizer is built as the gateway builds it, less what is not an identifier
 (`Sanitizer.from_config(identifiers_only=True)`): no detail rules of a built-in pack (genomics:
-file and read names), no positions or numbers, no inventory names, no `names_from`, no derived
-roots. Packs come from the user config only (`[sanitize] patterns` is the user's already); the
+file and read names), no positions or numbers, no inventory and no derived roots. The names of
+`names_from` and of entries under the roots come from the stored index (nameindex), so that no
+prompt waits for a walk of the roots. Packs come from the user config only (`[sanitize] patterns` is the user's already); the
 roots and patterns, and the remote roots, from the full config. Each line is compared in the
 sanitizer's own form; the absolute forms of path-like words (`~/`, `$HOME/`, relative words with
-a `/`, their link targets) are checked too, as extra lines nobody sees.
+a `/`, their link targets) are checked too, as extra lines nobody sees. A number of
+`[sanitize] mrn_digits` digits, alone on a line or in a table cell, counts too (`_bare_mrn`).
 
 It fails closed: a config or pack that cannot be used, a prompt over MAX_BYTES, or any error
 blocks, with a reason. The kinds and the reason are phiward's own words and placeholders, never
@@ -22,9 +24,9 @@ import os
 import re
 import sys
 from collections import Counter
-from typing import List, NamedTuple, Tuple
+from typing import List, NamedTuple, Optional, Tuple
 
-from phiward import config, decisionlog, pathid, sanitize
+from phiward import config, decisionlog, inventory, nameindex, pathid, sanitize
 
 MAX_BYTES = 1 << 20
 PROTECTED = "<PROTECTED>"
@@ -32,6 +34,10 @@ WITHHELD_KIND = "text the sanitizer withholds"
 DOCTOR = config.DOCTOR_STEP + "."
 _WORD = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'|\S+")
 _HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\})(?=/)")
+MRN = "<MRNID>"  # as packs/clinical.toml names a labelled one
+# a chromosome cell, and what follows its position in a VCF, BED or MAF row
+_CHROM = re.compile(r"(chr)?(?:[1-9]|1\d|2[0-2]|X|Y|MT?)", re.IGNORECASE)
+_AFTER_POSITION = re.compile(r"[.\-*]|[ACGTN]+|rs\d+|\d{5,}", re.IGNORECASE)
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
 
 
@@ -47,9 +53,12 @@ def reason(kinds: Tuple[str, ...]) -> str:
     if PROTECTED in kinds:
         parts.append("a path below a protected root (ask for it through the gateway: "
                      "`phiward run -- CMD`)")
-    ids = [k for k in kinds if k not in (PROTECTED, WITHHELD_KIND)]
+    if nameindex.ENTRY in kinds:
+        parts.append(f"{nameindex.ENTRY} (the name of a file or folder under a protected path)")
+    ids = [k for k in kinds if k not in (PROTECTED, nameindex.ENTRY, WITHHELD_KIND)]
     if ids:
-        parts.append(", ".join(ids) + " (masked by your packs or [sanitize] patterns)")
+        parts.append(", ".join(ids) + " (masked by the built-in rules, "
+                     "your packs or your [sanitize] keys)")
     if WITHHELD_KIND in kinds or not parts:
         parts.append(WITHHELD_KIND)
     return ("phiward: this prompt was not sent: it holds " + "; ".join(parts) + ". Remove it, "
@@ -89,6 +98,22 @@ def path_forms(text: str, cwd: str) -> List[str]:
     return out
 
 
+def _spaced_root(cfg: config.Config, cwd: str) -> Optional["re.Pattern[str]"]:
+    """What finds a protected root with a space in its path where `_WORD` cuts it: written from
+    the home folder (`~/my data`) or from `cwd` (`../my data`, and `my data/` with its `/`)."""
+    home, forms = pathid.home(), set()
+    for r in (f for root in cfg.roots for f in (root, os.path.realpath(root)) if " " in f):
+        if pathid.inside(r, home):
+            forms |= {h + r[len(home):] for h in ("~", "$HOME", "${HOME}")}
+        for c in (cwd, os.path.realpath(cwd)):
+            rel = os.path.relpath(r, c)
+            forms.add(rel if "/" in rel else rel + "/")
+    if not forms:
+        return None
+    alt = "|".join(re.escape(sanitize.normalize(f)) for f in sorted(forms))
+    return re.compile(rf"(?<![\w~}}$/\-])(?:\./)?(?:{alt})(?:(?<=/)|(?![\w\-]))", re.IGNORECASE)
+
+
 def _kinds(clean: str, plain: str) -> List[str]:
     if clean == sanitize.WITHHELD:
         return [WITHHELD_KIND]
@@ -109,17 +134,46 @@ def prompt_sanitizer(cfg: config.Config) -> sanitize.Sanitizer:
     return san
 
 
+def _bare_mrn(line: str, digits: int) -> bool:
+    """Whether a number of `digits` digits (or a shorter one ending in `.0`: a table library
+    drops the leading zeros) is alone on `line` or in one of its tab-separated cells, and is no
+    position: the cell after a chromosome (`chr7`; a bare `7` only when what follows is as in a
+    VCF, BED or MAF row, else it may be a row's index), or the one end after such a start."""
+    number = re.compile(rf"[0-9]{{{digits}}}|[0-9]{{5,{digits}}}\.0+")
+    cells = [c.strip().strip("\"'") for c in line.split("\t")]
+    start = ""  # the cell before, when it is a position after a chromosome
+    for before, cell, after in zip([""] + cells, cells, cells[1:] + [""]):
+        chrom = _CHROM.fullmatch(before)
+        begins = chrom is not None and cell.isdigit() and (
+            bool(chrom.group(1)) or _AFTER_POSITION.fullmatch(after) is not None)
+        ends = bool(start) and cell.isdigit() and int(cell) >= int(start)
+        if not begins and not ends and number.fullmatch(cell):
+            return True
+        start = cell if begins else ""
+    return False
+
+
 def verdict_with(san: sanitize.Sanitizer, cfg: config.Config, text: str, cwd: str) -> Verdict:
     """Block or clear `text` with `san`, the prompt sanitizer of `cfg` (`prompt_sanitizer`)."""
     try:
         found: List[str] = []
         changed = False
-        for line in text.splitlines() + path_forms(text, cwd):
+        lined = sanitize.TextTable(san)
+        for line in text.splitlines() + [""] + path_forms(text, cwd):
             plain = sanitize.normalize(line)
-            out = san.clean(line)
+            out = lined.line(line)
             if out != plain:
                 changed = True
                 found += [k for k in _kinds(out, plain) if k not in found]
+        spaced = _spaced_root(cfg, cwd)
+        if spaced and any(spaced.search(sanitize.normalize(ln)) for ln in text.splitlines()):
+            changed = True
+            found += [PROTECTED] if PROTECTED not in found else []
+        if cfg.sanitize_mrn_digits and MRN not in found and any(
+                _bare_mrn(inventory.fold(sanitize.normalize(line)), cfg.sanitize_mrn_digits)
+                for line in text.splitlines()):
+            changed = True
+            found.append(MRN)
         if not changed:
             return Verdict(False, (), "")
         kinds = tuple(sorted(found))
@@ -139,6 +193,7 @@ def prompt_verdict(text: str, cfg: config.Config, cwd: str) -> Verdict:
                          else "the phiward config has a problem")
         try:
             san = prompt_sanitizer(cfg)
+            san.index = nameindex.current(cfg)
         except sanitize.SanitizerError as exc:
             return _fail(f"the prompt check cannot be built: {exc}")
         return verdict_with(san, cfg, text, cwd)
@@ -166,9 +221,10 @@ Options:
   -h, --help   show this help
 
 Claude Code runs it as a UserPromptSubmit hook, before each prompt is sent; `phiward install
-claude` writes the wiring. A prompt the sanitizer would change (a pack or [sanitize] patterns
-match of the user config, or a path below a protected root) is not sent: the reply names the
-kind, never the value. A clear prompt gets no output. Anything it cannot read is blocked.
+claude` writes the wiring. A prompt the sanitizer would change (a match of the built-in rules
+for MRNs, names, dates, phone numbers and the like, of a pack or of a [sanitize] key of the
+user config, a path below a protected root, or the name of a file there) is not sent: the reply names the kind, never the
+value. A clear prompt gets no output. Anything it cannot read is blocked.
 """
 _UNREAD = ("phiward: this prompt was not sent: the hook payload could not be read; " + DOCTOR)
 

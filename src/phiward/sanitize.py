@@ -45,18 +45,20 @@ usage:
 """
 
 import bisect
+import csv
 import fnmatch
 import os
 import re
 import sys
-from typing import (Any, BinaryIO, Dict, Iterable, List, Optional, Pattern, Sequence,
+from typing import (Any, BinaryIO, Callable, Dict, Iterable, List, Optional, Pattern, Sequence,
                     Set, TextIO, Tuple)
 
-from phiward import _toml, config, inventory, paths, pathmatch
+from phiward import _toml, config, inventory, nameindex, paths, pathmatch
 
 WITHHELD = "[line withheld by the sanitizer]"
 KEEP_PLACEHOLDER = "<BAMFILE>"  # the placeholder whose matches `keep_files` can spare
 DEFAULT_PACKS = ["genomics"]
+CLINICAL = "clinical"  # the pack that is always on, whatever `[sanitize] packs` says
 PROBLEM_MESSAGE = ("sanitizer: the config, a names file or a pack could not be used; "
                    "stopping before any line is read (run 'phiward doctor')")
 USAGE = ("Mask protected paths and identifiers in text: stdin in, the masked text out. It does "
@@ -87,7 +89,7 @@ line counts the lines read and changed.
 
 PLACEHOLDER_WORDS = {"protected", "entry", "name", "sampleid", "cmoid", "bamid", "read", "locus", "num",
                      "donor", "patientpath", "clinicalpath", "bamfile", "date",
-                     "idcol"}
+                     "idcol", "mrnid", "phoneno", "emailaddr", "accessionid", "ssnid"}
 # Words that carry no identity and appear in many paths: never a name token.
 STOP_WORDS = {"data1", "share", "analysis", "star", "aligned", "sortedbycoord", "bam", "bams",
               "tumour", "normal", "inputs", "patient", "runs", "test", "scratch", "home",
@@ -98,6 +100,18 @@ _PLACEHOLDER = re.compile(r"<[A-Z][A-Z0-9_]*>")
 _PACK_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 Rule = Tuple["Pattern[str]", str]
+PART = "masked_part"  # a rule's group of this name is replaced alone: the label before it stays
+
+
+def _span(m: "re.Match[str]") -> Tuple[int, int]:
+    """Where a rule's match is replaced: its PART group when that took part, else all of it."""
+    return m.span(PART) if PART in m.re.groupindex and m.group(PART) is not None else m.span()
+
+
+def _replace_part(m: "re.Match[str]", repl: str) -> str:
+    """A match with what `_span` says replaced."""
+    s, e = (x - m.start() for x in _span(m))
+    return m.group(0)[:s] + repl + m.group(0)[e:]
 
 
 class SanitizerError(Exception):
@@ -239,14 +253,18 @@ def masks_subjects(cfg: "config.Config") -> bool:
 
 def subject_sanitizer(cfg: "config.Config") -> "Sanitizer":
     """The project scan's sanitizer: the path and identifier rules of the effective packs (a
-    repo file's built-in packs too: it can only add) and of `[sanitize] patterns`, less details
+    repo file's built-in packs too: it can only add) and of `[sanitize] patterns`, less the
+    CLINICAL pack (source code is full of its forms, and `launch` stops on a finding), details
     and the placeholders that name no subject (NOT_SUBJECTS); no positions, names, entries or
     protected paths. Raises SanitizerError."""
     import dataclasses
-    base = Sanitizer.from_config(dataclasses.replace(cfg, names_from=[]), identifiers_only=True)
-    return Sanitizer(None, [r for r in base.path_rules if r[1] not in NOT_SUBJECTS],
-                     [r for r in base.id_rules if r[1] not in NOT_SUBJECTS],
-                     keep_files=base.keep_files)
+    base = Sanitizer.from_config(dataclasses.replace(cfg, names_from=[]), identifiers_only=True,
+                                 clinical=False)
+    san = Sanitizer(None, [r for r in base.path_rules if r[1] not in NOT_SUBJECTS],
+                    [r for r in base.id_rules if r[1] not in NOT_SUBJECTS],
+                    keep_files=base.keep_files)
+    san.user_rules = [r for r in base.user_rules if r[1] not in NOT_SUBJECTS]
+    return san
 
 
 # ---- name tokens -------------------------------------------------------------------------------
@@ -276,17 +294,22 @@ def name_tokens(lines: Iterable[str], stop: Optional[Iterable[str]] = None) -> "
     return toks
 
 
-def _read_names_file(path: str, stop: Iterable[str]) -> "set[str]":
+def read_names_file(path: str) -> List[str]:
+    """The lines of a names file. Raises SanitizerError, also when they hold no name."""
     from phiward import safeio
     try:
         # never through a link, never blocking: a `--names-from` file comes from the agent
-        text = safeio.read_text(os.path.expanduser(path))
-        got = name_tokens(text.splitlines(), stop)
+        lines = safeio.read_text(os.path.expanduser(path)).splitlines()
     except (OSError, UnicodeDecodeError) as exc:
         raise SanitizerError(f"a names file cannot be read ({type(exc).__name__})")
-    if not got:
+    if not has_names(lines):
         raise SanitizerError("a names file yields no token")
-    return got
+    return lines
+
+
+def has_names(lines: Sequence[str]) -> bool:
+    """Whether the lines of a names file give something to mask."""
+    return bool(name_tokens(lines) or any(nameindex.of_list(lines, STOP_WORDS)))
 
 
 # ---- the sanitizer -----------------------------------------------------------------------------
@@ -314,6 +337,8 @@ class Sanitizer:
         # rules applied before every other step: the remote roots of `run --remote`, so a local
         # entry name inside a remote path cannot break its match
         self.first_rules: List[Rule] = []
+        self.user_rules: List[Rule] = []  # of `id_rules`, those of `[sanitize] patterns` (`_more`)
+        self.clinical_rules: List[Rule] = []  # of `id_rules`, those of the CLINICAL pack
         self.path_rules = list(path_rules)
         self.id_rules = list(id_rules)
         self.pos_rules = list(pos_rules)
@@ -327,6 +352,7 @@ class Sanitizer:
         self.holes = re.compile("|".join(re.escape(p) for p in sorted(self.placeholders(),
                                                                        key=len, reverse=True)))
         self.tokens = sorted(set(tokens), key=len, reverse=True)
+        self.index = nameindex.Index()  # names of a plain list, and in the prompt check of entries
         self.re_names: Optional[Pattern[str]] = None
         if self.tokens:
             alt = "|".join(re.escape(t) for t in self.tokens)
@@ -335,32 +361,35 @@ class Sanitizer:
     @classmethod
     def from_config(cls, cfg: "config.Config", extra_names_from: Sequence[str] = (),
                     entries: bool = False, names_lines: Sequence[str] = (),
-                    identifiers_only: bool = False) -> "Sanitizer":
+                    identifiers_only: bool = False, clinical: bool = True) -> "Sanitizer":
         """Build from a loaded config (and extra names files). With `entries`, it also lists the
         protected roots and masks every entry name (the caller must be able to read the roots).
         With `identifiers_only` (the prompt scan): no detail rules of a built-in pack, no
         positions, no names, no entries, and only the configured roots and patterns.
+        `clinical=False` (the project scan, the commit check) leaves the CLINICAL pack out.
         Raises SanitizerError."""
         return cls._build(cfg, list(extra_names_from), list(names_lines), entries,
-                          identifiers_only)
+                          identifiers_only, clinical)
 
     @classmethod
     def _build(cls, cfg: "config.Config", names_files: Sequence[str],
                name_lines: Iterable[str], entries: bool = False,
-               identifiers_only: bool = False) -> "Sanitizer":
+               identifiers_only: bool = False, clinical: bool = True) -> "Sanitizer":
         try:
             if identifiers_only:
                 names_files, name_lines, entries = [], [], False
             if cfg.problem:
                 raise SanitizerError("the config has a problem")
-            names: List[str] = []
+            # the clinical rules first: a labelled number is an MRN, not a position
+            names: List[str] = [CLINICAL] if clinical else []
             for pack_name in (cfg.packs or DEFAULT_PACKS):
-                if pack_name not in names:
+                if pack_name not in names and (clinical or pack_name != CLINICAL):
                     names.append(pack_name)
             packs = [load_pack(n) for n in names]
             drop = (lambda p, r: r[1] in p.detail) if identifiers_only else (lambda p, r: False)
             path_rules = [r for p in packs for r in p.paths if not drop(p, r)]
             id_rules = [r for p in packs for r in p.identifiers if not drop(p, r)]
+            own = len(id_rules)
             id_rules += [parse_rule(v, "[sanitize] patterns") for v in cfg.sanitize_patterns]
             # identifiers in any letter case: entry names are matched in any case too
             id_rules = [(re.compile(rx.pattern, rx.flags | re.IGNORECASE), r) for rx, r in id_rules]
@@ -369,9 +398,13 @@ class Sanitizer:
             # Stop words come from the built-in list only: a rule's placeholder must never
             # exempt an entry name or a name token from masking.
             stop = set(STOP_WORDS)
-            tokens = name_tokens(name_lines, stop) if name_lines else set()
+            listed = list(name_lines)
             for f in ([] if identifiers_only else list(cfg.names_from)) + list(names_files):
-                tokens |= _read_names_file(f, stop)
+                listed += read_names_file(f)
+            tokens = name_tokens(listed, stop)
+            forms, singles = nameindex.of_list(listed, stop)
+            index = nameindex.Index()
+            index.add(forms, nameindex.NAME)
             # with the inventory (a gateway run): every folder a pattern matches now, looked up
             # in a set (a regex of tens of thousands of paths takes minutes to build)
             known = {f for p in cfg.patterns for m in pathmatch.matches(p)
@@ -387,7 +420,12 @@ class Sanitizer:
                                            {w.casefold() for w in stop})
                 except inventory.InventoryError as exc:
                     raise SanitizerError(str(exc))
-            return cls(pset, path_rules, id_rules, pos_rules, keep, tokens, ents, known, roots)
+            san = cls(pset, path_rules, id_rules, pos_rules, keep, tokens | singles, ents, known,
+                      roots)
+            san.index = index
+            san.user_rules = id_rules[own:]
+            san.clinical_rules = id_rules[:len(packs[0].identifiers)] if clinical else []
+            return san
         except SanitizerError:
             raise
         except Exception as exc:  # noqa: BLE001 - fail closed on anything
@@ -402,14 +440,18 @@ class Sanitizer:
     def identifier_placeholders(self) -> "Set[str]":
         """The placeholders that stand for a subject, a sample or a protected name: identifier
         and path rules (a patient's folder), names, entries and protected paths (not files,
-        reads, dates, positions or numbers)."""
-        return {r for _rx, r in self.path_rules + self.id_rules if r not in NOT_SUBJECTS} | \
+        reads, dates, positions or numbers). Not the CLINICAL rules: a masked e-mail address or
+        MRN does not say that the site's sample IDs have a rule."""
+        rules = [r for r in self.path_rules + self.id_rules if r not in self.clinical_rules]
+        return {r for _rx, r in rules if r not in NOT_SUBJECTS} | \
             {"<PROTECTED>", "<ENTRY>", "<NAME>"}
 
     def _apply(self, rules: Sequence[Rule], line: str) -> str:
         for rx, repl in rules:
             if repl == KEEP_PLACEHOLDER and self.keep_files:
                 line = rx.sub(lambda m, r=repl: m.group(0) if self._kept(m.group(0)) else r, line)
+            elif PART in rx.groupindex:
+                line = rx.sub(lambda m, r=repl: _replace_part(m, r), line)
             else:
                 line = rx.sub(lambda _m, r=repl: r, line)
         return line
@@ -423,22 +465,29 @@ class Sanitizer:
 
     def _more(self, line: str, out: str, table: bool) -> str:
         """`out`, the steps' output for `line`, with the protected paths and names in other
-        spellings masked too (`_paths`, `inventory.matcher`), and each rule's own matches on the line read as `inventory.fold` writes it; each widened to
-        the whole of a number it starts or ends inside. Only where `out` still shows the line's
-        own characters (`_shown`): what the steps masked stays as they wrote it."""
+        spellings masked too (`_paths`, `inventory.matcher`), and each rule's own matches on the
+        line read as `inventory.fold` writes it (the user's own rules also with `_` read as `-`);
+        each widened to the whole of a number it starts or ends inside. Only where `out` still
+        shows the line's own characters (`_shown`): what the steps masked stays as they wrote it."""
         folded = inventory.fold(line)
         found = self._paths(folded) if self.protected is not None and (
             folded != line or self.dashed_roots) else []
-        if folded == line and not found and (self.entries is None
-                                             or not self.entries.other(folded)):
+        found += [(s, e, r, -1 if r == nameindex.ENTRY else _LISTED)
+                  for s, e, r in self.index.spans(folded)]
+        dashed = folded.replace("_", "-") if self.user_rules and "_" in folded else folded
+        if folded == line == dashed and not found and (self.entries is None
+                                                       or not self.entries.other(folded)):
             return out
         found += [] if self.entries is None else [(s, e, "<ENTRY>", -1)
                                                   for s, e in self.entries.spans(line)]
         rules = self.path_rules + self.id_rules + ([] if table else self.pos_rules)
         for k, (rx, repl) in enumerate(rules):
-            found += [(m.start(), m.end(), repl, k) for m in rx.finditer(folded)
+            found += [(*_span(m), repl, k) for m in rx.finditer(folded)
                       if m.end() > m.start() and not (repl == KEEP_PLACEHOLDER and self.keep_files
                                                       and self._kept(m.group(0)))]
+        if dashed != folded:
+            found += [(*_span(m), repl, len(rules)) for rx, repl in self.user_rules
+                      for m in rx.finditer(dashed)]
         if self.re_names is not None:
             found += [(m.start(), m.end(), "<NAME>", len(rules))
                       for m in self.re_names.finditer(folded) if m.end() > m.start()]
@@ -648,6 +697,91 @@ def _words(norm: str, delim: str) -> bool:
         _HEADER_FIELD.fullmatch(f.strip()) and not re.search(r"\d{3}", f) for f in fields)
 
 
+def _csv_cells(line: str) -> List[str]:
+    """The cells of a CSV line, one in double quotes without them (none past csv's own limit)."""
+    try:
+        return next(csv.reader([line]), [])
+    except csv.Error:
+        return []
+
+
+# how a table's cells are told apart in text: tabs, commas, `|` (psql, Markdown), and two spaces
+# or more (pandas, `column -t`)
+_TEXT_CELLS: Tuple[Callable[[str], List[str]], ...] = (
+    lambda line: line.split("\t"), _csv_cells, lambda line: line.split("|"),
+    lambda line: re.split(r" {2,}", line.strip()))
+# made-up values: a header is a clinical label when a clinical rule masks one of them after it
+_PROBES = ("99900012", "Jane Example", "1950-01-02", "2125550143")
+
+
+class TextTable:
+    """`Sanitizer.clean` over the lines of one text, which also reads a table's cell with its
+    column header as the label before it: `1950-01-02` under `dob` is masked as `dob: 1950-01-02`
+    is, by the CLINICAL rules (so a column counts only when its header is such a label, and a
+    cell only when it looks like its value). A line of words with such a header starts a table;
+    an empty line or the next such line ends it. Made fresh for each text."""
+
+    def __init__(self, san: Sanitizer, table: bool = False):
+        self.san = san
+        self.table = table  # as `clean`'s
+        self.cells = _TEXT_CELLS[0]
+        self.names: List[str] = []  # the header's cells, "" for one that is no clinical label
+        self.labels: Dict[str, bool] = {}  # header cells looked at before
+
+    def line(self, text: str) -> str:
+        """The line as shown. Never raises."""
+        out = self.san.clean(text, table=self.table)
+        try:
+            norm = inventory.fold(normalize(text))
+            if not norm.strip():
+                self.names = []
+            elif not self._header(norm) and self.names and out != WITHHELD:
+                out = self._row(norm, out)
+            return out
+        except Exception:  # noqa: BLE001 - fail closed on anything
+            return WITHHELD
+
+    def _header(self, norm: str) -> bool:
+        for cells in _TEXT_CELLS:
+            names = [c.strip() for c in cells(norm)]
+            if len(names) < 2 or not all(n == "" or _HEADER_FIELD.fullmatch(n) for n in names):
+                continue
+            for n in names:
+                if n not in self.labels:
+                    self.labels[n] = any(self._told(n, p) != p for p in _PROBES)
+            if any(self.labels[n] for n in names):
+                self.cells, self.names = cells, [n if self.labels[n] else "" for n in names]
+                return True
+        return False
+
+    def _told(self, name: str, cell: str) -> str:
+        """`cell` as the clinical rules show it after the label `name`."""
+        label = name + ": "
+        return self.san._apply(self.san.clinical_rules, label + cell)[len(label):]
+
+    def _row(self, norm: str, out: str) -> str:
+        cells = [c.strip() for c in self.cells(norm)]
+        if len(cells) == len(self.names) + 1 and self.cells is _TEXT_CELLS[-1]:
+            cells = cells[1:]  # pandas prints the index with no header
+        if len(cells) != len(self.names):
+            return out
+        for name, cell in zip(self.names, cells):
+            if not name or self._told(name, cell) == cell:
+                continue
+            # the cell in the line as shown: as it was, or as the other masks left it
+            left = cell
+            for left in (cell, self.san.clean(cell, table=self.table)):
+                told = self._told(name, left)
+                at = re.compile(r"(?<![^\W_])" + re.escape(left) + r"(?![^\W_])")
+                if told != left and at.search(out):
+                    out = at.sub(lambda _m, t=told: t, out)
+                    left = told
+                    break
+            if self._told(name, left) != left:
+                return WITHHELD  # it is not found, so it may still be shown
+        return out
+
+
 class _Misfit(Exception):
     """A row that cannot be read by column (it is masked as text)."""
 
@@ -660,7 +794,7 @@ class Columns:
     becomes <IDCOL>, and the positions rules run on each other cell that is not a plain number.
     The first line that is not such a row (an empty line, another field count, a quote or an
     escape, a mask that eats a delimiter, no plain-number cell, as in another header) ends
-    column mode: it and every later line are masked as text (`Sanitizer.clean`). Made fresh for
+    column mode: it and every later line are masked as text (`TextTable`). Made fresh for
     each run."""
 
     def __init__(self, san: Sanitizer, extra_globs: Iterable[str] = ()):
@@ -676,6 +810,7 @@ class Columns:
         self.headers = 0  # header lines found (0 or 1)
         self.rows = 0  # rows read by column
         self._plain = ""  # the last row as the steps alone show it (`_row`)
+        self.text = TextTable(san)  # for the lines masked as text
 
     def reset(self) -> None:
         """Text mode to the end (after a line too long to read)."""
@@ -686,7 +821,7 @@ class Columns:
         try:
             norm = normalize(text)
             if self.state == "start":
-                shown = self.san.clean(text)
+                shown = self.text.line(text)
                 if norm != "":
                     self.state = "none"
                     if self._header(norm, shown):
@@ -698,7 +833,7 @@ class Columns:
                     out = self._row(norm)
                 except _Misfit:
                     self.state = "none"
-                    return self.san.clean(text)
+                    return self.text.line(text)
                 # the second pass: the shown row read again gives itself, else it is withheld.
                 # The table ends where it ended before: when the row as the steps alone show it
                 # (`_plain`) fails its own second pass. A row that fails only by a mask in
@@ -717,7 +852,7 @@ class Columns:
                     return WITHHELD
                 self.rows += 1
                 return out
-            return self.san.clean(text)
+            return self.text.line(text)
         except Exception:  # noqa: BLE001 - fail closed on anything
             self.state = "none"
             return WITHHELD
@@ -796,6 +931,7 @@ class Columns:
         return d.join(cells)
 
 
+_LISTED = 1 << 20  # the rank of a name of a list: after every rule's (`_whole_numbers`)
 _MARK = "\x00"  # never in a line: normalize removes control characters
 # a number: digits joined by `:` (`12:00`, `1:2345`); in text mode also a number of a million or
 # more in groups of thousands (`1,234,567`), as the `genomics` number rule reads one. Otherwise a
@@ -959,6 +1095,7 @@ def unescape(text: str) -> str:
 def filter_stream(san: Sanitizer, fin: BinaryIO, fout: TextIO, table: bool = False) -> Tuple[int, int]:
     """Mask every line of `fin` onto `fout`. Returns (lines, changed)."""
     lines = changed = 0
+    lined = TextTable(san, table)
     for raw in fin:
         text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
         text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -966,7 +1103,7 @@ def filter_stream(san: Sanitizer, fin: BinaryIO, fout: TextIO, table: bool = Fal
         if text.endswith("\n"):
             parts.pop()
         for part in parts:
-            out = san.clean(part, table=table)
+            out = lined.line(part)
             lines += 1
             changed += out != part
             fout.write(out + "\n")
@@ -979,12 +1116,13 @@ def check_files(san: Sanitizer, files: Sequence[str], table: bool, fout: TextIO)
     ok = True
     for k, p in enumerate(files, 1):
         n = ch = 0
+        lined = TextTable(san, table)
         try:
             with open(p, encoding="utf-8", errors="replace") as fh:
                 for line in fh:
                     line = line.rstrip("\r\n")
                     n += 1
-                    ch += san.clean(line, table=table) != line
+                    ch += lined.line(line) != line
         except OSError:
             fout.write(f"check file {k}: cannot be read\n")
             ok = False
@@ -1034,6 +1172,35 @@ GENOMICS_CASES = [  # pack "genomics" alone, no names: (made-up input, masked ou
     ("rows=1234 ad=56 rdad=9876 total=12.3k", "rows=1234 ad=56 rdad=9876 total=12.3k"),
     ("mean=12345.678 and v6.7.0 and 0.0123 and 1e-05", "mean=12345.678 and v6.7.0 and 0.0123 and 1e-05"),
 ]
+CLINICAL_CASES = [  # the always-on "clinical" rules, with pack "genomics": a label is kept
+    ("see MRN: 99900012, mrn 999-00012 and MRN#99900012.0", "see MRN: <MRNID>, mrn <MRNID> and MRN#<MRNID>"),
+    ("mrn 9990 0012 or 99.900.012", "mrn <MRNID> or <NUM>"),
+    ('"mrn": 9.9900012e+07', '"mrn": <MRNID>'),
+    ('{"mrn": "99900012", "n": 3}', '{"mrn": "<MRNID>", "n": 3}'),
+    ("medical record number is 99900012", "medical record number is <MRNID>"),
+    ("Patient: Jane Example came", "Patient: <NAME> came"),
+    ("Patient: Example, Jane Q. came", "Patient: <NAME> came"),
+    ('patient_name = "Jane Q. O\'Example"', 'patient_name = "<NAME>"'),
+    ("last_name=McExample first_name=Jane", "last_name=<NAME> first_name=<NAME>"),
+    ("PatientName: EXAMPLE^JANE", "PatientName: <NAME>"),
+    ("DOB: 1950-01-02, died 1/2/50", "DOB: <DATE>, died <DATE>"),
+    ("visit_date=19500102 admitted on 2 Jan 1950", "visit_date=<DATE> admitted on <DATE>"),
+    ('"birth_date": "January 2, 1950"', '"birth_date": "<DATE>"'),
+    ("call (212) 555-0143 or +1 212 555 0143 or 212.555.0143", "call <PHONENO> or <PHONENO> or <PHONENO>"),
+    ("phone: 2125550143", "phone: <PHONENO>"),
+    ("from jane.example@mail.example.org today", "from <EMAILADDR> today"),
+    ("block S99-00012 and MFA99-1234", "block <ACCESSIONID> and <ACCESSIONID>"),
+    ("ssn 123-45-6789", "ssn <SSNID>"),
+    # an MRN as pandas prints it, or in groups, with no label
+    ("12  99900012.0  9.9900012e+07", "12  <NUM>  <NUM>"),
+    ("999-00012 and 9990 0012 and 99.900.012", "<NUM> and <NUM> and <NUM>"),
+    # lines that must pass unchanged
+    ("last_name=args.name first_name: String", "last_name=args.name first_name: String"),
+    ("patient = Patient(name) and mrn = row[0]", "patient = Patient(name) and mrn = row[0]"),
+    ("born in 1950, visit 3 of 12, released 2024-01-02", "born in 1950, visit 3 of 12, released 2024-01-02"),
+    ("git clone git@example.org:lab/tool.git", "git clone git@example.org:lab/tool.git"),
+    ("mean=12345.678, 2024-2025, 10.1.2.3 and build 12.3.4", "mean=12345.678, 2024-2025, 10.1.2.3 and build 12.3.4"),
+]
 GENOMICS_TABLE_CASES = [  # pack "genomics" alone: identifiers masked, numbers kept
     ("q20\tpenalty\ton\tclean\t0-4\t12345\t6\t1234567", "q20\tpenalty\ton\tclean\t0-4\t12345\t6\t1234567"),
     ("x\tlane_1.fastq.gz\t77777", "x\t<BAMFILE>\t77777"),
@@ -1045,6 +1212,9 @@ MSK_CASES = [  # packs "genomics" + "msk" with the names of MADE_UP_RUNS
     ("cmo C-ABC123-L001-d seen; also s_C_XYZ789_P001_d", "cmo <CMOID> seen; also <CMOID>"),
     ("stem AB123456-T opened", "stem <BAMID> opened"),
     ("donor DonorFake-7 and DONOR_X1", "donor <DONOR> and <DONOR>"),
+    ("P_9990001_T01_IM6 and align_P_9990001 and xP-9990001-T01", "<SAMPLEID> and align_<SAMPLEID> and x<SAMPLEID>"),
+    ("C_FAKE01_L001_d and xC-FAKE01-P001-d", "<CMOID> and x<CMOID>"),
+    ("the C_HEADER_FILE, C_string and P_1 stay", "the C_HEADER_FILE, C_string and P_1 stay"),
     ("file Sample7.sorted.bam and neutral slice.bam", "file <BAMFILE> and neutral slice.bam"),
     ("pos chr1:1234567 and bare 7654321", "pos <LOCUS> and bare <NUM>"),
     ("sample tokens ZedRun_77 and zedstudy9 and QQSAMP-ALPHA-12 and Quux_Case_B",
@@ -1066,7 +1236,7 @@ def selftest(fout: Optional[TextIO] = None) -> bool:
     out = fout or sys.stdout
     bad = total_text = total_table = 0
     groups = [
-        (["genomics"], False, GENOMICS_CASES, GENOMICS_TABLE_CASES),
+        (["genomics"], False, GENOMICS_CASES + CLINICAL_CASES, GENOMICS_TABLE_CASES),
         (["genomics", "msk"], True, MSK_CASES, MSK_TABLE_CASES),
     ]
     ntokens = 0

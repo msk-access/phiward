@@ -5,8 +5,39 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 ## [Unreleased]
 
+### Added
+
+- The `clinical` rules, always on in the gateway's output and in the prompt check: an MRN, a name
+  or a date after its label, phone numbers, e-mail addresses, pathology accession numbers and
+  SSNs. The label stays (`MRN: <MRNID>`). **A prompt that holds one is now stopped.** The project
+  scan and the pre-commit hook do not use them.
+- The same rules read a table's column header as the label of the cells below it, in the gateway's
+  output without `--table`, in `phiward sanitize` and in the prompt check: a name under
+  `patient_name`, a date under `dob`. Tabs, commas, `|` and runs of spaces are read.
+- `[sanitize] mrn_digits` (user config): how many digits your site's MRNs have. A prompt with such
+  a number alone on a line or in a table cell is stopped; a genome position is not.
+- A pack rule may name a group `masked_part`: only that part is replaced.
+- `[sanitize] names_from` takes a plain list too: a person's name or an ID on each line, or in
+  tab-separated cells. A person's name is masked in both orders and any separators.
+- **A prompt with a name of such a list, or with the name of a file or folder under a protected
+  root, is stopped** when the name is long enough and not an everyday one. The names are kept as
+  salted digests in `~/.phiward/names`, made when a session starts. Run `phiward install claude
+  --user --write` again: it hides that folder from the agent.
+
+### Changed
+
+- Gateway output: a long number printed as `99900012.0` or `9.9900012e+07`, and eight digits in
+  groups (`999-00012`, `9990 0012`, `99.900.012`), are masked as `<NUM>`.
+- `[sanitize] patterns` are also tried with each `_` read as `-` (`FAKE_PT_0001`), and the `msk`
+  pack masks its sample IDs written with `_` or joined to other text. The project scan finds them
+  too, so `launch` can stop on a file it let through before.
+- `doctor --json` lists `clinical` under `packs`.
+
 ### Fixed
 
+- A `names_from` file without a `/` in it (a plain list) made the gateway refuse every command.
+- The prompt check missed a protected path with a space in it when it was written from the home
+  folder (`~/my data/a.csv`) or from the session's folder.
 - `launch` no longer refuses to start on a project file with an escaped backslash before a space
   (`"\\ "`, as in Python's own `tomllib`): the project scan reported it as `<WITHHELD>`.
 - Under `launch --tool claude` on Linux before 7.1, gateway commands (`phiward run`, `phiward

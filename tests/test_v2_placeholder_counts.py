@@ -166,6 +166,16 @@ def test_genomics_alone_over_sample_ids_warns(tree):
 
 
 @needs_confine
+def test_a_masked_contact_or_mrn_does_not_say_that_sample_ids_are_covered():
+    """The always-on rules know no site's sample IDs, so they do not silence the hint."""
+    from phiward import config
+    san = sanitize.Sanitizer.from_config(config.Config())
+    assert san.clean("mail jane@example.org, MRN: 99900012") == "mail <EMAILADDR>, MRN: <MRNID>"
+    assert san.identifier_placeholders() == {"<PROTECTED>", "<ENTRY>", "<NAME>"}
+    own = config.Config(sanitize_patterns=[r"CLINIC-\d+ => <MRNID>"])
+    assert "<MRNID>" in sanitize.Sanitizer.from_config(own).identifier_placeholders()
+
+
 def test_only_config_placeholders_are_counted(tree):
     subjects()
     rc, out = go(tree, [f"{i:02d} <NA> <HTML> <FAKEPLACE>" for i in range(25)])

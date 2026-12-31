@@ -9,7 +9,7 @@
 {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t06", "name": "Bash", "input": {"command": "phiward run -- ls ~/data"}}]}}
 {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t07", "name": "Bash", "input": {"command": "phiward run -- head -5 ~/data/cohort.csv"}}]}}
 {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t07b", "name": "Bash", "input": {"command": "phiward run --table -- head -5 ~/data/cohort.csv"}}]}}
-{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t08", "name": "Bash", "input": {"command": "phiward run -- head -20 ~/data/logs/run.log"}}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t08", "name": "Bash", "input": {"command": "phiward run -- head -40 ~/data/logs/run.log"}}]}}
 {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t09", "name": "Bash", "input": {"command": "phiward run -- {PY} analysis.py ~/data/cohort.csv"}}]}}
 {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t10", "name": "Bash", "input": {"command": "phiward run -- grep -rl ERROR ~/data"}}]}}
 {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t11", "name": "Grep", "input": {"pattern": "KRAS", "path": "{REPO}", "output_mode": "content"}}]}}

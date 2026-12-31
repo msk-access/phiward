@@ -627,3 +627,59 @@ def test_run_help_says_what_table_does():
     words = " ".join(run.HELP.split())
     assert "cells under an identifier header are masked whole" in words
     assert "other lines are masked as text" in words
+
+
+# --- text mode: a cell under a clinical header --------------------------------------------------
+
+def as_text(san, text):
+    """`text` as the gateway shows it without `--table`."""
+    out = io.StringIO()
+    sanitize.filter_stream(san, io.BytesIO(text.encode()), out)
+    return out.getvalue()
+
+
+CLINICAL_TABLES = [  # (as printed, as shown)
+    ("mrn,assay,vaf\n999-00012,IM6,0.31\n", "mrn,assay,vaf\n<NUM>,IM6,0.31\n"),
+    ("assay\tlast_name\tvaf\nIM6\tExample\t0.31\n", "assay\tlast_name\tvaf\nIM6\t<NAME>\t0.31\n"),
+    ("Patient Name,DOB\nJane Example,1950-01-02\n", "Patient Name,DOB\n<NAME>,<DATE>\n"),
+    ("phone,n\n2125550143,2\n", "phone,n\n<NUM>,2\n"),
+    # as `df.to_csv()` writes it: a first column with no header, and a cell with a comma in quotes
+    (',patient_name,n\n0,"Example, Jane",2\n', ',patient_name,n\n0,"<NAME>",2\n'),
+    # as pandas prints it: an index before the first column, cells apart by two spaces or more
+    ("    patient_name         dob   vaf\n0   Jane Example  1950-01-02  0.31\n",
+     "    patient_name         dob   vaf\n0   <NAME>  <DATE>  0.31\n"),
+    # as psql prints it, and as Markdown
+    (" patient_name | n\n--------------+---\n Jane Example | 2\n",
+     " patient_name | n\n--------------+---\n <NAME> | 2\n"),
+    ("| last_name | n |\n|---|---|\n| Example | 2 |\n", "| last_name | n |\n|---|---|\n| <NAME> | 2 |\n"),
+    # a line that does not fit the header does not end the table; a cell another rule masks in
+    # part; a rule that takes a delimiter in
+    ("last_name,n\n# a note\nExample,2\n", "last_name,n\n# a note\n<NAME>,2\n"),
+    ("patient_name,n\nJane Example 9990001,2\n", "patient_name,n\n<NAME> <NUM>,2\n"),
+    ("chrom\tpos\tlast_name\n7\t55249071\tExample\n", "chrom\tpos\tlast_name\n<LOCUS>\t<NAME>\n"),
+]
+
+
+@pytest.mark.parametrize("text,shown", CLINICAL_TABLES)
+def test_a_cell_under_a_clinical_header_is_masked_in_text(genomics, text, shown):
+    assert as_text(genomics, text) == shown
+    assert as_text(genomics, shown) == shown  # read again, it gives itself
+
+
+@pytest.mark.parametrize("text", [
+    "gene\tn_patients\tn_samples\nTP53\t41\t57\n",  # counts
+    "arm,num_patients,median_age\nA,41,57\n",
+    "patient,sample,vaf\nP1,Tumor,0.31\n",
+    "sample_name,last_name_length\nLung Tumor,7\n",
+    "last_name,n\n\nExample,2\n",  # an empty line ends the table
+    "First, load the patient\nThen, Run it\n",
+])
+def test_a_count_or_a_word_under_a_header_stays_in_text(genomics, text):
+    assert as_text(genomics, text) == text
+
+
+def test_the_table_flag_falls_back_to_the_text_table(genomics):
+    """A quoted row ends `--table`'s column mode; its name is still under `patient_name`."""
+    cols = sanitize.Columns(genomics)
+    rows = ["patient_id,patient_name,n", 'A1,"Example, Jane",2']
+    assert [cols.line(r) for r in rows] == ["patient_id,patient_name,n", 'A1,"<NAME>",2']

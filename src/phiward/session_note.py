@@ -196,6 +196,19 @@ def _scan_found(cfg: config.Config, project: str) -> str:
     return projectscan.found_text(r) if r.hits else ""
 
 
+def _names_cut(cfg: config.Config) -> str:
+    """Make the names a prompt is checked for anew (nameindex), and the line for the person when
+    the folders are too large to list in time. `phiward launch` makes them before the session,
+    which cannot read the roots; an error here is the prompt check's to report."""
+    from phiward import nameindex, wholetool
+    try:
+        if wholetool.already_confined(dict(os.environ)):
+            return ""
+        return nameindex.CUT_NOTE if nameindex.refresh(cfg).cut else ""
+    except Exception:  # noqa: BLE001 - a note must never stop a session
+        return ""
+
+
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -283,6 +296,9 @@ def main(argv: List[str]) -> int:
                     "hookEventName": "SessionStart", "additionalContext": machine_line}}))
             return 0
         found = _scan_found(cfg, project)
+        cut = _names_cut(cfg)
+        if cut:
+            machine_line = "\n".join(filter(None, [machine_line, cut]))
         # the hook's own test (adapters.decide): the named project is a listed folder
         from phiward import claude_settings
         home = pathid.home()

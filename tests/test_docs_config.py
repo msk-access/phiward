@@ -65,6 +65,7 @@ FIELD = {
     ("sanitize", "inventory_limit"): "inventory_limit", ("sanitize", "table"): "sanitize_table",
     ("sanitize", "id_columns"): "sanitize_id_columns", ("sanitize", "examples"): "sanitize_examples",
     ("sanitize", "scan_allow"): "sanitize_scan_allow",
+    ("sanitize", "mrn_digits"): "sanitize_mrn_digits",
     ("copy", "remotes"): "remotes", ("copy", "ssh_config"): "ssh_config",
     ("copy", "push_limit_gib"): "push_limit_gib",
     ("remote", "hosts"): "remote_hosts", ("remote", "commands"): "remote_commands",

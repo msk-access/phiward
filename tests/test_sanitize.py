@@ -12,7 +12,7 @@ import pytest
 
 from phiward import config, sanitize
 from phiward.sanitize import (
-    GENOMICS_CASES, GENOMICS_TABLE_CASES, MADE_UP_RUNS, MSK_CASES, MSK_TABLE_CASES,
+    CLINICAL_CASES, GENOMICS_CASES, GENOMICS_TABLE_CASES, MADE_UP_RUNS, MSK_CASES, MSK_TABLE_CASES,
     PROTECTED_CASES, SELFTEST_ROOT, WITHHELD, Sanitizer, SanitizerError,
 )
 
@@ -59,7 +59,7 @@ def msk(tmp_path):
 
 # --- the cases ported from the original selftest, split by pack ---------------------------------
 
-@pytest.mark.parametrize("src,want", GENOMICS_CASES)
+@pytest.mark.parametrize("src,want", GENOMICS_CASES + CLINICAL_CASES)
 def test_genomics_text_cases(genomics, src, want):
     got = genomics.clean(src)
     assert got == want
@@ -100,6 +100,8 @@ MSK_INTENDED = [
     ("x C-FAKE01 y", "x <CMOID> y"), ("x C-ABCDEF y", "x <CMOID> y"),
     ("x C-ABCDEF-L001 y", "x <CMOID> y"), ("x C-ABC123_P001_d y", "x <CMOID> y"),
     ("x s_C_FAKE01_P001_d y", "x <CMOID> y"), ("x bam_C-FAKE02-N001 y", "x bam_<CMOID> y"),
+    # a word that ends in `p` is no sample ID: only the number rule masks its digits
+    ("job step_1234567 failed", "job step_<NUM> failed"), ("TEMP_1234567", "TEMP_<NUM>"),
 ]
 
 
@@ -113,6 +115,7 @@ MSK_ORDINARY = [
     "the donor_id column", "rename donors to participants", "the DonorSearch class",
     "donor-derived cells", "a Donor", "how a C-string differs", "add a c-header",
     "move src/clinical/report.py", "under tests/inputs/patient/ here",
+    "src_abc123_v001 built",
 ]
 
 
@@ -187,6 +190,22 @@ def test_config_sanitize_patterns(tmp_path):
     assert san.clean("see TICKET-77 now") == "see <TICKET> now"
 
 
+def test_a_rule_with_a_masked_part_keeps_the_rest_or_masks_all_of_the_match():
+    rule = r"case (?:(?P<masked_part>\d{3})|id [a-z]+) => <CASEID>"
+    san = Sanitizer.from_config(config.Config(sanitize_patterns=[rule]))
+    assert san.clean("see case 123.") == "see case <CASEID>."
+    assert san.clean("see case id abc.") == "see <CASEID>."  # the group took no part
+
+
+@pytest.mark.parametrize("src,want", [
+    ("FAKE_PT_0001 and FAKE-PT_0002", "<SUBJECT> and <SUBJECT>"),
+    ("run_FAKE_PT_0001_x.svs", "run_<SUBJECT>_x.svs"), ("run_FAKE-PT-0001", "run_<SUBJECT>"),
+    ("fake_pt_0001", "<SUBJECT>"), ("FAKE_PT_X", "FAKE_PT_X")])
+def test_a_user_pattern_also_reads_an_underscore_as_a_dash(src, want):
+    san = Sanitizer.from_config(config.Config(sanitize_patterns=[r"\bFAKE-PT-\d{4}\b => <SUBJECT>"]))
+    assert san.clean(src) == want
+
+
 def test_pack_by_path_and_pack_order(tmp_path):
     pack = tmp_path / "mine.toml"
     pack.write_text("[pack]\nname = 'mine'\nidentifiers = ['FAKEID\\d+ => <MYID>']\n"
@@ -224,7 +243,7 @@ def test_date_is_a_placeholder_word(tmp_path):
 
 def test_names_file_without_token_fails_closed(tmp_path):
     p = tmp_path / "empty.tsv"
-    p.write_text("1\t/x/bam/sampleid\nno slash here at all\n")
+    p.write_text("1\t/x/bam/sampleid\n12\t--\n")
     with pytest.raises(SanitizerError):
         Sanitizer.from_config(config.Config(), [str(p)])
 
@@ -433,7 +452,7 @@ def test_exit_three_on_bad_names_file(tmp_path):
     env = make_env(tmp_path)
     _exits_three_without_reading_stdin(tmp_path, ["--names-from", str(tmp_path / "nope.tsv")], env)
     empty = tmp_path / "empty.tsv"
-    empty.write_text("nothing useful\n")
+    empty.write_text("12\n--\n")
     _exits_three_without_reading_stdin(tmp_path, ["--names-from", str(empty)], env)
 
 
@@ -470,7 +489,8 @@ def test_entry_names_are_masked_through_escapes_and_lookalikes(src):
 
 # --- the label of each built-in rule: identifier or detail (the prompt scan) ---------------------
 # Every built-in pack is listed with the placeholders it labels detail: a new pack must say.
-DETAIL_LABELS = {"genomics": {"<BAMFILE>", "<READ>"}, "msk": set(), "dates": set()}
+DETAIL_LABELS = {"genomics": {"<BAMFILE>", "<READ>"}, "msk": set(), "dates": set(),
+                 "clinical": set()}
 
 
 def test_every_built_in_rule_has_a_label():
@@ -515,7 +535,7 @@ def test_identifiers_only_drops_details_positions_names_and_entries(tmp_path, mo
     nf = names_file(tmp_path)
     cfg = load_cfg(tmp_path, f'[sanitize]\npacks = ["genomics", "msk"]\nnames_from = ["{nf}"]\n')
     monkeypatch.setattr(sanitize.inventory, "build", _raises)
-    monkeypatch.setattr(sanitize, "_read_names_file", _raises)
+    monkeypatch.setattr(sanitize, "read_names_file", _raises)
     san = Sanitizer.from_config(cfg, identifiers_only=True)
     assert san.entries is None and san.re_names is None and not san.pos_rules
     for line in ("why does Sample7.sorted.bam fail at chr1:1234567",

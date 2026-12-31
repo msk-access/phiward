@@ -49,7 +49,7 @@ from typing import (Any, Callable, Collection, Dict, Iterator, List, Optional, S
 from phiward import (carryover, claude_settings, config, confine, install, netproxy, pathid,
                      pathmatch, safeio)
 from phiward.hidden import IPC_PATHS, KRB5_CACHE_NAMES, KRB5_CACHE_PATTERNS
-from phiward.hidden import credentials as _credentials  # noqa: E402
+from phiward.hidden import credentials as _all_credentials, NAMES  # noqa: E402
 from phiward.hidden import RecordError, config_folders as _config_folders  # noqa: E402
 from phiward.hidden import record_config_dir as _record_config_dir  # noqa: E402
 
@@ -646,6 +646,12 @@ def folder_step(kind: str, what: str, env: Dict[str, str], shown: str = "") -> s
     if kind == "link":
         return LINK_STEP.format(what)
     return PROJECT_STEP.format(what or kind)
+
+
+def _credentials(env: Dict[str, str], cfg: config.Config) -> List[str]:
+    """`hidden.credentials` but the names a prompt is checked for: the prompt check runs inside
+    this session (the threat model says so)."""
+    return [c for c in _all_credentials(env, cfg) if not c.endswith("/" + NAMES)]
 
 
 def launch_write_problem(full: str, cfg: config.Config, env: Dict[str, str]) -> str:
@@ -3072,6 +3078,21 @@ def _scan_tops(cfg: config.Config, project: str, listed: Sequence[str]) -> None:
                              "doctor gives the counts\n")
 
 
+def _list_names(cfg: config.Config) -> None:
+    """Make the names the session's prompts are checked for (nameindex): the session itself can
+    read neither the roots nor a names file."""
+    from phiward import nameindex, sanitize
+    try:
+        cut = nameindex.refresh(cfg).cut
+    except sanitize.SanitizerError as exc:
+        raise LaunchError(f"the names a prompt is checked for: {exc}") from None
+    except (OSError, ValueError) as exc:
+        raise LaunchError("the names a prompt is checked for cannot be stored in "
+                          f"~/.phiward/names ({type(exc).__name__})") from None
+    if cut:
+        sys.stderr.write(f"phiward launch: NOTE: {nameindex.CUT_NOTE.split(': ', 1)[1]}\n")
+
+
 def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
           memory: bool = False, store: Optional[carryover.Store] = None,
           server: bool = False, info: Optional[Dict[str, Any]] = None
@@ -3111,6 +3132,7 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         if info is not None:
             info["write_to"], info["notes"] = list(listed), notes
         _scan_tops(cfg, project, listed)
+        _list_names(cfg)
     why = gateway_program_place(project, listed, env, cfg)
     if why:
         raise LaunchError(why)
