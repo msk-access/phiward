@@ -601,7 +601,7 @@ Read [threat-model.md](threat-model.md) (Mode B, [limits L1–L10](threat-model.
   it keeps its session's one allowed port after the proxy is gone. Close the terminal after a
   session.
 - **macOS:** the Keychain and the per-user temp folder are shared with your own tools. A session can read what they left
-  there and in `/private/tmp`: keep protected data out of temp folders
+  there and in `/private/tmp`, but not Claude Code's own temp folder there: keep protected data out of temp folders
   ([Before the agent starts](daily-use.md#before-the-agent-starts)).
 - **`@` mentions stay on** on macOS and on Linux 7.1 or newer: a mention sends a file outside
   the roots with no hook check. To turn them off, set `CLAUDE_CODE_DISABLE_FILE_MENTIONS` in

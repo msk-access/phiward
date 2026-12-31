@@ -49,7 +49,7 @@ from typing import (Any, Callable, Collection, Dict, Iterator, List, Optional, S
 from phiward import (carryover, claude_settings, config, confine, install, netproxy, pathid,
                      pathmatch, safeio)
 from phiward.hidden import IPC_PATHS, KRB5_CACHE_NAMES, KRB5_CACHE_PATTERNS
-from phiward.hidden import credentials as _credentials  # noqa: E402
+from phiward.hidden import credentials as _credentials, temp_roots  # noqa: E402
 from phiward.hidden import RecordError, config_folders as _config_folders  # noqa: E402
 from phiward.hidden import record_config_dir as _record_config_dir  # noqa: E402
 
@@ -804,6 +804,16 @@ def _rx(path: str) -> str:
     return out.replace('"', '\\"')
 
 
+def _sessions_temp(env: Dict[str, str], places: Sequence[str], server: bool) -> List[str]:
+    """Claude Code's temp folders of the sessions outside launch (`hidden.temp_roots`), which this session
+    has no use for: its own is in its run folder. Not one that holds a place the session writes; a wrapped
+    MCP server gets files of its own session from there (the hook judges what a call names)."""
+    if server:
+        return []
+    real = [os.path.realpath(p) for p in places]
+    return [t for t in map(os.path.realpath, temp_roots(env)) if not any(_inside(p, t) for p in real)]
+
+
 def seatbelt_tool_profile(cfg: config.Config, places: Sequence[str], project: str,
                           env: Dict[str, str], folder: str, canary: str,
                           server: bool = False, proxy_port: int = 0,
@@ -858,7 +868,8 @@ def seatbelt_tool_profile(cfg: config.Config, places: Sequence[str], project: st
         # starts or not
         ro += [f"(subpath {s(gd)})" for gd, _entry in git_dirs_in(project)]
         ro.append(f'(regex #"^{_rx(project)}/(.*/)?\\.git(/.*)?$")')
-    creds = [f"(subpath {s(c)})" for c in confine._spellings(_credentials(env, cfg))]
+    creds = [f"(subpath {s(c)})" for c in
+             confine._spellings(_credentials(env, cfg) + _sessions_temp(env, places, server))]
     tdir = _darwin_user_dir("DARWIN_USER_TEMP_DIR")
     for d in ["/private/tmp", "/private/var/tmp"] + ([tdir] if tdir else []):
         creds.append(f'(regex #"^{_rx(d)}/{KRB5_CACHE_NAMES}")')
@@ -2195,6 +2206,10 @@ def bwrap_tool_args(cfg: config.Config, places: Sequence[str], project: str,
         else:
             continue
         over(r)
+    for t in _sessions_temp(env, places, server):
+        if os.path.isdir(t) and not _inside(t, "/tmp"):  # the session has its own /tmp
+            args += ["--tmpfs", t]
+            over(t)
     # the split folders are read-only, like the host they stand for (each one mount only)
     made = {op[1] for op in ops if op[0] == "tmpfs"} | {"/"}
     for d in reversed(split):

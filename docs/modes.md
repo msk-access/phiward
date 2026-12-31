@@ -51,6 +51,14 @@ output and its memory, with the file tools (Read, Grep, Write). A shell command 
 it: your user settings cannot name "the project of this session", and Claude Code does not let a project's
 settings open what your user settings hide.
 
+<a id="temporary-files"></a>**Claude Code's temp folder** (`/tmp/claude-<your user ID>`, or in `$CLAUDE_CODE_TMPDIR`; on
+Linux also in `$TMPDIR`) holds the output of background commands and the scratch files of all your projects, for days. A
+session uses those of its own project. The hook refuses every call that names those of another one (and, in the desktop
+app, the scratch files of another session). To use such a file: `phiward run -- CMD FILE`, whose output is masked.
+Here the kernel does not help, so three ways stay open for a shell command: a script that builds the path, a search of
+the whole folder (`grep -r x $TMPDIR`), and temporary files that lie straight in it (`mktemp` makes them there). In
+Mode B the kernel hides the folder: a session has a temp folder of its own.
+
 | | **Mode A: a Claude Code session** | **Mode B: `phiward launch`** |
 |---|---|---|
 | Start | open the project as usual: the desktop app, an IDE, or `claude` in a terminal | `phiward launch --tool claude` in a terminal (terminal only for now: driving it from the app with Remote Control is not tested) |

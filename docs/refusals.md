@@ -367,6 +367,12 @@ open them ([modes.md](modes.md#own-conversation)). When saved output holds an id
 not open it either, and the message says: ask the tool for less (a filter, fewer rows), so that its answer is
 shown, masked, and not saved. To read an older conversation yourself, use `claude --resume` or your own terminal.
 
+**Temporary files of another project or session** (Claude Code's temp folder, `/tmp/claude-<your user ID>`). The hook says:
+This names temporary files of another project or session (Claude Code's temp folder: output of background commands, scratch
+files), which may hold patient data.
+The agent reads such a file through the gateway, masked, as the message says. Or copy it into the project yourself. A
+session's own background output and scratch files open as usual ([modes.md](modes.md#temporary-files)).
+
 **A sandbox opener stops the whole shell.** One of `network.allowLocalBinding` (macOS),
 `allowUnixSockets`, `allowAllUnixSockets`, `allowMachLookup`, `filesystem.disabled`,
 `enableWeakerNestedSandbox`, `allowAppleEvents` or `allowNestedUserNamespaces` in any settings level

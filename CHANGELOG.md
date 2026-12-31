@@ -97,6 +97,10 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   a shell command (`jq`, `grep`) no longer opens them (docs/modes.md). **Run `phiward install claude --user --write`
   again, and in each project where you used `--project` that form too: until then the hook refuses shell commands and
   names this step.**
+- **Nor does it open their temporary files.** Claude Code keeps the output of background commands and scratch files of all
+  projects in one temp folder (`/tmp/claude-<your user ID>`). The hook refuses a call that names those of another project;
+  `phiward run -- CMD FILE` shows them masked. `launch` hides that folder. A script that builds the path can still open
+  them in Mode A (docs/modes.md).
 - Gateway output: a long number printed as `99900012.0` or `9.9900012e+07`, and eight digits in
   groups (`999-00012`, `9990 0012`, `99.900.012`), are masked as `<NUM>`.
 - `[sanitize] patterns` are also tried with each `_` read as `-` (`FAKE_PT_0001`), and the `msk`

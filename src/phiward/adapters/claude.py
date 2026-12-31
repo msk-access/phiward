@@ -437,8 +437,9 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
         ti = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
         leaves = ti.get("dangerouslyDisableSandbox") not in (None, False)
         claude_code = not camel and "permission_mode" in payload
-        if isinstance(payload.get("transcript_path"), str):
-            action = replace(action, transcript=payload["transcript_path"])
+        kept = {k: payload[f] for k, f in (("transcript", "transcript_path"), ("scratchpad", "scratchpad_dir"))
+                if isinstance(payload.get(f), str)}
+        action = replace(action, **kept)
         d = decide(action, claude_sandbox=claude_code and not leaves, claude_code=claude_code)
     except Exception as exc:  # noqa: BLE001 - fail closed
         ferr.write(f"phiward: the hook could not decide ({type(exc).__name__}), so the "

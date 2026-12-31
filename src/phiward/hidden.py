@@ -202,6 +202,47 @@ def own_folders(project: str, transcript: str = "") -> "re.Pattern[str]":
     return re.compile(rf"(?:{places})/(?:{'|'.join(names)})(?![\w*?\[{{-]|[@!+]\(|\.\w)(?![^\n]*/\.\.(?:\W|$))")
 
 
+def temp_roots(env: Optional[Dict[str, str]] = None) -> List[str]:
+    """Claude Code's temp folders, there or not: `claude-<uid>` in `$CLAUDE_CODE_TMPDIR`, else in `/tmp` (on
+    Linux in `$TMPDIR` when that is set). A program Claude Code starts may have that folder as `TMPDIR`. As
+    written (`/tmp/...`): a text names them so, and `paths.ProtectedSet` adds where a link leads."""
+    env = dict(os.environ) if env is None else env
+    name = f"claude-{os.getuid()}"
+    bases = [os.path.normpath(b) for b in (env.get("CLAUDE_CODE_TMPDIR", ""), env.get("TMPDIR", ""), "/tmp") if b.startswith("/")]
+    found = [b if os.path.basename(b) == name else os.path.join(b, name) for b in bases]
+    return list({os.path.realpath(p): p for p in found}.values())
+
+
+def others_temp(project: str, transcript: str = "", scratchpad: str = "") -> List[str]:
+    """What is there now, in Claude Code's temp folders, of other projects and sessions. A project's folder
+    (`<name>/<session>/`: output of background commands, scratch files) has the name it has in `projects`;
+    the desktop app's scratch folders (`s/<number>/`) name no project; `bash-edit-diff` holds copies of the
+    files that commands changed. A session keeps the folder it started in when it moves to another project,
+    and works in a project that lies in one of these."""
+    own = (os.path.basename(own_folder(project, "")), os.path.basename(os.path.dirname(transcript)))
+    session = (os.path.splitext(os.path.basename(transcript))[0], os.path.basename(os.path.dirname(scratchpad)))
+
+    def entries(folder: str) -> List[str]:
+        try:
+            return [os.path.join(folder, n) for n in os.listdir(folder)]
+        except OSError:
+            return []
+    out: List[str] = []
+    for root in temp_roots():
+        here, real = os.path.realpath(project), os.path.realpath(root)
+        if pathid.inside(here, real):  # the project lies in it: spelled as `root` is
+            here = root + here[len(real):]
+        for at in entries(root):
+            name = os.path.basename(at)
+            if name == "bash-edit-diff":
+                out.append(at)
+            elif name == "s" or name.startswith("-") and name not in own:
+                inside = entries(at)
+                others = [p for p in inside if os.path.basename(p) not in session and not pathid.inside(here, p)]
+                out += others if name == "s" or others != inside else [at]
+    return out
+
+
 def _whole(conf: str, home: str) -> str:
     """`conf` in its canonical spelling when it is hidden whole; "" when it is the home folder
     or above it (only its login files are hidden then)."""

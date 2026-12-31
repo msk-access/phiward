@@ -57,12 +57,17 @@ STORED = ("This names what Claude Code keeps of its conversations (transcripts, 
           "prompts), those of other projects too, which may hold patient data. Of these, a session "
           "opens only its own saved output and its memory, with the Read tool (`offset` and `limit` "
           "for a long file).")
+# and its temporary files (`hidden.others_temp`)
+TEMP = ("This names temporary files of another project or session (Claude Code's temp folder: output of "
+        "background commands, scratch files), which may hold patient data.")
 
 
 def _named(pset: paths.ProtectedSet, text: str, why: str, step: str = RULE) -> Decision:
-    """The refusal of a call whose `text` names a path in `pset`: `why`, or STORED."""
-    if pset.stored and pset.stored.text_search(text):
+    """The refusal of a call whose `text` names a path in `pset`: `why`, or STORED or TEMP."""
+    if paths.ProtectedSet(pset.stored, []).text_search(text):
         return deny(STORED, step="")
+    if paths.ProtectedSet(pset.temp, []).text_search(text):
+        return deny(TEMP, step)
     return deny(why, step)
 
 
@@ -149,11 +154,12 @@ def check(action: Action, cfg: Config) -> Decision:
     # the hidden list (credentials, tickets, histories) is refused like protected
     # data: a credential that reaches the model undoes every mask
     from phiward import hidden
-    places, stores, folders = _hidden_places(action, cfg)
+    places, stores, folders, temp = _hidden_places(action, cfg)
     pset = paths.ProtectedSet(cfg.all_roots + places,
                               list(cfg.patterns) + list(hidden.KRB5_NAME_PATTERNS))
-    pset.secret = paths.ProtectedSet(cfg.all_roots, cfg.patterns)
-    pset.stored = paths.ProtectedSet(stores, [])
+    pset.stored, pset.temp = stores, temp
+    if action.kind == SHELL and (action.searches or paths._GLOB_CHARS.search(action.command)):
+        pset.secret = paths.ProtectedSet(cfg.all_roots + temp, cfg.patterns)
     home = pathid.home()
     try:
         if action.kind != SHELL and _another_conversation(action, folders, home):
@@ -222,16 +228,18 @@ def check(action: Action, cfg: Config) -> Decision:
         return deny(str(exc), step="")
 
 
-def _hidden_places(action: Action, cfg: Config) -> Tuple[List[str], List[str], List[str]]:
-    """The hidden list for this call, what of it Claude Code keeps of conversations, and of that the
+def _hidden_places(action: Action, cfg: Config) -> Tuple[List[str], List[str], List[str], List[str]]:
+    """The hidden list for this call, what of it Claude Code keeps of conversations, of that the
     folders that hold this session's own part too (`projects`): those are left out of the list for
-    a tool that is not a shell (`_another_conversation` judges them)."""
+    a tool that is not a shell (`_another_conversation` judges them), and what of it is temporary
+    files of other projects and sessions."""
     from phiward import hidden
     stores = hidden.stores()
     folders = [s for s in stores if os.path.basename(s) == "projects"]
     out = folders if action.kind != SHELL else []
-    places = dict.fromkeys(hidden.paths(None, cfg, session=True) + stores)
-    return [p for p in places if p not in out], stores, folders
+    temp = hidden.others_temp(os.environ.get("CLAUDE_PROJECT_DIR") or action.cwd or "/", action.transcript, action.scratchpad)
+    places = dict.fromkeys(hidden.paths(None, cfg, session=True) + stores + temp)
+    return [p for p in places if p not in out], stores, folders, temp
 
 
 def _another_conversation(action: Action, folders: List[str], home: str) -> bool:
@@ -317,10 +325,11 @@ def _credentials_only(action: Action, cfg: Config) -> Decision:
 
 def _credentials_check(action: Action, cfg: Config) -> Decision:
     from phiward import hidden
-    places, stores, folders = _hidden_places(action, cfg)
+    places, stores, folders, temp = _hidden_places(action, cfg)
     pset = paths.ProtectedSet(places, list(hidden.KRB5_NAME_PATTERNS))
-    pset.secret = paths.ProtectedSet([], [])  # no protected paths yet
-    pset.stored = paths.ProtectedSet(stores, [])
+    pset.stored, pset.temp = stores, temp
+    if action.kind == SHELL and (action.searches or paths._GLOB_CHARS.search(action.command)):
+        pset.secret = paths.ProtectedSet(temp, [])  # no protected paths yet
     if action.kind != SHELL:
         pset.mode = "file"
     else:
@@ -354,7 +363,7 @@ def _credentials_check(action: Action, cfg: Config) -> Decision:
         full = p if p.startswith("/") else os.path.join(action.cwd or "/", p)
         for variant in paths.loose_variants(full):
             if paths.word_relation(variant, [action.cwd or "/"], pset, glob=True) == paths.INSIDE:
-                return deny(why, step="")
+                return _named(pset, os.path.realpath(variant), why, step="")
     return ALLOWED
 
 
@@ -646,12 +655,18 @@ def _check_file(action: Action, pset: paths.ProtectedSet, home: str) -> Decision
                 return deny("This file is a credential or a trace (a login, a key, a history) "
                             "that no session may read, and the gateway cannot read it either. "
                             "If the work needs it, stop and ask the operator.", step="")
-            return deny("This file tool names a protected path.")
+            return _named(pset, absolute, "This file tool names a protected path.")
         if rel == paths.ABOVE and action.kind in (FILE_SEARCH, FILE_READ):
             return deny("This file tool starts above a folder that holds protected data, so it "
                         "would reach it: give `path` a folder that holds no protected folder "
                         "(or a pattern that stays out of it).", step="")
-    return _check_text(action.text, pset, home)
+    d = _check_text(action.text, pset, home)
+    if d.verdict == DENY and pset.temp and action.kind in (FILE_WRITE, FILE_SEARCH):
+        # what a write puts into a file and what a search looks for open nothing: a note may name the
+        # temporary files of another session
+        temp = paths.ProtectedSet(pset.temp, []).roots
+        d = _check_text(action.text, paths.ProtectedSet([r for r in pset.roots if r not in temp], pset.patterns), home)
+    return d
 
 
 _FILE_NAME = re.compile(r"[\w.-]+\.[A-Za-z0-9]{1,10}")

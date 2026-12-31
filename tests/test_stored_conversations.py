@@ -1,6 +1,6 @@
-"""What Claude Code keeps of its conversations (`~/.claude/projects`, `history.jsonl` and the like):
-a session that the hook protects (Mode A) opens its own, not those of other projects. Made-up
-files only."""
+"""What Claude Code keeps of its conversations (`~/.claude/projects`, `history.jsonl` and the like), and
+its temporary files: a session that the hook protects (Mode A) opens its own, not those of other
+projects. Made-up files only."""
 
 import io
 import json
@@ -52,13 +52,13 @@ def conf(tree, monkeypatch):
 @pytest.fixture()
 def hook(tree, conf):
     """hook(tool, input): why phiward's hook refuses the call, or "" when it lets it go on."""
-    def call(tool, inp, project=None, transcript=None):
+    def call(tool, inp, project=None, transcript=None, **more):
         at = conf / "projects" / slug(project or tree / "repo")
         out, err = io.StringIO(), io.StringIO()
         code = claude.main(io.StringIO(json.dumps({
             "hook_event_name": "PreToolUse", "permission_mode": "default", "session_id": "s1",
             "cwd": str(project or tree / "repo"), "tool_name": tool, "tool_input": inp,
-            "transcript_path": str(transcript or at / "s1.jsonl")})), out, err)
+            "transcript_path": str(transcript or at / "s1.jsonl"), **more})), out, err)
         assert code in (0, 2)
         return err.getvalue() if code else out.getvalue()
     return call
@@ -288,3 +288,106 @@ def test_a_file_that_only_mentions_such_a_folder_is_written_and_searched(tree, c
     assert hook("Write", {"file_path": f, "content": words}) == ""
     assert hook("Edit", {"file_path": f, "old_string": "x", "new_string": words}) == ""
     assert hook("Grep", {"pattern": words, "path": str(tree / "repo")}) == ""
+
+
+# --- Claude Code's temp folder: `<slug>/<session>/` (output of background commands, scratch files) and, in
+# the desktop app, `s/<number>/scratchpad`
+
+@pytest.fixture()
+def temp(tree, conf, monkeypatch):
+    os.symlink(tree / "tmp", tree / "short")  # as `/tmp` is on macOS (`/private/tmp`)
+    monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(tree / "short"))
+    t = tree / "tmp" / f"claude-{os.getuid()}"
+    own = slug(tree / "repo")
+    for rel in (f"{own}/s1/tasks/b.output", f"{own}/s0/tasks/b.output", f"{own}/s1/scratchpad/n.txt", f"{own}-2/s2/tasks/b.output",
+                "-data-other/s2/tasks/b.output", "-data-other/s2/scratchpad/n.txt", "s/11/scratchpad/n.txt", "s/22/scratchpad/n.txt",
+                "bash-edit-diff/x-1/HEAD", "bundled-skills/2/SKILL.md", "tmp.x1"):
+        write(t / rel)
+    wire(tree, conf)
+    return t
+
+
+TEMP_OWN = ["{own}/s1/tasks/b.output", "{own}/s0/tasks/b.output", "{own}/s1/scratchpad/n.txt", "s/11/scratchpad/n.txt",
+            "s/11/scratchpad/new.txt", "bundled-skills/2/SKILL.md", "tmp.x1"]
+TEMP_OTHERS = ["{own}-2/s2/tasks/b.output", "-data-other/s2/tasks/b.output", "-data-other/s2/scratchpad/n.txt",
+               "s/22/scratchpad/n.txt", "bash-edit-diff/x-1/HEAD"]
+
+
+@pytest.mark.parametrize("set_up", [True, False])
+def test_a_session_opens_its_own_temporary_files_and_no_other(tree, conf, hook, temp, set_up):
+    if not set_up:  # before the first setup only the hidden places are known
+        (tree / "home" / "phiward.toml").write_text("")
+    pad = str(temp / "s" / "11" / "scratchpad")
+    for names, opens in ((TEMP_OWN, True), (TEMP_OTHERS, False)):
+        for name in names:
+            f = f"{temp}/{name.format(own=slug(tree / 'repo'))}"
+            for tool, inp in calls(f) + [("Bash", {"command": f"tail -5 {f}"})]:
+                if tool.startswith("mcp__") and not set_up:
+                    continue  # its text is judged from the first setup on
+                said = hook(tool, inp, scratchpad_dir=pad)
+                assert ("phiward" not in said) is opens, (tool, name, said)
+
+
+def test_a_shell_command_finds_no_other_way_to_the_temporary_files_of_another_project(tree, hook, temp):
+    os.symlink(temp / "-data-other", tree / "repo" / "link")
+    for command in (f"cd {temp}/-data-other/s2 && cat tasks/b.output", f"cat {temp}/*/*/tasks/b.output", "cat link/s2/tasks/b.output",
+                    f"cat {temp}/{slug(tree / 'repo')}/../-data-other/s2/tasks/b.output",
+                    f"cd {temp} && cat ./-data-*/s2/tasks/b.output", f"python3 -c 'print(open(\"{temp}/-data-other/s2/tasks/b.output\").read())'"):
+        assert "phiward run" in hook("Bash", {"command": command}), command
+    # the way out, whose output is masked; a listing of the names; a pattern among the session's own
+    for command in (f"phiward run -- cat {temp}/-data-other/s2/tasks/b.output", f"ls {temp}",
+                    f"cat {temp}/{slug(tree / 'repo')}/*/tasks/*.output", f"rm {temp}/tmp.*"):
+        assert hook("Bash", {"command": command}) == "", command
+
+
+@pytest.mark.parametrize("base", ["short", "tmp"])
+@pytest.mark.parametrize("tool, inp", [("Bash", {"command": "python3 - <<'E'\nprint(open('{f}').read())\nE"}), ("Bash", {"command": "awk 'BEGIN { getline l < \"{f}\"; print l }'"}),
+                                       ("mcp__files__run", {"note": "open {f} please"}), ("Read", {"file_path": "{f}"})])
+def test_a_path_in_code_or_free_text_is_seen_in_both_spellings(tree, hook, temp, base, tool, inp):
+    f = f"{tree}/{base}/{temp.name}/-data-other/s2/tasks/b.output"
+    assert "temporary files" in hook(tool, {k: v.replace("{f}", f) for k, v in inp.items()})
+
+
+def test_a_note_may_name_the_temporary_files_of_another_session(tree, hook, temp):
+    # what a write puts into a file and what a search looks for open nothing
+    note, words = str(write(tree / "repo" / "notes.md")), f"the script is in {temp}/s/22/scratchpad/n.txt"
+    for tool, inp in (("Write", {"file_path": note, "content": words}), ("Edit", {"file_path": note, "old_string": "FAKE", "new_string": words}),
+                      ("Grep", {"pattern": words, "path": str(tree / "repo")})):
+        assert hook(tool, inp) == "", tool
+    said = hook("Write", {"file_path": note, "content": f"{words} and {tree}/phi/FAKE-PT-0001.bam"})
+    assert "phiward run" in said, said
+
+
+def test_a_file_search_of_the_whole_temp_folder_is_refused(tree, hook, temp):
+    for tool, inp in (("Grep", {"pattern": "MRN", "path": str(temp)}), ("Glob", {"pattern": f"{temp}/*/*/tasks/*"}),
+                      ("Glob", {"pattern": f"{temp}/-data-other/**"}), ("Glob", {"pattern": "-data-other/s2/*/*", "path": str(temp)})):
+        assert "phiward" in hook(tool, inp), tool
+    assert hook("Grep", {"pattern": "MRN", "path": f"{temp}/{slug(tree / 'repo')}"}) == ""
+
+
+def test_a_session_that_moved_to_another_folder_keeps_its_temporary_files(tree, hook, temp):
+    # the folder of a session keeps the name of the project it started in
+    write(temp / "-data-other" / "s1" / "tasks" / "b.output")
+    for session, opens in (("s1", True), ("s2", False)):
+        assert (hook("Bash", {"command": f"cat {temp}/-data-other/{session}/tasks/b.output"}) == "") is opens, session
+
+
+def test_a_project_inside_the_temp_folder_can_be_worked_on(hook, temp, monkeypatch):
+    # a clone in the scratch folder of another session
+    project = temp / "-data-other" / "s2" / "scratchpad" / "clone"
+    f = str(write(project / "a.py"))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
+    for tool, inp in calls(f) + [("Bash", {"command": f"cat {f}"})]:
+        assert hook(tool, inp, project=project) == "", tool
+    assert "phiward" in hook("Read", {"file_path": f"{temp}/s/22/scratchpad/n.txt"}, project=project)
+
+
+@pytest.mark.parametrize("var", ["CLAUDE_CODE_TMPDIR", "TMPDIR"])
+def test_the_temp_folder_is_found_where_claude_code_makes_it(tree, conf, hook, monkeypatch, var):
+    monkeypatch.delenv("CLAUDE_CODE_TMPDIR", raising=False)
+    monkeypatch.setenv(var, str(tree / "elsewhere"))
+    f = write(tree / "elsewhere" / f"claude-{os.getuid()}" / "-data-other" / "s2" / "tasks" / "b.output")
+    assert "temporary files" in hook("Read", {"file_path": str(f)})
+    # a program that Claude Code starts may have that folder itself as TMPDIR
+    monkeypatch.setenv(var, str(f.parents[3]))
+    assert "temporary files" in hook("Read", {"file_path": str(f)})

@@ -41,9 +41,10 @@ def _components(path: str) -> List[str]:
 class ProtectedSet:
     def __init__(self, roots: Sequence[str], patterns: Sequence[str]):
         rs: List[str] = []
+        walks = pathid.walks()  # each root is walked once, for its spelling and its identity
         for r in roots:
             # as written, resolved, and canonical (firmlinks, case, Unicode form: pathid)
-            for v in pathid.spellings(r):
+            for v in pathid.spellings(r, walks):
                 if v not in rs:
                     rs.append(v)
         self.roots = rs
@@ -53,13 +54,14 @@ class ProtectedSet:
                 if v not in ps:
                     ps.append(v)
         self.patterns = ps
-        # the roots and patterns whose names are secret (set by the hook; None: all of these).
-        # A glob may be listed above a path that is only hidden (a credential), not above one
-        # of these
+        # the roots and patterns whose names are secret, and the temporary files of others, which the
+        # sandbox does not hide (set by the hook; None: all of these). A glob may be listed above a
+        # path that is only hidden (a credential), not above one of these
         self.secret: Optional[ProtectedSet] = None
-        # which of them are what Claude Code keeps of its conversations (set by the hook; for the
-        # words of the refusal)
-        self.stored: Optional[ProtectedSet] = None
+        # which of them are what Claude Code keeps of its conversations, and which are temporary files
+        # of other projects and sessions (set by the hook; for the words of the refusal)
+        self.stored: List[str] = []
+        self.temp: List[str] = []
         # where the glob is decided (`glob_relation`): "confined", "shell" or "file"
         self.mode = "shell"
         self._roots_f = [_fold(r) for r in rs]
@@ -77,7 +79,7 @@ class ProtectedSet:
             if not os.path.exists(r):  # a dangling link or a missing root: no identity
                 continue               # (it must not protect its parent)
             try:
-                w = pathid.walk_full(r)
+                w = walks.get(r) or pathid.walk_full(r)
                 st = os.stat(r)
             except OSError:
                 continue
