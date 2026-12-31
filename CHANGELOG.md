@@ -90,6 +90,13 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - **A `!grep` that you type, or a `grep` in a custom command, is refused on a file that holds an identifier**, as the agent's own
   is: its output was masked, but Claude Code kept the file and sent it later as it is. Add `| cat`. The same goes for a `head`, `tail`,
   `sed -n` or long `cat` that prints nothing to mask from such a file.
+- **A session no longer reads the conversations of your other projects.** Claude Code keeps them as plain text in
+  `~/.claude` (`projects`, `history.jsonl`, `paste-cache`, `file-history`, `usage-data`, `image-cache`,
+  `feedback-bundles`), also those from before you had phiward, and a session with the hook could open them. Now its
+  sandbox and the hook hide them. A session opens its own transcripts, saved long output and memory with the Read tool;
+  a shell command (`jq`, `grep`) no longer opens them (docs/modes.md). **Run `phiward install claude --user --write`
+  again, and in each project where you used `--project` that form too: until then the hook refuses shell commands and
+  names this step.**
 - Gateway output: a long number printed as `99900012.0` or `9.9900012e+07`, and eight digits in
   groups (`999-00012`, `9990 0012`, `99.900.012`), are masked as `<NUM>`.
 - `[sanitize] patterns` are also tried with each `_` read as `-` (`FAKE_PT_0001`), and the `msk`

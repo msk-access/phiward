@@ -345,9 +345,10 @@ def _owned(path: str) -> bool:
         return False  # cannot be checked: not counted as this user's
 
 
-def _repo_root(dot: str, home: str) -> Optional[str]:
+def _repo_root(dot: str, home: str, bare: bool = False) -> Optional[str]:
     """The folder git takes as the repository's root for the `.git` entry `dot` (for a linked
-    worktree, the main checkout), or None when git would not accept it. A `.git` file counts
+    worktree, the main checkout, or with `bare` the bare repository's own folder), or None when
+    git would not accept it. A `.git` file counts
     only as git counts it: a worktree's `gitdir` names a folder directly under
     `<common>/worktrees/`, whose own `gitdir` file points back to `dot`, in a common git folder
     that is a real one (`config._sane_git_dir`); a submodule's names a real git folder."""
@@ -365,8 +366,10 @@ def _repo_root(dot: str, home: str) -> Optional[str]:
     back = _read_line(os.path.join(entry, "gitdir"))
     # git 2.48+ may write it relative to its own folder (`worktree.useRelativePaths`)
     if not back or os.path.realpath(os.path.join(entry, back)) != os.path.realpath(dot) \
-            or not config._sane_git_dir(common, home) or os.path.basename(common) != ".git":
+            or not config._sane_git_dir(common, home):
         return None
+    if os.path.basename(common) != ".git":
+        return common if bare else None
     return os.path.dirname(common)
 
 
@@ -620,7 +623,7 @@ def _reopened(root: str, deny: Sequence[str], allow: Sequence[str]) -> bool:
     not wider than the narrowest deny that covers the root. A glob entry re-opens it when it can
     match the root or a path inside it."""
     from phiward import pathid
-    for s in _spell(root):
+    for s in _spell(root) if allow else ():
         canon = pathid.canon(s)
         covering = [d for d in deny if _held(canon, d)]
         if not covering:

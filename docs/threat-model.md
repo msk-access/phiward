@@ -589,7 +589,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   - The hook also runs on automatic turns (`/loop`, scheduled tasks, a background subagent's
     report, a message from another session); a blocked one stalls the loop, and the user sees
     the reason.
-  - A blocked prompt can stay in the local transcript, which is not a guarded path in Mode A.
+  - A blocked prompt can stay in the local transcript. In Mode A, sessions in the same project can open
+    that transcript, those of other projects cannot ([modes.md](modes.md#own-conversation)).
     Measured with a stand-in model on Claude Code 2.1.329 and 2.1.351: after a block, `--continue`
     and `--resume` sent 0 requests that held the blocked text (under `-p` the text stays in one
     `queue-operation` line of the transcript). Older versions, `/compact` and a real model were

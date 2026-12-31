@@ -28,7 +28,7 @@ import re
 import time
 from typing import Any, Dict, Iterable, Iterator, NamedTuple, Optional, Sequence, Set, Tuple
 
-from phiward import claude_settings, config, pathid, paths, safeio, sanitize
+from phiward import claude_settings, config, hidden, pathid, paths, safeio, sanitize
 
 BUDGET = 1.5  # seconds for the walk below the project
 OWN = 2.0  # seconds for the skills, commands and agents of the project and the folders above it
@@ -96,13 +96,11 @@ def _memory(project: str, conf: str, transcript: str) -> Iterator[str]:
         yield os.path.join(os.path.expanduser(named), "MEMORY.md")
     if transcript:
         yield os.path.join(os.path.dirname(transcript), "memory", "MEMORY.md")
-    tops = [os.path.realpath(project)]
-    for dot_git in config.enclosing_git_dirs(project):
-        tops += [os.path.dirname(g) for g in config.git_dirs(dot_git)
-                 if os.path.basename(g) == ".git"]
+    tops = hidden.main_work_trees(project)
+    for dot_git in config.enclosing_git_dirs(project):  # and that of each repository around it, to be sure
+        tops += [os.path.dirname(g) for g in config.git_dirs(dot_git) if os.path.basename(g) == ".git"]
     for top in dict.fromkeys(tops):
-        slug = re.sub(r"[^A-Za-z0-9]", "-", top)
-        yield os.path.join(conf, "projects", slug, "memory", "MEMORY.md")
+        yield os.path.join(hidden.own_folder(top, conf), "memory", "MEMORY.md")
 
 
 def files(project: str, conf: str, memory: Iterable[str], protected: paths.ProtectedSet) -> Iterator[str]:

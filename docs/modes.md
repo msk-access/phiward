@@ -38,9 +38,18 @@ Mode A on Linux, only when you set `[shell] old_bubblewrap` (the last resort for
 that cannot hide a socket, [hpc.md](hpc.md#claude-code-on-the-login-node)): the Docker and
 Kerberos KCM sockets then stay out of the sandbox's lists and the permission rules (the hook
 still refuses a file tool that names them), and only Claude Code's seccomp filter for new Unix
-sockets keeps a shell command from them (each session start and `doctor` say so). In Mode A,
-Claude Code's own folder (`~/.claude`: memory, plans, skills, saved tool output) stays usable;
-only its login files (`.credentials.json`, `~/.claude.json`) are hidden.
+sockets keeps a shell command from them (each session start and `doctor` say so).
+
+In Mode A, Claude Code's own folder (`~/.claude`: plans, skills, rules) stays usable. Two things in it
+are hidden: its login files (`.credentials.json`, `~/.claude.json`), and what it keeps of the
+conversations of every project, as plain text (`projects`, `history.jsonl`, `paste-cache`,
+`file-history`, `usage-data`, `image-cache`, `feedback-bundles`). When `CLAUDE_CONFIG_DIR` is your home
+folder, `~/projects` stays open: many people keep code there.
+
+<a id="own-conversation"></a>**A session opens its own part of `projects`**: its transcripts, its saved long
+output and its memory, with the file tools (Read, Grep, Write). A shell command (`jq`, `grep`) opens none of
+it: your user settings cannot name "the project of this session", and Claude Code does not let a project's
+settings open what your user settings hide.
 
 | | **Mode A: a Claude Code session** | **Mode B: `phiward launch`** |
 |---|---|---|

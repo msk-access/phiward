@@ -9,6 +9,7 @@ import os
 import stat
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -275,7 +276,8 @@ def test_a_write_outside_the_sandboxs_folders_asks_or_is_refused(tree):
 
 def test_claude_codes_memory_and_plans_are_written_in_every_mode(tree):
     home = tree / "home"
-    for p in (home / ".claude" / "projects" / "p" / "memory" / "m.md",
+    from phiward import hidden
+    for p in (Path(hidden.own_folder(str(tree / "repo"), str(home / ".claude"))) / "memory" / "m.md",
               home / ".claude" / "agent-memory" / "a" / "m.md",
               home / ".claude" / "plans" / "plan.md"):
         assert _write(tree, p, "bypassPermissions")[0] == "allow", p
@@ -700,7 +702,7 @@ def test_a_link_to_a_folder_that_holds_the_project_is_named_by_doctor(tree):
 
 
 def test_a_link_to_the_home_or_config_folder_in_another_case_is_too_wide(tree):
-    from phiward import doctor
+    from phiward import doctor, hidden
     home = tree / "home"
     (home / ".claude" / "skills").mkdir(parents=True)
     other = str(home).swapcase() if os.path.isdir(str(home).swapcase()) else str(home)
@@ -708,7 +710,7 @@ def test_a_link_to_the_home_or_config_folder_in_another_case_is_too_wide(tree):
     os.symlink(home / ".claude", home / ".claude" / "skills" / "cfg")
     verdict, why = _write(tree, tree / "repo" / "src" / "app.py", "bypassPermissions")
     assert verdict == "allow", why
-    mem = home / ".claude" / "projects" / "p" / "memory" / "m.md"
+    mem = Path(hidden.own_folder(str(tree / "repo"), str(home / ".claude"))) / "memory" / "m.md"
     assert _write(tree, mem, "bypassPermissions")[0] == "allow"
     lines = doctor.code_root_lines(str(tree / "repo"), str(home))
     assert sum("holds your home folder" in ln or "user config" in ln for ln in lines) >= 1, lines

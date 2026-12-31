@@ -352,7 +352,7 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                   "PostToolUse": [{"matcher": REPLIES, "hooks": [reply]}],
                   "SessionStart": [{"hooks": [note]}],
                   "UserPromptSubmit": [{"hooks": [prompt]}]},
-        "permissions": {"deny": _once(roots_rules + permission_rules(secret_sb, home)
+        "permissions": {"deny": _once(roots_rules + permission_rules(hidden.for_rules(secret_sb), home)
                                       + edit_rules(guard + _sandbox_denied(project), home))},
         "sandbox": {
             "enabled": True,
@@ -802,7 +802,7 @@ def _own_profiles(home: str) -> List[str]:
 
 def _own_logins(home: str) -> Set[str]:
     """What the hidden list names only for this writer's own profiles (`_own_profiles`): each
-    folder and the login files inside it. Not the standard entries that happen to be inside
+    folder, and the login files and stored conversations inside it. Not the standard entries that happen to be inside
     one (a CLAUDE_CONFIG_DIR of ~/.config holds ~/.config/gh): every writer has those."""
     from phiward import hidden
     out: Set[str] = set()
@@ -837,7 +837,8 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     allow = [] if os.path.normpath(spool) == config.default_spool(home) else sp([spool])
     return {
         "hooks": {"PreToolUse": []},
-        "permissions": {"deny": permission_rules(roots + hidden.for_sandbox(machine, cfg), home)},
+        "permissions": {"deny": permission_rules(
+            roots + hidden.for_rules(hidden.for_sandbox(machine, cfg)), home)},
         "sandbox": {"filesystem": {"denyRead": sp(roots) + sp(hidden.for_sandbox(machine, cfg)) + globs,
                                    "denyWrite": _outermost(sp(roots) + sp(guard) + sp(hidden.for_sandbox(machine, cfg))
                                                            + _denied_paths(home)

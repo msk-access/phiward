@@ -9,9 +9,10 @@ Any fault in here denies (exit 2): a bug must not let an action through.
 import json
 import re
 import os
+from dataclasses import replace
 from typing import Any, Dict, Iterable, List, Optional, TextIO, Tuple
 
-from phiward import decisionlog, pathid
+from phiward import decisionlog, pathid, paths
 from phiward.core import (ASK, DENY, DOCTOR_STEP, FILE_READ, FILE_SEARCH, FILE_WRITE, OTHER,
                            REWIRE_STEP, SHELL, Action, Decision)
 
@@ -258,6 +259,8 @@ def to_action(payload: Dict[str, Any]) -> Tuple[Action, bool]:
                       can_ask=can_ask), camel
     if tool in SEARCH_TOOLS:
         base = inp.get("path") or cwd
+        if isinstance(base, str):  # Claude Code takes the spaces around it off after the hook saw it
+            base = base.strip(paths.SPACES) or cwd
         # what the search reads: Grep, the folder it walks; Glob, only what its pattern lists
         # below the folder (a Glob limited to `src/**` never lists the rest of the folder)
         ps: List[str] = [base]
@@ -434,6 +437,8 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
         ti = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
         leaves = ti.get("dangerouslyDisableSandbox") not in (None, False)
         claude_code = not camel and "permission_mode" in payload
+        if isinstance(payload.get("transcript_path"), str):
+            action = replace(action, transcript=payload["transcript_path"])
         d = decide(action, claude_sandbox=claude_code and not leaves, claude_code=claude_code)
     except Exception as exc:  # noqa: BLE001 - fail closed
         ferr.write(f"phiward: the hook could not decide ({type(exc).__name__}), so the "

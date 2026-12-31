@@ -57,6 +57,9 @@ class ProtectedSet:
         # A glob may be listed above a path that is only hidden (a credential), not above one
         # of these
         self.secret: Optional[ProtectedSet] = None
+        # which of them are what Claude Code keeps of its conversations (set by the hook; for the
+        # words of the refusal)
+        self.stored: Optional[ProtectedSet] = None
         # where the glob is decided (`glob_relation`): "confined", "shell" or "file"
         self.mode = "shell"
         self._roots_f = [_fold(r) for r in rs]
@@ -205,6 +208,8 @@ _NOT_NAME = re.compile(r"[^\w.\-]")  # a character after which a name may have e
 WILDCARD_STOPS = "'\"`<>|;&()"  # where a last wildcard may have ended (an "open" match)
 _WILDCARD_STOP = re.compile("[" + re.escape(WILDCARD_STOPS) + "]")
 _SEPARATORS = ";&|"
+# what JavaScript's `trim` takes off both ends of a text (Claude Code: the path of Grep and Glob)
+SPACES = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 
 def _fold_full(s: str) -> str:

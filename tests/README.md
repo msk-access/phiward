@@ -89,6 +89,7 @@ says what it holds. By feature:
 | What no rule can check: a picture or a PDF that Read opens (asked, warned or refused) or that is pasted into a prompt, `setup --pictures`, and doctor's warning about the text selected in an editor | test_pictures |
 | Read, Edit, Write and the plain shell commands whose file Claude Code keeps do not open a project file with an identifier; a file that cannot be checked; what the refusal says | test_filecheck |
 | What Grep, Glob and MCP servers give back is masked: each shape of Claude Code's, a reply that cannot be checked, the wiring; their errors: the small plugin, where install and launch put it, doctor's line | test_replymask |
+| What Claude Code keeps of its conversations (`~/.claude/projects`, `history.jsonl`): a session opens its own part, not that of other projects | test_stored_conversations |
 | Instruction files (`CLAUDE.md`, rules, imports, the memory index): checked at the session's start, the prompts held until they are read again, `launch` refuses | test_startfiles |
 | Names in prompts and lists (a plain list in `names_from`, entry names under the roots, the digests in `~/.phiward/names`, who can read them, a protected path with a space) | test_nameindex |
 | The project scan (subject rules only, the walk without git, what is read and skipped, `[sanitize] scan_allow`, launch, doctor and `--headless`, the SessionStart note, never the matched text, speed on a large made-up project) | test_projectscan |

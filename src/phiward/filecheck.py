@@ -49,6 +49,8 @@ NOT_OPENED = ("Claude Code's own file tools would send it as it is, so they do n
               "in phiward's user config.")
 SHELL = ("Read it in the shell, where it is masked (`cat -n FILE | cat`, `sed -n '1,80p' FILE | cat`), and "
          "change it there (`sed` by line number, a short script); never write a mark such as `<MRNID>` into it.")
+LESS = ("Claude Code saved this output, and the shell of this session does not open such files: ask the tool for less "
+        "(a filter, fewer rows), so that its answer is shown, masked, and not saved.")
 NO_SHELL = ("What shell commands print is not masked in this session either: ask the operator to run "
             "`phiward install claude` in their own terminal, then to start Claude Code again.")
 PIPE = ("Claude Code keeps the file that a plain command such as this one reads, and can send it later as it "
@@ -213,8 +215,17 @@ def refusal(payload: Dict[str, Any]) -> str:
     if not why:
         return ""
     masked = os.environ.get(shellmask.PREFIX) == shellmask.launcher_path()
-    return why + (NOT_OPENED.format(step=SHELL) if masked and not shell else PIPE if masked else
-                  NOT_OPENED.format(step=NO_SHELL))
+    return why + (NOT_OPENED.format(step=LESS if _kept_away(named, cwd) else SHELL) if masked and not shell else
+                  PIPE if masked else NOT_OPENED.format(step=NO_SHELL))
+
+
+def _kept_away(named: List[Tuple[Any, slice]], cwd: str) -> bool:
+    """Whether a file is one that Claude Code saved and its sandbox hides from the shell (`hidden.STORES`)."""
+    from phiward import hidden, pathid
+    if os.environ.get("PHIWARD_LAUNCH_DEPTH"):
+        return False  # there the shell opens the session's own config folder
+    files = [os.path.realpath(os.path.join(cwd, os.path.expanduser(p))) for p, _ in named if p and isinstance(p, str)]
+    return any(pathid.inside(f, os.path.realpath(s)) for f in files for s in hidden.stores())
 
 
 def typed(line: str, made: Tuple[Any, Any]) -> str:

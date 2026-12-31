@@ -801,7 +801,8 @@ The block has six parts.
    change an error of these tools. So `--write` also puts a small plugin beside the settings file,
    `skills/phiward-errors`, which runs the same command on errors.
 5. `permissions.deny`: `Read(...)` and `Edit(...)` rules for every protected root and every entry
-   of the hidden list (credentials, tickets, histories), and `Edit(...)` rules for phiward's own
+   of the hidden list (credentials, tickets, histories) but `~/.claude/projects`, where the file tools
+   open the project's own part and the hook refuses the rest; and `Edit(...)` rules for phiward's own
    files and folders (`~/.phiward`, `~/claude-env`) and for Claude Code's own install
    (`~/.local/share/claude`, `~/.local/bin/claude`). They are a second check on the file tools,
    inside Claude Code.
@@ -858,7 +859,7 @@ cannot tell whether a session was started with it, and the hook does not rely on
 checking the user and project settings itself.
 
 **After an upgrade, run `(cd ~ && phiward install claude --user --write)` again.** A new phiward can add
-guard files; until the sandbox's `denyWrite` covers them, the shell does not count as confined
+guard files and hidden paths; until the sandbox's lists cover them, the shell does not count as confined
 and the hook refuses shell commands (`doctor` says so).
 
 **The shell is pinned to bash.** `install --user` sets `env.CLAUDE_CODE_SHELL` to `/bin/bash`:

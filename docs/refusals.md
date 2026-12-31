@@ -358,6 +358,15 @@ editable install has no install record: install with `uv tool` or `pipx`, or set
 
 ## Mode A: Claude Code with the hook and its sandbox
 
+**The conversations that Claude Code keeps** (`~/.claude/projects`, `~/.claude/history.jsonl` and the
+like). They hold what was said and shown in every project, also before you had phiward. The hook says:
+This names what Claude Code keeps of its conversations (transcripts, saved output, typed prompts), those of
+other projects too, which may hold patient data.
+The agent reads its own saved output and memory with the Read tool; shell commands (`jq`, `grep`) do not
+open them ([modes.md](modes.md#own-conversation)). When saved output holds an identifier, the Read tool does
+not open it either, and the message says: ask the tool for less (a filter, fewer rows), so that its answer is
+shown, masked, and not saved. To read an older conversation yourself, use `claude --resume` or your own terminal.
+
 **A sandbox opener stops the whole shell.** One of `network.allowLocalBinding` (macOS),
 `allowUnixSockets`, `allowAllUnixSockets`, `allowMachLookup`, `filesystem.disabled`,
 `enableWeakerNestedSandbox`, `allowAppleEvents` or `allowNestedUserNamespaces` in any settings level
