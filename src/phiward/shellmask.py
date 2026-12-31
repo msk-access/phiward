@@ -287,7 +287,7 @@ def main(argv: List[str]) -> int:
         from phiward import config, filecheck, sanitize
         cfg = config.load(os.getcwd())
         san = sanitize.text_sanitizer(cfg)
-        files = tablefiles.Files(tablefiles.words(argv[3]), os.getcwd())  # before the command changes them
+        files = tablefiles.Files(tablefiles.words(argv[3]), os.getcwd(), values=True)  # before the command changes them
         why = filecheck.typed(argv[3], (cfg, san))
     except Exception as exc:  # noqa: BLE001 - fail closed on anything
         print("phiward: this command did not run: what it prints could not be checked for "

@@ -1103,7 +1103,7 @@ def test_a_table_on_one_long_line_is_read_in_time(genomics, head, cell, tail):
 
 
 @pytest.mark.parametrize("line", [
-    "Patient: Jane Example " * 47_000, "mrn " * 250_000,
+    "Patient: Jane Example " * 47_000, "mrn " * 250_000, '{"gene": "β-globin", "seq": "' + "ACGT" * 250_000 + '"}', "李伟" * 300_000,
     "<table><tr>" + '<td rowspan="999" colspan="999">x</td>' * 1700 + "<tr>" * 16_000])
 def test_one_long_line_of_labels_or_of_wide_cells_is_read_in_time(shell, line):
     start = time.monotonic()

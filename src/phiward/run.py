@@ -1056,7 +1056,7 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
                             cancelled=cancelled, deny_read=gateway_hidden(cfg),
                             in_scratch=listed, report_placeholders=True, files=tablefiles.Files(
                                 [w for arg in cmd for w in (arg, *tablefiles.words(arg))], cwd, env,
-                                gateway_hidden(cfg)))
+                                gateway_hidden(cfg), values=True))
         if listed and any(w and not w.startswith(("/", "-")) for w in a.cmd[1:]):
             # said whatever exists there (no file name is looked up for the agent)
             out.write("run: with [broker] commands set, a command starts in a private folder "

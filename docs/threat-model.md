@@ -663,9 +663,10 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     identifier already ([configuration.md](configuration.md#what-shell-commands-print));
   - an identifier that no rule or list knows. A value printed with no label near it
     (`df["dob"].tolist()`, an R vector) is masked only when your own table is a `names_from` list
-    ([what is found](configuration.md#own-table)), and then not a first or a last name that stands
-    alone. A row of a table printed without its header line is masked when the command names its file, and
-    not in [some cases](configuration.md#rows-without-header) (a command that prints only some columns).
+    ([what is found](configuration.md#own-table)) or the command names the table, and then not a first or a
+    last name that stands alone in a sentence. A row of a table printed without its header line, and the columns that
+    a command picks from it, are masked when the command names the file, and not in
+    [some cases](configuration.md#picked-columns) (a script that opens the table itself, picked columns on a cluster).
     A sample's name in the header of a VCF or BAM file is masked when the command names the file; the file
     names inside an archive (`tar tf`, `unzip -l`) are [not](configuration.md#sample-names).
     Also not hidden: an ID broken across lines. A line over 1 MiB is left out;

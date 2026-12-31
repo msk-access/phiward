@@ -299,6 +299,11 @@ phiward run --remote cluster -- squeue -u yourname
   files below its folders whose name holds `.csv`, `.tsv`, `.tab`, `.txt` or `.maf`, and then of those with no ending.
   It reads 500 files and takes 10 seconds at most. When there are more, or it cannot read them, the run says so
   ([what is not covered](configuration.md#rows-without-header)).
+  - **Not covered:** columns that a command picks without the header line, or prints with spaces between them
+    (`awk '{print $1, $4}'`), and a file that a shell command names from another folder
+    (`sh -c "cd /folder && tail c.csv"`, when `sh` is in `[remote] commands`). The names and dates in such rows are
+    shown, and the run does not say so. List the table in [`names_from`](configuration.md#own-table). Or give the
+    file's full path, and print whole rows.
 - **A sample's name in the header of a VCF or BAM file** is masked in the header's lines, and in what
   `bcftools query -l` and `samtools samples` print ([configuration.md](configuration.md#sample-names)).
 - It uses the system `ssh` through the shared connection's socket with no ssh config

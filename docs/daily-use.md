@@ -450,7 +450,8 @@ Until then, do not use `/compact`, `/btw` or "Summarize from here" in the menu o
 command in it, and no prompt hook sees that. To work with an identifier, use your own terminal.
 
 The rules are those of a prompt, less two: an address (`!ssh me@host.org`) and a path below a protected root that
-holds no identifier (`!phiward run -- head /data/x.csv`) hold nothing. The name of a protected file that has a digit and
+holds no identifier (`!phiward run -- head /data/x.csv`) hold nothing. With the `dates` pack, a full date counts too
+(`!git log --since=2026-12-01`). The name of a protected file that has a digit and
 is long enough counts as an identifier here too (`!phiward run -- head /data/clinical_table_2024.csv`): run such a command
 in your own terminal, or ask the agent to. A bare number, as in `!grep 99900012 notes.md`, is known as an MRN only when one
 of your lists holds it ([`names_from`](configuration.md#sanitize)).

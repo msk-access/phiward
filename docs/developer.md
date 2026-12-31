@@ -150,7 +150,8 @@ conversation: it reads them in the transcript (`_typed`), and follows each row's
 Before Read, Edit, Write, NotebookEdit and a plain shell command that makes Claude Code keep its file (`grep`,
 `head`, `tail`, `sed -n`, a long `cat`), `hook claude` reads that file itself and refuses the call when a line of it
 holds an identifier (`filecheck.py`), under `launch` too. `tablefiles.py` reads the header line of the table files
-that a command names or makes, for the rows printed without it, and `samplenames.py` the sample names in the header of a
+that a command names or makes, for the rows printed without it (for a shell command and `phiward run` also the values in
+its clinical columns, which join the name index of that command), and `samplenames.py` the sample names in the header of a
 VCF, BCF, SAM, BAM or CRAM file.
 
 After a call of Grep, Glob or an MCP tool, `hook claude` gets the reply (`PostToolUse`) and answers with

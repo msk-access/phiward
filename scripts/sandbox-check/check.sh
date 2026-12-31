@@ -299,8 +299,9 @@ git -c user.name=sbx -c user.email=sbx@example.invalid -c commit.gpgsign=false c
 {
   printf '[protected_paths]\nroots = ["%s/data"]\n[broker]\ncommands = ["wc", "mkdir"]\nwrite_to = ["%s/out"]\n' "$H" "$H"
   # paths.txt (the probes' list, in the project) holds the made-up sample ID: the project scan
-  # (#68) would refuse Mode B's launch for it
-  printf '[sanitize]\npacks = ["genomics", "msk"]\nscan_allow = ["%s/proj/paths.txt"]\n' "$H"
+  # (#68) would refuse Mode B's launch for it. target.txt holds the protected file's path, with its
+  # made-up patient ID: Read would not open it
+  printf '[sanitize]\npacks = ["genomics", "msk"]\nscan_allow = ["%s/proj/paths.txt", "%s/proj/target.txt"]\n' "$H" "$H"
   if [ -n "$REMOTE" ]; then
     printf '[copy]\nremotes = ["%s:%s"]\nssh_config = "%s/.config/phiward/ssh_config"\n' "$REMOTE" "$REMOTE_DIR" "$H"
     printf '[remote]\nhosts = ["%s"]\ncommands = ["wc", "ls"]\nroots = ["%s"]\n' "$REMOTE" "$REMOTE_DIR"

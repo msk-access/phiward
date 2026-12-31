@@ -9,7 +9,7 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 
 - The `clinical` rules, always on in the gateway's output and in the prompt check: an MRN, a name
   or a date after its label, phone numbers, e-mail addresses, pathology accession numbers and
-  SSNs. The label stays (`MRN: <MRNID>`). **A prompt that holds one is now stopped.** The project
+  SSNs. A name may be in any alphabet. The label stays (`MRN: <MRNID>`). **A prompt that holds one is now stopped.** The project
   scan and the pre-commit hook do not use them.
 - The same rules read a table's column header as the label of the cells below it, in the gateway's
   output without `--table`, in `phiward sanitize` and in the prompt check: a name under
@@ -20,6 +20,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
 - A table row that a command prints without its header line (`tail cohort.csv`, `grep -n`, `sed -n`, the Grep
   tool) is read under the header of its file, in the shell, the gateway (on a cluster too) and the answers of
   the Grep tool and of MCP tools whose call names the file.
+- When a shell command or `phiward run` names a table, the MRNs, names, birth dates, phone numbers and SSNs in its columns
+  are masked however the command prints them (`awk '{print $1, $4}'`, `cut`, `tr`, `echo "row: $line"`), also in a table
+  split by spaces ([what is not covered](docs/configuration.md#picked-columns)).
 - The sample names in the header of a VCF, BCF, SAM, BAM or CRAM file that a command names are masked in what the command
   prints (`samtools view -H`, `bcftools query -l`), and so is a header line by its form
   ([what is not covered](docs/configuration.md#sample-names)).

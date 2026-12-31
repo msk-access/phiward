@@ -357,7 +357,7 @@ itself gives away, in the gateway's output and in the prompt check:
 | It masks | Examples (made up) | Shown as |
 |---|---|---|
 | an MRN (5 to 12 digits; 7 or more after `MR#`) after its label | `MRN: 99900012`, `df["mrn"] == "99900012"`, `MR# 99900012` | `MRN: <MRNID>` |
-| a name in a name field | `Patient: Jane Example`, `last_name=EXAMPLE`, `full_name: Jane Example`, `{"first": "Jane", "last": "Example"}`, `EXAMPLE^JANE` | `Patient: <NAME>` |
+| a name in a name field, in any alphabet | `Patient: Jane Example`, `last_name=Łukasz`, `last_name=EXAMPLE`, `full_name: Jane Example`, `{"first": "Jane", "last": "Example"}`, `EXAMPLE^JANE` | `Patient: <NAME>` |
 | a date after what it is the date of (birth, death, visit, admission, discharge) | `DOB: 1950-01-02`, `admitted on 2 Jan 1950` | `DOB: <DATE>` |
 | a phone number | `(212) 555-0143`, `+1 212 555 0143`, `phone: 2125550143` | `<PHONENO>` |
 | an e-mail address | `jane@example.org` | `<EMAILADDR>` |
@@ -386,15 +386,32 @@ The same value again in the row, in a file name, is masked with it. A count such
 file that the command names (also one that the command itself makes), and of each file whose name stands before a
 line (`grep -rn`), and takes the header from there: one of the first ten lines. The tools of an MCP server are covered
 when the call names the file. A line of the same command with as many cells is read under that header too, so a word in
-another line can show as `<NAME>`. Files on a cluster are covered as well ([hpc.md](hpc.md#remote-names)). Not covered:
+another line can show as `<NAME>`. Files on a cluster are covered as well ([hpc.md](hpc.md#remote-names)).
+
+<a id="picked-columns"></a>**A command that picks columns or writes the row in another way** (`awk '{print $1, $4}'`, `cut`,
+`tr , ';'`, `echo "row: $line"`) is covered in a session's shell and in `phiward run`. phiward reads the MRNs, names, birth
+dates, phone numbers and SSNs in the columns of each table that the command names, and masks them wherever that command
+prints them. They stay in memory, and only until the command ends. A first or last name is masked beside another one,
+beside an MRN or a date of the table, on three lines in a row, and on a line that holds only words of the table. An
+everyday word that is also a name in the table can show as `<NAME>` there (`White` as a race). A large table makes a
+command that prints something up to two seconds slower.
+
+Not covered:
 - a file that a program opens without the command naming it, or that the command puts together (`{a,b}.csv`,
   `$(cat list.txt)`, `for n in a b; do tail $n.csv; done`);
-- a command that picks columns (`awk '{print $1, $4}'`, `cut`), sets two files side by side (`paste`), puts another
-  sign between the columns (`tr , ';'`), or prints text before the row (`echo "row: $line"`);
-- a file whose columns are set apart by spaces only;
+- a table whose header line is not one of the first ten lines, a table split by `;`, and a file that is neither text nor
+  gzip (Excel, SQLite, Parquet, `.zip`, `.bz2`);
+- a first or last name alone in a sentence (`Miles has TP53`), or alone when it is also a value in another column of the
+  table (`White` as a race);
+- a number of fewer than five digits, and a value that the command changes (a part of it, a code made from it);
+- a name of one character (`王`), and one in a script with vowel signs, such as Hindi or Thai;
+- the picked columns of a table on a cluster, and in an answer of the Grep tool or of an MCP tool. The same goes for what
+  comes after the first 16 MB of a table (less when the command names several large ones), or after two seconds of
+  reading. Whole rows are masked there, single columns are not;
 - the files that phiward did not get to, when a pattern names thousands: it looks for at most two seconds.
 
-There, print the header line first: `(head -1 FILE; tail -5 FILE) | cat`.
+There, list the table in [`names_from`](#own-table), or print whole rows with the header line first:
+`(head -1 FILE; tail -5 FILE) | cat`.
 
 <a id="sample-names"></a>**A sample's name that stands only inside a VCF, BCF, SAM, BAM or CRAM file** is masked as
 `<SAMPLEID>`. phiward reads the header of each such file that the command names, and masks its sample names where the
@@ -414,13 +431,14 @@ a text file with one. That can be source code too: for a test file with made-up 
 For those, write a rule for the form of your sample IDs in [`patterns`](#sanitize), or put the IDs in a
 [`names_from`](#sanitize) list. A list does not find a [short ID](#short-ids) (`PT7`).
 
-**A value with no label near it is masked only when it is in your own table:** `df["dob"].unique()`,
-`.tolist()`, `df.values`, an R vector, and names that are row names or that `table()` counts. Name
-that table in [`names_from`](#own-table). Without it, only the gateway masks some of these: a
+**A value with no label near it is masked only when it is in your own table, or in a table that the command
+[names](#picked-columns):** `df["dob"].unique()`, `.tolist()`, `df.values`, an R vector, and names that are row names or
+that `table()` counts. A script seldom names its table in the command, so name that table in
+[`names_from`](#own-table). Without it, only the gateway masks some of these: a
 number of five digits or more. A table split by `;` is not read.
 
-It does not mask a name in free text, a name written in small letters, a date with no such label
-(turn on `dates`), an accession number in small letters with no label, or, in a prompt, ten digits in a row or
+It does not mask a name in free text, a name written in small letters or of one character (`J`, `王`), a date
+with no such label (turn on `dates`), an accession number in small letters with no label, or, in a prompt, ten digits in a row or
 with spaces only (`212 555 0143`) that have no label. Your own `patterns` and the other packs are
 applied first, so what they mask shows their placeholder. It says nothing about your
 site's subject or sample IDs, so `doctor` still asks for a rule for those. The project scan and

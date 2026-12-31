@@ -6,8 +6,11 @@ command names, also of one that the command makes, and of each file whose name s
 (`grep -r`, the Grep tool), and reads a row below them (`sanitize.TextTable`). Nothing of these lines is shown.
 Of a VCF, BCF, SAM, BAM or CRAM file it reads the sample names in the header (`samplenames`).
 
-Not covered: a file that a program opens without the command naming it, rows whose
-columns the command changes (`awk '{print $1, $4}'`), and a table with only spaces between its columns
+A command may also print the cells in another way (`awk '{print $1, $4}'`, `cut`, `echo "row: $l"`). So for a
+shell command and `phiward run`, the values in the table's columns of MRNs, names and birth dates count as those of
+the user's own list do (`sanitize.TextTable._values`), for this command only and in memory.
+
+Not covered: a file that a program opens without the command naming it, and what is past `WHOLE`
 (`configuration.md`, "rows-without-header")."""
 
 import bisect
@@ -29,6 +32,7 @@ from phiward import samplenames
 
 LINES = 10  # a header stands in the first lines of a file (a title or comments may be above it)
 SIZE = 1 << 16  # bytes read of a file
+WHOLE = 1 << 25  # bytes read of all files, for the values in their columns; of one, half of what is left
 SECONDS = 2.0  # the longest that phiward looks for files before a command starts
 PATTERNS = 1.0  # and of these, for the files that its patterns name (`*.csv`)
 _FOLDERS, _AGAIN, _LATER = 20, 50, 2000  # folders that a path may start from, files looked at again, words that name none yet
@@ -62,12 +66,17 @@ def words(command: str) -> List[str]:
 
 class Files:
     """The first lines of the files that `words`, each a path as `cwd` sees it, name. `env`: the variables of
-    the command; `hidden`: folders that the command cannot read, so nothing in them is looked at."""
+    the command; `hidden`: folders that the command cannot read, so nothing in them is looked at; `values`:
+    whether the values in the files' columns count as well."""
 
+    failed = False  # `TextTable._from_files` ended with an error: no line is shown any more
     lists = False  # each line of the output starts with a sample's name (`Read`)
 
     def __init__(self, words: Iterable[str], cwd: str, env: Optional[Dict[str, str]] = None,
-                 hidden: Sequence[str] = ()):
+                 hidden: Sequence[str] = (), values: bool = False):
+        self.texts: List[bytes] = []  # with `values`: all of each file, for `TextTable` to take
+        self.columns: Dict[str, Tuple[str, List[Dict[int, str]]]] = {}  # of a header line: what splits it, its labels
+        self.left = WHOLE if values else 0  # bytes to read still
         self.heads: List[List[str]] = []  # of each file read since `TextTable` last took them
         self.known: Dict[Any, List[Any]] = {}  # the headers found in them (`TextTable._from_files`),
         self.alone: Dict[Any, None] = {}  # those of files with one column,
@@ -234,6 +243,18 @@ class Files:
         there = stat.S_ISREG(st.st_mode) and not getattr(st, "st_flags", 0) & _ELSEWHERE
         return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns) if there else None
 
+    @staticmethod
+    def _some(src: Any, most: int) -> bytes:
+        """The next `most` bytes; of a damaged compressed file, those before the damage."""
+        out, left = [], most
+        try:
+            while left and (part := src.read1(left)):
+                out.append(part)
+                left -= len(part)
+        except (OSError, EOFError, zlib.error):
+            pass
+        return b"".join(out)
+
     def _read(self, path: str) -> None:
         if path in self._seen:
             return
@@ -246,8 +267,12 @@ class Files:
                 zipped = fh.read(2) == b"\x1f\x8b"  # a BAM file too
                 fh.seek(0)
                 src: Any = gzip.GzipFile(fileobj=fh) if zipped else fh
-                data = src.read(SIZE)
+                data = self._some(src, SIZE)
                 samples = samplenames.read(data, src)
+                if samples is None and self.left > 0 and b"\0" not in data:
+                    # half of what is left at most: a large file leaves some for the next ones
+                    self.texts.append(data + self._some(src, self.left // 2 if len(data) == SIZE else 0))
+                    self.left -= len(self.texts[-1])
         except (OSError, EOFError, ValueError, zlib.error):
             return  # what cannot be read here has no header to add
         if samples is not None:
@@ -266,6 +291,7 @@ class Read(Files):
 
     def __init__(self, heads: List[List[str]], words: Iterable[str] = ()):
         self.heads, self.known, self.alone, self.told = heads, {}, {}, set()
+        self.texts, self.columns = [], {}
         said = list(words)
         self.changed = not _CHANGES.isdisjoint(said)
         self.samples = samplenames.Names()

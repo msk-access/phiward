@@ -47,11 +47,13 @@ usage:
 import bisect
 import csv
 import fnmatch
+import io
 import itertools
 import os
 import re
 import sys
 import time
+import unicodedata
 from typing import (Any, BinaryIO, Dict, Iterable, Iterator, List, NamedTuple, Optional, Pattern, Sequence,
                     Set, TextIO, Tuple, Union)
 
@@ -103,6 +105,22 @@ _PACK_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 Rule = Tuple["Pattern[str]", str]
 PART = "masked_part"  # a rule's group of this name is replaced alone: the label before it stays
+
+
+_FAR = re.compile(r"[^\x00-\xff]+")  # past the letters of Western Europe
+
+
+def _latin(text: str) -> str:
+    """`text` with each letter past those of Western Europe as `A` or `a`, one for one: how the CLINICAL rules read a
+    name (`Kovač`, `Łukasz`). In a script with no capitals, the first letter of a word counts as one."""
+    def plain(m: "re.Match[str]") -> str:
+        out, within = [], text[max(m.start() - 1, 0):m.start()].isalpha()
+        for c in m.group():
+            letter = c.isalpha() or within and unicodedata.category(c)[0] == "M"  # a vowel sign, an accent
+            out.append(c if not letter else "A" if c.isupper() or not within and not c.islower() else "a")
+            within = letter
+        return "".join(out)
+    return text if text.isascii() else _FAR.sub(plain, text)
 
 
 def _span(m: "re.Match[str]") -> Tuple[int, int]:
@@ -512,7 +530,8 @@ class Sanitizer:
         found += [(s, e, r, -1 if r == nameindex.ENTRY else _LISTED)
                   for s, e, r in self.index.spans(folded)]
         dashed = folded.replace("_", "-") if self.user_rules and "_" in folded else folded
-        if folded == line == dashed and not found and (self.entries is None
+        named = _latin(folded) if self.clinical_rules else folded
+        if folded == line == dashed == named and not found and (self.entries is None
                                                        or not self.entries.other(folded)):
             return out
         found += [] if self.entries is None else [(s, e, "<ENTRY>", -1)
@@ -525,6 +544,9 @@ class Sanitizer:
         if dashed != folded:
             found += [(*_span(m), repl, len(rules)) for rx, repl in self.user_rules
                       for m in rx.finditer(dashed)]
+        if named != folded:
+            found += [(*_span(m), repl, len(rules)) for rx, repl in self.clinical_rules
+                      for m in rx.finditer(named)]
         if self.re_names is not None:
             found += [(m.start(), m.end(), "<NAME>", len(rules))
                       for m in self.re_names.finditer(folded) if m.end() > m.start()]
@@ -743,6 +765,39 @@ def _csv_cells(line: str, sep: str = ",") -> List[str]:
         return []
 
 
+def _rows(lines: Iterable[str], sep: str, n: int) -> Iterator[List[str]]:
+    """The cells of each row of a table with `n` columns; `sep`: what stands between them ("" for one column). A
+    cell in quotes may go on over many lines; each of them is read as a row of its own as well, as a quote may
+    just be left open (`5"` for inches)."""
+    if not sep:
+        yield from ([line.strip(' "')] for line in lines)
+        return
+
+    def fit(row: List[str]) -> List[str]:
+        # one cell more: the names that R gives its rows; fewer: as `TextTable._cells`
+        fits = len(row) in (n, n + 1) or sep == "\t" and 1 < len(row) < n
+        return [c.strip(' "') for c in row[max(len(row) - n, 0):]] if fits else []
+
+    def taken() -> Iterator[str]:
+        for line in lines:
+            read.append(line)
+            yield line + "\n"
+
+    read: List[str] = []  # the lines of this row
+    rows = csv.reader(taken(), delimiter=sep, skipinitialspace=True)
+    while True:
+        try:
+            row = next(rows, None)
+        except csv.Error:  # a cell past csv's own limit: a quote left open
+            row = []
+        if row is None:
+            return
+        yield fit(row) or fit(read[0].split(sep))
+        for line in read if len(read) > 1 else ():
+            yield fit(_csv_cells(line, sep)) or fit(line.split(sep))
+        read.clear()
+
+
 # how a table's cells are told apart in text: tabs, commas, `|` (psql, Markdown; polars and
 # sqlite3 draw theirs), `&` (LaTeX), and two spaces or more (`column -t`)
 _TEXT_CELLS = tuple(map(re.compile, (
@@ -806,6 +861,9 @@ _END = 1 << 30  # past the end of any line
 _WORD_START = re.compile(r"(?<![^\W_])(?=\S)")
 # made-up values: a header is a clinical label when a clinical rule masks one of them after it
 _PROBES = ("99900012", "Jane Example", "Example", "1950-01-02", "2125550143", "900123456", "s99-12")
+# what a column holds, by the first of _PROBES that its label masks
+_COLUMN_KINDS = {1: nameindex.NAME, 2: nameindex.NAME, 0: nameindex.MRN, 3: nameindex.BIRTH, 5: "<SSNID>", 4: "<PHONENO>"}
+VALUES = 2.0  # seconds of the processor's time for the values of the tables that a command names
 _MOST = 1000  # of what is kept of one line: labels, columns
 
 
@@ -968,7 +1026,13 @@ class TextTable:
         """Take in the headers of the files looked at since the last line, also of the one in `prefix`."""
         if prefix:
             files.before(prefix)
+        if files.failed:
+            raise ValueError("a table that the command names was not read to its end")
+        if not files.heads and not files.texts:
+            return
+        files.failed = True  # until all is taken in
         heads, files.heads = files.heads, []
+        texts, files.texts = files.texts, []
         until = time.monotonic() + 0.5
         for found in heads:
             if len(files.known) >= 200 or time.monotonic() > until:
@@ -984,6 +1048,15 @@ class TextTable:
                         x not in _MISSING and self._whole(place.label, x) for x in lines[first + 1:]):
                     files.alone[place._replace(how="alone")] = None
                     files.told.add(found[first])
+                    files.columns[found[first]] = "", [dict.fromkeys(self._kinds(place.label), place.label)]
+            if first < len(lines) - 1 and found[first] not in files.columns:
+                # spaces between the cells, as R's write.table has it: its first row has a value below each label
+                names, row = (_csv_cells(x, " ") for x in found[first:first + 2])
+                kinds = [dict.fromkeys(self._kinds(n), n) for n in names]
+                if any(kinds) and len(row) - len(names) in (0, 1) and all(
+                        self._whole(n, c) for n, k, c in zip(names, kinds, row[len(row) - len(names):]) if k):
+                    files.told.add(found[first])
+                    files.columns[found[first]] = " ", kinds
             if not any(re.search(r"[\t,|&]|  ", x) for x in found):
                 continue  # no table
             for i, line in enumerate(lines[:-1]):
@@ -992,13 +1065,50 @@ class TextTable:
                 head._header(line)
                 n = len(head.names)
                 # its first row may have a line break in a cell, or stand below a comment
-                if n and (self._cells(head.cells, n, lines[i + 1]) or any(
+                if n and (self._cells(head.cells, n, lines[i + 1]) or lines[i + 1].count('"') % 2 or any(
                         len(head.cells.findall(x)) == n for x in lines[i + 2:])):
                     files.told.add(found[i])
+                    files.columns[found[i]] = "\t,|&"[_TEXT_CELLS.index(head.cells)], head.names
                     for cells in _TEXT_CELLS if files.changed else (head.cells,):
                         same = files.known.setdefault((cells, n, cells is not head.cells), [])
                         if head.names not in same and len(same) < 20:
                             same.append(head.names)
+
+        until = time.thread_time() + VALUES
+        for data in sorted(texts, key=len) if files.columns else ():
+            self._values(files, data, until)
+        files.failed = False
+
+    def _values(self, files: "tablefiles.Files", data: bytes, until: float) -> None:
+        """Take in what stands in the clinical columns of a table: the rules of the user's own list
+        (`nameindex`) then find it wherever the command prints it. `until`: of this thread's processor time."""
+        lines = (x.rstrip("\n") for x in io.TextIOWrapper(io.BytesIO(data), "utf-8-sig", "replace"))
+        top = list(itertools.islice(lines, tablefiles.LINES))
+        first = next((i for i, x in enumerate(top) if x in files.columns), None)
+        if first is None:
+            return
+        heads = [files.columns[x] for x in top if x in files.columns]
+        sep, labels = max(heads, key=lambda h: len(h[1]))
+        told: List[Dict[str, str]] = [{} for _ in labels]  # of each column: what it holds, and the label that says so
+        for _sep, names in heads:  # there may be two header lines
+            for has, kinds in zip(told, names if len(names) == len(labels) else ()):
+                has.update([(what, kinds[p]) for p, what in _COLUMN_KINDS.items() if p in kinds][:1])
+        index, seen = self.san.index, [set() for _ in labels]  # type: Tuple[nameindex.Index, List[Set[str]]]
+        for i, row in enumerate(_rows(itertools.chain(top[first + 1:], lines), sep, len(labels))):
+            if not i % 100 and time.thread_time() > until:
+                break
+            for cell, has, had in zip(row, told, seen):
+                if cell in had:
+                    continue
+                if len(had) < 50_000:
+                    had.add(cell)
+                for what, name in has.items():
+                    if what != nameindex.NAME:
+                        index.add_bare(cell, what)
+                    elif any(self._told(name, cell)):  # not `Deceased`
+                        index.add_name(cell)
+                if not has:
+                    index.add_other(cell)
 
     @staticmethod
     def parts(text: str) -> Tuple[str, int, str]:
@@ -1137,7 +1247,7 @@ class TextTable:
         name = _label(name)
         at = len(name) + 2
         for k, (rx, repl) in enumerate(self.san.clinical_rules):
-            for m in rx.finditer(f"{name}: {cell}"):
+            for m in rx.finditer(f"{name}: {_latin(cell)}"):
                 s, e = _span(m)
                 if e > at:
                     yield max(s - at, 0), e - at, repl, _LISTED + 1 + k
@@ -1314,6 +1424,8 @@ class Lines:
     def feed(self, text: str, tag: Any = None) -> List[Tuple[Any, str, str]]:
         """(tag, line, line as shown) of each line that need not wait any more."""
         try:
+            if self.text.files:
+                self.text._from_files(self.text.files, "")
             whole, at, _norm = self.text.parts(text)
             places = self.text.san.index.places(whole, at)
         except Exception:  # noqa: BLE001 - `line` withholds what cannot be read
@@ -1802,6 +1914,12 @@ CLINICAL_CASES = [  # the always-on "clinical" rules, with pack "genomics": a la
     ('patient_name = "Jane Q. O\'Example"', 'patient_name = "<NAME>"'),
     ("last_name=McExample first_name=Jane", "last_name=<NAME> first_name=<NAME>"),
     ("PatientName: EXAMPLE^JANE", "PatientName: <NAME>"),
+    # letters of other languages, and scripts with no capitals
+    ("last_name=Exampleč first_name=Łukasz", "last_name=<NAME> first_name=<NAME>"),
+    ("Patient: Jane Nguyễn-Šamplé came", "Patient: <NAME> came"),
+    ("Patient: Иванов Пётр. last_name: 李伟", "Patient: <NAME>. last_name: <NAME>"),
+    ("last_name=सुनीता first_name=สมชาย", "last_name=<NAME> first_name=<NAME>"),
+    ("last_name: štring, gene = ΔF508", "last_name: štring, gene = ΔF508"),
     ("DOB: 1950-01-02, died 1/2/50", "DOB: <DATE>, died <DATE>"),
     ("visit_date=19500102 admitted on 2 Jan 1950", "visit_date=<DATE> admitted on <DATE>"),
     ('"birth_date": "January 2, 1950"', '"birth_date": "<DATE>"'),

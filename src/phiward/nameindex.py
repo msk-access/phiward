@@ -62,7 +62,7 @@ _KEYED = re.compile(r"\W{0,4}[A-Za-z_]+[\"']? ?[=:]\W{0,3}")
 _BETWEEN = re.compile(r"(?:[\s'\"’,;:|()\[\]\d.\-_^/&]|(?<![^\W_])[A-Z](?![^\W_])){1,24}")
 # a number as a program prints it: `99900012`, `99900012.0`, `99900012L`, `9.9900012e+07`, `999-00012`; no
 # part of a decimal number or of a hash
-_NUMBER = re.compile(r"(?<![^\W_])(?<!\d\.)(?:\d\.\d{4,}e\+0?\d|\d[\d\-]{4,18}\d)(?!\.\d*[1-9])(?=L\b|[\W_]|$)", re.I)
+_NUMBER = re.compile(r"(?<![^\W_])(?<!\d\.)(?:\d\.\d{4,}e\+0?\d|\d[\d\-]{3,18}\d)(?!\.\d*[1-9])(?=L\b|[\W_]|$)", re.I)
 _POSITION = re.compile(r"(?<![^\W_])chr(?:\d{1,2}|[xymt]{1,2})[:\t ]+(?:\d+[\-\t ]+)?$", re.I)
 _MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 _MONTH = rf"({'|'.join(_MONTHS)})[a-z]{{0,6}}\.?"
@@ -159,19 +159,19 @@ def _header(cells: List[str]) -> Optional[List[Tuple[str, bool, str]]]:
             for h, c, b in zip(holds, cells, bare)]
 
 
-def _bare(cell: str, kind: Optional[str]) -> Tuple[str, Set[str]]:
+def _bare(cell: str, kind: Optional[str], least: int = 6) -> Tuple[str, Set[str]]:
     """What a cell that is one number or one full date is looked up as: (MRN or BIRTH, forms).
-    `kind`: what its column holds, None when no header says it."""
+    `kind`: what its column holds, None when no header says it; `least`: the digits a number has at least."""
     if kind == BIRTH:  # with any time: `1950-01-02T05:00:00Z` is a midnight elsewhere
         cell = re.sub(r"(?<=\d)[T ]\d\d?:\d\d.*", "", cell)
-    day = next(_days(cell), (0, 0, set()))
-    if kind != MRN and day[2] and not re.sub(rf"[T ](?:{_MIDNIGHT}).*", "", cell[:day[0]] + cell[day[1]:],
+    day = next(_days(cell) if kind != MRN else iter(()), (0, 0, set()))
+    if day[2] and not re.sub(rf"[T ](?:{_MIDNIGHT}).*", "", cell[:day[0]] + cell[day[1]:],
                                              flags=re.I).strip():
         return (BIRTH, {"@" + d for d in day[2]}) if kind != "" else ("", set())
     digits = re.sub(r"\.0+$|-", "", cell)
-    if kind in (MRN, None) and digits.isascii() and digits.isdigit() and 6 <= len(digits) <= 12:
+    if kind in (MRN, None) and digits.isascii() and digits.isdigit() and least <= len(digits) <= 12:
         # a table library drops the leading zeros
-        return MRN, {"#" + d for d in (digits, digits.lstrip("0")) if len(d) >= 6}
+        return MRN, {"#" + d for d in (digits, digits.lstrip("0")) if len(d) >= least}
     return "", set()
 
 
@@ -292,6 +292,9 @@ class Index:
         self.salt = salt or secrets.token_bytes(16)
         self.cut = cut  # not all names under the roots were read
         self.singles = False  # whether `spans` finds the single words too
+        self.words: Set[str] = set()  # those in the columns of the tables that a command names (`add_name`),
+        self.other: Set[str] = set()  # and those in their other columns
+        self.alone: Set[str] = set()  # of `other`, each that is all of a cell (`White`, a race)
         self.kinds: Dict[str, str] = {}  # digest -> placeholder
         self.held: Tuple[int, Set[str]] = (0, set())  # how many digests, and their kinds (`_has`)
 
@@ -318,6 +321,22 @@ class Index:
             self.add(forms, kind)
         return found[SINGLE]
 
+    def add_name(self, cell: str) -> None:
+        """Add the names in a cell of a table that a command names."""
+        parts = _single(cell, set())
+        self.add(parts, PART)
+        self.words.update(p[1:] for p in parts)
+
+    def add_bare(self, cell: str, kind: str) -> None:
+        """Add the number or the date (BIRTH) that such a cell is; `kind`: its placeholder."""
+        self.add(_bare(cell, BIRTH if kind == BIRTH else MRN, 5)[1], kind)
+
+    def add_other(self, cell: str) -> None:
+        """Take in the words of a cell that holds no name."""
+        words = [w.casefold() for w in _LETTERS.findall(cell)]
+        self.other.update(words)
+        self.alone.update(words if len(words) == 1 else ())
+
     def _has(self, kind: str) -> bool:
         if self.held[0] != len(self.kinds):
             self.held = len(self.kinds), set(self.kinds.values())
@@ -325,7 +344,7 @@ class Index:
 
     def _bare(self, line: str) -> Iterator[Tuple[int, int, str]]:
         """The numbers and the birth dates of a list in `line`; no position (`chr7:55249071`)."""
-        for m in _NUMBER.finditer(line) if self._has(MRN) else ():
+        for m in _NUMBER.finditer(line) if any(map(self._has, (MRN, "<PHONENO>", "<SSNID>"))) else ():
             if _POSITION.search(line, max(0, m.start() - 40), m.start()):
                 continue
             text, s = m.group(), m.start()
@@ -333,18 +352,19 @@ class Index:
                 whole = str(round(float(text)))
             else:
                 whole = text.replace("-", "")
-            if self._digest("#" + whole) in self.kinds:
-                yield s, m.end(), MRN
+            kind = self.kinds.get(self._digest("#" + whole))
+            if kind:
+                yield s, m.end(), kind
             elif "-" in text:
-                yield from ((s + n.start(), s + n.end(), MRN) for n in re.finditer(r"\d+", text)
-                            if self._digest("#" + n.group()) in self.kinds)
+                yield from ((s + n.start(), s + n.end(), self.kinds[self._digest("#" + n.group())])
+                            for n in re.finditer(r"\d+", text) if self._digest("#" + n.group()) in self.kinds)
         for s, e, days in _days(line) if self._has(BIRTH) else ():
             if any(self._digest("@" + d) in self.kinds for d in days):
                 yield s, e, BIRTH
 
     def _people(self, line: str) -> List[Tuple[int, int]]:
-        """Where a first or a last name of a list stands in `line`, with a capital letter."""
-        return [m.span() for m in _NAMED.finditer(line) if m.group()[0].isupper()
+        """Where a first or a last name of a list stands in `line`, with a capital letter (or in a script without)."""
+        return [m.span() for m in _NAMED.finditer(line) if not m.group()[0].islower()
                 and self._digest("+" + m.group(1).casefold()) in self.kinds] if self._has(PART) else []
 
     def one(self, a: str, b: str) -> bool:
@@ -374,20 +394,29 @@ class Index:
         return [p for p in set.intersection(*(set(places) for _line, places in near))
                 if p[0] in "\t,|" or len({line[slice(*places[p])] for line, places in near}) > 1]
 
-    def _together(self, line: str) -> Iterator[Tuple[int, int, str]]:
+    def _together(self, line: str, bare: List[Tuple[int, int, str]]) -> Iterator[Tuple[int, int, str]]:
         """The first and last names of a list that stand side by side: two or more, with marks only
-        between them, or those of one person with a key between them. One alone may be an ordinary word
-        (`Grace period`)."""
-        names = self._people(line)
-        pairs = [_BETWEEN.fullmatch(line, a[1], b[0]) or _KEYED.fullmatch(line, a[1], b[0])
+        between them, or those of one person with a key between them; and one beside a number or a date of the
+        list (`bare`). One alone may be an ordinary word (`Grace period`), but not on a line that holds only
+        words of a table that the command names, when it is no cell of another column (`alone`)."""
+        people = self._people(line)
+        if not people:
+            return
+        # a letter alone is an initial, or the start of `O'Example`
+        said = {w.casefold() for w in _LETTERS.findall(line) if len(w) > 1} if self.words else set()
+        row = bool(said) and all(w in self.words or w in self.other for w in said)
+        names = sorted({*people, *((s, e) for s, e, _r in bare)})
+        pairs = [a[1] == b[0] or _BETWEEN.fullmatch(line, a[1], b[0]) or _KEYED.fullmatch(line, a[1], b[0])
                  and self.one(line[slice(*a)], line[slice(*b)]) for a, b in zip(names, names[1:])]
         for (s, e), before, after in zip(names, [None, *pairs], [*pairs, None]):
-            if before or after:
+            if (s, e) in people and (before or after or row and self.alone.isdisjoint(
+                    w.casefold() for w in _LETTERS.findall(line[s:e]))):
                 yield s, e, NAME
 
     def spans(self, line: str) -> List[Tuple[int, int, str]]:
         """(start, end, placeholder) of what a list or a root names in `line`."""
-        return self._names(line) + [*self._bare(line), *self._together(line)] if self.kinds else []
+        bare = [*self._bare(line)] if self.kinds else []
+        return self._names(line) + bare + [*self._together(line, bare)] if self.kinds else []
 
     def _names(self, line: str) -> List[Tuple[int, int, str]]:
         """(start, end, placeholder) of each name in `line`, the longest at each word."""
