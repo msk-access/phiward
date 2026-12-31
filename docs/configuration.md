@@ -144,9 +144,11 @@ In text mode (without `--table`) the `genomics` pack masks positions and long nu
 (`<LOCUS>`, `<NUM>`, for example any run of 5 or more digits, also next to a comma). A run
 joined to other digits by a dot keeps its digits, as in a decimal (`12345.678`, but also
 `1234567.7654321`). A number grouped by commas is masked from a million up (`12,345,678`),
-unless a comma touches either end (`1,234,567,`). A smaller one keeps its digits (`123,456`). So does a number grouped by a dot, a space, an
-apostrophe or an underscore (`1.234.567`, `1 234 567`, `1'234'567`, `1_234_567`). If your data
-writes numbers that way, add a `[sanitize] patterns` rule for them. `phiward run --table` reads
+unless a comma touches either end (`1,234,567,`). A smaller one keeps its digits (`123,456`). So
+does a number grouped by a dot, a space, an apostrophe or an underscore (`1.234.567`, `1 234 567`,
+`1'234'567`, `1_234_567`). Eight digits in the groups an MRN is written in are masked
+(`12.345.678`, `9990 0012`, `999-00012`), and so is `99900012.0`. If your data writes numbers in
+other groups, add a `[sanitize] patterns` rule for them. `phiward run --table` reads
 CSV or TSV output by column instead, one table per output. The header is the first non-empty
 line, when it has 2 or more fields split by tabs (else by commas), each with a letter or `_`
 first (after an optional `#`), no quote, no run of 3
@@ -213,13 +215,15 @@ listed in the
   sentence, a log line or a traceback is still sent: put `MRN` before it and it is stopped. In
   the gateway's output every number of five or more digits is masked with or without this key.
 - **`names_from`** (list of files). Two kinds of line, and one file may hold both:
-  - **A plain list:** a person or an ID on each line, or tab-separated cells with no `/`
-    (`99900012`, a tab, `Jane Q. Example`). A person's name is masked as `<NAME>` in any letter
+  - **A plain list:** a person or an ID on each line, or in the cells of a tab-separated or CSV
+    file, with no path on the line (`99900012`, a tab, `Jane Q. Example`). A person's name is masked as `<NAME>` in any letter
     case, in both orders and with other separators or none: `Example, Jane`, `EXAMPLE^JANE`,
-    `jane_example`. First and last name may be in two cells. A single name of 4 or more letters
+    `jane_example`; as one word of fewer than 7 letters only in mixed case (`MaLe`, not `male`).
+    First and last name may be in two cells. A single name of 4 or more letters
     alone on a line is masked in output, but does not stop a prompt. An ID counts when it has a
-    letter and 8 characters, or 6 with three digits. Cells of a header line (`patient_name`,
-    `mrn`) and bare numbers are left out.
+    letter and 8 characters, or 6 with three digits. When the first line is a header (`mrn`,
+    `patient_name`) with a column for people's names, only such columns and those of IDs are read.
+    Bare numbers are left out.
   - **An index file's line:** in each tab-separated field that holds a `/`, every path part of 4
     or more characters, the part before its first dot, and its `-`/`_`/`.` pieces are masked as
     `<NAME>` (never a stop word or a bare number).
@@ -302,23 +306,27 @@ itself gives away, in the gateway's output and in the prompt check:
 
 | It masks | Examples (made up) | Shown as |
 |---|---|---|
-| an MRN after its label | `MRN: 99900012`, `mrn 999-00012` | `MRN: <MRNID>` |
-| a name in a name field | `Patient: Jane Example`, `last_name=Example`, `EXAMPLE^JANE` | `Patient: <NAME>` |
+| an MRN (5 to 12 digits; 7 or more after `MR#`) after its label | `MRN: 99900012`, `df["mrn"] == "99900012"`, `MR# 99900012` | `MRN: <MRNID>` |
+| a name in a name field | `Patient: Jane Example`, `last_name=EXAMPLE`, `pt name: Jane Example`, `EXAMPLE^JANE` | `Patient: <NAME>` |
 | a date after what it is the date of (birth, death, visit, admission, discharge) | `DOB: 1950-01-02`, `admitted on 2 Jan 1950` | `DOB: <DATE>` |
-| a phone number | `(212) 555-0143`, `phone: 2125550143` | `<PHONENO>` |
+| a phone number | `(212) 555-0143`, `+1 212 555 0143`, `phone: 2125550143` | `<PHONENO>` |
 | an e-mail address | `jane@example.org` | `<EMAILADDR>` |
-| a pathology accession number | `S99-00012` | `<ACCESSIONID>` |
-| an SSN | `123-45-6789` | `<SSNID>` |
+| a pathology accession number | `S99-00012`, `SP-99-00012`, `acc# s99-12` | `<ACCESSIONID>` |
+| an SSN | `123-45-6789`, `SSN: 123 45 6789` | `<SSNID>` |
 
 A column header counts as the label of the cells below it: `1950-01-02` under `dob` is masked as
 `dob: 1950-01-02` is. This holds for tables split by tabs, commas, `|` or runs of spaces, and for
-the tables that pandas, polars, R, psql, sqlite3 and `column -t` print; also for one record with a
-label and a value on each line (`df.iloc[0]`). It also holds without `--table`. A count such as `41`
-under `n_patients` stays. Not read: one column alone (`print(df["dob"])`), `df.values`, R's
-`str()`.
+the tables that pandas, polars, R, psql, sqlite3 and `column -t` print, also as `grep -n` shows them.
+It holds for a label and its values on one line too (`df.iloc[0]`, `df.T`). The same value again in
+the row, in a file name, is masked with it. It also holds without `--table`. A count such as `41`
+under `n_patients` stays. Not read: one column alone (`print(df["dob"])`), `df.values`, the second
+level of a pandas index; in R, `str()`, `table()`, row names and a table set left (`right = FALSE`,
+`as.matrix`).
 
 It does not mask a name in free text, a name written in small letters, a date with no such label
-(turn on `dates`), or ten digits in a row with no label in a prompt. It says nothing about your
+(turn on `dates`), an accession number in small letters with no label, or, in a prompt, ten digits in a row or
+with spaces only (`212 555 0143`) that have no label. Your own `patterns` and the other packs are
+applied first, so what they mask shows their placeholder. It says nothing about your
 site's subject or sample IDs, so `doctor` still asks for a rule for those. The project scan and
 the pre-commit hook do not use it: source code is full of e-mail addresses and made-up rows.
 
@@ -341,8 +349,8 @@ whether the sanitizer would change it; if so, the prompt is not sent. Seven grou
   `raw_data`, `run2` and a name in small letters (`jane_example`) are sent.
 
 The last two are looked up in a list made when the session starts, so a file that arrives later
-is not in it. On folders too large to list in 3 seconds the list is cut, and the start of the
-session says so.
+is not in it. The start of the session says when not all names could be read: a root that is not
+there or cannot be read, or folders that take more than 3 seconds to list.
 
 What does not count: other names of files and folders under the roots, those on another machine
 (`[remote] roots`), a repo config's packs (`patterns` and pack files are user config only anyway),
@@ -684,7 +692,11 @@ shell lines of a custom command, and a `!` command that you type.
 - **Your own prefix stays:** if you set `CLAUDE_CODE_SHELL_PREFIX` yourself, `install` leaves it and
   `doctor` warns that nothing is masked.
 
-The Read, Edit and Grep tools do not go through it, nor do MCP tools
+**What the Grep and Glob tools and MCP servers give back** is masked by the same rules, by phiward's hook
+(`PostToolUse`). It covers tables, JSON (a text inside it too) and resources of an MCP server. When the hook cannot check
+a reply, a note takes its place.
+
+What the Read and Edit tools give back is not masked, nor is an MCP reply that is an error
 ([threat-model.md](threat-model.md#known-shell-output)).
 
 ### `[no_phi]`

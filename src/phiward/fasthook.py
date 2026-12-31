@@ -3,7 +3,7 @@
 Under `launch` the kernel decides about every file the tool touches, so the hook only has to
 turn an attempt at a protected path into a helpful refusal (use the gateway) before the tool
 wastes a turn on a kernel error. It loads only `json`, `os` and the gateway's command parser
-(to allow a whole `phiward run|copy` call): the protected paths come from
+(to allow a whole `phiward run|copy` call) and, after a call, `replymask`: the protected paths come from
 `PHIWARD_HOOK_ROOTS`, which `launch` sets in the tool's environment. Allow is
 silence; deny is exit 2 with one short line. A payload it cannot read is allowed: the kernel is
 the boundary here, and this layer must never stop work by mistake.
@@ -67,6 +67,9 @@ def main() -> int:
         return 0
     if not isinstance(payload, dict):
         return 0
+    if payload.get("hook_event_name") == "PostToolUse":
+        from phiward import replymask
+        return replymask.answer(payload, sys.stdout)
     if payload.get("hook_event_name", "PreToolUse") != "PreToolUse":
         # the words of core.REWIRE_STEP (this file loads no phiward code)
         sys.stderr.write("phiward: this hook is a PreToolUse hook; this event is refused: ask "

@@ -45,7 +45,17 @@ def ask(home, text, cwd=None):
 
 LISTS = ["Jane Example\nOmar Sampleton\n", "Example, Jane Q.\nSampleton, Omar\n",
          "mrn\tpatient_name\n99900012\tJane Q. Example\n99912345\tOmar Sampleton\n",
-         "Last Name\tFirst Name\nExample\tJane\nSampleton\tOmar\n"]
+         "Last Name\tFirst Name\nExample\tJane\nSampleton\tOmar\n",
+         "mrn,patient_name\n99900012,Jane Example\n99912345,\"Sampleton, Omar\"\n",
+         "mrn,last_name,first_name\n99900012,Example,Jane\n99912345,Sampleton,Omar\n",
+         "99900012 Jane Example\n99912345, Omar Sampleton\n",
+         "patient\tdiagnosis\nJane Example\tHas An\nOmar Sampleton\tPatient\n",
+         # a `/` that is no path, a header in one word, words and panels in other columns
+         "99900012,Jane Example,01/02/1950\n99912345,Omar Sampleton,N/A\n",
+         "patient_name\tstage\nJane Example\tI/II\nOmar Sampleton\tII\n",
+         "PatientID,PatientName,Diagnosis\n1,Jane Example,Has An\n2,Omar Sampleton,Lung Cancer\n",
+         "MRN,PatientName,Site Name\n99900012,Jane Example,North Clinic\n99912345,Omar Sampleton,\n",
+         "Study ID,Full Name,Cancer Type,Panel\nA1,Jane Example,Lung Cancer,IMPACT468\nA2,Omar Sampleton,,\n"]
 SPELLED = ["Jane Example", "Example, Jane", "EXAMPLE^JANE", "jane_example", "JaneExample",
            "Jane Q. Example", "example.jane"]
 
@@ -57,14 +67,34 @@ def test_a_plain_list_of_people_masks_output_and_stops_prompts(home, listed):
         assert san.clean(f"saw {name} today") == "saw <NAME> today", name
         v = ask(home, f"is {name} in the table?")
         assert v.blocked and v.kinds == ("<NAME>",) and "xample" not in v.why, (name, v)
-    for text in ("Jane has an example", "the patient name, the first and last name", "Omar"):
+    assert san.clean('{"text": "seen\\nJane Example\\n"}') == '{"text": "seen\\n<NAME>\\n"}'
+    for text in ("Jane has an example", "the patient name, the first and last name", "Omar",
+                 "a lung cancer cohort", "the cancer type column", "run on IMPACT468 today"):
         assert san.clean(text) == text and not ask(home, text).blocked, text
 
 
+def test_a_short_name_is_found_in_one_word_only_in_mixed_case(home):
+    san = Sanitizer.from_config(cfg_with(home, "Ma Le\nKe Li\nJane Roe\n"))
+    for text in ("sex is male", "Male", "files like this"):
+        assert san.clean(text) == text and not ask(home, text).blocked, text
+    assert san.clean("MaLe.pdf Li_Ke janeroe") == "<NAME>.pdf <NAME> <NAME>"
+
+
 def test_a_plain_list_of_ids_masks_output_and_stops_prompts(home):
-    san = Sanitizer.from_config(cfg_with(home, "KAPPA-77X1\nKAPPA-88X2\n"))
+    san = Sanitizer.from_config(cfg_with(home, "specimen,panel,name\nKAPPA-77X1,HEME400,\n"))
+    assert san.clean("see kappa_77x1, HEME400") == "see <NAME>, HEME400"
+    san = Sanitizer.from_config(cfg_with(home, "KAPPA-77X1\nPATIENT-0001\n"))
+    assert ask(home, "see PATIENT-0001 now").kinds == ("<NAME>",)
     assert san.clean("see kappa_77x1 now") == "see <NAME> now"
     assert ask(home, "see kappa_77x1 now").kinds == ("<NAME>",)
+
+
+@pytest.mark.parametrize("header,line", [
+    ("sample\tpath", "no such file or path"), ("id\tfile", "cannot open file x.txt"),
+    ("Sample ID\tFile Path", "the file path is wrong")])
+def test_the_header_of_an_index_file_is_no_name(home, header, line):
+    san = Sanitizer.from_config(cfg_with(home, f"{header}\n1\t/tmp/ZedStudy9/ZedRun_77/x.bam\n"))
+    assert san.clean(line) == line and not ask(home, line).blocked
 
 
 def test_a_list_with_nothing_to_mask_is_still_refused(home):
@@ -139,18 +169,45 @@ def test_the_session_start_hook_makes_the_index_anew(home):
     assert ask(home, "see PT99A0012").kinds == ("<ENTRY>",)
 
 
-def test_a_list_cut_at_the_time_limit_is_said_at_the_start(home, monkeypatch):
-    (home / "my data" / "PT99A0012").mkdir()
-    cfg = cfg_with(home)
-    index = nameindex.build(cfg, budget=0)
-    assert index.cut
-    monkeypatch.setattr(nameindex, "BUDGET", 0)
+def start(home, monkeypatch):
+    """What the session-start hook says to the person."""
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": str(home / "repo")})))
     out = io.StringIO()
     monkeypatch.setattr(sys, "stdout", out)
     from phiward import session_note
     session_note.main(["claude"])
-    assert nameindex.CUT_NOTE in json.loads(out.getvalue())["systemMessage"]
+    return json.loads(out.getvalue()).get("systemMessage", "")
+
+
+def test_a_list_cut_at_the_time_limit_is_said_at_the_start(home, monkeypatch):
+    for i in range(3000):  # the limit also holds inside one folder
+        (home / "my data" / f"FAKE-PT-{i:04}").touch()
+    cfg = cfg_with(home)
+    assert nameindex.CUT_NOTE not in start(home, monkeypatch)
+    assert nameindex.build(cfg, budget=0.003).cut
+    monkeypatch.setattr(nameindex, "BUDGET", 0)
+    assert nameindex.CUT_NOTE in start(home, monkeypatch)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_root_that_cannot_be_listed_is_said_at_the_start(home, monkeypatch, gone):
+    cfg_with(home)
+    root = home / "my data"
+    root.rmdir() if gone else root.chmod(0)
+    try:
+        assert nameindex.CUT_NOTE in start(home, monkeypatch)
+    finally:
+        gone or root.chmod(0o700)
+
+
+def test_an_index_that_cannot_be_made_anew_is_not_used(home, monkeypatch):
+    cfg_with(home, "Jane Example\n")
+    start(home, monkeypatch)
+    (home / "my data" / "list.txt").write_bytes("Omar Sampleton\nJosé Example\n".encode("latin-1"))
+    start(home, monkeypatch)
+    v = ask(home, "hello")
+    assert v.blocked and "a names file cannot be read" in v.why
 
 
 def test_an_unreadable_index_stops_the_prompt(home):

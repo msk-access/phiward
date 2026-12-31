@@ -76,6 +76,14 @@ def test_a_pattern_with_its_example_passes(tree):
     assert r.summary == "masking check: ok (1 example, 2 roots; 1 of 1 rules tested)"
 
 
+@pytest.mark.parametrize("pattern,example", [
+    (r"MRN:? ?\d{8} => <MRN>", "MRN 99900012"), (r"DOB:? ?\d{4}-\d\d-\d\d => <DOB>", "DOB 1950-01-02"),
+    (r"\b[A-Z]{2}\d{2}-\d{4}[A-Z]\b => <SUBJECT>", "ZZ99-1234A")])
+def test_a_pattern_for_what_a_built_in_rule_also_masks_passes(tree, pattern, example):
+    sanitize_cfg([pattern], [example])
+    assert check(tree).failed == []
+
+
 def test_an_edited_pattern_fails_and_names_the_entry_only(tree):
     sanitize_cfg([EDITED], ["FAKE-PT-0001"])
     r = check(tree)

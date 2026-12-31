@@ -26,7 +26,9 @@ PKG = ROOT / "src" / "phiward"
 SCRIPT = PKG / "data" / "clean-exec.sh"
 AWK = PKG / "data" / "clean-env.awk"
 PLUGIN = ROOT / "plugin"
-EVENTS = {"PreToolUse": "hook", "SessionStart": "session-note", "UserPromptSubmit": "prompt-scan"}
+EVENTS = {"PreToolUse": "hook", "PostToolUse": "hook", "SessionStart": "session-note", "UserPromptSubmit": "prompt-scan"}
+# events where `onFailure: "block"` stops nothing in Claude Code, so no entry claims it
+CANNOT_BLOCK = ("SessionStart", "PostToolUse")
 
 
 def _entries(hooks):
@@ -75,7 +77,7 @@ def test_the_user_wiring_runs_the_script_with_fixed_words(tree):
         assert h["command"] == install.CLEAN_EXEC, h
         assert h["args"] == [sys.executable, "-I", "-m", "phiward", EVENTS[ev], "claude"], h
         assert h["timeout"] == 10
-        assert h.get("onFailure") == (None if ev == "SessionStart" else "block"), h
+        assert h.get("onFailure") == (None if ev in CANNOT_BLOCK else "block"), h
         assert install.hook_python(h, EVENTS[ev]) == sys.executable
 
 
@@ -87,7 +89,7 @@ def test_the_plugin_runs_its_own_script_as_the_command():
         assert h["command"] == "${CLAUDE_PLUGIN_ROOT}/hooks/clean-exec.sh", h
         assert h["args"] == ["phiward", EVENTS[ev], "claude"], h
         assert h["timeout"] == 10
-        assert h.get("onFailure") == (None if ev == "SessionStart" else "block"), h
+        assert h.get("onFailure") == (None if ev in CANNOT_BLOCK else "block"), h
     mcp = json.loads((PLUGIN / ".mcp.json").read_text())
     assert mcp["mcpServers"]["phiward"] == {"command": "phiward", "args": ["mcp"]}
 
@@ -212,7 +214,7 @@ def test_a_script_that_is_not_there_cannot_start_and_the_entry_blocks(tree, tmp_
         gone = [str(tmp_path / "moved" / "clean-exec.sh")] + h["args"]
         with pytest.raises(FileNotFoundError):  # Claude Code: the hook cannot start
             subprocess.run(gone, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-        if ev != "SessionStart":
+        if ev not in CANNOT_BLOCK:
             assert h["onFailure"] == "block"
 
 

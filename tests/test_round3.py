@@ -80,10 +80,10 @@ def test_k1_a_built_in_pack_from_a_repo_is_kept(tree):
 
 
 def test_k1_rule_placeholders_never_exempt_an_entry_name(tree):
-    (tree / "phi" / "MRN99887.txt").write_text("x\n")
-    user_cfg(tree, '[sanitize]\npatterns = ["zzzz => <MRN99887>"]\n')  # even from the user file
+    (tree / "phi" / "FAKEQ99887.txt").write_text("x\n")  # a name no built-in rule masks
+    user_cfg(tree, '[sanitize]\npatterns = ["zzzz => <FAKEQ99887>"]\n')  # even from the user file
     san = Sanitizer.from_config(config.load(str(tree / "repo")), entries=True)
-    assert san.clean("see MRN99887 here") == "see <ENTRY> here"
+    assert san.clean("see FAKEQ99887 here") == "see <ENTRY> here"
 
 
 def test_k1_doctor_lists_what_a_repo_config_may_not_set(tree):

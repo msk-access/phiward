@@ -1,0 +1,85 @@
+"""What the Grep and Glob tools and MCP servers give back, masked before Claude Code sends it.
+
+`install` runs `phiward hook claude` on these replies too (PostToolUse); its answer takes the place of
+the reply (`updatedToolOutput`), in the same shape. The rules are those of the shell's output
+(`sanitize.text_sanitizer`). A text inside a JSON reply is read by its own lines: a tool that returns
+a text gives `{"result": "<the text>"}`. When the reply cannot be checked, a note takes its place.
+
+Not covered, as Claude Code lets no hook change it: a reply that is an error (PostToolUseFailure).
+When the hook itself is stopped or runs out of its time, Claude Code sends the reply as it was: so
+the masking has a shorter time of its own, also inside one long line."""
+
+import json
+import re
+import signal
+from typing import Any, Callable, Dict, TextIO
+
+SECONDS = 7.0  # of the hook's 10
+NOT_SHOWN = ("[phiward: this reply could not be checked for identifiers, so it is not shown. The operator runs "
+             "`phiward doctor` in a terminal.]")
+
+
+_JSON_TEXT = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)+"')  # with an escape in it: without, its line is enough
+
+
+class _Late(BaseException):
+    """The time is over (no `except Exception` on the way holds it)."""
+
+
+def _late(*_a: Any) -> None:
+    raise _Late
+
+
+def _each(value: Any, shown: Callable[[str], str]) -> Any:
+    """`value` with each text in it as `shown` gives it; not what names a shape, nor an image."""
+    if isinstance(value, str):
+        return shown(value)
+    if isinstance(value, list):
+        return [_each(v, shown) for v in value]
+    if isinstance(value, dict) and value.get("type") != "base64":
+        return {k: v if k in ("type", "mode") else _each(v, shown) for k, v in value.items()}
+    return value
+
+
+def _masked(payload: Dict[str, Any]) -> Any:
+    from phiward import config, inventory, sanitize, shellmask
+    san = sanitize.text_sanitizer(config.load(payload["cwd"]))
+
+    def inside(m: "re.Match[str]") -> str:
+        text = json.loads(m.group())
+        new = shown(text)
+        return m.group() if new == text else json.dumps(new, ensure_ascii=False)
+
+    def shown(text: str) -> str:
+        if text.lstrip()[:1] in ("{", "["):
+            try:
+                json.loads(text)
+            except ValueError:
+                pass
+            else:
+                text = _JSON_TEXT.sub(inside, text)
+        table, out = sanitize.TextTable(san), []
+        for line in re.split(r"(?<=\n)", text):
+            body = line.rstrip("\r\n")
+            new = table.line(body) if len(body) <= shellmask.MAX_LINE else sanitize.WITHHELD
+            out.append(line if new in (body, inventory.unfolded(body)) else new + line[len(body):])
+        return "".join(out)
+    return _each(payload["tool_response"], shown)
+
+
+def answer(payload: Dict[str, Any], fout: TextIO) -> int:
+    """The PostToolUse hook: write the masked reply, or nothing when there is nothing to mask."""
+    reply = payload.get("tool_response")
+    signal.signal(signal.SIGALRM, _late)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, SECONDS)
+        try:
+            new = _masked(payload)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+    except (Exception, _Late):  # noqa: BLE001 - fail closed on anything
+        new = _each(reply, lambda _text: NOT_SHOWN)
+    if new != reply:
+        fout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                                      "updatedToolOutput": new}}) + "\n")
+    return 0

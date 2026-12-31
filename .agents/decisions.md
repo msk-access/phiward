@@ -203,6 +203,8 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   The wrapper masks everything but what Claude Code gives `CLAUDE_PROJECT_DIR` to (hooks, servers): the
   other way round, a command without the expected text around it was shown raw. A `[no_phi]` folder is
   masked too: a command there can print another project's file.
+- **The replies of Grep, Glob and MCP tools are masked by a hook** (`replymask`), as nothing can wrap them.
+  Claude Code sends the original when the hook dies, so it has a time limit of its own below Claude Code's.
 - **An identifier in an instruction file holds the session, it does not warn** (`startfiles`):
   Claude Code sends these files with each request and no hook can change them. The answer is made
   when Claude Code reads the files (SessionStart) and kept until it reads them again: a check of

@@ -6,7 +6,9 @@ where there is none), `CLAUDE.local.md` and `.claude/rules` of the project and o
 it, the operator's own, what they import with `@path`, a chosen output style, and the memory
 folder's `MEMORY.md`. The files of these names deeper in the project, and the skills, commands and
 agents of the project and up to the top of its repository, follow when they are used. Measured with
-Claude Code 2.1.327: links to files and folders are followed too.
+Claude Code 2.1.327: links to files and folders are followed too; an `@path` in bold, in a table
+cell or with `#part` is followed, one in code, in quotes or in a comment is not; of the skills only
+`skills/NAME/SKILL.md` is read.
 
 So with an identifier in one, no request may be made. In Mode A the session-start hook checks them
 and keeps the answer for the session in `~/.phiward/held`, and the prompt check holds each prompt.
@@ -33,7 +35,8 @@ KEEP_DAYS = 30
 NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 # folders of `.claude` whose text is sent when it is used
 USED = ("output-styles", "skills", "commands", "agents", "agent-memory")
-_IMPORT = re.compile(r"(?<![\w`@])@((?:~/|\.{0,2}/)?[\w.\-](?:\\ |[^\s`,;:)\]])*)")
+# also in bold or italics; `#part` names a part of the file
+_IMPORT = re.compile(r"(?<![^\W_])(?<![`@])@((?:~/|\.{0,2}/)?[\w.\-](?:\\ |[^\s`,;:)\]#])*)")
 _TOO_LARGE = "too large to check"
 
 
@@ -44,7 +47,12 @@ class Finding(NamedTuple):
 
 
 def _texts(folder: str, until: Optional[float] = None) -> Iterator[str]:
-    """Every Markdown file below `folder`, through links too, each folder once."""
+    """Every Markdown file below `folder`, through links too, each folder once. Of a skill only
+    its SKILL.md: the files beside it are read by a tool, when they are needed."""
+    if os.path.basename(folder) == "skills":
+        if os.path.isdir(folder):
+            yield from (os.path.join(folder, s, "SKILL.md") for s in sorted(os.listdir(folder)))
+        return
     seen: Set[str] = set()
     for d, dirs, files in os.walk(folder, followlinks=True):
         if until is not None and time.monotonic() > until:
@@ -57,14 +65,15 @@ def _texts(folder: str, until: Optional[float] = None) -> Iterator[str]:
         yield from (os.path.join(d, f) for f in sorted(files) if f.endswith(".md"))
 
 
-def _nested(project: str, until: float) -> Iterator[str]:
-    """The instruction files below the project folder, until the time `until`."""
+def _nested(project: str, until: float, roots: Sequence[str]) -> Iterator[str]:
+    """The instruction files below the project folder, not in one of the protected `roots`, until
+    the time `until`."""
     from phiward import wholetool
     for d, dirs, files in os.walk(project):
         if time.monotonic() > until:
             return
         dirs[:] = [x for x in dirs if not claude_settings._skipped(
-            os.path.join(d, x), wholetool.SKIP_TREES)]
+            os.path.join(d, x), wholetool.SKIP_TREES) and os.path.join(d, x) not in roots]
         yield from (os.path.join(d, f) for f in files if f in NAMES)
         if os.path.basename(d) == ".claude":
             for used in ("rules",) + USED:
@@ -90,7 +99,7 @@ def _memory(project: str, conf: str, transcript: str) -> Iterator[str]:
         yield os.path.join(conf, "projects", slug, "memory", "MEMORY.md")
 
 
-def files(project: str, conf: str, memory: Iterable[str] = ()) -> Iterator[str]:
+def files(project: str, conf: str, memory: Iterable[str], roots: Sequence[str]) -> Iterator[str]:
     """The instruction files of a session in `project` with the Claude Code config folder `conf`
     and the `memory` files; some may not exist."""
     project = os.path.realpath(project)
@@ -112,7 +121,7 @@ def files(project: str, conf: str, memory: Iterable[str] = ()) -> Iterator[str]:
     for place in own:
         yield from _texts(place, until)
     if not pathid.inside(pathid.home(), project):  # a session in the home folder: no walk of it
-        yield from _nested(project, time.monotonic() + BUDGET)
+        yield from _nested(project, time.monotonic() + BUDGET, roots)
 
 
 def _read(path: str) -> Optional[str]:
@@ -135,7 +144,7 @@ def check(cfg: config.Config, project: str, conf: str,
     san = sanitize.text_sanitizer(cfg)
     allow = [os.path.realpath(a) for a in cfg.sanitize_scan_allow]
     seen: Set[str] = set()
-    for named in files(project, conf, memory):
+    for named in files(project, conf, memory, [os.path.realpath(r) for r in cfg.all_roots]):
         todo = [(named, 0)]
         while todo:
             path, depth = todo.pop()
@@ -160,7 +169,7 @@ def check(cfg: config.Config, project: str, conf: str,
                     return Finding(path, n, kinds)
                 if depth < IMPORTS:
                     todo += [(os.path.join(os.path.dirname(path), os.path.expanduser(
-                        m.group(1).replace("\\ ", " ").rstrip("."))), depth + 1) for m in _IMPORT.finditer(line)]
+                        m.group(1).replace("\\ ", " ").rstrip(".*_~"))), depth + 1) for m in _IMPORT.finditer(line)]
     return None
 
 

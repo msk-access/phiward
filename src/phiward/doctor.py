@@ -170,6 +170,7 @@ def wiring_state(project: str, home: str) -> Wiring:
     isolated: set = set()  # matchers the user or managed settings run the isolated hook for
     bare_name = False
     managed_only = False
+    replies = False  # the hooks of each level run: one entry is enough
     lv = claude_settings.levels(project, home)
     for level, path, _ in lv:
         data, err = claude_settings.read_settings(path)
@@ -191,6 +192,9 @@ def wiring_state(project: str, home: str) -> Wiring:
             w.problems.append(f"the {level} settings run phiward's hook but not its prompt "
                               "check (a UserPromptSubmit entry): run `(cd ~ && phiward install "
                               "claude --user --write)`")
+        replies = replies or any(isinstance(g, dict) and g.get("matcher") == install.REPLIES and any(
+            isinstance(h, dict) and hook_form(h) for h in g.get("hooks") or [])
+            for g in (data.get("hooks", {}) or {}).get("PostToolUse", []) or [])
         for h in scans:
             if h.get("onFailure") != "block" or h.get("async") or h.get("asyncRewake") \
                     or "if" in h:
@@ -237,6 +241,10 @@ def wiring_state(project: str, home: str) -> Wiring:
             disable = (level, bool(data["disableAllHooks"]))
         if level == "managed" and data.get("allowManagedHooksOnly") is True:
             managed_only = True
+    if wired_levels and not replies:
+        w.problems.append("no settings file runs phiward's hook on the replies of Grep, Glob and MCP tools "
+                          "(a PostToolUse entry), so nothing masks them: run `(cd ~ && phiward install "
+                          "claude --user --write)`")
     read = {p for _l, p, _d in lv}
     for f in claude_settings.project_files(project, home):
         data = claude_settings.read_settings(f)[0] if f not in read else None

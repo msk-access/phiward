@@ -4,12 +4,14 @@ column; every other line is masked as text. Made-up data only (FAKE-PT-0001, num
 such as 1234567 and 9990001)."""
 
 import ast
+import datetime
 import io
 import os
 import random
 import re
 import stat
 import sys
+import time
 import tracemalloc
 from pathlib import Path
 
@@ -696,6 +698,37 @@ CLINICAL_TABLES = [  # (as printed, as shown)
      "site\tlast_name\tfirst_name\tstatus\nNY\t<NAME>\t<NAME>\tDeceased\nLA\t<NAME>\t<NAME>\tAlive\n"),
     ("last_name,n\nExample,2\ndob,n\n1950-01-02,3\nlast_name,n\n",
      "last_name,n\n<NAME>,2\ndob,n\n<DATE>,3\nlast_name,n\n"),
+    # a cell that another rule masks too, beside other clinical columns
+    ("        mrn  patient_name         dob visit_date       phone  n\n"
+     "0  99900012  Jane Example  1950-01-02 2024-01-02  2125550143  3\n",
+     "        mrn  patient_name         dob visit_date       phone  n\n"
+     "0  <NUM>  <NAME>  <DATE> <DATE>  <NUM>  3\n"),
+    ("mrn      99900012\ndob    1950-01-02\n", "mrn      <MRNID>\ndob    <DATE>\n"),
+    ("DOB\t1950-01-02\n", "DOB\t<DATE>\n"),
+    # the value again in the row, in a file name
+    ("last_name\tfile\nExample\treports/Example_1.pdf\n", "last_name\tfile\n<NAME>\treports/<NAME>_1.pdf\n"),
+    # pandas with `index=False`, a last cell that is empty, sqlite3 with a NULL
+    ("patient_name        dob  n\n    Jane Doe 1950-01-02  3\n    Omar Roe 1951-02-03  4\n",
+     "patient_name        dob  n\n    <NAME> <DATE>  3\n    <NAME> <DATE>  4\n"),
+    ("  n patient_name        dob comment\n0 3 Jane Example 1950-01-02        \n"
+     "1 4    Omar Zoe 1951-02-03      ok\n",
+     "  n patient_name        dob comment\n0 3 <NAME> <DATE>        \n1 4    <NAME> <DATE>      ok\n"),
+    ("mrn       patient_name  dob         n\n--------  ------------  ----------  -\n"
+     "99900012                1950-01-02  3\n99912345  Omar Example              4\n",
+     "mrn       patient_name  dob         n\n--------  ------------  ----------  -\n"
+     "<NUM>                <DATE>  3\n<NUM>  <NAME>              4\n"),
+    # pandas: a named index (`groupby`, `value_counts`), and `df.T`
+    ("patient_name\nJane Example      2\nOmar Sampleton    1\nName: n, dtype: int64\n",
+     "patient_name\n<NAME>      2\n<NAME>    1\nName: n, dtype: int64\n"),
+    ("                         0               1\npatient_name  Jane Example  Omar Sampleton\n"
+     "dob             1950-01-02      1951-02-03\n",
+     "                         0               1\npatient_name  <NAME>  <NAME>\n"
+     "dob             <DATE>      <DATE>\n"),
+    # as `grep -n`, `grep -rn` and the Grep tool print a table
+    ("1:last_name,n\n2:Example,3\n3-Sampleton,4\n", "1:last_name,n\n2:<NAME>,3\n3-<NAME>,4\n"),
+    ("a/v.csv:1:last_name,dob\na/v.csv:2:Example,1950-01-02\na/v.csv-3-Sampleton,1951-02-03\n",
+     "a/v.csv:1:last_name,dob\na/v.csv:2:<NAME>,<DATE>\na/v.csv-3-<NAME>,<DATE>\n"),
+    ("dob,n\n1950-01-02,3\n", "dob,n\n<DATE>,3\n"),  # no line number is taken from a date
     # an age or a count beside a date, and one date twice, withhold nothing
     ("mrn\tage\tdob\n99900012\t70\t1950-01-02\n", "mrn\tage\tdob\n<NUM>\t70\t<DATE>\n"),
     ("gene\tn\tvisit_date\nEGFR\t12\t2024-01-02\n", "gene\tn\tvisit_date\nEGFR\t12\t<DATE>\n"),
@@ -720,9 +753,34 @@ def test_a_cell_under_a_clinical_header_is_masked_in_text(genomics, text, shown)
     # indented text is no table, though a word of it is a label
     "    the patient was seen by the team\n    and Random Forest gave the rest\n",
     "Last Name\tFirst Name\nLast Name\tFirst Name\n",
+    # a data dictionary
+    "last_name\tSurname\nfirst_name\tGiven name\ndob\tDate of birth\n",
 ])
 def test_a_count_or_a_word_under_a_header_stays_in_text(genomics, text):
     assert as_text(genomics, text) == text
+
+
+@pytest.mark.parametrize("text,kept", [
+    ("INFO  loaded MRN 99900012\nINFO  wrote 1234 rows\nINFO  done\n", "INFO  wrote 1234 rows\nINFO  done\n"),
+    ('  "mrn": "99900012",\n  "gene": "EGFR",\n  "depth": 1234,\n}\n', '  "gene": "EGFR",\n  "depth": 1234,\n}\n'),
+    ("sample  DOB: 1950-01-02  x\nEGFR  1234  88\n", "EGFR  1234  88\n"),
+])
+def test_a_line_with_an_identifier_is_no_header(genomics, text, kept):
+    assert as_text(genomics, text).endswith(kept)
+
+
+def test_a_cell_that_stays_after_the_masks_withholds_its_line(genomics, monkeypatch):
+    clean = Sanitizer.clean
+    monkeypatch.setattr(Sanitizer, "clean", lambda self, line, table=False, cells=(): clean(self, line, table))
+    assert as_text(genomics, "last_name,n\nExample,2\n") == f"last_name,n\n{WITHHELD}\n"
+
+
+def test_a_row_of_many_clinical_cells_is_read_in_time(genomics):
+    day = datetime.date(1900, 1, 1)
+    row = "\t".join((day + datetime.timedelta(days=i)).isoformat() for i in range(5000))
+    start = time.monotonic()
+    shown = as_text(genomics, "\t".join(["dob"] * 5000) + "\n" + row + "\n")
+    assert set(shown.splitlines()[1].split("\t")) == {"<DATE>"} and time.monotonic() - start < 3
 
 
 def test_what_a_text_table_keeps_has_a_limit(genomics):
@@ -735,6 +793,12 @@ def test_what_a_text_table_keeps_has_a_limit(genomics):
         tracemalloc.stop()
         return got
     assert size(24_000) < 1.5 * size(12_000)
+
+
+def test_a_header_above_a_very_wide_cell_is_read_in_time(genomics):
+    start = time.monotonic()  # as pandas prints it above a long sequence
+    sanitize.TextTable(genomics).line(" " * 60_000 + "sequence")
+    assert time.monotonic() - start < 0.5
 
 
 def test_the_table_flag_falls_back_to_the_text_table(genomics):

@@ -124,6 +124,31 @@ def test_msk_rules_leave_ordinary_words(msk_only_packs, src):
     assert msk_only_packs.clean(src) == src
 
 
+@pytest.mark.parametrize("src,want", [
+    # a name field to its end, and the next label stays
+    ("Patient: Jane Mary Example, seen today", "Patient: <NAME>, seen today"),
+    ("last_name=EXAMPLE DOB: 1950-01-02", "last_name=<NAME> DOB: <DATE>"),
+    ("Patient: JANE Q. O'EXAMPLE-SAMPLETON MRN: 99900012", "Patient: <NAME> MRN: <MRNID>"),
+    ("first_name: Jane.", "first_name: <NAME>."),
+    ("df['mrn'] == '99900012'", "df['mrn'] == '<MRNID>'"), ("phone (212) 555 0143", "phone <PHONENO>"),
+    ("First Name: Jane Last Name: Example", "First Name: <NAME> Last Name: <NAME>"),
+    ("Family Name: Example Given Name: Jane", "Family Name: <NAME> Given Name: <NAME>"),
+    ("Patient Name: Jane Example First Name: Jane", "Patient Name: <NAME> First Name: <NAME>"),
+    ("Patient's name: Jane Example", "Patient's name: <NAME>"),
+    ("PatientName='Example^Jane'", "PatientName='<NAME>'"), ("MRNs: 99900, 3 more", "MRNs: <MRNID>, 3 more"),
+    ("admit_date: 2024-01-02", "admit_date: <DATE>"), ("birthday: 2 Jan 1950", "birthday: <DATE>"),
+    ("DOB (MM/DD/YYYY): 01/02/1950", "DOB (MM/DD/YYYY): <DATE>"),
+    ("{'dob': Timestamp('1950-01-02')}", "{'dob': Timestamp('<DATE>')}"),
+    # a line break inside JSON text does not hide what comes after it
+    ('"text": "seen\\ndob: 1950-01-02, well"', '"text": "seen\\ndob: <DATE>, well"'),
+    # the placeholder of another rule is no label
+    ("<PATIENT>\tLung Adenocarcinoma", "<PATIENT>\tLung Adenocarcinoma"),
+    ("<mrn>99900</mrn>", "<mrn><MRNID></mrn>"),
+])
+def test_a_labelled_identifier_is_masked_whole(src, want):
+    assert Sanitizer.from_config(config.Config()).clean(src) == want
+
+
 def test_default_pack_is_genomics():
     san = Sanitizer.from_config(config.Config())
     assert san.clean("read A00123:45:HABCDEFXX:1:1101:12345:6789") == "read <READ>"

@@ -663,7 +663,7 @@ none, `setup` offers to tie them to the first one.
 
    ```
    ~/.claude/settings.json
-   + 3 hooks (PreToolUse, SessionStart, UserPromptSubmit)
+   + 4 hooks (PostToolUse, PreToolUse, SessionStart, UserPromptSubmit)
    + 14 deny rules
    + 22 sandbox paths (denyRead, denyWrite, allowWrite)
    ~ sandbox: enabled on, failIfUnavailable on, allowUnsandboxedCommands off
@@ -760,7 +760,7 @@ Notes:
   gives `--yes`, before your config exists. After that, do not give `--yes` to an agent: read
   the diff yourself.
 
-The block has five parts.
+The block has six parts.
 
 1. One `PreToolUse` hook entry with the matcher `*` (every tool). It sets `"onFailure": "block"`: without it, Claude
    Code lets a tool call go on when the hook fails. The hook runs from files in phiward's
@@ -793,12 +793,14 @@ The block has five parts.
    that the sanitizer would change is not sent: a match of the built-in `clinical` rules, of the
    user config's packs or `[sanitize]` keys, or a path below a protected root. The message names the kind, never
    the value. What it does not see: [threat-model.md](threat-model.md#known-prompt-scan).
-4. `permissions.deny`: `Read(...)` and `Edit(...)` rules for every protected root and every entry
+4. A `PostToolUse` hook (the first hook's command) for the Grep, Glob and MCP tools. It masks identifiers in
+   what they give back ([configuration.md](configuration.md#what-shell-commands-print)).
+5. `permissions.deny`: `Read(...)` and `Edit(...)` rules for every protected root and every entry
    of the hidden list (credentials, tickets, histories), and `Edit(...)` rules for phiward's own
    files and folders (`~/.phiward`, `~/claude-env`) and for Claude Code's own install
    (`~/.local/share/claude`, `~/.local/bin/claude`). They are a second check on the file tools,
    inside Claude Code.
-5. The sandbox block (shortened here; the real one also lists the hidden list):
+6. The sandbox block (shortened here; the real one also lists the hidden list):
 
 ```json
 {
@@ -1217,7 +1219,8 @@ and aliases, write `phiward`.
    `CLAUDE_CONFIG_DIR` names, and any other. `install` also wrote to each one it had recorded, and
    the backup, if there is one, is beside each `settings.json`. A hook left in one refuses every
    tool call there once phiward is gone, and with `env.CLAUDE_CODE_SHELL_PREFIX` left in one, every
-   shell command fails.
+   shell command fails. With `includeGitInstructions: false` left in one, Claude Code sends no git
+   status when a session starts.
 3. Stop the broker. If it runs as a login service: `launchctl bootout gui/$(id -u)
    ~/Library/LaunchAgents/org.phiward.broker.plist` and remove that file (macOS), or
    `systemctl --user disable --now phiward-broker.service` and remove the unit (Linux).

@@ -139,8 +139,8 @@ def test_a_line_dropped_after_a_repeat_note_at_the_cap_is_not_counted(tree, brok
 def test_withheld_lines_are_their_own_kind(tree, monkeypatch):
     real = sanitize.Sanitizer.clean
 
-    def clean(self, line, table=False):
-        return sanitize.WITHHELD if "HOLD" in line else real(self, line, table)
+    def clean(self, line, *more):
+        return sanitize.WITHHELD if "HOLD" in line else real(self, line, *more)
     monkeypatch.setattr(sanitize.Sanitizer, "clean", clean)
     lines = []
     for i in range(25):

@@ -545,7 +545,7 @@ def test_large_settings_hold_in_each_session_and_launch_never_rewrites_them(tree
     for _ in range(2):
         code, out, err = launch(tree, f"import os\ns = open(os.path.join({CFG}, 'settings.json')).read()\n"
                                       "print('SEES', 'FAKE-rule' in s, s.count('--launched\"'))")
-        assert "SEES True 2" in out, out + err  # the rule, and launch's two entries once each
+        assert "SEES True 3" in out, out + err  # the rule, and launch's three entries once each
     assert (store_dir(tree) / "trusted" / "settings.json").read_bytes() == mine.read_bytes()
 
 

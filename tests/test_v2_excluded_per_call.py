@@ -91,7 +91,7 @@ def test_typical_calls_pass_with_an_entry(tree, monkeypatch, docker, command):
     "FOO=1 sbatch job.sh", "env sbatch job.sh", "timeout 60 srun ./step.sh",
     "bash -lc 'sbatch job.sh'", "id=$(sbatch --parsable job.sh)", "sb''atch job.sh",
     "command sbatch job.sh", "command -v sbatch && sbatch job.sh", "git add job.sh; sbatch job.sh",
-    "sbatch --wrap 'grep x y'"])
+    "sbatch --wrap 'grep x y'", "if true; then sbatch job.sh; fi", "for f in *.sh; do sbatch $f; done"])
 def test_a_job_program_is_refused_with_an_entry(tree, monkeypatch, docker, command):
     """A job runs on a node with no sandbox, as the operator; its log lands in the project."""
     (tree / "repo" / "sub").mkdir()
@@ -106,6 +106,8 @@ def test_a_job_program_is_refused_with_an_entry(tree, monkeypatch, docker, comma
     "git grep -n sbatch", "git commit -m sbatch", "command -v sbatch", "head -20 scripts/srun",
     "timeout 5 grep -r sbatch .", "find . -name '*.sh' | xargs grep -l sbatch",
     "[ -x /opt/slurm/bin/sbatch ]", "command -v sbatch && squeue --me",
+    "if command -v sbatch >/dev/null 2>&1; then echo slurm; fi",
+    "for p in sbatch srun qsub; do command -v $p; done",
     "phiward run --remote node1 -- sbatch job.sh"])
 def test_a_command_that_submits_nothing_passes_with_an_entry(tree, monkeypatch, docker, command):
     code, text = _hook(tree, monkeypatch, command)

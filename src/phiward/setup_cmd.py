@@ -1128,7 +1128,11 @@ def wire(pv: Any) -> Optional[bool]:
     failed."""
     from phiward import install
     # a file that already has the wiring is not written again (no new backup)
-    code = 0 if pv.unchanged else install._write_shown(pv.target, pv.want, pv.before_text)
+    code = 0
+    if pv.unchanged:  # the file these settings name may be gone, or name a Python that moved
+        install._write_launcher(install._read(pv.target)[2])
+    else:
+        code = install._write_shown(pv.target, pv.want, pv.before_text)
     if code == install.CHANGED:
         return None
     # another profile's file that cannot be written does not stop this one's wiring: it is

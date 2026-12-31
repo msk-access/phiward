@@ -108,7 +108,8 @@ Options:
 
 Read a Claude Code hook payload on stdin and reply as Claude Code expects. Claude Code runs it
 before each tool call; `phiward install claude` writes the wiring. It refuses a tool call that
-would read protected data. claude is the only tool for now.
+would read protected data. After a Grep, Glob or MCP call it masks identifiers in the reply.
+claude is the only tool for now.
 """
 
 CHECK_HELP = """usage: phiward check [--cwd DIR] -- COMMAND...

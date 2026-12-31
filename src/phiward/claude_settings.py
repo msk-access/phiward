@@ -773,8 +773,12 @@ def _patterns_unconfined(lv, project: str, home: str, env, patterns: Sequence[st
         if miss:
             return Reason(f"sandbox.filesystem.{key} does not cover {len(miss)} protected "
                           "pattern(s)", _pattern_step(version))
+    # what install itself keeps readable: phiward's own files and its Python, no data of anyone's
+    from phiward import config, shellmask
+    own = shellmask.reads(config.load(project or home).packs)
+    own += [os.path.realpath(p) for p in own]
     for level in lv:
-        allow = _paths([level], project, home, env, "allowRead", deny=False)
+        allow = [a for a in _paths([level], project, home, env, "allowRead", deny=False) if a not in own]
         if any(_reaches_into(a, pathmatch.fold(pattern_entries(p)[0]))
                for a in map(pathmatch.fold, allow) for p in patterns):
             return Reason("sandbox.filesystem.allowRead re-opens part of a protected pattern's "

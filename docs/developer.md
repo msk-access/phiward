@@ -144,7 +144,11 @@ A prompt goes through another hook, before Claude Code sends it: `phiward prompt
 (`promptscan.py`). It builds the sanitizer from the user config's packs and patterns, without
 the detail rules, positions, names and entries (`Sanitizer.from_config(identifiers_only=True)`),
 and refuses the prompt when the sanitizer would change a line of it, or the absolute form of a
-path-like word in it. `hook claude` and the fast hook refuse any event but `PreToolUse`; the `--failed` hook answers
+path-like word in it.
+
+After a call of Grep, Glob or an MCP tool, `hook claude` gets the reply (`PostToolUse`) and answers with
+the masked one (`replymask.py`), under `launch` too. It uses the masks of the shell's output
+(`sanitize.text_sanitizer`). `hook claude` and the fast hook refuse any other event; the `--failed` hook answers
 `PostToolUseFailure` only, and is silent for any other event.
 
 ## One gateway request

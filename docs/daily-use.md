@@ -75,7 +75,7 @@ Options (before `--`):
 |---|---|
 | `--write-to DIR` | Also allow writes into DIR. DIR must resolve to a `[broker] write_to` folder of the user config, or a folder inside one. |
 | `--net` | Allow the network. Needs `[broker] net = true` in the user config. |
-| `--names-from FILE` | Also mask the names in FILE, an index file: tab-separated fields, where each field with a `/` is a path whose parts are masked (see [configuration.md](configuration.md#sanitize)). Not a link, and inside a protected path. |
+| `--names-from FILE` | Also mask the names in FILE: a list of people or IDs, or an index file, where each tab-separated field with a `/` is a path whose parts are masked (see [configuration.md](configuration.md#sanitize)). Not a link, and inside a protected path. |
 | `--table` | Read CSV/TSV output by column: cells under an identifier header are masked whole (`<IDCOL>`), numbers in other columns are kept; other lines are masked as text. Only when the operator set `[sanitize] table = true`. |
 
 Nothing asks the operator for a grant. A grant that is not in the user config is refused. The
@@ -430,9 +430,11 @@ Claude Code sends some files with every request, and no hook can change them:
 - your own `~/.claude/CLAUDE.md`, rules and output styles;
 - the files they import with `@path`, and the memory folder's `MEMORY.md`.
 
-Files of these names deeper in the project, and the project's skills, commands and agents, follow
-when they are used. phiward checks them all when a session starts, and those of another folder when
-you move there with `/cd`. With an identifier in one, no prompt is sent:
+Files of these names deeper in the project, and the project's skills (each `SKILL.md`), commands and
+agents, follow when they are used. phiward checks them all when a session starts, and those of
+another folder when you move there with `/cd` (under `launch` too). It also reads an `AGENTS.md`
+beside a `CLAUDE.md`, and an `@path` in a code block or a comment, though Claude Code sends neither.
+With an identifier in one, no prompt is sent:
 
 `phiward: this prompt was not sent: Claude Code sends this file with each request, and it holds an
 identifier: ~/work/repo/CLAUDE.md, line 3 (<MRNID>). ...`

@@ -67,19 +67,19 @@ exceptions:
 | C4 | the broker | `/usr/bin/sandbox-exec` | each copy from a remote host | unpacks what ssh receives, with a file in the package |
 | C5 | the broker (`doctor` too, with `-v`) | `/usr/bin/sandbox-exec`, then `/usr/bin/ssh` | each request to a remote host | reads the ssh config, in the gateway (no network, no write) |
 | C6 | the broker | `/usr/bin/ssh` | each request to a remote host | checks that the shared connection is up (reads no ssh config) |
-| H1 | Claude Code | `/bin/sh` | each tool call, prompt and session start | the hook's script: clears the Python and loader variables, then runs phiward |
+| H1 | Claude Code | `/bin/sh` | each tool call, prompt, session start and Grep, Glob or MCP reply | the hook's script: clears the Python and loader variables, then runs phiward |
 | H2 | the H1 script | `/usr/bin/awk` | with each H1 | lists the variables to clear, from a file in the package |
 | H3 | the H1 script (exec) | the Python | with each H1 | the hook itself: decides the tool call, checks the prompt, or writes the session note |
 | W1 | Claude Code | `/bin/sh` | each shell command of a session, and each hook or MCP server that is started as a shell line | the script that starts the command with its output masked; it only runs a hook or a server (W3) |
 | W2 | the W1 script (exec) | the Python | with each W1 for a shell command | masks identifiers in what the command prints |
 | W3 | W2, or the W1 script (exec) | `/bin/bash` | with each W1 | the command, hook or server itself, as Claude Code wrote it |
-| P1 | Claude Code | `/bin/sh` | each tool call, prompt and session start, with the plugin | the plugin's copy of the H1 script |
+| P1 | Claude Code | `/bin/sh` | each tool call, prompt, session start and Grep, Glob or MCP reply, with the plugin | the plugin's copy of the H1 script |
 | P2 | the P1 script | `/usr/bin/awk` | with each P1 | the plugin's copy of H2 |
 | P3 | the P1 script or the R1 line (exec) | the Python | with each P1 or R1 | the hook, through the launcher |
 | P4 | Claude Code | the Python | once per session, with the plugin | phiward's MCP server (the gateway's tools) |
 | L1 | `phiward launch` | `/usr/bin/sandbox-exec` | once per launched session or wrapped MCP server | runs the agent tool, or the server, in the tool's profile |
 | L2 | `phiward launch` | `/usr/bin/getconf` | each launch | asks for the per-user temp folder |
-| L3 | Claude Code, under `launch` | the Python | each tool call and prompt, and each refused file write | the hook in a launched session |
+| L3 | Claude Code, under `launch` | the Python | each tool call, prompt and Grep, Glob or MCP reply, and each refused file write | the hook in a launched session |
 | L4 | `launch`, a wrapped server, `doctor`, the session note | the Python | each start | phiward checks its own installed files, in a separate Python |
 | L5 | `launch --tool claude`, `install`, `doctor` | Claude Code | each start | asks Claude Code its version (`--version`, from `/`) |
 | M1 | Claude Code | the Python | once per session, per wrapped MCP server | starts a wrapped MCP server under `phiward launch` |

@@ -8,6 +8,7 @@ import io
 import json
 import random
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -253,6 +254,19 @@ def test_an_overwrite_of_the_users_value_stays_on_the_screen(mac):
 
 
 # --- the review's findings ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("state", ["missing", "stale"])
+def test_setup_mends_the_file_that_masks_shell_output(mac, state):
+    from phiward import shellmask
+    _finish(mac, ["y", "n"])
+    launcher = Path(shellmask.launcher_path())
+    launcher.unlink()
+    if state == "stale":  # an upgrade moved phiward's Python
+        launcher.write_text("#!/bin/sh\nexec /gone/python -I -m phiward shell-mask\n")
+        launcher.chmod(0o755)
+    assert "already has the phiward wiring" in _finish(mac, ["y", "n"])
+    assert shellmask.launcher_works()
+
 
 def test_an_already_wired_file_writes_no_settings_file_without_a_yes(mac):
     import os

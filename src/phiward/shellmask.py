@@ -199,6 +199,9 @@ def _run(command: str, san: "object") -> int:
     one = os.fstat(1)[:3] == os.fstat(2)[:3]  # both go to one place: one pipe keeps their order
     pipes = [os.pipe() for _ in ([1] if one else [1, 2])]
     ended, wake = os.pipe()
+    os.set_blocking(wake, False)  # before the fork: the command may end at once
+    signal.set_wakeup_fd(wake)
+    signal.signal(signal.SIGCHLD, lambda *_a: None)
     pid = os.fork()
     if pid == 0:
         try:
@@ -211,9 +214,6 @@ def _run(command: str, san: "object") -> int:
             os._exit(127)
     for _r, w in pipes:
         os.close(w)
-    os.set_blocking(wake, False)
-    signal.set_wakeup_fd(wake)
-    signal.signal(signal.SIGCHLD, lambda *_a: None)
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, lambda n, _f: os.kill(pid, n))
     outs = [_Out(r, fd, san) for (r, _w), fd in zip(pipes, (1, 2))]

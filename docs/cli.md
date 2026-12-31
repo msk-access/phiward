@@ -384,7 +384,7 @@ usage: phiward sanitize [--table] [--names-from FILE]...
 
 | Option | What it does |
 |---|---|
-| `--names-from FILE` | Also mask the names in FILE, an index file. |
+| `--names-from FILE` | Also mask the names in FILE, a list or an index file. |
 | `--table` | Mask each line as a table row (needs `[sanitize] table = true`). |
 | `--check FILE...` | Report what the files would leak. Exit 1 when something would. |
 | `--check-table FILE...` | The same, for files read as tables. |

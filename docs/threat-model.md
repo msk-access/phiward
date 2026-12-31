@@ -551,7 +551,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   error refuses the prompt. What it does not stop:
   - Names of entries that an ordinary prompt could hold (`PT7`, `1234`, `lymphoma_kappa`,
     `jane_example`), of entries made after the session started, of those past the 3 seconds the
-    list may take on very large folders (the start says so), and of entries on another machine.
+    list may take on very large folders or under a root that cannot be read (the start says so),
+    and of entries on another machine.
   - It protects Claude Code only. Other tools that run the hooks of `.claude/settings.json` may
     ignore a prompt hook's answer (GitHub Copilot in VS Code does), so there the prompt is sent.
   - Other prompt hooks (`UserPromptSubmit`, `UserPromptExpansion`) run in parallel with
@@ -565,10 +566,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   - It does not see pasted images, the clipboard or other programs, the IDE's selection and
     open file (only the best-effort `Read` deny rules apply), or what a skill, a custom command,
     a `!` command or an MCP prompt expands to: it sees the prompt as typed.
-  - Entry names under the roots are not checked: `FAKE-PT-0001` typed alone is sent; a path
-    below a root is not. Nor are relative paths with no `/`, paths with spaces and no quotes, or
-    a link spelling of a root whose target does not exist. The derived protected folders (a
-    work tree's `.git`, the cache folder) do not count.
+  - Relative paths with no `/`, and a link spelling of a root whose target does not exist, are not
+    found. The derived protected folders (a work tree's `.git`, the cache folder) do not count.
   - What the rules do not catch is not caught: a name in free text, a date or an MRN with no
     label (an MRN alone on a line is stopped only with `mrn_digits`, one in a sentence never), an
     ID glued to letters when its rule starts at a word edge (`patientFAKE-PT-0001`), and free text
@@ -615,8 +614,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   - Claude Code's own sandbox in Mode A: the replay cannot run it (the launch leg and the
     sandbox check cover the kernel);
   - identifiers in project files outside the roots (a `notes.md` with a study ID) in Mode A: the
-    hook decides by path, so a Read or a Grep in the project sends them (what a shell command
-    prints is masked); the session note and doctor warn. Under `phiward launch` the project scan refuses the start (the
+    hook decides by path, so a Read in the project sends them (what a shell command prints and
+    what a Grep finds is masked); the session note and doctor warn. Under `phiward launch` the project scan refuses the start (the
     test's launch step checks it). Keep such files under a protected root, or pseudonymize them;
   - Claude Code's own Read, Grep and Glob: the replay uses models of them. A hook's ask is
     played as a yes, so the test sees what a yes would send.
@@ -644,13 +643,17 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   ([configuration.md](configuration.md#what-shell-commands-print)) What it does not hide:
   - what a command encodes, or writes past the mask on purpose (`cat x | base64`, a write to the
     parent's output); the sandbox and the hook, not this mask, keep a command from protected data;
-  - text of project files that reaches the model by another way: the Read, Edit and Grep tools and
-    MCP tools (the [project scan](#known-project-scan) finds such files), and what your own hooks
-    print;
+  - text of project files that reaches the model by another way: the Read and Edit tools (the
+    [project scan](#known-project-scan) finds such files), and what your own hooks print;
   - an identifier that no rule or list knows, a line over 1 MiB (it is left out), and an ID broken
     across lines;
   - a session whose settings do not name phiward's file: only the plugin installed, a prefix of
     your own, or a `--settings` file with another value (doctor warns about the first two).
+
+  What Grep, Glob and MCP tools give back is masked by a hook, with the same limits. Also not hidden: an
+  MCP reply that is an error (Claude Code lets no hook change it), an image, and a reply whose hook
+  is killed or cannot start: Claude Code then sends the reply as it was. The hook stops itself after 7 of its 10
+  seconds and withholds the reply.
 - <a id="known-instruction-files"></a>**Instruction files are checked when a session starts.** With an identifier in one, no prompt is
   sent (Mode A) or `launch` does not start
   ([daily-use.md](daily-use.md#an-instruction-file-that-holds-an-identifier)). What it does not see:

@@ -718,7 +718,7 @@ def _read_json(path: str) -> object:
 
 SETTINGS = "settings.json"
 # the hook events launch adds its own entries to (wholetool.Adapter.turn_own_sandbox_off)
-LAUNCH_EVENTS = ("PreToolUse", "PostToolUseFailure", "UserPromptSubmit")
+LAUNCH_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit")
 
 
 # Python's own limit depends on its version, the stack and the caller; no real file comes near this

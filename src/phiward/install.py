@@ -4,6 +4,7 @@ It builds two things from the phiward config:
 - the PreToolUse hooks (shell, file tools, MCP tools), each with `onFailure: "block"`. Each
   hook runs from a file in the package: `data/clean-exec.sh` is the command, and phiward's own
   Python with `-I -m phiward ...` are its arguments (exec form; no inline code);
+- the same hook on the replies of Grep, Glob and MCP tools (PostToolUse): identifiers are masked;
 - the UserPromptSubmit hook (`phiward prompt-scan claude`, `onFailure: "block"`): a prompt that
   holds an identifier or a path below a protected root is not sent;
 - with --user, `env.CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1"`: an `@path` mention is then a Read
@@ -41,6 +42,8 @@ from phiward.claude_settings import OLD_EXCLUDES, install_removes  # noqa: F401
 # every tool: a tool Claude Code adds later, an MCP resource reader, a web fetch, reaches the hook
 # too (the adapter routes any tool name; the tools that only carry text are not text-checked)
 MATCHERS = ["*"]
+# the tools whose replies the hook masks (replymask); a shell command's output goes another way
+REPLIES = "Grep|Glob|ReadMcpResourceTool|ListMcpResourcesTool|mcp__.*"
 # what Claude Code reads as "every tool" (its docs): an older install's four groups are not
 ALL_TOOLS = ("*", "", ".*")
 
@@ -342,8 +345,11 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
     note["timeout"] = 10
     # the prompt scan: a prompt that holds an identifier or a protected path is not sent
     prompt = {"type": "command", **prompt_cmd, "timeout": 10, "onFailure": "block"}
+    # after a call `onFailure` stops nothing: Claude Code sends the reply as it was
+    reply = {k: v for k, v in entry.items() if k != "onFailure"}
     out = {
         "hooks": {"PreToolUse": [{"matcher": m, "hooks": [dict(entry)]} for m in MATCHERS],
+                  "PostToolUse": [{"matcher": REPLIES, "hooks": [reply]}],
                   "SessionStart": [{"hooks": [note]}],
                   "UserPromptSubmit": [{"hooks": [prompt]}]},
         "permissions": {"deny": _once(roots_rules + permission_rules(secret_sb, home)
@@ -668,7 +674,7 @@ def fix_own_modes() -> None:
 def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
     out = json.loads(json.dumps(current))
     hooks = out.setdefault("hooks", {}).setdefault("PreToolUse", [])
-    events = ("PreToolUse", "SessionStart", "UserPromptSubmit")
+    events = ("PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit")
     want_entries = [h for k in events for g in want["hooks"].get(k, []) for h in g["hooks"]]
     wanted = {_entry_key(h) for h in want_entries}
     if any(_is_phiward_user_entry(h) for h in want_entries):
@@ -698,7 +704,7 @@ def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
     for g in want["hooks"]["PreToolUse"]:
         if (g["matcher"], _entry_key(g["hooks"][0])) not in have:
             hooks.append(g)
-    for event in ("SessionStart", "UserPromptSubmit"):
+    for event in ("PostToolUse", "SessionStart", "UserPromptSubmit"):
         starts = want["hooks"].get(event, [])
         if starts:
             have_start = out["hooks"].setdefault(event, [])

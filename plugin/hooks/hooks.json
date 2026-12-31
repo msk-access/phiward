@@ -1,5 +1,5 @@
 {
-  "description": "phiward: the guard on every tool call, the check of each prompt before it is sent, and the start-of-session note",
+  "description": "phiward: the guard on every tool call, the mask on what Grep, Glob and MCP tools give back, the check of each prompt before it is sent, and the start-of-session note",
   "hooks": {
     "PreToolUse": [
       {
@@ -11,6 +11,19 @@
             "args": ["phiward", "hook", "claude"],
             "timeout": 10,
             "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Grep|Glob|ReadMcpResourceTool|ListMcpResourcesTool|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/clean-exec.sh",
+            "args": ["phiward", "hook", "claude"],
+            "timeout": 10
           }
         ]
       }

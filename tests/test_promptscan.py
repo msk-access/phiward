@@ -57,6 +57,11 @@ ORDINARY = [
     "rename @src/main.py and fix @pytest.fixture usage; bump @types/node",
     "push to git@x.org:a/b.git, see https://x.org/a/b",
     "git status shows src/main.py modified",
+    "use hg19-1000g and py39-2023 on node c01-1234", "the tensor is 512 512 1024",
+    "how many MRN in 100000 rows?", "last_name: VARCHAR", "patient: Patient = PATIENT_ONE",
+    "PATIENT: see the README", "df[df.dob < '1950-01-02']",
+    "review MR #12345 and MR# 1234", "clone mail:git@host.org:a/b.git", "ssn = row[3]", "pt_name: str",
+    "accession NM_000546.6 and GSE99-hg38", "TCGA-02-0001 is public", "CVE-2021-44228",
 ]
 
 
@@ -82,6 +87,24 @@ def test_pack_ids_and_user_patterns_block(place):
     ("DOB: 1950-01-02", "<DATE>"), ("call (212) 555-0143", "<PHONENO>"),
     ("mail jane@example.org about it", "<EMAILADDR>"), ("block S99-00012", "<ACCESSIONID>"),
     ("ssn 123-45-6789", "<SSNID>"),
+    *[(t, "<SSNID>") for t in ("SSN: 123 45 6789", "ssn=123456789", "Social Security Number 123 45 6789",
+                               '{"ssn": "123456789"}')],
+    *[(t, "<EMAILADDR>") for t in ("mailto:jane@example.org", "email:o.sampleton+x@example.org")],
+    *[(t, "<ACCESSIONID>") for t in ("Accession: S 98-54321", "acc# mfa98-12", "accession_number=S98-543",
+                                     "see SP-98-54321")],
+    # a label as code, notes and exports write it
+    *[(t, "<MRNID>") for t in (
+        'df[df["mrn"] == "99900012"]', "df.query('mrn == 99900012')", "WHERE mrn IN (99900012, 99900013)",
+        "**MRN:** 99900012", "MRN number: 99900012", "Medical Record Number (MRN): 99900012",
+        "patientMRN: 99900012", '{\\"mrn\\": \\"99900012\\"}', "<mrn>99900012</mrn>", "MRN: 12345",
+        "MRN: 999000123456", "MR# 99912345 was seen", "MR #: 99912345")],
+    *[(t, "<DATE>") for t in ("**DOB:** 1950-01-02", '{"dateOfBirth": "1950-01-02"}', "DOB: 02-JAN-50",
+                              'df["dob"] == "1950-01-02"')],
+    *[(t, "<PHONENO>") for t in ("phone_number: 2125550143", "phone: +12125550143", "tel 212 555 0143", "Tel. 2125550143", "Ph.: 2125550143",
+                                 "call +1 212 555 0143")],
+    *[(t, "<NAME>") for t in ("Patient: JANE EXAMPLE", "Patient Name: EXAMPLE, JANE", '{"last_name": "EXAMPLE"}',
+                              'df["last_name"] == "Example"', "**Patient:** Jane Example", "lastName: Example",
+                              "pt name: Omar Sampleton", "pt_name=SAMPLETON")],
     # a cell under a header that is such a label
     ("why does this fail?\nmrn,assay\n99900012,IM6", "<MRNID>"),
     ("n\tlast_name\n2\tExample", "<NAME>"), ("| dob | n |\n|---|---|\n| 1/2/50 | 2 |", "<DATE>")])
@@ -439,7 +462,8 @@ def test_the_plugin_hooks_match_the_project_wiring_for_every_event(tree):
     plugin = json.loads((root / "plugin" / "hooks" / "hooks.json").read_text())
     want = install.wiring(config.load(str(tree / "repo")), project=True,
                           project_dir=str(tree / "repo"))["hooks"]
-    what = {"PreToolUse": "hook", "SessionStart": "session-note", "UserPromptSubmit": "prompt-scan"}
+    what = {"PreToolUse": "hook", "PostToolUse": "hook", "SessionStart": "session-note",
+            "UserPromptSubmit": "prompt-scan"}
 
     def shape(hooks, words):
         return {ev: [dict(g, hooks=[dict({k: v for k, v in h.items() if k not in

@@ -187,11 +187,14 @@ def _strings_cached(name: str, stop: Set[str], skey: int) -> List[str]:
 
 
 def names(roots: Sequence[str], patterns: Sequence[str], limit: int,
-          until: Optional[float] = None) -> Iterator[str]:
+          until: Optional[float] = None, missed: Optional[List[str]] = None) -> Iterator[str]:
     """The name of every entry under the protected roots (and of what a pattern names), the upper
     folders first. More than `limit` raises InventoryError; past the time `until`
-    (`time.monotonic`), TimeoutError."""
+    (`time.monotonic`), TimeoutError. `missed` gets each root that is not there and each folder
+    that cannot be read."""
     count = 0
+    missed = [] if missed is None else missed
+    missed += [r for r in roots if not os.path.exists(r)]
     # start folders resolved: a root or pattern match written through a link is listed as the
     # folder it names
     todo = deque(os.path.realpath(r) for r in roots if os.path.isdir(r))
@@ -211,9 +214,11 @@ def names(roots: Sequence[str], patterns: Sequence[str], limit: int,
     while todo:
         if until is not None and time.monotonic() > until:
             raise TimeoutError
+        folder = todo.popleft()
         try:
-            entries = list(os.scandir(todo.popleft()))
+            entries = list(os.scandir(folder))
         except OSError:
+            missed.append(folder)
             continue
         count += len(entries)
         if count > limit:
@@ -221,6 +226,8 @@ def names(roots: Sequence[str], patterns: Sequence[str], limit: int,
                 f"more than {limit} entries under the protected roots; raise "
                 "[sanitize] inventory_limit in the user config, or protect a narrower root")
         for e in entries:
+            if until is not None and time.monotonic() > until:
+                raise TimeoutError
             yield e.name
             if e.is_dir(follow_symlinks=False):
                 todo.append(e.path)

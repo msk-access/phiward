@@ -47,7 +47,7 @@ def shell(tree, monkeypatch):
 
 @pytest.mark.parametrize("command,code", [
     ("cat notes.md", 0), ("cat notes.md; exit 3", 3), ("cat notes.md >&2; false", 1),
-    ("printf 'no newline, " + MRN + "'", 0), ("eval 'cat notes.md'", 0),
+    ("printf 'no newline, " + MRN + "'", 0), ("printf 'MRN\\t99900012\\n'", 0), ("eval 'cat notes.md'", 0),
     ("(sleep 0.3; cat notes.md) & wait", 0), ("head -c 30 notes.md | tee /dev/stderr", 0)])
 def test_an_identifier_is_masked_and_the_exit_status_kept(shell, command, code):
     got, plain = shell(command), shell.plain(command)

@@ -402,6 +402,9 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
         payload = json.load(fin)
         if not isinstance(payload, dict):
             raise ValueError("payload is not an object")
+        if payload.get("hook_event_name") == "PostToolUse":
+            from phiward import replymask
+            return replymask.answer(payload, fout)
         if payload.get("hook_event_name", "PreToolUse") != "PreToolUse":
             # a tool hook wired to another event: refuse, never judge it as a tool call
             ferr.write("phiward: `hook claude` is a PreToolUse hook; this event is refused: "

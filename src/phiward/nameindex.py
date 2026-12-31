@@ -14,6 +14,7 @@ roots and lists, in `~/.phiward/names`, which no session can write. The session-
 and so test whether one name it already has is there; a name that a rule knows is left out
 (threat-model.md)."""
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -29,13 +30,15 @@ SINGLE = "single"  # a list's single word: masked in output, no reason to stop a
 BUDGET = 3.0  # seconds for the walk of the roots at a session's start
 PROMPT_BUDGET = 2.0  # and in the prompt check, when there is no index yet
 WORDS = 8  # the most words of a name that count
-CUT_NOTE = ("phiward: the protected folders are too large to read all names at the start, so a "
-            "prompt is checked for some of them only.")
+CUT_NOTE = ("phiward: not all names under the protected folders were read at the start (a folder is "
+            "not there, cannot be read or is too large), so a prompt is checked for some of them only.")
 _WORD = re.compile(r"[^\W_]+")
 _GAP = re.compile(r"[\-_. ,^'’]{1,3}")  # between two words of one name
 # words of a list's header line, and what stands beside a person's name: never a name
-_HEADER = {"name", "names", "first", "last", "given", "family", "middle", "surname", "patient",
-           "patients", "subject", "sample", "mrn", "id", "dob", "date", "birth", "sex", "gender"}
+HEADER = {"name", "names", "first", "last", "given", "family", "middle", "surname", "patient",
+          "patients", "subject", "sample", "mrn", "id", "dob", "date", "birth", "sex", "gender"}
+_NAMED = {"name", "names", "first", "last", "given", "family", "middle", "surname"}
+_NO_PATH = re.compile(r"\b(?:n/a|\d{1,4}/\d{1,2}/\d{1,4})\b", re.I)  # a cell with a `/` that is no path
 _TITLES = {"dr", "mr", "mrs", "ms", "md", "phd", "jr", "sr", "ii", "iii", "iv"}
 
 
@@ -74,24 +77,60 @@ def _person_forms(cell: str) -> Set[str]:
     return {"".join(o[:WORDS]) for o in orders}
 
 
+def _header(cells: List[str]) -> Optional[Tuple[List[bool], List[bool]]]:
+    """For a list's header line, which columns hold people's names and which hold IDs (each both,
+    when no column is named for people); None for a line of data."""
+    from phiward.sanitize import BUILTIN_ID_COLUMNS, col_key
+    words = [{w.casefold() for w in _WORD.findall(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", c))}
+             for c in cells]
+    if len(cells) < 2 or not any(w and w <= HEADER or w & {"name", "names"} for w in words):
+        return None
+    named = [bool(w & _NAMED) or w in ({"patient"}, {"patients"}) for w in words]
+    if not any(named):
+        return [True] * len(cells), [True] * len(cells)
+    return named, [n or any(fnmatch.fnmatchcase(col_key(c), g) for g in BUILTIN_ID_COLUMNS)
+                   for n, c in zip(named, cells)]
+
+
 def of_list(lines: Iterable[str], stop: Set[str]) -> Tuple[Set[str], Set[str]]:
-    """(forms, single words) of the lines of a list that hold no `/` (an index file's lines are
-    `sanitize.name_tokens`'s). A line whose cells are single words is one name (`Example`, a tab,
-    `Jane`); a single word alone is masked in output only, as a prompt may hold it."""
+    """(forms, single words) of the lines of one list that hold no path (an index file's lines are
+    `sanitize.name_tokens`'s), in cells split by tabs or, as CSV, by commas. A line whose cells are
+    single words is one name (`Example`, a tab, `Jane`); a single word alone is masked in output
+    only, as a prompt may hold it. Below a header that names a column of people, only that column
+    and those of IDs count."""
+    from phiward.sanitize import _csv_cells
     forms: Set[str] = set()
     singles: Set[str] = set()
+    head: Optional[Tuple[List[bool], List[bool]]] = None
+    first = True
     for line in lines:
-        line = inventory.normalize(line)
-        if "/" in line:
+        line = _NO_PATH.sub(" ", inventory.normalize(line))
+        if not line.strip() or "/" in line and (head is None or all(head[0])):
             continue
-        alone = []
-        for cell in line.split("\t"):
-            words = [w.casefold() for w in _WORD.findall(cell)]
-            if any(w in _HEADER for w in words):
+        # `Example, Jane` is one name: CSV has no space after a comma
+        cells = _csv_cells(line) if "\t" not in line and re.search(r",\S", line) else line.split("\t")
+        if first:
+            first, head = False, _header(cells)
+            if head:
                 continue
-            if any(c.isdigit() for c in cell):
-                forms |= _id_forms(cell.strip(), stop)
-            elif len(words) > 1:
+        alone = []
+        for i, cell in enumerate(cells):
+            person, is_id = (head[0][i], head[1][i]) if head and i < len(head[0]) else (True, True)
+            if "/" in cell or not is_id:
+                continue
+            if any(c.isdigit() for c in cell):  # an ID, or a person beside a number
+                parts = cell.split()
+                numbers = [p for p in parts if any(c.isdigit() for c in p)]
+                for p in {cell.strip(), *numbers}:
+                    forms |= _id_forms(p, stop)
+                cell = " ".join(p for p in parts if p not in numbers)
+                if person and len(_WORD.findall(cell)) > 1:
+                    forms |= _person_forms(cell)
+                continue
+            words = [w.casefold() for w in _WORD.findall(cell)]
+            if not person or any(w in HEADER for w in words):
+                continue
+            if len(words) > 1:
                 forms |= _person_forms(cell)
             elif words:
                 alone.append(words[0])
@@ -107,7 +146,7 @@ class Index:
 
     def __init__(self, salt: bytes = b"", cut: bool = False):
         self.salt = salt or secrets.token_bytes(16)
-        self.cut = cut  # the walk of the roots stopped at its time limit
+        self.cut = cut  # not all names under the roots were read
         self.singles = False  # whether `spans` finds the single words too
         self.kinds: Dict[str, str] = {}  # digest -> placeholder
 
@@ -115,10 +154,13 @@ class Index:
         return hashlib.blake2b(form.encode("utf-8", "surrogatepass"), key=self.salt,
                                digest_size=8).hexdigest()
 
-    def _kind(self, form: str) -> str:
-        """The placeholder of a name written so, or ""."""
+    def _kind(self, form: str, word: bool) -> str:
+        """The placeholder of a name written so, or "". `word`: written as one short word, which is
+        no person's name (`male` is not `Ma Le`)."""
         kind = self.kinds.get(self._digest(form), "")
-        return kind if kind != SINGLE else NAME if self.singles else ""
+        if kind == SINGLE:
+            return NAME if self.singles else ""
+        return "" if word and kind == NAME else kind
 
     def add(self, forms: Iterable[str], kind: str) -> None:
         for f in forms:
@@ -141,10 +183,12 @@ class Index:
                 joined += w
                 short += w if len(w) > 1 or j == i else ""  # without a middle initial
                 forms = set() if joined.isdigit() else {joined, short}  # a name has a letter
+                rest = line[s + 1:e]
+                word = j == i and len(w) < 7 and w.isalpha() and (rest.islower() or rest.isupper())
                 if j > i and line[start].isupper():  # as `_id_forms` makes them
                     forms.add("=" + line[start:e])
                 for form in forms:
-                    kind = self._kind(form)
+                    kind = self._kind(form, word)
                     if kind:
                         hit = (j, (start, e, kind))
             if hit:
@@ -170,11 +214,13 @@ def build(cfg: config.Config, budget: float = BUDGET) -> Index:
             index.add(_id_forms(token, stop), NAME)
     from phiward.promptscan import prompt_sanitizer
     known = prompt_sanitizer(cfg).id_rules
+    missed: List[str] = []
     try:
-        for name in inventory.names(cfg.roots, cfg.patterns, cfg.inventory_limit, until):
+        for name in inventory.names(cfg.roots, cfg.patterns, cfg.inventory_limit, until, missed):
             forms = _id_forms(name, stop)
             if forms and not any(rx.search(name) for rx, _r in known):
                 index.add(forms, ENTRY)
+        index.cut = bool(missed)
     except (inventory.InventoryError, TimeoutError):
         index.cut = True
     return index
@@ -197,10 +243,16 @@ def _store(path: str, index: Index) -> None:
 
 
 def refresh(cfg: config.Config, budget: Optional[float] = None) -> Index:
-    """Build the index and store it (`budget`: BUDGET when None). Raises on any error."""
-    index = build(cfg, BUDGET if budget is None else budget)
-    _store(_file(cfg), index)
-    return index
+    """Build the index and store it (`budget`: BUDGET when None). Raises on any error, and then
+    leaves no older index: the prompt check, which makes its own, says what is wrong."""
+    try:
+        index = build(cfg, BUDGET if budget is None else budget)
+        _store(_file(cfg), index)
+        return index
+    except Exception:
+        if os.path.lexists(_file(cfg)):
+            os.unlink(_file(cfg))
+        raise
 
 
 def ensure(cfg: config.Config) -> None:

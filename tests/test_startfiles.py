@@ -67,8 +67,12 @@ PLACES = ["work/repo/CLAUDE.md", "work/repo/CLAUDE.local.md", "work/CLAUDE.md",
           "work/repo/.claude/agent-memory/qc/MEMORY.md", "work/.claude/skills/qc/SKILL.md"]
 
 
-@pytest.mark.parametrize("where", PLACES + ["memory", "import", "import with a space", "link",
-                                            "linked rules", "linked skill"])
+# how an import may be written, and is followed (measured with Claude Code 2.1.327)
+IMPORTS = ["- see @Design\\ Docs/api.md", "**@Design\\ Docs/api.md**", "_@Design\\ Docs/api.md_",
+           "see @Design\\ Docs/api.md#part", "| a | @./Design\\ Docs/api.md |"]
+
+
+@pytest.mark.parametrize("where", PLACES + IMPORTS + ["memory", "import", "link", "linked rules", "linked skill"])
 def test_an_identifier_in_an_instruction_file_holds_the_prompts(place, hook, where):
     (place / "work" / ".git").mkdir()  # the top of the repository: skills count up to there
     if where == "memory":
@@ -77,9 +81,9 @@ def test_an_identifier_in_an_instruction_file_holds_the_prompts(place, hook, whe
         f = write(place / "work" / "repo" / "notes" / "plan.md")
         write(place / "work" / "repo" / "CLAUDE.md", "Read @docs/start.md first\n")
         write(place / "work" / "repo" / "docs" / "start.md", "See @../notes/plan.md.\n")
-    elif where == "import with a space":
+    elif where in IMPORTS:
         f = write(place / "work" / "repo" / "Design Docs" / "api.md")
-        write(place / "work" / "repo" / "CLAUDE.md", "- see @Design\\ Docs/api.md\n")
+        write(place / "work" / "repo" / "CLAUDE.md", where + "\n")
     elif where.startswith("linked"):
         f = write(place / "elsewhere" / "shared" / "SKILL.md")
         at = place / "work" / "repo" / ".claude" / ("rules" if "rules" in where else "skills")
@@ -145,14 +149,22 @@ def test_after_a_move_to_another_folder_its_files_are_checked(place, hook, monke
 
 
 @pytest.mark.parametrize("source", ["compact", "resume"])
-def test_a_check_that_fails_later_does_not_leave_the_old_answer(place, hook, monkeypatch, source):
+@pytest.mark.parametrize("end", ["the check fails", "the hook is ended before it is done"])
+def test_a_check_that_fails_later_does_not_leave_the_old_answer(place, hook, monkeypatch, source, end):
     f = write(place / "work" / "repo" / "CLAUDE.md", "Our cohort\n")
     hook.start()
     assert hook.prompt() is None
     f.write_text(BAD)
     with monkeypatch.context() as m:
-        m.setattr(startfiles, "check", lambda *_a, **_k: 1 / 0)
-        hook.start(source)
+        if end == "the check fails":
+            m.setattr(startfiles, "check", lambda *_a, **_k: 1 / 0)
+            hook.start(source)
+        else:  # Claude Code ends a start hook after its 10 seconds
+            def ended(*_a):
+                raise KeyboardInterrupt
+            m.setattr(session_note, "_names_cut", ended)
+            with pytest.raises(KeyboardInterrupt):
+                hook.start(source)
     assert hook.prompt()["decision"] == "block"
 
 
@@ -193,9 +205,17 @@ def test_an_ordinary_instruction_file_holds_nothing(place, hook):
     assert "systemMessage" not in hook.start() and hook.prompt() is None
 
 
-def test_a_skill_above_the_repository_holds_nothing(place, hook):
+@pytest.mark.parametrize("where", [
+    "work/.claude/skills/qc/SKILL.md",  # above the repository
+    "work/repo/.claude/skills/qc/references/format.md", "work/repo/.claude/skills/qc/node_modules/p/README.md",
+    "work/repo/.claude/skills/group/qc/SKILL.md",  # measured with Claude Code 2.1.327
+    "work/repo/data/a/CLAUDE.md"])  # in a protected root, which nothing here may read
+def test_a_file_that_is_not_sent_holds_nothing(place, hook, where):
     (place / "work" / "repo" / ".git").mkdir()
-    write(place / "work" / ".claude" / "skills" / "qc" / "SKILL.md")
+    (place / "work" / "repo" / "data").mkdir()
+    cfg = place / "user.toml"
+    cfg.write_text(f'[protected_paths]\nroots = ["{place}/data", "{place}/work/repo/data"]\n')
+    write(place / where)
     hook.start()
     assert hook.prompt() is None
 

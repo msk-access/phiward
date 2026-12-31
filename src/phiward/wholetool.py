@@ -200,6 +200,11 @@ class Adapter:
         pre.append({"matcher": "Read|Grep|Glob|Bash|Edit|Write|NotebookEdit|MultiEdit",
                     "hooks": [launched(["hook", "claude", "--launched"], 5)]})
         hooks["PreToolUse"] = pre
+        # the replies of Grep, Glob and MCP tools, masked; `onFailure` stops nothing there
+        reply = dict(launched(["hook", "claude", "--launched"], 10))
+        del reply["onFailure"]
+        hooks["PostToolUse"] = others("PostToolUse", "hook claude") + [
+            {"matcher": install.REPLIES, "hooks": [reply]}]
         # after a call the kernel refused: the step for a file that runs later, as context. The
         # call has failed already and this hook never refuses, so no onFailure
         after = dict(launched(["hook", "claude", "--launched", "--failed"], 5))
