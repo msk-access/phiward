@@ -10,11 +10,12 @@ Claude Code 2.1.327: links to files and folders are followed too; an `@path` in 
 cell or with `#part` is followed, one in code, in quotes or in a comment is not; of the skills only
 `skills/NAME/SKILL.md` is read.
 
-So with an identifier in one, no request may be made: `phiward launch` refuses to start. In a session
-the session-start hook checks them and keeps the answer in `~/.phiward/held` (under `launch`, in the
-session's own config folder), and the prompt check holds each prompt. The answer stays until Claude
-Code reads the files again: mending a file does not take back what it holds already, and a file that
-changes later was read clean.
+So with an identifier in one, no request may be made: `phiward launch` refuses to start, and the
+prompt check holds each prompt of a session. The session-start hook makes the answer and keeps it in
+`~/.phiward/held` until Claude Code reads the files again: mending a file does not take back what it
+holds already, and a file that changes later was read clean. Under `launch` no start hook runs: the
+first prompt of a session ID (`/clear` gives a new one) makes the answer, and it is kept in the
+session's own config folder.
 
 A file in a protected folder (an import, a link) holds the prompts too, whatever it holds: it is
 not opened.
@@ -150,6 +151,9 @@ def check(cfg: config.Config, project: str, conf: str,
     san = sanitize.text_sanitizer(cfg)
     allow = [os.path.realpath(a) for a in cfg.sanitize_scan_allow]
     protected = paths.ProtectedSet(cfg.all_roots, cfg.patterns)
+    # in a launched session the kernel decides about a path that the walk cannot resolve: Claude Code
+    # opens no such file there either, and the session's own folder is one on macOS
+    protected.fail_closed = not _own()
     seen: Set[str] = set()
     for named in files(project, conf, memory, protected):
         todo = [(named, 0, named, 0)]

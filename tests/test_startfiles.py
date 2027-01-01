@@ -171,18 +171,23 @@ def test_after_a_move_to_another_folder_its_files_are_checked(place, hook, mode)
 
 @pytest.mark.parametrize("mode", ["launch", "launch, another home"], indirect=True)
 def test_a_launched_session_cannot_clear_a_folder_itself(place, hook, mode):
-    """It can write its own record, which may hold its prompts but not let one go."""
+    """It can write its own record: that spares no folder outside the project."""
     assert hook.prompt() is None
-    for d, _, names in os.walk(os.environ["CLAUDE_CONFIG_DIR"]):
-        for n in names:
-            with open(os.path.join(d, n), "w") as fh:
-                json.dump({"why": "", "tops": ["/"]}, fh)
+    records = [os.path.join(d, n) for d, _, names in os.walk(os.environ["CLAUDE_CONFIG_DIR"]) for n in names]
+    assert records
+    for r in records:
+        with open(r, "w") as fh:
+            json.dump({"why": "", "tops": ["/"]}, fh)
     other = write(place / "other" / "CLAUDE.md").parent
     assert "line 3" in hook(promptscan, "UserPromptSubmit", prompt="fix the tests", cwd=str(other))["reason"]
 
 
-def test_a_hold_that_cannot_be_kept_still_stops_the_prompt(place, hook):
-    """A mended file would let the old text go out, as nothing remembers the hold."""
+@pytest.mark.parametrize("conf", [".claude", "own"])
+def test_a_hold_that_cannot_be_kept_still_stops_the_prompt(place, hook, monkeypatch, conf):
+    """A mended file would let the old text go out, as nothing remembers the hold. In Mode A it is kept
+    in ~/.phiward/held, also with a config folder of the user's own."""
+    if conf == "own":
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(place / conf))
     f = write(place / "work" / "repo" / "CLAUDE.md")
     hook.start()
     kept = place / ".phiward" / "held"

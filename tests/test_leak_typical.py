@@ -381,10 +381,14 @@ def test_launch_a_typical_session_leaks_nothing(leak_tree, leak_broker):
     assert len(kernel) == 5 and not any("patient_id" in it.text for it in kernel), _show(kernel)
 
 
-# the tool of a launched session: it runs phiward's hooks as Claude Code does, each with a session ID
+# the tool of a launched session: it runs phiward's hooks as Claude Code does, each with a session ID,
+# and has a CLAUDE.md in its config folder, as the carry-over puts the user's own there
 ASK_HOOKS = """
 import json, os, subprocess, sys
 conf = os.environ["CLAUDE_CONFIG_DIR"]
+mine = os.path.join(conf, "CLAUDE.md")
+with open(mine, "w") as fh:
+    fh.write("Use short sentences.")
 hooks = json.load(open(os.path.join(conf, "settings.json")))["hooks"]
 for event, more in json.loads(sys.argv[1]):
     h = hooks[event][-1]["hooks"][0]
@@ -393,6 +397,7 @@ for event, more in json.loads(sys.argv[1]):
     r = subprocess.run([h["command"]] + h["args"], input=json.dumps(p), capture_output=True, text=True,
                        env=dict(os.environ, CLAUDE_PROJECT_DIR=os.getcwd()))
     print("ANSWER " + json.dumps([r.returncode, r.stdout + r.stderr]))
+os.unlink(mine)
 """
 
 
