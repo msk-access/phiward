@@ -161,17 +161,16 @@ def test_a_program_left_in_the_background_does_not_hold_the_command(shell, tree)
 
 @pytest.mark.parametrize("command,shown", [
     # `npm run dev & sleep 3; curl localhost:3000/health`: the answer has no line end
-    ("(sleep 3) & printf '{\"status\":\"ok\"}'", '{"status":"ok"}'),
-    ("(i=0; while [ $i -lt 150000 ]; do echo step 12 of 33 ok; i=$((i+1)); done) & sleep 0.2; "
-     "echo started", "started\n")])
+    ("(sleep 60) & printf '{\"status\":\"ok\"}'", '{"status":"ok"}'),
+    ("(while :; do echo step 12 of 33 ok; done) & sleep 0.2; echo started", "started\n")])
 def test_the_command_ends_with_all_it_printed(shell, tree, command, shown):
-    """Whatever a program left in the background does."""
+    """Whatever a program left in the background does: these two run far longer than the wait."""
     out = tree / "out.txt"
     with open(out, "w") as fh:
         p = subprocess.Popen([shellmask.launcher_path(), command], cwd=tree / "repo", stdout=fh,
                              stderr=fh, start_new_session=True)
         try:
-            p.wait(2.9)
+            p.wait(15)
             assert shown in out.read_text()
         finally:
             os.killpg(p.pid, 9)
