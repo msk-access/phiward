@@ -696,7 +696,7 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   ([daily-use.md](daily-use.md#an-instruction-file-that-holds-an-identifier)). What it does not see:
   - an identifier written into such a file later in the session, until the next `/clear`,
     compaction or start; a compaction goes on by itself before the next prompt is held. Under
-    `launch`, until the next start;
+    `launch`, until the next `/clear` or start;
   - a request that is not a prompt. In Mode A, Claude Code answers a `!` command that you type at once, with
     the instruction files in the request, unless `respondToBashCommands` is false: the wiring and `launch` set it. A project's settings can turn
     it on again (doctor warns), and with only the plugin installed it is on;
