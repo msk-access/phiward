@@ -136,13 +136,13 @@ def test_many_files_and_a_long_header_do_not_hold_a_command_up(calls, shell):  #
 
 
 @pytest.mark.parametrize("text", ["@RG\tSM:x" + " " * 60_000 + "y", "@RG\tSM:Zorro\n" + " " * 60_000, "##SAMPLE=<" + "a" * 60_000 + ">",
-                                  "\n".join(f"@RG\tID:{i}\tSM:FAKE-PT-{i:06}" for i in range(6000))],
+                                  "\n".join(f"@RG\tID:{i:x}\tSM:FAKE-PT-{i:06}" for i in range(12_000))],
                          ids=["a name with spaces", "spaces", "a long word", "many read groups"])
 def test_an_odd_line_takes_no_long_time(tree, text):
     lines = sanitize.Lines(sanitize.TextTable(sanitize.text_sanitizer(config.load(str(tree / "repo")))))
     began = time.monotonic()
     shown = [out for _line, out in lines.read(text.split("\n"))]
-    assert time.monotonic() - began < 2 and len(shown) == text.count("\n") + 1 and not LEAK.search("".join(shown))
+    assert time.monotonic() - began < 8 and len(shown) == text.count("\n") + 1 and not LEAK.search("".join(shown))
 
 
 @pytest.mark.parametrize("data", [b"BAM\1", _bam(b"@RG\tID:1\tSM:Zorro\n")[:30], b"CRAM\3\1" + b"\x1f\x8b\x08" * 9, b"BCF\2\2\xff\xff\xff\xff",

@@ -410,7 +410,7 @@ os.unlink(mine)
 def test_the_hooks_of_a_launched_session_answer(tree, home):
     """`another` is the home of scripts/sandbox-check: there macOS gives phiward no proof that it is in
     a session, and ~/.phiward is read-only all the same."""
-    env = dict(os.environ)
+    env = dict(os.environ, PYTHONPATH=leak_session.SRC)
     if home == "the account's" and sys.platform == "darwin":
         import pwd
         env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
