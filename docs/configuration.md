@@ -26,7 +26,7 @@ phiward also uses these places. You do not configure them in a file.
 | `~/.phiward/names` | what a prompt and a session's output are checked for (the names, MRNs and birth dates of `names_from`, and the names of the entries under the roots), as salted digests, never as text: one file for each set of roots and lists, made anew when a session starts | not write it |
 | `~/.phiward/bin/mask-output` | the file Claude Code starts each shell command through, so that [what it prints is masked](#what-shell-commands-print) | not write it |
 | `~/.claude/skills/phiward-errors` | the small Claude Code plugin that [masks the errors of MCP servers](#what-shell-commands-print); one beside each settings file that `install` writes | not write it without your yes |
-| `~/.phiward/held` | for each session, whether its prompts are held for an [instruction file](daily-use.md#an-instruction-file-that-holds-an-identifier); the file's path, the line and the kind, never the value | not write it |
+| `~/.phiward/held` | for each session, whether its prompts are held for an [instruction file](daily-use.md#an-instruction-file-that-holds-an-identifier); the file's path, the line and the kind, never the value. Under `phiward launch` it is in the session's own folder instead, and goes with it | not write it |
 | `~/.phiward/backups/keys` | the keys of `phiward pseudonymize` (ID, a tab, the code), mode 0700; made on first use inside `~/.phiward/backups`, which install makes | not read or write it |
 
 ## Who may set what

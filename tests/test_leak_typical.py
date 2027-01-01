@@ -388,9 +388,10 @@ conf = os.environ["CLAUDE_CONFIG_DIR"]
 hooks = json.load(open(os.path.join(conf, "settings.json")))["hooks"]
 for event, more in json.loads(sys.argv[1]):
     h = hooks[event][-1]["hooks"][0]
-    p = dict(more, hook_event_name=event, session_id="s1", cwd=os.getcwd(),
-             transcript_path=os.path.join(conf, "projects", "repo", "s1.jsonl"))
-    r = subprocess.run([h["command"]] + h["args"], input=json.dumps(p), capture_output=True, text=True)
+    p = {"hook_event_name": event, "session_id": "s1", "cwd": os.getcwd(),
+         "transcript_path": os.path.join(conf, "projects", "repo", "s1.jsonl"), **more}
+    r = subprocess.run([h["command"]] + h["args"], input=json.dumps(p), capture_output=True, text=True,
+                       env=dict(os.environ, CLAUDE_PROJECT_DIR=os.getcwd()))
     print("ANSWER " + json.dumps([r.returncode, r.stdout + r.stderr]))
 """
 
@@ -409,10 +410,17 @@ def test_the_hooks_of_a_launched_session_answer(tree, home):
         import pwd
         env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
     readme, phi = str(tree / "repo" / "README.md"), str(tree / "phi" / "FAKE-PT-0001.bam")
-    asked = [("UserPromptSubmit", {"prompt": "fix the tests"}, 0),
+    other = tree / "other"
+    other.mkdir()
+    (other / "CLAUDE.md").write_text("First patient MRN: 99900012\n")
+    ask = {"prompt": "fix the tests"}
+    asked = [("UserPromptSubmit", ask, 0),
              ("UserPromptSubmit", {"prompt": "the patient with MRN: 99900012"}, 2),
              ("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": readme}}, 0),
-             ("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": phi}}, 2)]
+             ("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": phi}}, 2),
+             # `/cd` to a folder whose CLAUDE.md holds an MRN: held until `/clear` (a new ID), also back in the project
+             ("UserPromptSubmit", dict(ask, cwd=str(other)), 2), ("UserPromptSubmit", ask, 2),
+             ("UserPromptSubmit", dict(ask, session_id="s2"), 0)]
     r = subprocess.run([sys.executable, "-m", "phiward", "launch", "--tool", "claude", "--", tool_py(tree), "-c",
                         ASK_HOOKS, json.dumps([a[:2] for a in asked])], cwd=str(tree / "repo"), env=env,
                        capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)

@@ -36,7 +36,7 @@ def hook(place, monkeypatch):
     transcript = place / ".claude" / "projects" / slug / "s1.jsonl"
 
     def call(module, event, **more):
-        p = {"hook_event_name": event, "session_id": "s1", "cwd": str(place / "work" / "repo"),
+        p = {"hook_event_name": event, "session_id": call.session, "cwd": str(place / "work" / "repo"),
              "transcript_path": str(transcript), **more}
         out = io.StringIO()
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(p)))
@@ -44,10 +44,33 @@ def hook(place, monkeypatch):
         module.main(["claude"])
         return json.loads(out.getvalue()) if out.getvalue() else None
 
+    call.session = "s1"
     call.start = lambda source="startup": call(session_note, "SessionStart", source=source)
     call.prompt = lambda text="fix the tests": call(promptscan, "UserPromptSubmit", prompt=text)
     call.memory = transcript.parent / "memory" / "MEMORY.md"
     return call
+
+
+@pytest.fixture(params=["mode a", "launch", "launch, another home"])
+def mode(request, place, hook, monkeypatch):
+    """Under `launch` no start hook runs, ~/.phiward takes no file, and Claude Code's config folder is
+    the session's own. On macOS, a session whose HOME is not the account's home has no proof that it
+    is launched. `/clear` gives a new session ID (measured with Claude Code 2.1.327)."""
+    if request.param == "mode a":
+        hook.clear = lambda: hook.start("clear")
+        hook.start()
+        yield
+        return
+    own = place / ".phiward" / "tools" / "claude" / "runs" / "r1" / "config"
+    own.mkdir(parents=True)
+    nameindex.refresh(config.load(str(place / "work" / "repo")))  # `launch` makes it before the session
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(own))
+    monkeypatch.setenv("PHIWARD_LAUNCH_DEPTH", "1")
+    monkeypatch.setattr(wholetool, "already_confined", lambda env: request.param == "launch")
+    (place / ".phiward").chmod(0o500)
+    hook.clear = lambda: setattr(hook, "session", "s2")
+    yield
+    (place / ".phiward").chmod(0o700)
 
 
 def write(path, text=BAD):
@@ -130,22 +153,48 @@ def test_the_hold_lasts_until_the_file_is_read_again(place, hook):
     assert hook.prompt()["decision"] == "block"
 
 
-@pytest.mark.parametrize("under_launch", [False, True])
-def test_after_a_move_to_another_folder_its_files_are_checked(place, hook, monkeypatch,
-                                                              under_launch):
+def test_after_a_move_to_another_folder_its_files_are_checked(place, hook, mode):
     """`/cd` keeps the session and sends the new folder's CLAUDE.md: the hook's `cwd` moves,
     $CLAUDE_PROJECT_DIR stays (measured with Claude Code 2.1.327)."""
     write(place / "clean" / "CLAUDE.md", "Our cohort\n")
-    other = write(place / "other" / "CLAUDE.md").parent
-    hook.start()
-    monkeypatch.setattr(wholetool, "already_confined", lambda env: under_launch)
+    other = write(place / "other" / "CLAUDE.md")
 
     def ask(cwd):
         return hook(promptscan, "UserPromptSubmit", prompt="fix the tests", cwd=str(cwd))
     assert ask(place / "work" / "repo" / "sub") is None and ask(place / "clean") is None
-    assert "CLAUDE.md, line 3" in ask(other)["reason"]
-    if not under_launch:  # Claude Code still holds what it read there
-        assert ask(place / "work" / "repo")["decision"] == "block"
+    assert "CLAUDE.md, line 3" in ask(other.parent)["reason"]
+    other.write_text("Our cohort\n")  # mended, but Claude Code still holds what it read there
+    assert "CLAUDE.md, line 3" in ask(other.parent)["reason"] and "line 3" in ask(place / "work" / "repo")["reason"]
+    hook.clear()
+    assert ask(other.parent) is None and ask(place / "work" / "repo") is None
+
+
+@pytest.mark.parametrize("mode", ["launch", "launch, another home"], indirect=True)
+def test_a_launched_session_cannot_clear_a_folder_itself(place, hook, mode):
+    """It can write its own record, which may hold its prompts but not let one go."""
+    assert hook.prompt() is None
+    for d, _, names in os.walk(os.environ["CLAUDE_CONFIG_DIR"]):
+        for n in names:
+            with open(os.path.join(d, n), "w") as fh:
+                json.dump({"why": "", "tops": ["/"]}, fh)
+    other = write(place / "other" / "CLAUDE.md").parent
+    assert "line 3" in hook(promptscan, "UserPromptSubmit", prompt="fix the tests", cwd=str(other))["reason"]
+
+
+def test_a_hold_that_cannot_be_kept_still_stops_the_prompt(place, hook):
+    """A mended file would let the old text go out, as nothing remembers the hold."""
+    f = write(place / "work" / "repo" / "CLAUDE.md")
+    hook.start()
+    kept = place / ".phiward" / "held"
+    for e in kept.iterdir():
+        e.unlink()
+    kept.chmod(0o500)
+    try:
+        assert hook.prompt()["decision"] == "block"
+        f.write_text("Our cohort\n")
+        assert hook.prompt()["decision"] == "block"
+    finally:
+        kept.chmod(0o700)
 
 
 @pytest.mark.parametrize("source", ["compact", "resume"])
@@ -168,28 +217,14 @@ def test_a_check_that_fails_later_does_not_leave_the_old_answer(place, hook, mon
     assert hook.prompt()["decision"] == "block"
 
 
-@pytest.mark.parametrize("text, held", [("Our cohort\n", False), (BAD, True)])
-@pytest.mark.parametrize("home", ["no hard links", "read-only", "read-only, used before"])
-def test_a_home_folder_that_keeps_no_answer_holds_only_what_it_must(place, hook, monkeypatch, home, text, held):
-    """Without a kept answer each prompt makes its own check. Read-only is what a launched session
-    sees of ~/.phiward, with the list of names that `launch` made before it."""
-    write(place / "work" / "repo" / "CLAUDE.md", text)
+def test_a_home_folder_without_hard_links_holds_no_clean_session(place, hook, monkeypatch):
+    write(place / "work" / "repo" / "CLAUDE.md", "Our cohort\n")
 
     def no_link(*_a, **_k):
         raise OSError(95, "not supported")
-    if home == "no hard links":
-        monkeypatch.setattr(os, "link", no_link)
-    nameindex.refresh(config.load(str(place / "work" / "repo")))
-    kept = place / ".phiward" / ("held" if home == "read-only, used before" else "")
-    kept.mkdir(exist_ok=True)
-    if home != "no hard links":
-        kept.chmod(0o500)
-    try:
-        hook.start()
-        for _ in range(2):
-            assert (hook.prompt() is not None) == held
-    finally:
-        kept.chmod(0o700)
+    monkeypatch.setattr(os, "link", no_link)
+    hook.start()
+    assert hook.prompt() is None
 
 
 def test_the_projects_own_skills_do_not_wait_for_the_walk(place, hook, monkeypatch):

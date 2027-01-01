@@ -10,10 +10,11 @@ Claude Code 2.1.327: links to files and folders are followed too; an `@path` in 
 cell or with `#part` is followed, one in code, in quotes or in a comment is not; of the skills only
 `skills/NAME/SKILL.md` is read.
 
-So with an identifier in one, no request may be made. In Mode A the session-start hook checks them
-and keeps the answer for the session in `~/.phiward/held`, and the prompt check holds each prompt.
-The answer stays until Claude Code reads the files again: mending a file does not take back what
-it holds already, and a file that changes later was read clean. `phiward launch` refuses to start.
+So with an identifier in one, no request may be made: `phiward launch` refuses to start. In a session
+the session-start hook checks them and keeps the answer in `~/.phiward/held` (under `launch`, in the
+session's own config folder), and the prompt check holds each prompt. The answer stays until Claude
+Code reads the files again: mending a file does not take back what it holds already, and a file that
+changes later was read clean.
 
 A file in a protected folder (an import, a link) holds the prompts too, whatever it holds: it is
 not opened.
@@ -206,10 +207,17 @@ def _why(cfg: config.Config, f: Finding) -> str:
             "in [sanitize] scan_allow when its data is made up (docs/configuration.md)")
 
 
-# ---- Mode A: the answer kept for a session --------------------------------------------------------
+# ---- the answer kept for a session ----------------------------------------------------------------
+
+def _own() -> str:
+    """Under `launch`, the session's own config folder: it takes files, which ~/.phiward does not
+    there. Else ""."""
+    return (os.environ.get("PHIWARD_LAUNCH_DEPTH") and pathid.claude_config_dir()) or ""
+
 
 def _folder() -> str:
-    return os.path.join(pathid.home(), ".phiward", "held")
+    own = _own()
+    return os.path.join(own, "phiward-held") if own else os.path.join(pathid.home(), ".phiward", "held")
 
 
 def _record(session: str) -> str:
@@ -237,17 +245,7 @@ def _places(payload: Dict[str, Any]) -> Tuple[str, str]:
 
 
 def _store(session: str, why: str, tops: Sequence[str]) -> None:
-    """Keep the answer. Where ~/.phiward takes no file (a launched session on macOS whose HOME is not
-    the account's home folder), none is kept, and each prompt makes its own check."""
-    try:
-        os.makedirs(_folder(), mode=0o700, exist_ok=True)
-        safeio.write_new(_record(session), json.dumps({"why": why, "tops": list(tops)}))
-        old = time.time() - KEEP_DAYS * 86400
-        for e in list(os.scandir(_folder())):
-            if e.stat(follow_symlinks=False).st_mtime < old:
-                os.unlink(e.path)
-    except OSError:
-        pass
+    safeio.write_new(_record(session), json.dumps({"why": why, "tops": list(tops)}))
 
 
 def at_start(cfg: config.Config, payload: Dict[str, Any]) -> str:
@@ -255,26 +253,27 @@ def at_start(cfg: config.Config, payload: Dict[str, Any]) -> str:
     a session ID), and return why they are held ("" when they are not)."""
     session = payload.get("session_id")
     keep = isinstance(session, str) and bool(session)
-    if keep and os.path.lexists(_record(session)):
-        os.unlink(_record(session))  # when this check fails, the prompt check makes its own
+    if keep:
+        os.makedirs(_folder(), mode=0o700, exist_ok=True)
+        if os.path.lexists(_record(session)):
+            os.unlink(_record(session))  # when this check fails, the prompt check makes its own
     project, cwd = _places(payload)
     tops = [project] + ([] if pathid.inside(cwd, project) else [cwd])
     why = _reason(cfg, payload, tops)
     if keep:
         _store(session, why, tops)
+        old = time.time() - KEEP_DAYS * 86400
+        for e in list(os.scandir(_folder())):
+            if e.stat(follow_symlinks=False).st_mtime < old:
+                os.unlink(e.path)
     return why
 
 
 def held(cfg: config.Config, payload: Dict[str, Any]) -> str:
     """The prompt hook: why this session's prompts are held, or "". Without an answer from the
-    session's start the files are checked now, and so are those of a folder the session moved to.
-    `launch` checked its folders before the start, and its session can keep no answer."""
-    from phiward import wholetool
+    session's start the files are checked now, and so are those of a folder the session moved to."""
     if cfg.problem or not cfg.has_protected_paths:
         return ""
-    project, cwd = _places(payload)
-    if wholetool.already_confined(dict(os.environ)):
-        return "" if pathid.inside(cwd, project) else _reason(cfg, payload, [cwd])
     session = payload.get("session_id")
     if not (isinstance(session, str) and session):
         return at_start(cfg, payload)
@@ -282,7 +281,9 @@ def held(cfg: config.Config, payload: Dict[str, Any]) -> str:
         kept = json.loads(safeio.read_text(_record(session)))
     except FileNotFoundError:
         return at_start(cfg, payload)
-    why, tops = str(kept["why"]), list(kept["tops"])
+    project, cwd = _places(payload)
+    # a launched session can write its own record: that may hold the prompts, not spare a folder
+    why, tops = str(kept["why"]), [project] if _own() else list(kept["tops"])
     if not why and not any(pathid.inside(cwd, t) for t in tops):
         why = _reason(cfg, payload, [cwd])
         _store(session, why, tops + [cwd])
