@@ -405,6 +405,7 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
         payload = json.load(fin)
         if not isinstance(payload, dict):
             raise ValueError("payload is not an object")
+        pathid.config_dir_for_hook(payload)
         if payload.get("hook_event_name") == "PostToolUse":
             from phiward import replymask
             return replymask.answer(payload, fout)

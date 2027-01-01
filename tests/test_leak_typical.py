@@ -395,7 +395,7 @@ for event, more in json.loads(sys.argv[1]):
     p = {"hook_event_name": event, "session_id": "s1", "cwd": os.getcwd(),
          "transcript_path": os.path.join(conf, "projects", "repo", "s1.jsonl"), **more}
     r = subprocess.run([h["command"]] + h["args"], input=json.dumps(p), capture_output=True, text=True,
-                       env=dict(os.environ, CLAUDE_PROJECT_DIR=os.getcwd()))
+                       env=dict({k: v for k, v in os.environ.items() if k != sys.argv[2]}, CLAUDE_PROJECT_DIR=os.getcwd()))
     print("ANSWER " + json.dumps([r.returncode, r.stdout + r.stderr]))
 os.unlink(mine)
 """
@@ -406,10 +406,12 @@ os.unlink(mine)
                     reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a launched session uses the "
                            "account's home")
 @pytest.mark.real_home  # on macOS: a session is known by a file in the account's home
+@pytest.mark.parametrize("dropped", ["", "CLAUDE_CONFIG_DIR"])
 @pytest.mark.parametrize("home", ["the account's", "another"] if sys.platform == "darwin" else ["another"])
-def test_the_hooks_of_a_launched_session_answer(tree, home):
+def test_the_hooks_of_a_launched_session_answer(tree, home, dropped):
     """`another` is the home of scripts/sandbox-check: there macOS gives phiward no proof that it is in
-    a session, and ~/.phiward is read-only all the same."""
+    a session, and ~/.phiward is read-only all the same. `dropped`: what Claude Code takes from a hook's
+    environment with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1, as in that check (measured with 2.1.327)."""
     env = dict(os.environ, PYTHONPATH=leak_session.SRC)
     if home == "the account's" and sys.platform == "darwin":
         import pwd
@@ -427,7 +429,7 @@ def test_the_hooks_of_a_launched_session_answer(tree, home):
              ("UserPromptSubmit", dict(ask, cwd=str(other)), 2), ("UserPromptSubmit", ask, 2),
              ("UserPromptSubmit", dict(ask, session_id="s2"), 0)]
     r = subprocess.run([sys.executable, "-m", "phiward", "launch", "--tool", "claude", "--", tool_py(tree), "-c",
-                        ASK_HOOKS, json.dumps([a[:2] for a in asked])], cwd=str(tree / "repo"), env=env,
+                        ASK_HOOKS, json.dumps([a[:2] for a in asked]), dropped], cwd=str(tree / "repo"), env=env,
                        capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     got = [json.loads(ln[len("ANSWER "):]) for ln in r.stdout.splitlines() if ln.startswith("ANSWER ")]
     assert [code for code, _ in got] == [code for *_, code in asked], r.stdout[-3000:] + r.stderr[-3000:]

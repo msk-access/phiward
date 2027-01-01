@@ -299,12 +299,14 @@ def main(argv: List[str]) -> int:
     except (ValueError, OSError):
         payload = {}
     try:
+        from phiward import pathid
+        pathid.config_dir_for_hook(payload)
         cwd = payload.get("cwd") if isinstance(payload, dict) else None
         project = cwd if isinstance(cwd, str) and cwd else os.getcwd()
         cfg = config.load(project)
         # what this machine can do, before the early return: a session with no roots yet must
         # not start into a wall of bwrap errors either
-        from phiward import machine, pathid
+        from phiward import machine
         try:
             machine_line = machine.note_line(machine.session_project(project), pathid.home())
         except Exception:  # noqa: BLE001 - a note must never stop a session

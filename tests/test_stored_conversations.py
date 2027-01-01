@@ -76,16 +76,20 @@ OTHERS = ["{other}/s1.jsonl", "{other}/s1/tool-results/big.txt", "{other}/memory
           "{conf}/history.jsonl", "{conf}/paste-cache/1.txt", "{conf}/file-history/s2/a@v1", "{conf}/usage-data/report.html"]
 
 
-@pytest.mark.parametrize("home", ["written out", "~"])
+@pytest.mark.parametrize("home", ["written out", "~", "another folder, scrubbed"])
 def test_a_session_opens_its_own_conversation_and_no_other(tree, conf, hook, home):
-    at = str(conf) if home == "written out" else "~/.claude"
+    """`scrubbed`: Claude Code gives the hook no CLAUDE_CONFIG_DIR (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1)."""
+    at, said = "~/.claude" if home == "~" else str(conf), {}
+    if home.startswith("another"):
+        at = str(conf.rename(tree / "home" / "conf"))
+        said = {"transcript": f"{at}/projects/{slug(tree / 'repo')}/s1.jsonl"}
     names = {"conf": at, "own": f"{at}/projects/{slug(tree / 'repo')}", "other": f"{at}/projects/-data-other"}
     for f in OWN:
         for tool, inp in calls(f.format(**names)):
-            assert hook(tool, inp) == "", (tool, f)
+            assert hook(tool, inp, **said) == "", (tool, f)
     for f in OTHERS:
         for tool, inp in calls(f.format(**names)):
-            assert "phiward" in hook(tool, inp), (tool, f)
+            assert "phiward" in hook(tool, inp, **said), (tool, f)
 
 
 def test_a_search_of_all_conversations_is_refused(conf, hook):

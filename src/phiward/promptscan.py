@@ -270,6 +270,7 @@ def _claude_verdict(raw: str) -> Verdict:
             or not isinstance(payload.get("prompt"), str) \
             or any(not isinstance(payload.get(k), str) or not payload[k].startswith("/") for k in ("cwd", "transcript_path")):
         return Verdict(True, (), _UNREAD)
+    pathid.config_dir_for_hook(payload)
     cwd = payload["cwd"]
     cfg = config.load(cwd)
     v = prompt_verdict(payload["prompt"], cfg, cwd)

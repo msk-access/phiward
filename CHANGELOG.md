@@ -132,6 +132,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   (`"\\ "`, as in Python's own `tomllib`): the project scan reported it as `<WITHHELD>`.
 - Under `launch --tool claude` on Linux before 7.1, gateway commands (`phiward run`, `phiward
   copy`) work again: Claude Code's own sandbox could not write the spool.
+- With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` the hooks took `~/.claude` for Claude Code's folder, also when
+  `CLAUDE_CONFIG_DIR` names another one: Claude Code does not give them that variable then. They now find the
+  folder by the session's own transcript.
 
 ## [0.2.0] - 2026-12-28
 

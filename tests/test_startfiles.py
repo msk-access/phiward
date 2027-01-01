@@ -33,29 +33,29 @@ def place(tmp_path, monkeypatch):
 def hook(place, monkeypatch):
     """hook(module, event, **more): what phiward's hook answers, or None when it says nothing."""
     slug = str(place / "work" / "repo").replace("/", "-").replace("_", "-").replace(".", "-")
-    transcript = place / ".claude" / "projects" / slug / "s1.jsonl"
 
     def call(module, event, **more):
         p = {"hook_event_name": event, "session_id": call.session, "cwd": str(place / "work" / "repo"),
-             "transcript_path": str(transcript), **more}
+             "transcript_path": str(call.conf / "projects" / slug / "s1.jsonl"), **more}
         out = io.StringIO()
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(p)))
         monkeypatch.setattr(sys, "stdout", out)
         module.main(["claude"])
         return json.loads(out.getvalue()) if out.getvalue() else None
 
-    call.session = "s1"
+    call.session, call.conf = "s1", place / ".claude"
     call.start = lambda source="startup": call(session_note, "SessionStart", source=source)
     call.prompt = lambda text="fix the tests": call(promptscan, "UserPromptSubmit", prompt=text)
-    call.memory = transcript.parent / "memory" / "MEMORY.md"
+    call.memory = call.conf / "projects" / slug / "memory" / "MEMORY.md"
     return call
 
 
-@pytest.fixture(params=["mode a", "launch", "launch, another home"])
+@pytest.fixture(params=["mode a", "launch", "launch, another home", "launch, scrubbed"])
 def mode(request, place, hook, monkeypatch):
     """Under `launch` no start hook runs, ~/.phiward takes no file, and Claude Code's config folder is
     the session's own. On macOS, a session whose HOME is not the account's home has no proof that it
-    is launched. `/clear` gives a new session ID (measured with Claude Code 2.1.327)."""
+    is launched. `/clear` gives a new session ID, and with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 a hook gets
+    no CLAUDE_CONFIG_DIR (both measured with Claude Code 2.1.327)."""
     if request.param == "mode a":
         hook.clear = lambda: hook.start("clear")
         hook.start()
@@ -64,7 +64,9 @@ def mode(request, place, hook, monkeypatch):
     own = place / ".phiward" / "tools" / "claude" / "runs" / "r1" / "config"
     own.mkdir(parents=True)
     nameindex.refresh(config.load(str(place / "work" / "repo")))  # `launch` makes it before the session
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(own))
+    hook.conf = own
+    if request.param != "launch, scrubbed":
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(own))
     monkeypatch.setenv("PHIWARD_LAUNCH_DEPTH", "1")
     monkeypatch.setattr(wholetool, "already_confined", lambda env: request.param == "launch")
     (place / ".phiward").chmod(0o500)
@@ -95,11 +97,16 @@ IMPORTS = ["- see @Design\\ Docs/api.md", "**@Design\\ Docs/api.md**", "_@Design
            "see @Design\\ Docs/api.md#part", "| a | @./Design\\ Docs/api.md |"]
 
 
-@pytest.mark.parametrize("where", PLACES + IMPORTS + ["memory", "import", "link", "linked rules", "linked skill"])
+@pytest.mark.parametrize("where", PLACES + IMPORTS + ["memory", "import", "link", "linked rules", "linked skill",
+                                                       "scrubbed", "scrubbed, a memory folder of its own"])
 def test_an_identifier_in_an_instruction_file_holds_the_prompts(place, hook, where):
     (place / "work" / ".git").mkdir()  # the top of the repository: skills count up to there
     if where == "memory":
         f = write(hook.memory)
+    elif where.startswith("scrubbed"):  # only the transcript's path names the config folder then (see `mode`)
+        hook.conf = place / "conf"
+        write(hook.conf / "settings.json", json.dumps({"autoMemoryDirectory": str(place / "mem")}))
+        f = write(place / "mem" / "MEMORY.md" if "memory" in where else hook.conf / "CLAUDE.md")
     elif where == "import":
         f = write(place / "work" / "repo" / "notes" / "plan.md")
         write(place / "work" / "repo" / "CLAUDE.md", "Read @docs/start.md first\n")

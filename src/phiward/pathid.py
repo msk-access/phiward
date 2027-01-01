@@ -457,6 +457,19 @@ def claude_config_dir(env=None) -> Optional[str]:
     return conf
 
 
+def config_dir_for_hook(payload) -> None:
+    """Each hook calls this before it looks at anything. With CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 Claude
+    Code gives its hooks no CLAUDE_CONFIG_DIR. The transcript it names lies in that folder
+    (`<folder>/projects/<project>/<session>.jsonl`; both measured with Claude Code 2.1.327): the variable
+    is set again from there, unless that is the default folder."""
+    path = payload.get("transcript_path") if isinstance(payload, dict) else None
+    if os.environ.get("CLAUDE_CONFIG_DIR") or not isinstance(path, str):
+        return
+    conf, name = os.path.split(os.path.dirname(os.path.dirname(path)))
+    if name == "projects" and os.path.realpath(conf) != os.path.realpath(os.path.join(home(), ".claude")):
+        os.environ["CLAUDE_CONFIG_DIR"] = conf
+
+
 def account_home() -> str:
     """The account's home folder from the password database (never `HOME`), in the file
     system's own spelling (links resolved, the volume's letter case); "" when it cannot be
