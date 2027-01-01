@@ -381,6 +381,45 @@ def test_launch_a_typical_session_leaks_nothing(leak_tree, leak_broker):
     assert len(kernel) == 5 and not any("patient_id" in it.text for it in kernel), _show(kernel)
 
 
+# the tool of a launched session: it runs phiward's hooks as Claude Code does, each with a session ID
+ASK_HOOKS = """
+import json, os, subprocess, sys
+conf = os.environ["CLAUDE_CONFIG_DIR"]
+hooks = json.load(open(os.path.join(conf, "settings.json")))["hooks"]
+for event, more in json.loads(sys.argv[1]):
+    h = hooks[event][-1]["hooks"][0]
+    p = dict(more, hook_event_name=event, session_id="s1", cwd=os.getcwd(),
+             transcript_path=os.path.join(conf, "projects", "repo", "s1.jsonl"))
+    r = subprocess.run([h["command"]] + h["args"], input=json.dumps(p), capture_output=True, text=True)
+    print("ANSWER " + json.dumps([r.returncode, r.stdout + r.stderr]))
+"""
+
+
+@needs_confine
+@pytest.mark.skipif(sys.platform == "darwin" and not os.environ.get("GITHUB_ACTIONS"),
+                    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a launched session uses the "
+                           "account's home")
+@pytest.mark.real_home  # on macOS: a session is known by a file in the account's home
+@pytest.mark.parametrize("home", ["the account's", "another"] if sys.platform == "darwin" else ["another"])
+def test_the_hooks_of_a_launched_session_answer(tree, home):
+    """`another` is the home of scripts/sandbox-check: there macOS gives phiward no proof that it is in
+    a session, and ~/.phiward is read-only all the same."""
+    env = dict(os.environ)
+    if home == "the account's" and sys.platform == "darwin":
+        import pwd
+        env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
+    readme, phi = str(tree / "repo" / "README.md"), str(tree / "phi" / "FAKE-PT-0001.bam")
+    asked = [("UserPromptSubmit", {"prompt": "fix the tests"}, 0),
+             ("UserPromptSubmit", {"prompt": "the patient with MRN: 99900012"}, 2),
+             ("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": readme}}, 0),
+             ("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": phi}}, 2)]
+    r = subprocess.run([sys.executable, "-m", "phiward", "launch", "--tool", "claude", "--", tool_py(tree), "-c",
+                        ASK_HOOKS, json.dumps([a[:2] for a in asked])], cwd=str(tree / "repo"), env=env,
+                       capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    got = [json.loads(ln[len("ANSWER "):]) for ln in r.stdout.splitlines() if ln.startswith("ANSWER ")]
+    assert [code for code, _ in got] == [code for *_, code in asked], r.stdout[-3000:] + r.stderr[-3000:]
+
+
 @needs_confine
 def test_launch_refuses_a_project_file_that_holds_an_id(leak_tree, leak_broker):
     """The project scan (step 3): `notes.md` holds a study ID outside the root, so `phiward

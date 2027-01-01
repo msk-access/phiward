@@ -248,7 +248,8 @@ def launched(steps: List[List[Any]], extra: List[List[str]]) -> None:
     out: List[List[Any]] = []
     for n, kind, name, inp in steps:
         if kind == "prompt":
-            p = {"hook_event_name": "UserPromptSubmit", "prompt": inp, "cwd": os.getcwd(), "transcript_path": "/dev/null"}
+            p = {"hook_event_name": "UserPromptSubmit", "prompt": inp, "cwd": os.getcwd(), "session_id": "leak-test",
+                 "transcript_path": "/dev/null"}
             r = subprocess.run(scan, input=json.dumps(p), capture_output=True, text=True)
             out.append([n, "prompt", json.loads(r.stdout)["reason"] if r.returncode == 2
                         else inp, "block" if r.returncode == 2 else "sent"])

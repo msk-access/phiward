@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from phiward import promptscan, session_note, startfiles, wholetool
+from phiward import config, nameindex, promptscan, session_note, startfiles, wholetool
 
 BAD = "Our cohort\n\nFirst patient MRN: 99900012, seen by the team\n"
 
@@ -168,14 +168,28 @@ def test_a_check_that_fails_later_does_not_leave_the_old_answer(place, hook, mon
     assert hook.prompt()["decision"] == "block"
 
 
-def test_a_home_folder_without_hard_links_holds_no_clean_session(place, hook, monkeypatch):
-    write(place / "work" / "repo" / "CLAUDE.md", "Our cohort\n")
+@pytest.mark.parametrize("text, held", [("Our cohort\n", False), (BAD, True)])
+@pytest.mark.parametrize("home", ["no hard links", "read-only", "read-only, used before"])
+def test_a_home_folder_that_keeps_no_answer_holds_only_what_it_must(place, hook, monkeypatch, home, text, held):
+    """Without a kept answer each prompt makes its own check. Read-only is what a launched session
+    sees of ~/.phiward, with the list of names that `launch` made before it."""
+    write(place / "work" / "repo" / "CLAUDE.md", text)
 
     def no_link(*_a, **_k):
         raise OSError(95, "not supported")
-    monkeypatch.setattr(os, "link", no_link)
-    hook.start()
-    assert hook.prompt() is None
+    if home == "no hard links":
+        monkeypatch.setattr(os, "link", no_link)
+    nameindex.refresh(config.load(str(place / "work" / "repo")))
+    kept = place / ".phiward" / ("held" if home == "read-only, used before" else "")
+    kept.mkdir(exist_ok=True)
+    if home != "no hard links":
+        kept.chmod(0o500)
+    try:
+        hook.start()
+        for _ in range(2):
+            assert (hook.prompt() is not None) == held
+    finally:
+        kept.chmod(0o700)
 
 
 def test_the_projects_own_skills_do_not_wait_for_the_walk(place, hook, monkeypatch):

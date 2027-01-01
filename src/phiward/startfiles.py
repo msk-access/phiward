@@ -237,7 +237,17 @@ def _places(payload: Dict[str, Any]) -> Tuple[str, str]:
 
 
 def _store(session: str, why: str, tops: Sequence[str]) -> None:
-    safeio.write_new(_record(session), json.dumps({"why": why, "tops": list(tops)}))
+    """Keep the answer. Where ~/.phiward takes no file (a launched session on macOS whose HOME is not
+    the account's home folder), none is kept, and each prompt makes its own check."""
+    try:
+        os.makedirs(_folder(), mode=0o700, exist_ok=True)
+        safeio.write_new(_record(session), json.dumps({"why": why, "tops": list(tops)}))
+        old = time.time() - KEEP_DAYS * 86400
+        for e in list(os.scandir(_folder())):
+            if e.stat(follow_symlinks=False).st_mtime < old:
+                os.unlink(e.path)
+    except OSError:
+        pass
 
 
 def at_start(cfg: config.Config, payload: Dict[str, Any]) -> str:
@@ -245,19 +255,13 @@ def at_start(cfg: config.Config, payload: Dict[str, Any]) -> str:
     a session ID), and return why they are held ("" when they are not)."""
     session = payload.get("session_id")
     keep = isinstance(session, str) and bool(session)
-    if keep:
-        os.makedirs(_folder(), mode=0o700, exist_ok=True)
-        if os.path.lexists(_record(session)):
-            os.unlink(_record(session))  # when this check fails, the prompt check makes its own
+    if keep and os.path.lexists(_record(session)):
+        os.unlink(_record(session))  # when this check fails, the prompt check makes its own
     project, cwd = _places(payload)
     tops = [project] + ([] if pathid.inside(cwd, project) else [cwd])
     why = _reason(cfg, payload, tops)
     if keep:
         _store(session, why, tops)
-        old = time.time() - KEEP_DAYS * 86400
-        for e in list(os.scandir(_folder())):
-            if e.stat(follow_symlinks=False).st_mtime < old:
-                os.unlink(e.path)
     return why
 
 
