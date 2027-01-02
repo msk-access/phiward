@@ -358,7 +358,7 @@ itself gives away, in the gateway's output and in the prompt check:
 |---|---|---|
 | an MRN (5 to 12 digits; 7 or more after `MR#`) after its label | `MRN: 99900012`, `df["mrn"] == "99900012"`, `MR# 99900012` | `MRN: <MRNID>` |
 | a name in a name field, in any alphabet | `Patient: Jane Example`, `last_name=Łukasz`, `last_name=EXAMPLE`, `full_name: Jane Example`, `{"first": "Jane", "last": "Example"}`, `EXAMPLE^JANE` | `Patient: <NAME>` |
-| a date after what it is the date of (birth, death, visit, admission, discharge) | `DOB: 1950-01-02`, `admitted on 2 Jan 1950` | `DOB: <DATE>` |
+| a date after what it is the date of (birth, death, visit, admission, discharge) | `DOB: 1950-01-02`, `admitted on 2 Jan 1950`, `'dob': datetime.date(1950, 1, 2)` | `DOB: <DATE>` |
 | a phone number | `(212) 555-0143`, `+1 212 555 0143`, `phone: 2125550143` | `<PHONENO>` |
 | an e-mail address | `jane@example.org` | `<EMAILADDR>` |
 | a pathology accession number | `S99-00012`, `SP-99-00012`, `acc# s99-12` | `<ACCESSIONID>` |
@@ -373,6 +373,8 @@ A column header counts as the label of the cells below it: `1950-01-02` under `d
 - several columns below one header (`df.groupby("sex").agg({"dob": ["min", "max"]})`, `df.pivot()`);
 - a label and its values side by side: `df.iloc[0]`, `df.T`, `df.to_dict("list")`, JSON by column,
   and in R `t()`, `str()`, `glimpse()`, `summary()` and `dput()`;
+- a table written as lists, one for the column names and one for each row, as database servers, `df.to_json(orient="split")`
+  and `csv.reader` give it: `{"columns": ["mrn", "dob"], "rows": [[99900012, "1950-01-02"]]}`;
 - one pandas column (`print(df["dob"])`). Its name comes last, so lines that may be its values wait
   for the line after them, at most one second (in `phiward sanitize`, for the next line);
 - the names that a merge, a repeated column and R's `read.csv()` give (`dob_x`, `dob.1`, `Date.of.Birth`);
@@ -807,6 +809,10 @@ shell lines of a custom command, and a `!` command that you type.
   or the paths of the roots: scripts must stay usable.
 - **What it does not change:** the exit status, the folder a `cd` leaves you in, pipes and redirects.
   `cp a b` and `cmd > file` write the real text.
+- **A last line with no line end, while a program that the command started in the background still runs:** the program may write
+  the rest of that line later. So the last word is not shown when it can be the start of an identifier (`case MRN: 999`), nor
+  the start of a row of a table with an MRN, a name or a date in it, and a note says so. The whole line comes, masked, when it
+  ends. `; echo` after the command ends the line.
 - **When the masks cannot be built** (a broken config, or one the sandbox hides), the command does
   not run and says so. `install` keeps the files it reads open to the sandbox
   (`sandbox.filesystem.allowRead`).

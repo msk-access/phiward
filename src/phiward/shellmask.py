@@ -16,6 +16,7 @@ It guards against accidents, it is no boundary: a command that wants to can enco
 The sandbox and the hook keep it away from protected data. When the masks cannot be built, the
 command does not run."""
 
+import copy
 import errno
 import os
 import re
@@ -127,6 +128,16 @@ def write_launcher(python: str = "") -> str:
 _LINE_ENDS = re.compile(rb"(?<=\n)|(?<=\r)(?=[^\n])")
 
 
+# what a word without its end may go on with, to become an identifier: more digits, the rest of a date (after its
+# label), and of a phone number or an SSN that has begun (the start of it, the rest)
+_ENDS = (*("123456789"[:n] for n in range(1, 10)),
+         *(v[i:] for v in ("1950-01-02", "01/02/1950", "2 Jan 1950") for i in range(1, len(v))))
+_BEGUN = [(re.compile(r"(?<![\w.+\-/])" + re.sub(r"\d", r"\\d", re.escape(v[:i])) + "$"), v[i:])
+          for v in ("212-555-0143", "(212) 555-0143", "+1 212 555 0143", "123-45-6789") for i in range(5, len(v))]
+_LAST_WORD = re.compile(r"(?<![\w@.+\-/])[\w@.+\-/]{1,64}$")
+WAITS = b'[phiward: the rest of this line is shown when the line ends; "; echo" after the command ends it]'
+
+
 class _Out:
     """One output of the command: what it writes to the pipe `r` is masked by line and goes to
     the file descriptor `fd`."""
@@ -134,6 +145,7 @@ class _Out:
     def __init__(self, r: int, fd: int, san: "object", files: "Optional[tablefiles.Files]" = None):
         from phiward import sanitize
         self.r, self.fd, self.buf, self.long, self.files = r, fd, b"", False, files
+        self.had = b""  # shown of the line in `buf` already (`end`)
         self.lines = sanitize.Lines(sanitize.TextTable(san, files=files))  # type: ignore[arg-type]
 
     def read(self) -> bool:
@@ -151,12 +163,48 @@ class _Out:
             self.end()
         return bool(data)
 
-    def end(self) -> None:
-        """Pass on what is there of a line without its end, and the lines that wait."""
-        self.write((self.shown(self.buf) if self.buf or self.long else b"") + self.rest())
+    def end(self, goes_on: bool = False) -> None:
+        """Pass on what is there of a line without its end, and the lines that wait. `goes_on`: a program in the
+        background may still write the rest of that line. So it is kept, and judged whole when its end comes."""
+        line, long = self.buf, self.long
+        start = line
+        if goes_on:
+            try:
+                start = self._sure(line)
+            except Exception:  # noqa: BLE001 - fail closed on anything
+                start = b""
+        out = (self.shown(start) if start or long else b"") + self.rest() + (WAITS if start != line else b"")
+        self.write(out)
         self.buf = b""
+        if goes_on:
+            self.buf, self.long, self.had = line, long, _LINE_ENDS.split(out)[-1]
+
+    def _sure(self, line: bytes) -> bytes:
+        """`line`, which has no end yet, without its last word when that may become an identifier; nothing of half a
+        table's row."""
+        text, table = line.decode("utf-8", "surrogateescape"), copy.copy(self.lines.text)
+        now = table.line(text)
+        table.places = self.lines.text.places  # not of a header that this line may be itself
+        if table.half_row(text):
+            return b""
+        m = _LAST_WORD.search(text[-200:])
+        word = m.group() if m else ""
+        if not word or not now.endswith(word):  # masked already
+            return line
+        before = line[:len(line) - len(word.encode("utf-8", "surrogateescape"))]
+        if len(text) > 20_000:  # to read it with each ending takes seconds
+            return before
+        for more in (*_ENDS, *(rest for start, rest in _BEGUN if start.search(text))):
+            # a short number (`200`) counts only when its label makes it one: a rule of the user's may take any digits
+            if not copy.copy(self.lines.text).line(text + more).startswith(now) and (
+                    len(word) > 3 or table.san.clean(word + more) == word + more):
+                return before
+        return line
 
     def write(self, out: bytes) -> None:
+        if out and self.had:
+            out = out[len(self.had):] if out.startswith(self.had) else b"\n" + out
+            self.had = b""
         while out:
             out = out[os.write(self.fd, out):]
 
@@ -241,7 +289,7 @@ def _run(command: str, san: "object", files: "tablefiles.Files") -> int:
             status = st
         elif outs:
             os.read(ended, 64)  # another signal woke it
-    _while_read(outs, lambda: [o.end() for o in outs])  # the last line may have no end
+    _while_read(outs, lambda: [o.end(goes_on=True) for o in outs])  # the last line may have no end
     if outs and os.fork() == 0:
         # a program left in the background still holds the output: go on masking for it
         os.setsid()

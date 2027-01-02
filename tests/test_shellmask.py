@@ -159,13 +159,48 @@ def test_a_program_left_in_the_background_does_not_hold_the_command(shell, tree)
     assert "99900012" not in out.read_text() and "<MRNID>" in out.read_text()
 
 
+@pytest.mark.parametrize("first,then,at_the_end,later", [
+    ("case MRN: 999", "00012, seen", "case MRN: ", "case MRN: <MRNID>, seen"),  # a line's end that comes later
+    ("case MRN: ", "99900012, seen", "case MRN: ", "case MRN: <MRNID>, seen"),
+    ("patient_name: Jane ", "Example", "patient_name: <NAME>", "patient_name: <NAME>"),
+    ("seen\\ndob 1950-0", "1-02 ok", "seen\ndob ", "dob <DATE> ok"),
+    ("call 212-555", "-0143 now", "call ", "call <PHONENO> now"), ("id 123-45", "-6789", "id ", "id <SSNID>"),
+    # half of a table's row: too few cells to be one; the header in the line, in a line before, and in a file the command names
+    ("mrn,last_name,dob\\n99900012,Exam", "ple,1950-01-02", "mrn,last_name,dob\n", "\n<MRNID>,<NAME>,<DATE>"),
+    ('{"columns": ["mrn", "last_name"], "rows": [[99900012, "Exam', 'ple"]]}', "", '"rows": [[<MRNID>, "<NAME>"]]}'),
+    ("99900012,Exam", "ple,1950-01-02", "", "\n<MRNID>,<NAME>,<DATE>"),
+    ("step 12 of", " 33 ok", "step 12 of", "step 12 of 33 ok"), ("1 of 3\\r2 of 3", "\\r3 of 3", "1 of 3\r2 of 3", "1 of 3\r2 of 3\r3 of 3")])
+def test_a_line_that_goes_on_after_the_command_is_judged_whole(shell, tree, first, then, at_the_end, later):
+    """A program in the background writes half of a line before the command ends, and the rest after it."""
+    out, go, table = tree / "out.txt", tree / "go", "c.csv" if first[0] == "9" else ""
+    (tree / "repo" / "c.csv").write_text("mrn,last_name,dob\n99900077,Quill,1960-03-04\n")
+    with open(out, "w") as fh:
+        subprocess.run([shellmask.launcher_path(), f"(printf '{first}'; touch half; while ! [ -e {go} ]; do sleep 0.05; done; "
+                        f"printf -- '{then}\\n') & while ! [ -e half ]; do sleep 0.05; done; : {table}"],
+                       cwd=tree / "repo", stdout=fh, stderr=fh, timeout=60)
+    with open(out, newline="") as fh:
+        was = fh.read()
+        assert was.startswith(at_the_end) and not re.search("999|1950|Jane|555|123", was), was
+        go.touch()
+        t, said = time.monotonic(), was
+        while time.monotonic() - t < 20 and not said.endswith("\n"):
+            time.sleep(0.05)
+            said += fh.read()
+    assert said.endswith(later + "\n") and not re.search("999|1950|Jane|Example|00012|555|0143|123|6789", said), said
+
+
 @pytest.mark.parametrize("command,shown", [
     # `npm run dev & sleep 3; curl localhost:3000/health`: the answer has no line end
     ("(sleep 60) & printf '{\"status\":\"ok\"}'", '{"status":"ok"}'),
+    ("(sleep 60) & printf '{\"columns\": [\"mrn\", \"n\"], \"rows\": [[99900012, 3]]}'", '"rows": [[<MRNID>, 3]]}'),  # a whole answer
+    ("(sleep 60) & printf 'mrn,n\\n99900012,33'", "mrn,n\n<MRNID>,33"),
+    ("(sleep 60) & head -n 1 c.csv; printf 200", "mrn,n\n200"), ("(sleep 60) & printf 'HTTP 200 in 0.0123'", "HTTP 200 in 0.0123"), ("(sleep 60) & printf 1.24.0", "1.24.0"),
+    ("(sleep 60) & printf 'TP53 1234'", "TP53 1234"),
     ("(while :; do echo step 12 of 33 ok; done) & sleep 0.2; echo started", "started\n")])
 def test_the_command_ends_with_all_it_printed(shell, tree, command, shown):
     """Whatever a program left in the background does: these two run far longer than the wait."""
     out = tree / "out.txt"
+    (tree / "repo" / "c.csv").write_text("mrn,n\n99900012,3\n")
     with open(out, "w") as fh:
         p = subprocess.Popen([shellmask.launcher_path(), command], cwd=tree / "repo", stdout=fh,
                              stderr=fh, start_new_session=True)
