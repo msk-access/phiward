@@ -86,12 +86,14 @@ def in_time(step: Callable[[], Any], failed: Callable[[str], Any]) -> Any:
     """`step()`, or `failed(why)` when it fails or takes more than SECONDS."""
     signal.signal(signal.SIGALRM, _late)
     try:
-        signal.setitimer(signal.ITIMER_REAL, SECONDS)
+        # again each half second: the work may lose one in an error of its own
+        signal.setitimer(signal.ITIMER_REAL, SECONDS, 0.5)
         try:
             return step()
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
     except _Late:
+        signal.setitimer(signal.ITIMER_REAL, 0)
         return failed(f"it takes more than {SECONDS:g} seconds")
     except Exception as exc:  # noqa: BLE001 - fail closed on anything
         return failed(type(exc).__name__)

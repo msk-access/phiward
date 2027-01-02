@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from phiward import cli, config, doctor, install, replymask, replymod, wholetool
+from phiward import cli, config, doctor, install, replymask, replymod, sanitize, wholetool
 from helpers import Tty, protect, user_settings
 
 MRN, SHOWN = "case MRN: 99900012, seen", "case MRN: <MRNID>, seen"
@@ -141,6 +141,22 @@ def test_the_time_limit_holds_inside_one_long_line(reply, monkeypatch):
     start = time.monotonic()
     assert reply("mcp__notes__get", MRN + " é ü 中" * 150_000) == replymask.NOT_SHOWN
     assert time.monotonic() - start < 1.5
+
+
+def test_the_time_limit_holds_when_the_work_loses_an_alarm(reply, monkeypatch):
+    """An error raised while the alarm passes (a folder closed twice in a walk) takes its place, and may be held."""
+    make = sanitize.text_sanitizer
+
+    def slow(cfg):
+        try:
+            time.sleep(5)
+        except BaseException:
+            pass
+        time.sleep(1.5)
+        return make(cfg)
+    monkeypatch.setattr(sanitize, "text_sanitizer", slow)
+    monkeypatch.setattr(replymask, "SECONDS", 0.1)
+    assert reply("mcp__notes__get", MRN) == replymask.NOT_SHOWN
 
 
 def test_each_wiring_runs_the_hook_on_these_replies(tree):
