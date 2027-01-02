@@ -65,7 +65,14 @@ def _masked(payload: Dict[str, Any]) -> Any:
             except ValueError:
                 pass
             else:
-                text = _JSON_TEXT.sub(inside, text)
+                new = by_line(_JSON_TEXT.sub(inside, text))
+                # the names of a table's columns may stand below its rows: read it once more, as one line
+                flat = re.sub(r"\s*\n\s*", " ", new) if "\n" in new.strip() else ""
+                one = by_line(flat)
+                return new if one == flat else one
+        return by_line(text)
+
+    def by_line(text: str) -> str:
         lines, out = sanitize.Lines(sanitize.TextTable(san, files=files)), []
         for line in re.split(r"(?<=\n)", text):
             body = line.rstrip("\r\n")
@@ -94,7 +101,8 @@ def in_time(step: Callable[[], Any], failed: Callable[[str], Any]) -> Any:
 def answer(payload: Dict[str, Any], fout: TextIO) -> int:
     """The PostToolUse hook: write the masked reply, or nothing when there is nothing to mask."""
     reply = payload.get("tool_response")
-    if isinstance(reply, dict) and str(payload.get("tool_name")).startswith("mcp__"):
+    blocks = isinstance(reply, list) and all(isinstance(b, dict) and "type" in b for b in reply)
+    if isinstance(reply, (dict, list)) and not blocks and str(payload.get("tool_name")).startswith("mcp__"):
         # Claude Code 2.1.327 gives an answer with fields as its JSON text. Were it the object, each value would be
         # read without its key
         reply = payload["tool_response"] = json.dumps(reply, ensure_ascii=False)

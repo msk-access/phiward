@@ -52,10 +52,32 @@ def test_a_file_with_an_identifier_is_not_opened(opens, tree, text, line, kind):
         assert not any(v in why for v in ("99900012", "Example", "Muñoz", "1961"))
 
 
+# lists of words in a script that names the columns of a table
+CODE = '''sub = df[["patient_name", "arm"]]
+KEEP, DROP = ["patient_name", "gene"], ["Center", "Build"]
+ORDER = [
+    "Primary",
+    "Metastasis",
+]
+sub = sub[sub["arm"].isin(["Primary", "Metastasis"])]
+ax.legend(
+    ["Treatment", "Control"],
+    loc="best",
+)
+sns.boxplot(x="arm", data=df[["patient_name", "arm"]], order=["Primary", "Metastasis"])
+on = ["mrn", "sample"]
+assert df.shape == (48213, 12)
+def arms():
+    return ["Primary", "Metastasis"]
+for arm in ["Primary", "Metastasis"]:
+    print("cols ['mrn', 'gene'] shape (150234, 2)")
+'''
+
+
 def test_other_files_open_as_before(opens, tree):
     repo = tree / "repo"
     (repo / "made_up").mkdir()
-    for name, text in {"a.py": "last_name = args.name\nprint(1)\n", "made_up/b.csv": MRN, "made_up/plot.png": "\x89PNG " + MRN,
+    for name, text in {"a.py": "last_name = args.name\nprint(1)\n", "plot.py": CODE, "counts.json": '{"deceased": [1204, 33, 12]}\n', "made_up/b.csv": MRN, "made_up/plot.png": "\x89PNG " + MRN,
                        "calls.vcf": "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tTUMOR\tNORMAL\n"}.items():
         (repo / name).write_text(text)
         os.symlink(repo / name, repo / ("link_" + os.path.basename(name)))

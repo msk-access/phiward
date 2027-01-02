@@ -17,9 +17,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   that pandas, polars, R, psql and sqlite3 print, HTML tables (a notebook file holds one for each table
   it shows), one pandas column alone, several columns below one header (`agg`, `pivot`), a label
   beside its values (`df.T`, `df.to_dict("list")`, R's `str()`), and a table written as lists
-  (`{"columns": [...], "rows": [[...]]}`, `df.to_json(orient="split")`).
+  (`{"columns": [...], "rows": [[...]]}`, `df.to_json(orient="split")`), also with Python's `datetime.date(1950, 1, 2)` in it.
 - A table row that a command prints without its header line (`tail cohort.csv`, `grep -n`, `sed -n`, the Grep
-  tool) is read under the header of its file, in the shell, the gateway (on a cluster too) and the answers of
+  tool) is read under the header of its file, in the shell, the gateway (on a cluster too, for a file of any name) and the answers of
   the Grep tool and of MCP tools whose call names the file.
 - When a shell command or `phiward run` names a table, the MRNs, names, birth dates, phone numbers and SSNs in its columns
   are masked however the command prints them (`awk '{print $1, $4}'`, `cut`, `tr`, `echo "row: $line"`), also in a table
@@ -74,8 +74,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   so (docs/hpc.md). A job's name that `squeue` or `sacct` cut to its column is masked too.
 - **What a session's shell commands print is masked**: an MRN, a name or an ID in a project file, a
   job log or a traceback shows as `<MRNID>`, `<NAME>` and so on. `install` sets
-  `env.CLAUDE_CODE_SHELL_PREFIX` for it (docs/configuration.md). Run `phiward install claude --user
-  --write` again.
+  `env.CLAUDE_CODE_SHELL_PREFIX` for it (docs/configuration.md). When a background program may still go on with the last
+  line, that line can wait for its end. Run `phiward install claude --user --write` again.
 - **The Read and Edit tools do not open a project file that holds an identifier**: Claude Code keeps a file it
   opened, and can send it later as it is. The refusal names the line and the kind, and points to the
   shell (`cat -n FILE | cat`), where the file is masked. The same goes for Write on such a file, and for a plain

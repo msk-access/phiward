@@ -45,6 +45,7 @@ usage:
 """
 
 import bisect
+import copy
 import csv
 import fnmatch
 import io
@@ -808,9 +809,9 @@ _OPEN_COMMAS = re.compile(_COMMAS.pattern.replace('"(?=,|$)', '(?:"(?=,|$)|$)'))
 # in a header's cell: LaTeX's backslashes, and the type that a notebook of R writes after a name
 _MARKUP = re.compile(r"(?<!\\)\\{1,4}(?=_|$)| ?&lt;\w{1,8}&gt;")
 _DRAWN = str.maketrans("\u2502\u2506\u2503\u2551", "||||")
-# a header's cell: up to 64 characters with a letter or no digit (`MRN #`, `5hmC`, pandas' `...`),
-# and none of code's
-_HEAD_CELL = re.compile(r"(?!.{65})(?!.*[={};$\\])(?:.*[^\W\d_].*|\D*)")
+# a header's cell: up to 64 characters with a letter or no digit (`MRN #`, `5hmC`, pandas' `...`), or a
+# year, and none of code's
+_HEAD_CELL = re.compile(r"(?!.{65})(?!.*[={};$\\])(?:.*[^\W\d_].*|\D*|(?:19|20)\d\d)")
 _TYPES = re.compile(r"\s*(?:(?:<\w+>|-+)(?:\s+|$)){2,}")  # below a header of a tibble, of sqlite3
 # above a table with a column for each record (`df.T`; in R, `t(m)`)
 _NUMBERED = re.compile(r"\s+\d+(?:\s+(?:\d+|\.\.\.))*|(?:\s+\[,\d+\])+|(?:,\w+)+")
@@ -841,16 +842,14 @@ _BESIDE = re.compile(r"""\$\ `?([^:<`$]{1,64}?)`?\s*(?::|<\w+>)
     |^\$(?:.*\$)?`?([^`$]{1,64}?)`?\s*$""", re.X)
 _KEYED = re.compile(r"""\s*(?:\\?["']?\d+\\?["']?\s*:|\})""")
 # of such a list: a value in quotes, one that starts with a digit, a bracket
-_VALUE = re.compile(r"""\\?(["'])((?:(?!\1)[^\\])*)\\?\1|(?<![\w.])(\d[\d./+\-]*(?:e\+\d+)?)|([\[\](){}])""")
-# a value in a list: in quotes, a call (`datetime.date(1950, 1, 2)`), a number or a word
-_ITEM = r"""\s*(?:(\\?["'])([^\\"']*(?:(?!\1\s*[,\])])(?:\\.|["'])[^\\"']*){0,5000})\1\s*|([\w.]+\([^()\[\]{}]*\))\s*|([^\s\[\](){}"',\\][^\[\](){}"',\\]*))(?:,|(?=[\])]))"""
-_ITEMS = re.compile(_ITEM)
-# a list of values alone, and no subscript or call: a row of a table; and one of names, which may be its columns
-_LIST = re.compile(r"(?<![\w\])])[\[(](?:" + _ITEM + r")+\s*[\])]")
-_NAMES = re.compile(r"""(?<![\w\])])[\[(]\s*(?:(\\?["'])(?:(?!\1)[^\\]){0,64}\1\s*(?:,\s*|(?=[\])])))+[\])]""")
-# the columns of a table as objects, each with its name: `[{"name": "mrn", "type": "text"}, ...]`
-_OBJECTS = re.compile(r"\[\s*\{[^{}\[\]]*\}(?:\s*,\s*\{[^{}\[\]]*\})*\s*\]")
-_NAMED = re.compile(r"""[{,]\s*\\?["']name\\?["']\s*:\s*\\?["']([^"'\\]{1,64})""")
+_VALUE = re.compile(r"""\\?(["'])((?:(?!\1)[^\\])*)\\?\1|(?<![\w.])((?:datetime\.)?date(?:time)?\(\d[\d, ]*\)?|\d[\d./+\-]*(?:e\+\d+)?)|([\[\](){}])""")
+# what a table written as lists is made of (`_rows`): a value in quotes (`\"` in a notebook file; without its end, all of the
+# line), a bracket, a comma, a word between them
+_TOKEN = re.compile(r"""(?<!\w)[bru]?(?:"((?:[^"\\]|\\.)*)(?:"|\\?$)|'((?:[^'\\]|\\.)*)(?:'|\\?$))
+    |\\"((?:[^"\\]|\\\\\\?.|\\[^"\\])*)(?:\\"|\\*$)|([\[({])|([\])}])|(,)|([^\s\[\](){},"'\\]+|["'\\])""", re.X)
+# before such a list, when it stands in no other bracket: nothing, or words (`first row: [...]`, `row=[...]`); not code
+_BEFORE = re.compile(r"(?!.*\b(?:return|yield|in|not|and|or|if|else|elif|assert)\s*$)[^=(\[{\"'`]*(?:\w=)?")
+_UNQUOTED = re.compile(r"-?\d{1,4}|null|None|nan|NaN")  # the name of a column, when it is not in quotes
 # a cell of R's `summary()`, and its words that are no value
 _STAT = re.compile(r"(\S[^:]*?) *: *([\w.+\-/]+)")
 _STATS = {"Min.", "1st Qu.", "Median", "Mean", "3rd Qu.", "Max.", "Length", "Class", "Mode", "NA's", "(Other)"}
@@ -912,13 +911,15 @@ class _Place(NamedTuple):
     inner: Tuple[int, ...] = ()  # the space before each shorter label in it: it may be two headers
     starts: Tuple[int, ...] = ()
 
-    def cell(self, row: str, length: int) -> Tuple[int, int]:
-        """Where `row` (`length` with the spaces at its end) has its cell, or (0, 0)."""
+    def cell(self, row: str, length: int, cut: bool = False) -> Tuple[int, int]:
+        """Where `row` (`length` with the spaces at its end) has its cell, or (0, 0). `cut`: its end is missing."""
         start, end = self.start, min(self.end, len(row))
+        if cut and start < len(row) < (self.end if self.end < _END else self.head):
+            return max(row.rfind("  ", start) + 2, start), len(row)
         if self.how in ("right", "full"):
             if length < self.end or row[self.end:self.end + 1].strip() or \
-                    length < self.width and "  " not in row or \
-                    self.how == "full" and not len(row) <= self.width <= length or \
+                    not cut and (length < self.width and "  " not in row or
+                                 self.how == "full" and not len(row) <= self.width <= length) or \
                     not all(row[i:i + 1].strip() for i in self.inner):
                 return 0, 0
             gap = row.rfind("  ", start, len(row[:end].rstrip(" ")))
@@ -930,10 +931,23 @@ class _Place(NamedTuple):
                 gap < 0 and row[self.end - 1:self.end].strip() or \
                 gap >= 0 and row[gap:self.head].strip() or \
                 self.how == "left" and "  " not in row and not (len(self.starts) > 1 and all(
-                    row[i - 1:i] in ("", " ") and row[i:i + 1].strip() for i in self.starts)):
+                    row[i - 1:i] in ("", " ") and row[i:i + 1].strip() for i in self.starts if not cut or i < len(row))):
             return 0, 0
         end = gap if gap >= 0 else end
         return (start, end) if all(row[i:i + 1].strip() for i in self.inner if i < end) else (0, 0)
+
+
+class _Open:
+    """A bracket in a text that is not closed yet: a list, a tuple, an object, or a call (`TextTable._rows`)."""
+    __slots__ = ("kind", "row", "n", "cells", "full", "plain", "inner", "names", "key")
+
+    def __init__(self, kind: str, row: bool, cell: Tuple[int, int, int]):
+        self.kind, self.row = kind, row  # "" for a call or a subscript; whether it may be a row of a table
+        self.n, self.cells = 0, [cell]  # its commas; its cells in this line: number, first value (in `values`), start
+        # the last cell has something in it; a value stands in it, and a bracket
+        self.full = self.plain = self.inner = False
+        self.names: Optional[List[str]] = []  # its values, while each may be the name of a column
+        self.key = ""  # of an object: the last text in quotes, with a colon after it
 
 
 class TextTable:
@@ -963,11 +977,15 @@ class TextTable:
         self.records = False  # each line is a label and a value for each record
         self.series = ""  # the name of the pandas Series the line is a row of (`Lines`)
         self.named: List[Tuple[int, int]] = []  # names of a list in the line (`Lines`)
+        self.cut = False  # the line has no end: it may be the start of a row
         # the list whose values the line goes on with: its label, its brackets ("": it ends with
         # the line; a line break: with an empty line), and how many are open
         self.open = ("", "", 0)
         self.quoted = False  # its first line stood in a notebook's quotes
-        self.listed: List[Dict[int, str]] = []  # the labels of a table written as lists, by column (`_rows`)
+        # tables written as lists (`_rows`): their labels by column, for each number of columns; the open brackets, of the
+        # text and of a notebook's lines in it, and the last character of the line before
+        self.listed: Dict[int, List[Dict[int, str]]] = {}
+        self.brackets: Dict[bool, Tuple[List[_Open], str]] = {}
         # an HTML table: its labels by column, the next cell's column, the columns that a cell
         # above still spans (for how many rows), and the last label of the row
         self.web: Dict[int, Dict[int, str]] = {}
@@ -978,6 +996,14 @@ class TextTable:
         self.samples = files.samples if files else samplenames.Names()
         self.heads = [re.compile(rx.pattern.split(f"(?P<{PART}>")[0], rx.flags)
                       for rx, _r in san.clinical_rules if PART in rx.groupindex]
+
+    def __copy__(self) -> "TextTable":
+        """Another one at this line, to read a line with and forget it: this one does not change."""
+        new = TextTable.__new__(TextTable)
+        new.__dict__.update(self.__dict__)
+        new.listed, new.web, new.spanned = dict(self.listed), dict(self.web), dict(self.spanned)
+        new.brackets = copy.deepcopy(self.brackets)
+        return new
 
     def line(self, text: str) -> str:
         """The line as shown. Never raises."""
@@ -1003,7 +1029,15 @@ class TextTable:
             self.quoted = quoted and (self.quoted or not self.open[0])
             start, part = (at, whole[at:at + len(norm)]) if self.quoted else (0, whole)
             cells += [(s + start, e + start, r, k)
-                      for s, e, r, k in self._spans(part, itertools.chain(self._beside(part), self._rows(part)))]
+                      for s, e, r, k in self._spans(part, self._beside(part))]
+            if quoted:
+                part = whole[at:at + len(norm)]
+                cells += [(s + at, e + at, r, k) for s, e, r, k in self._spans(part, self._rows(part, True))]
+            else:
+                self.brackets.pop(True, None)
+            start = at - 1 if quoted else at if not re.search(r"[\[({]", whole[:at]) else 0
+            cells += [(s + start, e + start, r, k)
+                      for s, e, r, k in self._spans(whole[start:], self._rows(whole[start:], False))]
             width, norm = len(norm), norm.rstrip(" ")
             if norm:
                 had = self.names, self.places
@@ -1013,7 +1047,7 @@ class TextTable:
                 if had != (self.names, self.places):
                     self.inner = at > 0
             elif self.inner or not whole.strip(" "):
-                self.names, self.places, self.records, self.listed = [], {}, False, []
+                self.names, self.places, self.records, self.listed, self.brackets = [], {}, False, {}, {}
             self.last, self.width, self.at = norm, width, at
             samples = self._samples(whole, at, norm)
         except Exception:  # noqa: BLE001 - fail closed on anything
@@ -1186,8 +1220,9 @@ class TextTable:
             self._by_place(norm, "left")
 
     @staticmethod
-    def _cells(cells: "re.Pattern[str]", n: int, norm: str) -> List[Tuple[int, int]]:
-        """Where the cells of the row `norm` stand, below a header of `n` cells; none: it is no such row."""
+    def _cells(cells: "re.Pattern[str]", n: int, norm: str, cut: bool = False) -> List[Tuple[int, int]]:
+        """Where the cells of the row `norm` stand, below a header of `n` cells; none: it is no such row. `cut`: it
+        has no line end, so the rest of it may be missing."""
         row = [m.span() for m in cells.finditer(norm)]
         if cells is _COMMAS and len(row) > n and norm.count('"') % 2:
             going_on = [m.span() for m in _OPEN_COMMAS.finditer(norm)]
@@ -1195,17 +1230,7 @@ class TextTable:
         if len(row) == n + 1:
             return row[1:]  # row numbers, with no header
         # a row with tabs may lack the empty cells at its end
-        return row if len(row) == n or 1 < len(row) < n and "\t" in norm else []
-
-    def half_row(self, text: str) -> bool:
-        """Whether the last line read, `text`, may be the start of a row below a clinical header (its end is not there
-        yet): with too few cells it was not read as one."""
-        norm, files = self.parts(text)[2].rstrip(" "), self.files
-        tables = [(self.cells, len(self.names))] if self.names else []
-        tables += [(cells, n) for cells, n, _exact in files.known] if files else []
-        if len(norm) < 4 or norm[-1] in "}]" or any(self._cells(cells, n, norm) for cells, n in tables):
-            return False  # an answer such as `200`, JSON that is whole, or all cells
-        return bool(tables or self.places or self.listed or files and (files.alone or files.columns))
+        return row if len(row) == n or len(row) < n and (cut or "\t" in norm and len(row) > 1) else []
 
     def _by_place(self, norm: str, left: str) -> None:
         """Read the header `norm` by place; `left`: how its cells count that start with it. Those
@@ -1281,8 +1306,13 @@ class TextTable:
         stats = stats if any(m.group(1) in _STATS for m in stats) else []
         above = [((self.cells, len(self.names), False), [self.names])] if self.names and table and not stats else []
         for (cells, n, exact), headers in itertools.chain(above, self.files.known.items() if self.files else ()):
-            row = self._cells(cells, n, norm)
+            commas = headers[0] is self.names and cells is _COMMAS and not self.cut and 0 < norm.count(",") < n - 1
+            row = self._cells(cells, n, norm, self.cut or commas)
             for names in headers if row and not (exact and len(cells.findall(norm)) != n) else ():
+                # words with a comma, or a row that `head -c` cut: that has a number or a date in its column
+                if commas and not any(re.search(r"\d", norm[s:e]) and self._whole(name, norm[s:e])
+                                      for labels, (s, e) in zip(names, row) for name in labels.values()):
+                    continue
                 for labels, (s, e) in zip(names, row):
                     yield from ((name, s, e) for name in labels.values())
         for cells in _TEXT_CELLS:
@@ -1314,7 +1344,7 @@ class TextTable:
                 if told and not re.search(r"[^\W\d_]|:$" if place.how == "line" else r"[^\s\d\",;]", rest):
                     yield place.label, s, len(line)
                 continue
-            s, e = place.cell(line, len(norm))
+            s, e = place.cell(line, len(norm), self.cut)
             if s < e:
                 yield place.label, s, e
                 # the first column, after the row number, or a row name of up to four words
@@ -1360,23 +1390,104 @@ class TextTable:
                 return
             self.open = ("", "", 0)
 
-    def _rows(self, line: str) -> Iterator[Tuple[str, int, int]]:
+    def _rows(self, line: str, quoted: bool) -> Iterator[Tuple[str, int, int]]:
         """(label, start, end) for each value of a table written as lists, one for the names of its columns and one for
-        each row: `{"columns": ["mrn", "dob"], "rows": [[99900012, "1950-01-02"]]}`, `[["mrn", "dob"], ["99900012", ...`."""
-        heads = [(m.start(), _NAMED.findall(m.group())) for m in _OBJECTS.finditer(line)]
-        heads += [(m.start(), [i.group(2) for i in _ITEMS.finditer(line, m.start() + 1, m.end())])
-                  for m in _NAMES.finditer(line)]
-        labels = [(at, [dict.fromkeys(self._kinds(n), n) for n in names]) for at, names in sorted(heads)
-                  if all(map(_HEAD_CELL.fullmatch, names))]
-        labels = [(at, names) for at, names in labels if any(names)]
-        now = self.listed or (labels[0][1] if labels else [])  # the rows may come first
-        for m in _LIST.finditer(line) if now else ():
-            if labels and labels[0][0] <= m.start():
-                now = labels.pop(0)[1]
-            cells = [i.span(i.lastindex or 0) for i in _ITEMS.finditer(line, m.start() + 1, m.end())]
-            if len(cells) == len(now):
-                yield from ((name, s, e) for names, (s, e) in zip(now, cells) for name in names.values())
-        self.listed = labels[-1][1] if labels else now
+        each row: `{"columns": ["mrn", "dob"], "rows": [[99900012, "1950-01-02"]]}`, `[["mrn", "dob"], ["99900012", ...`,
+        numpy's `[[99900012 '1950-01-02']`; and of a pair, `('mrn', 99900012)`. They may go on over many lines. A list is a
+        row inside another list, or outside all brackets; in a call, after `=` or as an object's value it is code or other
+        data. `quoted`: the line is one of a notebook's text."""
+        stack, before = self.brackets.get(quoted, ([], ""))
+        if before not in tuple("[({,:") and line.lstrip()[:1] not in tuple("])}\"'\\"):
+            stack = []  # the line before did not go on here
+        self.brackets[quoted] = stack, line.rstrip()[-1:]
+        if not stack and not re.search(r"[\[({]", line):
+            return
+        for f in stack:
+            f.cells = [(f.n, 0, 0)]
+        values: List[Tuple[int, int]] = []
+        rows: List[Tuple[int, _Open, int, int]] = []  # how many cells (0: not known yet), and where the last one ends
+        free = -1  # where the last row outside all brackets ends; -1: the line has had no bracket
+        for m in _TOKEN.finditer(line):
+            kind = m.lastindex or 0
+            s, e = m.span(kind)
+            top = stack[-1] if stack else None
+            if kind == 4:
+                called = s > 0 and (line[s - 1].isalnum() or line[s - 1] in "_])") and m.group() != "{"
+                if top:
+                    row, top.inner = top.kind in ("[", "("), True
+                    if len(stack) > 99:  # no table: to read on with each of them would take long
+                        del stack[:]
+                else:
+                    row = _BEFORE.fullmatch(line, 0, s) is not None if free < 0 else free > 0 and not line[free:s].strip(" ,;|")
+                free = max(free, 0)
+                stack.append(_Open("" if called else m.group(), row and not called and m.group() != "{", (0, len(values), e)))
+            elif not top:
+                continue
+            elif kind == 5:
+                f = stack.pop()
+                n = f.n + f.full
+                if f.kind in ("[", "(") and f.names and len(f.names) == n:
+                    self._listed(f.names)
+                if f.row and f.plain:
+                    rows.append((n, f, len(values), s))
+                if not stack:
+                    free = e if f.row else 0
+                    continue
+                top = stack[-1]
+                if top.kind != "{" and top.names is not None:
+                    if f.kind == "{" and f.names and len(top.names) == top.n:
+                        top.names += f.names
+                    else:
+                        top.names = None
+                top.full = True
+            elif kind == 6:
+                top.n, top.full = top.n + 1, False
+                top.cells.append((top.n, len(values), e))
+            else:
+                text = m.group(kind)
+                if top.kind == "{":
+                    if kind == 7 and text[0] == ":":
+                        top.key, text, s = top.key + ":", text[1:], s + 1
+                    if text and top.key.casefold() == "name:":
+                        top.names = [text]
+                    top.key = text if text else top.key
+                elif top.names is not None:
+                    if len(top.names) == top.n and (kind < 4 or _UNQUOTED.fullmatch(text)):
+                        top.names.append(text if kind < 4 else "")
+                    else:
+                        top.names = None
+                if text or kind < 4:
+                    values.append((s, e))
+                    top.full = top.plain = True
+        rows += [(0, f, len(values), len(line)) for f in stack if f.row and f.plain]
+        for n, f, stop, end in rows:
+            cells = f.cells
+            if n == 2 and len(cells) == 2 and cells[1][1] - cells[0][1] == 1:
+                name = line[slice(*values[cells[0][1]])]
+                if self._kinds(name) and not self._kinds(line[cells[1][2]:end].strip(" \"'\\")):
+                    yield from ((name, *v) for v in values[cells[1][1]:stop])
+            if not (f.n or f.inner) and stop - cells[0][1] > 1:  # only spaces between them
+                cells = [(k, k + cells[0][1], v[0]) for k, v in enumerate(values[cells[0][1]:stop])]
+                n = n and len(cells)
+            first = cells[0][0]
+            cells = [*cells, (0, stop, end + 1)]
+            for names in [self.listed.get(n, [])] if n else [v for k, v in self.listed.items() if k > first]:
+                for i, labels in enumerate(names[first:first + len(cells) - 1]) if any(names) else ():
+                    (_i, a, s), (_j, b, e) = cells[i:i + 2]
+                    for name in labels.values():
+                        yield from ((name, *v) for v in values[a:min(b, a + 100)]
+                                    if line[v[0] - 1] in "\"'" or re.search(r"\d", line[slice(*v)]))  # not the name of a call
+                        if b - a > 1 and "date" in line[s:min(e - 1, s + 200)]:  # `datetime.date(1950, 1, 2)`
+                            yield name, s, min(e - 1, s + 200)
+
+    def _listed(self, names: List[str]) -> None:
+        """Take in the names of the columns of a table written as lists."""
+        if all(not n or _HEAD_CELL.fullmatch(n) for n in names):
+            people, self.people = self.people, {"first", "last"} <= {n.casefold() for n in names}
+            new = [dict.fromkeys(self._kinds(n), n) for n in names]
+            self.people = people
+            if any(new):  # another table with as many columns, or a row with a word such as `Deceased`
+                self.listed[len(new)] = [{**more, **had} for more, had in zip(new, self.listed.get(len(new), new))]
 
     def _web(self, line: str) -> Iterator[Tuple[str, int, int]]:
         """(label, start, end) for each cell in `line` of an HTML table, with the label of its
@@ -1459,6 +1570,12 @@ class Lines:
         self.held: List[Tuple[Any, str, str, List[Tuple[int, int]]]] = []
         self.near: List[_Near] = []  # the lines before with a name of a list (at most two)
         self.since = 0.0  # when the first of those that wait came
+
+    def __copy__(self) -> "Lines":
+        """Another one at this line, to read a line with and forget it (see `TextTable`)."""
+        new = Lines(copy.copy(self.table))
+        new.held, new.near, new.since = list(self.held), [copy.copy(n) for n in self.near], self.since
+        return new
 
     def feed(self, text: str, tag: Any = None) -> List[Tuple[Any, str, str]]:
         """(tag, line, line as shown) of each line that need not wait any more."""

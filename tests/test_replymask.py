@@ -126,8 +126,10 @@ def test_an_answer_that_comes_as_an_object_is_read_with_its_keys(reply, monkeypa
     """Claude Code 2.1.327 gives its JSON text; were it the object, no value may be read without its key."""
     value = {"mrn": 99900012, "by_mrn": {"99900013": [{"patient_name": "Jane Example", "dob": "1950-01-02"}]}, "n": 3}
     bad = ("9990001", "Jane", "Example", "1950")
-    got = reply("mcp__db__query", value)
-    assert not [b for b in bad if b in json.dumps(got)] and '"n": 3' in got
+    table = {"rows": [[99900012, "Jane Example", "1950-01-02"]], "columns": ["mrn", "patient_name", "dob"], "n": 3}
+    for v in (value, [value], table, json.dumps(table, indent=2), [{"type": "text", "text": json.dumps(table, indent=2)}]):
+        got = reply("mcp__db__query", v)
+        assert not [b for b in bad if b in json.dumps(got)] and '"n": 3' in (got if isinstance(got, str) else got[0]["text"])
     monkeypatch.setattr(replymask, "SECONDS", 1e-6)
     assert reply("mcp__db__query", value) == replymask.NOT_SHOWN
 

@@ -8,6 +8,7 @@ import datetime
 import io
 import json
 import os
+import pprint
 import random
 import re
 import stat
@@ -831,6 +832,8 @@ WEB_TABLES = [  # as printed; the values that must go; the words that must stay
 ]
 
 
+NAMES = ["mrn", "patient_name", "dob", "gene"]
+TWO = [[99900012, "Jane Example", "1950-01-02", "TP53"], [99912345, "Omar Sampleton", "1951-02-03", "TP53"]]
 LISTED = [  # a label and the values of its column beside it: as printed; the values that must go
     # R's `str()`, of a data frame, of factors and dates, of a tibble
     (" $ mrn         : int  99900012 99912345\n $ patient_name: chr  \"Jane Example\" \"Omar Sampleton\"\n"
@@ -876,6 +879,23 @@ LISTED = [  # a label and the values of its column beside it: as printed; the va
         '{\n  "columns": ["mrn", "patient_name", "dob", "gene"],\n  "rows": [\n    [99900012, "Jane Example", "1950-01-02", "EGFR"],\n'
         '    [99912345, "Omar Sampleton", "1951-02-03", "TP53"]\n  ]\n}')),
     ('{"columns": ["patient_name"], "rows": [["Jane Example"], ["Omar Sampleton"]]}', ["Jane", "Omar"]),
+    *((text, ["99900012", "99912345", "Jane", "Omar", "1950", "1951"]) for text in (  # its names, its rows over more lines
+        *(json.dumps({"index": [0, 1], "columns": c, "other": ["x"], "data": TWO}, indent=n, sort_keys=s) for n in (None, 4) for s in (False, True) for c in (
+            NAMES, [{"type": "text", "name": c} for c in NAMES])),
+        pprint.pformat({"columns": [*NAMES, "phone"], "data": [[*r, "(no number given)"] for r in TWO]}, width=60),
+        f"INFO:root:cols {NAMES}\nINFO:root:0 {TWO[0]}\nINFO:root:1 {TWO[1]}",
+        f"Index({NAMES}, dtype='object')\n[[99900012 'Jane Example' '1950-01-02' 'EGFR']\n [99912345 'Omar Sampleton' '1951-02-03' 'TP53']]",
+        f"{NAMES}\n(Decimal('99900012'), 'Jane Example', datetime.date(1950, 1, 2), 'EGFR')\n[np.int64(99912345), 'Omar Sampleton', "
+        "datetime.datetime(1951, 2, 3, 10, 0, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=68400))), 'TP53']",
+        # two tables with their names last; a cell that is a list, or an object
+        '{"rows":[["Jane Example",3]],"columns":["patient_name","n"]}\n{"rows":[[99900012,"1950-01-02","Omar Sampleton"]],"columns":["mrn","dob","patient_name"]}',
+        *(json.dumps({"columns": [*NAMES, None, 2024], "rows": [[*r, cell, 3] for r in TWO]}) for cell in (["a", "b"], {"a": 1}, [], "")))),
+    # a row with a word such as `Deceased` is no header; `first` and `last` beside each other; pairs
+    *((text, ["Jane", "Omar"]) for text in (
+        '[["patient_name","gene","status"],["Jane Example","EGFR","Deceased"],["Omar Sampleton","TP53","Admitted"]]',
+        '{"columns":["first","last","n"],"rows":[["Jane","Example",1],["Omar","Sampleton",2]]}',
+        "[('patient_name', 'Jane Example'), ('gene', 'EGFR'), ('last_name', 'Omar')]")),
+    ("{'dob': [datetime.date(1950, 1, 2), datetime.date(1951, 2, 3)], 'gene': ['EGFR']}", ["1950", "1951"]),
     # pyarrow
     ("mrn: string\nlast_name: string\n----\nmrn: [[\"99900012\",\"99912345\"]]\nlast_name: [[\"Example\",\"Sampleton\"]]\ngene: [[\"EGFR\"]]",
      ["99900012", "99912345", "Example", "Sampleton"]),

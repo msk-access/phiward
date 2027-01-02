@@ -159,34 +159,47 @@ def test_a_program_left_in_the_background_does_not_hold_the_command(shell, tree)
     assert "99900012" not in out.read_text() and "<MRNID>" in out.read_text()
 
 
+FRAME = "        mrn   last_name         dob\\n0  99912345   Sampleton  1951-02-03\\n"  # pandas
+WAITS = shellmask.WAITS.decode()
+
+
 @pytest.mark.parametrize("first,then,at_the_end,later", [
-    ("case MRN: 999", "00012, seen", "case MRN: ", "case MRN: <MRNID>, seen"),  # a line's end that comes later
-    ("case MRN: ", "99900012, seen", "case MRN: ", "case MRN: <MRNID>, seen"),
-    ("patient_name: Jane ", "Example", "patient_name: <NAME>", "patient_name: <NAME>"),
-    ("seen\\ndob 1950-0", "1-02 ok", "seen\ndob ", "dob <DATE> ok"),
-    ("call 212-555", "-0143 now", "call ", "call <PHONENO> now"), ("id 123-45", "-6789", "id ", "id <SSNID>"),
-    # half of a table's row: too few cells to be one; the header in the line, in a line before, and in a file the command names
-    ("mrn,last_name,dob\\n99900012,Exam", "ple,1950-01-02", "mrn,last_name,dob\n", "\n<MRNID>,<NAME>,<DATE>"),
+    # the start of an identifier, also of one with spaces or a colour in it
+    *((first, then, WAITS, "\n" + later) for first, then, later in (
+        ("case MRN: 999", "00012, seen", "case MRN: <MRNID>, seen"), ("case MRN: ", "99900012, seen", "case MRN: <MRNID>, seen"),
+        ("MRN: \\033[1m9990", "0012\\033[0m ok", "MRN: <MRNID> ok"), ("SSN: 123 45 67", "89 ok", "SSN: <SSNID> ok"), ("id 123-45", "-6789", "id <SSNID>"),
+        ("DOB: Jan 2, 19", "50 ok", "DOB: <DATE> ok"), ("dob 2 Jan", " 1950 ok", "dob <DATE> ok"), ("'dob': datetime.date(1950, 1", ", 2) ok", "'dob': datetime.date(<DATE>) ok"),
+        ("call 212-555", "-0143 now", "call <PHONENO> now"), ("call (212) 555-01", "43 now", "call <PHONENO> now"), ("phone: 212 555 01", "43 now", "phone: <PHONENO> now"))),
+    ("seen\\ndob 1950-0", "1-02 ok", "seen\n" + WAITS, "dob <DATE> ok"), ("patient_name: Jane ", "Example", "patient_name: <NAME>", "patient_name: <NAME>"),
+    # half of a table's row: the header in the line, in a line before, and in a file the command names
+    ("mrn,last_name,dob\\n99900012,Exam", "ple,1950-01-02", "\n<MRNID>,<NAME>", "\n<MRNID>,<NAME>,<DATE>"),
+    ("last_name,mrn\\nKim", ",99900012", "\n<NAME>", "\n<NAME>,<MRNID>"), ("99900012,Exam", "ple,1950-01-02", "<MRNID>,<NAME>", "<MRNID>,<NAME>,<DATE>"),
     ('{"columns": ["mrn", "last_name"], "rows": [[99900012, "Exam', 'ple"]]}', "", '"rows": [[<MRNID>, "<NAME>"]]}'),
-    ("99900012,Exam", "ple,1950-01-02", "", "\n<MRNID>,<NAME>,<DATE>"),
+    (FRAME + "1  9990001", "2     Example  1950-01-02", "\n1  <MRNID>", "\n1  <MRNID>     <NAME>  <DATE>"),
+    (FRAME + "1  99900012     Exam", "ple  1950-01-02", "\n1  <MRNID>     <NAME>", "\n1  <MRNID>     <NAME>  <DATE>"),
+    ("  mrn      last_name  dob\\n1 99900012 Exam", "ple    1950-01-02", "\n1 <MRNID> <NAME>", "\n1 <MRNID> <NAME>    <DATE>"),  # R
+    # the program ends, and its line has no end
+    ("mrn,last_name,dob\\n99900012,Exam", None, "\n<MRNID>,<NAME>", "\n<MRNID>,<NAME>"), ("MRN: 9990", None, WAITS, WAITS),
     ("step 12 of", " 33 ok", "step 12 of", "step 12 of 33 ok"), ("1 of 3\\r2 of 3", "\\r3 of 3", "1 of 3\r2 of 3", "1 of 3\r2 of 3\r3 of 3")])
 def test_a_line_that_goes_on_after_the_command_is_judged_whole(shell, tree, first, then, at_the_end, later):
     """A program in the background writes half of a line before the command ends, and the rest after it."""
-    out, go, table = tree / "out.txt", tree / "go", "c.csv" if first[0] == "9" else ""
+    out, go, tables = tree / "out.txt", tree / "go", "b.csv c.csv" if first[0] == "9" else ""
+    (tree / "repo" / "b.csv").write_text("mrn,n\n99900077,3\n")
     (tree / "repo" / "c.csv").write_text("mrn,last_name,dob\n99900077,Quill,1960-03-04\n")
+    rest = f"; printf -- {shlex.quote(then + chr(92) + 'n')}" if then is not None else ""
+    bad = "999|1950|Jan|Kim|Exam|212|555|123|951"
     with open(out, "w") as fh:
-        subprocess.run([shellmask.launcher_path(), f"(printf '{first}'; touch half; while ! [ -e {go} ]; do sleep 0.05; done; "
-                        f"printf -- '{then}\\n') & while ! [ -e half ]; do sleep 0.05; done; : {table}"],
-                       cwd=tree / "repo", stdout=fh, stderr=fh, timeout=60)
+        subprocess.run([shellmask.launcher_path(), f"(printf {shlex.quote(first)}; touch half; while ! [ -e {go} ]; do sleep 0.05; done{rest}) & "
+                        f"while ! [ -e half ]; do sleep 0.05; done; : {tables}"], cwd=tree / "repo", stdout=fh, stderr=fh, timeout=60)
     with open(out, newline="") as fh:
         was = fh.read()
-        assert was.startswith(at_the_end) and not re.search("999|1950|Jane|555|123", was), was
+        assert at_the_end in was and not re.search(bad, was), was
         go.touch()
         t, said = time.monotonic(), was
-        while time.monotonic() - t < 20 and not said.endswith("\n"):
+        while time.monotonic() - t < (20 if rest else 1) and not said.endswith("\n"):
             time.sleep(0.05)
             said += fh.read()
-    assert said.endswith(later + "\n") and not re.search("999|1950|Jane|Example|00012|555|0143|123|6789", said), said
+    assert said.endswith(later + "\n" * bool(rest)) and not re.search(bad + "|00012|0143|6789", said), said
 
 
 @pytest.mark.parametrize("command,shown", [
@@ -194,8 +207,9 @@ def test_a_line_that_goes_on_after_the_command_is_judged_whole(shell, tree, firs
     ("(sleep 60) & printf '{\"status\":\"ok\"}'", '{"status":"ok"}'),
     ("(sleep 60) & printf '{\"columns\": [\"mrn\", \"n\"], \"rows\": [[99900012, 3]]}'", '"rows": [[<MRNID>, 3]]}'),  # a whole answer
     ("(sleep 60) & printf 'mrn,n\\n99900012,33'", "mrn,n\n<MRNID>,33"),
-    ("(sleep 60) & head -n 1 c.csv; printf 200", "mrn,n\n200"), ("(sleep 60) & printf 'HTTP 200 in 0.0123'", "HTTP 200 in 0.0123"), ("(sleep 60) & printf 1.24.0", "1.24.0"),
-    ("(sleep 60) & printf 'TP53 1234'", "TP53 1234"),
+    ("(sleep 60) & printf 200", "200"), ("(sleep 60) & printf 'HTTP 200 in 0.0123'", "HTTP 200 in 0.0123"), ("(sleep 60) & printf 1.24.0", "1.24.0"),
+    ("(sleep 60) & printf 'TP53 1234'", "TP53 1234"), ("(sleep 60) & printf 'x%.0s' $(seq 1 30000)", "x" * 30000),
+    *((f"(sleep 60) & (printf 'mrn,last_name,dob\\n99900012,Example,1950-01-02') | head -c 34{end}", "mrn,last_name,dob\n<MRNID>,<NAME>") for end in ("", "; echo")),
     ("(while :; do echo step 12 of 33 ok; done) & sleep 0.2; echo started", "started\n")])
 def test_the_command_ends_with_all_it_printed(shell, tree, command, shown):
     """Whatever a program left in the background does: these two run far longer than the wait."""

@@ -24,7 +24,7 @@ import select
 import shlex
 import signal
 import sys
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from phiward import inventory, tablefiles
 
@@ -128,14 +128,24 @@ def write_launcher(python: str = "") -> str:
 _LINE_ENDS = re.compile(rb"(?<=\n)|(?<=\r)(?=[^\n])")
 
 
-# what a word without its end may go on with, to become an identifier: more digits, the rest of a date (after its
-# label), and of a phone number or an SSN that has begun (the start of it, the rest)
-_ENDS = (*("123456789"[:n] for n in range(1, 10)),
-         *(v[i:] for v in ("1950-01-02", "01/02/1950", "2 Jan 1950") for i in range(1, len(v))))
-_BEGUN = [(re.compile(r"(?<![\w.+\-/])" + re.sub(r"\d", r"\\d", re.escape(v[:i])) + "$"), v[i:])
-          for v in ("212-555-0143", "(212) 555-0143", "+1 212 555 0143", "123-45-6789") for i in range(5, len(v))]
-_LAST_WORD = re.compile(r"(?<![\w@.+\-/])[\w@.+\-/]{1,64}$")
-WAITS = b'[phiward: the rest of this line is shown when the line ends; "; echo" after the command ends it]'
+# what may follow when an identifier has only begun: more digits; or the rest of one of these, whose start the line ends with
+_DIGITS = ["123456789"[:n] for n in range(1, 10)]
+_FORMS = ("1950-01-02", "1950-1-2", "01/02/1950", "1/2/1950", "1/12/1950", "12/1/1950", "2 Jan 1950", "12 Jan 1950", "Jan 2, 1950",
+          "Jan 12, 1950", "1950, 1, 2)", "1950, 11, 12)", "212-555-0143", "212 555 0143", "(212) 555-0143", "123-45-6789", "123 45 6789")
+WAITS = b'[phiward: this line is shown when it ends; "; echo" after the command ends it]'
+
+
+def _shape(text: str) -> str:
+    return " " + re.sub("[/.]", "-", re.sub(r"\d", "9", re.sub("[a-z]+", "a", text.casefold())))
+
+
+def _rests(shape: str) -> Iterator[Tuple[int, str]]:
+    """For each form that a line of this `shape` ends with the start of: how long the start is, and the rest."""
+    for form in _FORMS:
+        for i in range(1, len(form)):
+            start = _shape(form[:i])[1:]
+            if shape.endswith(start) and not (start[0] == "9" and shape[-len(start) - 1] == "9"):
+                yield i, form[i:]
 
 
 class _Out:
@@ -146,6 +156,7 @@ class _Out:
         from phiward import sanitize
         self.r, self.fd, self.buf, self.long, self.files = r, fd, b"", False, files
         self.had = b""  # shown of the line in `buf` already (`end`)
+        self.behind = False  # the command ended, and a program in the background goes on
         self.lines = sanitize.Lines(sanitize.TextTable(san, files=files))  # type: ignore[arg-type]
 
     def read(self) -> bool:
@@ -157,6 +168,7 @@ class _Out:
         self.buf = lines.pop()
         out = b"".join(map(self.shown, lines))
         if len(self.buf) > MAX_LINE:
+            out += b"" if self.long else self.rest() + LONG
             self.buf, self.long = b"", True  # the rest of this line goes too
         self.write(out)
         if not data:
@@ -164,42 +176,43 @@ class _Out:
         return bool(data)
 
     def end(self, goes_on: bool = False) -> None:
-        """Pass on what is there of a line without its end, and the lines that wait. `goes_on`: a program in the
-        background may still write the rest of that line. So it is kept, and judged whole when its end comes."""
-        line, long = self.buf, self.long
-        start = line
-        if goes_on:
-            try:
-                start = self._sure(line)
-            except Exception:  # noqa: BLE001 - fail closed on anything
-                start = b""
-        out = (self.shown(start) if start or long else b"") + self.rest() + (WAITS if start != line else b"")
+        """Pass on the lines that wait, and what is there of a line without its end. `goes_on`: a program in the
+        background may still write the rest of that line. So it is kept, and judged whole when its end comes; until then
+        it is shown only when it does not end with the start of an identifier."""
+        self.behind = self.behind or goes_on
+        line, self.buf = self.buf, self.buf if goes_on else b""
+        part, before = copy.copy(self.lines), self.rest()  # this line may say what those before it are
+        if not line or self.long:
+            return self.write(before)
+        try:
+            sure = not self.behind or self._sure(line.decode("utf-8", "surrogateescape"), copy.copy(self.lines.text))
+        except Exception:  # noqa: BLE001 - fail closed on anything
+            sure = False
+        part.text.cut = True
+        out = self.written(self.fed(part, line) + part.rest()) if sure else before + WAITS
         self.write(out)
-        self.buf = b""
         if goes_on:
-            self.buf, self.long, self.had = line, long, _LINE_ENDS.split(out)[-1]
+            self.had = _LINE_ENDS.split(out)[-1]
 
-    def _sure(self, line: bytes) -> bytes:
-        """`line`, which has no end yet, without its last word when that may become an identifier; nothing of half a
-        table's row."""
-        text, table = line.decode("utf-8", "surrogateescape"), copy.copy(self.lines.text)
-        now = table.line(text)
-        table.places = self.lines.text.places  # not of a header that this line may be itself
-        if table.half_row(text):
-            return b""
-        m = _LAST_WORD.search(text[-200:])
-        word = m.group() if m else ""
-        if not word or not now.endswith(word):  # masked already
-            return line
-        before = line[:len(line) - len(word.encode("utf-8", "surrogateescape"))]
+    @staticmethod
+    def _sure(text: str, table: Any) -> bool:
+        """Whether nothing that `text`, a line without its end, shows may become a part of an identifier."""
+        if text[-1:] == "\r":
+            return True
         if len(text) > 20_000:  # to read it with each ending takes seconds
-            return before
-        for more in (*_ENDS, *(rest for start, rest in _BEGUN if start.search(text))):
-            # a short number (`200`) counts only when its label makes it one: a rule of the user's may take any digits
-            if not copy.copy(self.lines.text).line(text + more).startswith(now) and (
-                    len(word) > 3 or table.san.clean(word + more) == word + more):
-                return before
-        return line
+            return not re.search(r"\d[^\"'\])}>;]{0,20}$", text[-40:])
+        table.cut = True
+        whole, now = table.parts(text)[0], copy.copy(table).line(text)
+        open_end = os.path.commonprefix([whole[::-1], now[::-1]])[::-1]  # shown, after the last mask
+        digits, shape = re.search(r"\d*$", whole).group(), _shape(whole[-40:])  # type: ignore[union-attr]
+        for begun, more in (*((len(digits), n) for n in _DIGITS), *_rests(shape)) if open_end else ():
+            if copy.copy(table).line(text + more).endswith(open_end + more):
+                continue
+            # three digits (`200`) count only when their label makes them one: a rule of the user's may take any digits
+            bare = whole[len(whole) - begun:] + more
+            if begun > 3 or table.san.clean(bare) == bare:
+                return False
+        return True
 
     def write(self, out: bytes) -> None:
         if out and self.had:
@@ -209,14 +222,20 @@ class _Out:
             out = out[os.write(self.fd, out):]
 
     def shown(self, line: bytes) -> bytes:
-        if self.long or len(line) > MAX_LINE:
+        if self.long:  # the end of a line that was too long
             self.long = False
+            return b""
+        if len(line) > MAX_LINE:
             return self.rest() + LONG
+        if line == b"\r":
+            return self.rest() + line
+        return self.written(self.fed(self.lines, line))
+
+    @staticmethod
+    def fed(lines: Any, line: bytes) -> List[Tuple[Tuple[bytes, str], str, str]]:
         text = line.decode("utf-8", "surrogateescape")
         body = text.rstrip("\r\n")
-        if not body and text == "\r":
-            return self.rest() + line
-        return self.written(self.lines.feed(body, (line, text[len(body):])))
+        return lines.feed(body, (line, text[len(body):]))
 
     def rest(self) -> bytes:
         return self.written(self.lines.rest())

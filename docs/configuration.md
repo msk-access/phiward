@@ -374,7 +374,8 @@ A column header counts as the label of the cells below it: `1950-01-02` under `d
 - a label and its values side by side: `df.iloc[0]`, `df.T`, `df.to_dict("list")`, JSON by column,
   and in R `t()`, `str()`, `glimpse()`, `summary()` and `dput()`;
 - a table written as lists, one for the column names and one for each row, as database servers, `df.to_json(orient="split")`
-  and `csv.reader` give it: `{"columns": ["mrn", "dob"], "rows": [[99900012, "1950-01-02"]]}`;
+  and `csv.reader` give it: `{"columns": ["mrn", "dob"], "rows": [[99900012, "1950-01-02"]]}`. It may be on one line, or go
+  on over many lines with the column names first. Lists in a call or after ` = ` in a script are not read as rows;
 - one pandas column (`print(df["dob"])`). Its name comes last, so lines that may be its values wait
   for the line after them, at most one second (in `phiward sanitize`, for the next line);
 - the names that a merge, a repeated column and R's `read.csv()` give (`dob_x`, `dob.1`, `Date.of.Birth`);
@@ -810,9 +811,9 @@ shell lines of a custom command, and a `!` command that you type.
 - **What it does not change:** the exit status, the folder a `cd` leaves you in, pipes and redirects.
   `cp a b` and `cmd > file` write the real text.
 - **A last line with no line end, while a program that the command started in the background still runs:** the program may write
-  the rest of that line later. So the last word is not shown when it can be the start of an identifier (`case MRN: 999`), nor
-  the start of a row of a table with an MRN, a name or a date in it, and a note says so. The whole line comes, masked, when it
-  ends. `; echo` after the command ends the line.
+  the rest of that line later. So a line that can end with the start of an identifier (`case MRN: 999`) waits, and a note says
+  so. It comes, masked, when it ends. It does not come when the program stops before that. In a line of more than 20,000
+  characters, each number at its end counts as such a start. `; echo` after the command ends the line.
 - **When the masks cannot be built** (a broken config, or one the sandbox hides), the command does
   not run and says so. `install` keeps the files it reads open to the sandbox
   (`sandbox.filesystem.allowRead`).
