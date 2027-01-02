@@ -4,6 +4,7 @@ It reads settings files and never writes them. Paths from the config are shown o
 unless `--show-paths` is given (this output may reach the model).
 """
 
+import glob
 import json
 import os
 import re
@@ -11,7 +12,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from phiward import __version__, claude_settings, config, confine, decisionlog, install, pathid
+from phiward import __version__, claude_settings, config, confine, decisionlog, install, nameindex, pathid
 
 
 def _hook_words(h: Dict[str, Any]) -> List[str]:
@@ -170,6 +171,7 @@ def wiring_state(project: str, home: str) -> Wiring:
     isolated: set = set()  # matchers the user or managed settings run the isolated hook for
     bare_name = False
     managed_only = False
+    replies = False  # the hooks of each level run: one entry is enough
     lv = claude_settings.levels(project, home)
     for level, path, _ in lv:
         data, err = claude_settings.read_settings(path)
@@ -191,6 +193,9 @@ def wiring_state(project: str, home: str) -> Wiring:
             w.problems.append(f"the {level} settings run phiward's hook but not its prompt "
                               "check (a UserPromptSubmit entry): run `(cd ~ && phiward install "
                               "claude --user --write)`")
+        replies = replies or any(isinstance(g, dict) and g.get("matcher") == install.REPLIES and any(
+            isinstance(h, dict) and hook_form(h) for h in g.get("hooks") or [])
+            for g in (data.get("hooks", {}) or {}).get("PostToolUse", []) or [])
         for h in scans:
             if h.get("onFailure") != "block" or h.get("async") or h.get("asyncRewake") \
                     or "if" in h:
@@ -237,6 +242,10 @@ def wiring_state(project: str, home: str) -> Wiring:
             disable = (level, bool(data["disableAllHooks"]))
         if level == "managed" and data.get("allowManagedHooksOnly") is True:
             managed_only = True
+    if wired_levels and not replies:
+        w.problems.append("no settings file runs phiward's hook on the replies of Grep, Glob and MCP tools "
+                          "(a PostToolUse entry), so nothing masks them: run `(cd ~ && phiward install "
+                          "claude --user --write)`")
     read = {p for _l, p, _d in lv}
     for f in claude_settings.project_files(project, home):
         data = claude_settings.read_settings(f)[0] if f not in read else None
@@ -730,7 +739,7 @@ def mode_report(project: str, home: str, cfg: "config.Config") -> List[str]:
             old and row.answer == "no" and machine.is_no_step(row.step)):
         lines.append(("  " if row.answer == "yes" else "  WARNING: ") + machine.line(row) + ".")
     rules = set(_merged_rules(project, home))
-    want = install.permission_rules(sandboxed, home)
+    want = install.permission_rules(hidden.for_rules(sandboxed), home)
     have = sum(1 for r in want if r in rules)
     lines.append(f"  permission rules for the hidden list: {have} of {len(want)}"
                  + ("" if have == len(want) else " (WARNING: run `(cd ~ && phiward install claude --user --write)` again)"))
@@ -870,7 +879,11 @@ _FOLDED = ("  WARNING: no Claude Code settings file runs phiward", "  mode: none
            "  hidden list in the sandbox:", "  permission rules for the hidden list:",
            "  shell startup files in the sandbox:",
            "  WARNING: sandbox confines the shell: NO", "  NOTE: Claude Code's shell is not pinned",
-           "  NOTE: no `--settings` file yet", "  WARNING: env.CLAUDE_CODE_DISABLE_FILE_MENTIONS is not")
+           "  NOTE: no `--settings` file yet", "  WARNING: env.CLAUDE_CODE_DISABLE_FILE_MENTIONS is not",
+           "  WARNING: includeGitInstructions is not false in your user settings",
+           "  WARNING: respondToBashCommands is not false in your user settings",
+           "  WARNING: what shell commands print is not masked",
+           "  WARNING: error replies of MCP servers are not masked")
 
 
 def _ssh_includes(cfg: config.Config, aliases: List[str], show: bool) -> None:
@@ -1001,12 +1014,22 @@ def main(argv: List[str]) -> int:
             return 1  # nothing else applies yet; a running broker is reported below
     for line in where_lines(os.environ.get("CLAUDE_PROJECT_DIR") or cwd, home):
         print(line)
-    from phiward.sanitize import Sanitizer, SanitizerError
+    from phiward.sanitize import Sanitizer, SanitizerError, read_names_file
     try:
         Sanitizer.from_config(cfg)
         print(f"sanitizer: ok (packs: {', '.join(cfg.packs) or 'default'})")
         for line in pack_lines(cfg):
             print(line)
+        for i, f in enumerate(cfg.names_from, 1):
+            for title in nameindex.unread(read_names_file(f)):
+                print(f"WARNING: [sanitize] names_from entry {i}: phiward can read no value of its column `{title}`, so "
+                      "these are masked only with a label near them. Write MRNs as digits (99900012) and birth dates "
+                      "in full (1950-01-02).")
+        for i, n in nameindex.short_ids(cfg) if cfg.sanitize_subjects != "none" else ():
+            where = f"in [sanitize] names_from entry {i}" if i else "under the protected paths"
+            print(f"WARNING: short IDs (in the form of `PT7`, `AB12` or `1234`): {n} {where}. phiward shows such an ID in "
+                  "a session's output and does not stop a prompt for it. To mask them, add a rule for their form to [sanitize] patterns in "
+                  "your user config, for example '\\bPT[0-9]+\\b => <SUBJECTID>'.")
     except SanitizerError as exc:
         print(f"PROBLEM: the sanitizer cannot start: {exc}")
         return 1
@@ -1014,7 +1037,7 @@ def main(argv: List[str]) -> int:
         print(SUBJECTS_WARNING)
     for line in masking_lines(cfg, cwd):
         print(line)
-    for line in project_scan_lines(cfg, cwd, show):
+    for line in project_scan_lines(cfg, cwd, show) + editor_lines(home):
         print(line)
     rel = None
     if cfg.has_protected_paths:
@@ -1250,6 +1273,8 @@ def main(argv: List[str]) -> int:
         say(line)
     for line in mentions_report(project, home, claude_ver):
         say(line)  # folded with the rest until Claude Code is wired: one next step
+    for line in [ln for key in _SENT for ln in sent_report(project, home, key)]:
+        say(line)
     if cfg.has_protected_paths and not cfg.problem:
         for line in mode_report(project, home, cfg):
             say(line)
@@ -1280,11 +1305,27 @@ def main(argv: List[str]) -> int:
               "; for shell commands only the hook's text check is left, which is best effort"
               if cfg.shell_best_effort else
               "; so the hook refuses shell commands except gateway calls") + fix)
-        if claude_settings._env_value(project, home, None, "CLAUDE_CODE_SHELL_PREFIX")[0] == \
-                config.shell_prefix_path():
+        from phiward import shellmask
+        prefix = claude_settings._env_value(project, home, None, shellmask.PREFIX)[0]
+        mine = shellmask.launcher_path()
+        if prefix == mine and shellmask.launcher_works():
+            say("  what shell commands print is masked: yes")
+        elif prefix == mine:
+            say(f"  WARNING: whether what shell commands print is masked is not known: {mine} is "
+                "missing, or not as this phiward writes it (another version, another Python). "
+                f"Commands can fail, or print an identifier. Run `{_INSTALL}`.")
+        elif prefix != config.shell_prefix_path():
+            say(f"  WARNING: what shell commands print is not masked: env.{shellmask.PREFIX} is " + (
+                f"your own ({prefix})" if prefix else "not set")
+                + ". An identifier in a project file or a job log is sent when a command prints "
+                "it. " + (f"Take your own value out, then run `{_INSTALL}`." if prefix else
+                          f"Run `{_INSTALL}`."))
+        else:
             say("  WARNING: env.CLAUDE_CODE_SHELL_PREFIX names the shell prefix of an older "
                   "phiward, which is gone: every shell command fails. Run `phiward install claude "
-                  "--user --write` again; it removes the setting.")
+                  "--user --write` again; it replaces the setting.")
+        from phiward import replymod
+        say(replymod.report(project, home))
         say("  Claude Code's shell is /bin/bash: yes"
               if claude_settings.bash_pinned(project, home) else
               "  NOTE: Claude Code's shell is not pinned to /bin/bash (env.CLAUDE_CODE_SHELL); "
@@ -1595,7 +1636,7 @@ def headless_problems(project: str, home: str) -> List[str]:
     secret = [h for h in hidden.paths(None, cfg, session=True) if os.path.lexists(h)]
     rules = set(_merged_rules(project, home))
     missing = [r for r in install.permission_rules(
-        list(cfg.all_roots) + hidden.for_sandbox(secret, cfg), home) if r not in rules]
+        list(cfg.all_roots) + hidden.for_rules(hidden.for_sandbox(secret, cfg)), home) if r not in rules]
     if missing:
         out.append(f"{len(missing)} permission deny rule(s) for protected and hidden paths are "
                    "missing (the file tools' second check)")
@@ -1831,13 +1872,35 @@ def launch_settings_report() -> List[str]:
     want = install.LAUNCH_SETTINGS["sandbox"]
     env = data.get("env") if isinstance(data, dict) else None
     if not isinstance(sb, dict) or any(sb.get(k) != v for k, v in want.items()) or \
-            not isinstance(env, dict) or env.get(install.MENTIONS_OFF) != "1":
+            not isinstance(env, dict) or env.get(install.MENTIONS_OFF) != "1" or \
+            data.get(install.GIT_INFO) is not False or data.get(install.BANG_REPLY) is not False:
         return [f"  WARNING: {path} does not set " + ", ".join(
             [f"sandbox.{k}: {json.dumps(v)}" for k, v in want.items()] +
-            [f"env.{install.MENTIONS_OFF}: \"1\""]) +
+            [f"env.{install.MENTIONS_OFF}: \"1\"", f"{install.GIT_INFO}: false", f"{install.BANG_REPLY}: false"]) +
             ". Run `(cd ~ && phiward install claude --user --write)` again."]
     return [f"  --settings file: {path}. Start Claude Code with `claude --settings {path}`; "
             "doctor cannot tell whether this session was started with it."]
+
+
+_SENT = {install.GIT_INFO: "Claude Code sends file names (git status) and commit subjects at the start of a session, "
+                           "before any check. ",
+         install.BANG_REPLY: "after a `!` command that you type, Claude Code sends a request at once, with your instruction "
+                             "files, also while phiward holds your prompts for what is in them. "}
+
+
+def sent_report(project: Optional[str], home: str, key: str) -> List[str]:
+    """Whether Claude Code sends by itself, here, what the setting `key` turns off (`_SENT`): no hook sees it.
+    A project's value wins over the user's."""
+    said = [(level, path, data[key])
+            for level, path, data in claude_settings.levels(project, home)
+            if isinstance(data, dict) and data.get(key) is not None]
+    level, path, value = said[0] if said else ("", "", None)
+    if value is False:
+        return []
+    where = f"{path} sets {key} to {json.dumps(value)}" if level else f"{key} is not false in your user settings"
+    return [f"  WARNING: {where}: {_SENT[key]}" + (
+                "Take the line out of that file." if level.startswith("project") else
+                "Run `(cd ~ && phiward install claude --user --write)`.")]
 
 
 # Claude Code knows the setting from 2.1.299; below 2.1.295 it also has no `onFailure` for hooks
@@ -1875,6 +1938,27 @@ def mentions_report(project: Optional[str], home: str, version: Any = _UNREAD) -
                    f"{claude_settings.version_text(MENTIONS_MIN_VERSION)} on): an @-mention still "
                    "puts a file's text into the prompt without a tool call the hook sees. Update "
                    "Claude Code.")
+    return out
+
+
+def editor_lines(home: str) -> List[str]:
+    """A WARNING for VS Code and Cursor when they have Claude Code's extension and their user settings do not turn
+    off what it adds to a prompt: the text selected in the editor and the open file's path. No hook sees those."""
+    out: List[str] = []
+    base = os.path.join(home, *(("Library", "Application Support") if sys.platform == "darwin" else (".config",)))
+    for editor, name, folder in (("VS Code", "Code", ".vscode"), ("Cursor", "Cursor", ".cursor")):
+        if not glob.glob(os.path.join(glob.escape(home), folder, "extensions", "anthropic.claude-code-*")):
+            continue
+        try:
+            with open(os.path.join(base, name, "User", "settings.json"), encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            text = ""
+        if not all(re.search(rf'(?m)(?:^|[{{,])\s*"claudeCode\.{key}"\s*:\s*false\b', text)
+                   for key in ("attachSelection", "attachOpenFile")):
+            out.append(f"WARNING: {editor} adds the text you select, and the path of the open file, to your prompts; phiward "
+                       f"cannot see or stop that. Set `claudeCode.attachSelection` and `claudeCode.attachOpenFile` to false "
+                       f"in {editor}'s user settings.")
     return out
 
 
@@ -2196,7 +2280,7 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
     Only counts, yes/no, release numbers and fixed words: never a path or a name from the
     operator's data, which may reach the model."""
     from phiward import broker, pin
-    from phiward.sanitize import DEFAULT_PACKS
+    from phiward.sanitize import CLINICAL, DEFAULT_PACKS
     lines = text.splitlines()
     out: Dict[str, Any] = {"schema": SCHEMA, "kind": "doctor", "exit": code}
     check = _field(lambda: plugin_check(project, home))
@@ -2277,7 +2361,7 @@ def report(project: str, home: str, cfg: config.Config, text: str, code: int) ->
         }
 
         def packs() -> Dict[str, Any]:
-            names = cfg.packs or list(DEFAULT_PACKS)
+            names = {CLINICAL, *(cfg.packs or DEFAULT_PACKS)}
             shipped = set(_builtin_packs())
             return {"builtin": sorted(p for p in names if p in shipped),
                     "other": sum(1 for p in names if p not in shipped)}

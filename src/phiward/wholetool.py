@@ -49,7 +49,7 @@ from typing import (Any, Callable, Collection, Dict, Iterator, List, Optional, S
 from phiward import (carryover, claude_settings, config, confine, install, netproxy, pathid,
                      pathmatch, safeio)
 from phiward.hidden import IPC_PATHS, KRB5_CACHE_NAMES, KRB5_CACHE_PATTERNS
-from phiward.hidden import credentials as _credentials  # noqa: E402
+from phiward.hidden import credentials as _credentials, temp_roots  # noqa: E402
 from phiward.hidden import RecordError, config_folders as _config_folders  # noqa: E402
 from phiward.hidden import record_config_dir as _record_config_dir  # noqa: E402
 
@@ -173,6 +173,7 @@ class Adapter:
             sb["enabled"] = False
         else:
             sb["allowUnsandboxedCommands"] = False
+        data[install.BANG_REPLY] = False  # `--settings` (INNER_SETTINGS) is not passed on every kernel
         # exec form, from a file in the package (entry.py): no inline code. A Claude Code that
         # ignores `args` would run the Python alone, so launch refuses one older than
         # VERSION_HOOK_ARGS on every platform (claude_version_problem)
@@ -198,8 +199,13 @@ class Adapter:
 
         pre = others("PreToolUse", "hook claude")
         pre.append({"matcher": "Read|Grep|Glob|Bash|Edit|Write|NotebookEdit|MultiEdit",
-                    "hooks": [launched(["hook", "claude", "--launched"], 5)]})
+                    "hooks": [launched(["hook", "claude", "--launched"], 10)]})
         hooks["PreToolUse"] = pre
+        # the replies of Grep, Glob and MCP tools, masked; `onFailure` stops nothing there
+        reply = dict(launched(["hook", "claude", "--launched"], 10))
+        del reply["onFailure"]
+        hooks["PostToolUse"] = others("PostToolUse", "hook claude") + [
+            {"matcher": install.REPLIES, "hooks": [reply]}]
         # after a call the kernel refused: the step for a file that runs later, as context. The
         # call has failed already and this hook never refuses, so no onFailure
         after = dict(launched(["hook", "claude", "--launched", "--failed"], 5))
@@ -217,7 +223,8 @@ ADAPTERS: Dict[str, Adapter] = {
     "claude": Adapter("claude", "claude", "CLAUDE_CONFIG_DIR",
                       # no auto-update; no download of the official plugin catalog into each fresh
                       # folder (~14 MB and 830 files every session)
-                      {"DISABLE_AUTOUPDATER": "1",
+                      # no git status or commit subjects at the start (install.GIT_INFO)
+                      {"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
                        "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1"}),
 }
 
@@ -797,6 +804,16 @@ def _rx(path: str) -> str:
     return out.replace('"', '\\"')
 
 
+def _sessions_temp(env: Dict[str, str], places: Sequence[str], server: bool) -> List[str]:
+    """Claude Code's temp folders of the sessions outside launch (`hidden.temp_roots`), which this session
+    has no use for: its own is in its run folder. Not one that holds a place the session writes; a wrapped
+    MCP server gets files of its own session from there (the hook judges what a call names)."""
+    if server:
+        return []
+    real = [os.path.realpath(p) for p in places]
+    return [t for t in map(os.path.realpath, temp_roots(env)) if not any(_inside(p, t) for p in real)]
+
+
 def seatbelt_tool_profile(cfg: config.Config, places: Sequence[str], project: str,
                           env: Dict[str, str], folder: str, canary: str,
                           server: bool = False, proxy_port: int = 0,
@@ -851,7 +868,8 @@ def seatbelt_tool_profile(cfg: config.Config, places: Sequence[str], project: st
         # starts or not
         ro += [f"(subpath {s(gd)})" for gd, _entry in git_dirs_in(project)]
         ro.append(f'(regex #"^{_rx(project)}/(.*/)?\\.git(/.*)?$")')
-    creds = [f"(subpath {s(c)})" for c in confine._spellings(_credentials(env, cfg))]
+    creds = [f"(subpath {s(c)})" for c in
+             confine._spellings(_credentials(env, cfg) + _sessions_temp(env, places, server))]
     tdir = _darwin_user_dir("DARWIN_USER_TEMP_DIR")
     for d in ["/private/tmp", "/private/var/tmp"] + ([tdir] if tdir else []):
         creds.append(f'(regex #"^{_rx(d)}/{KRB5_CACHE_NAMES}")')
@@ -933,11 +951,24 @@ UNIX_ABI = 9
 # loosen its sandbox): the file `install` writes for `claude --settings`, so launch drops that
 # file (a shell alias adds it) with nothing lost
 INNER_SETTINGS = install.LAUNCH_SETTINGS
-# the file v0.2.0b1's `install` wrote (no env): launch passes its own, stricter, in its place
-OLDER_SETTINGS = {"sandbox": {"enabled": True, "failIfUnavailable": True,
-                              "allowUnsandboxedCommands": False}}
+# the files v0.2.0b1's `install` (no env) and v0.2.0's wrote: launch passes its own, stricter, in
+# their place
+_OLDER = {"sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}}
+OLDER_SETTINGS = (_OLDER, {**_OLDER, "env": {install.MENTIONS_OFF: "1"}})
 # Claude Code's sandbox has a seccomp filter for these only
 INNER_ARCH = ("x86_64", "aarch64")
+
+
+def _inner_settings(places: Sequence[str], env: Dict[str, str]) -> Dict[str, Any]:
+    """INNER_SETTINGS, with the spool (when it is one of the write `places`) writable in Claude
+    Code's sandbox too: a gateway command (`phiward run`) leaves its request there."""
+    spool = os.path.realpath(config.spool_dir(env))
+    if spool not in places:
+        return INNER_SETTINGS
+    return {**INNER_SETTINGS, "sandbox": {**INNER_SETTINGS["sandbox"],
+                                          "filesystem": {"allowWrite": [spool]}}}
+
+
 def _without_launch_settings(argv: List[str]) -> List[str]:
     """argv less a --settings that says just what launch passes (INNER_SETTINGS, the file
     `install` writes for `claude --settings`) or what an older install wrote (OLDER_SETTINGS),
@@ -962,7 +993,7 @@ def _without_launch_settings(argv: List[str]) -> List[str]:
                         data = json.loads(fh.read(1 << 20))
             except (OSError, ValueError):
                 data = None
-            if data != INNER_SETTINGS and data != OLDER_SETTINGS:
+            if data != INNER_SETTINGS and data not in OLDER_SETTINGS:
                 raise LaunchError(
                     "launch passes its own --settings to Claude Code, which keeps only one, so "
                     f"these ({val}) would be dropped. If this is phiward's file, rerun `phiward "
@@ -2175,6 +2206,10 @@ def bwrap_tool_args(cfg: config.Config, places: Sequence[str], project: str,
         else:
             continue
         over(r)
+    for t in _sessions_temp(env, places, server):
+        if os.path.isdir(t) and not _inside(t, "/tmp"):  # the session has its own /tmp
+            args += ["--tmpfs", t]
+            over(t)
     # the split folders are read-only, like the host they stand for (each one mount only)
     made = {op[1] for op in ops if op[0] == "tmpfs"} | {"/"}
     for d in reversed(split):
@@ -3060,6 +3095,35 @@ def _scan_tops(cfg: config.Config, project: str, listed: Sequence[str]) -> None:
                              "doctor gives the counts\n")
 
 
+def _check_start_files(cfg: config.Config, tops: Sequence[str], trusted: str,
+                       memory: bool = False) -> None:
+    """Refuse the start when a file Claude Code sends as instructions holds an identifier
+    (startfiles): no hook sees that request."""
+    from phiward import sanitize, startfiles
+    try:
+        why = startfiles.refuse_launch(cfg, tops, trusted, memory)
+    except (sanitize.SanitizerError, OSError, ValueError) as exc:
+        raise LaunchError("the instruction files could not be checked "
+                          f"({type(exc).__name__}); run phiward doctor") from None
+    if why:
+        raise LaunchError(why)
+
+
+def _list_names(cfg: config.Config) -> None:
+    """Make the names the session's prompts are checked for (nameindex): the session itself can
+    read neither the roots nor a names file."""
+    from phiward import nameindex, sanitize
+    try:
+        cut = nameindex.refresh(cfg).cut
+    except sanitize.SanitizerError as exc:
+        raise LaunchError(f"the names a prompt is checked for: {exc}") from None
+    except (OSError, ValueError) as exc:
+        raise LaunchError("the names a prompt is checked for cannot be stored in "
+                          f"~/.phiward/names ({type(exc).__name__})") from None
+    if cut:
+        sys.stderr.write(f"phiward launch: NOTE: {nameindex.CUT_NOTE.split(': ', 1)[1]}\n")
+
+
 def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
           memory: bool = False, store: Optional[carryover.Store] = None,
           server: bool = False, info: Optional[Dict[str, Any]] = None
@@ -3099,6 +3163,11 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
         if info is not None:
             info["write_to"], info["notes"] = list(listed), notes
         _scan_tops(cfg, project, listed)
+        for top in [project] + listed:
+            _list_names(cfg if top == project else config.load(top))
+        if adapter.name == "claude":
+            _check_start_files(cfg, [project] + listed, carryover.Store(
+                adapter.name, _real_home(env)).trusted, memory)
     why = gateway_program_place(project, listed, env, cfg)
     if why:
         raise LaunchError(why)
@@ -3170,6 +3239,8 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
     child_env["TMUX_TMPDIR"] = tmp  # tmux's sockets in the session's folder
     child_env.update(adapter.extra_env)
     if adapter.name == "claude":  # auto memory off unless asked
+        from phiward import shellmask
+        child_env[shellmask.PREFIX] = shellmask.write_launcher()
         if memory:
             child_env.pop("CLAUDE_CODE_DISABLE_AUTO_MEMORY", None)
         else:
@@ -3279,7 +3350,7 @@ def build(argv: Sequence[str], cwd: str, env: Dict[str, str], adapter: Adapter,
             if "--" in argv[1:]:
                 raise LaunchError(DASH_DASH)
             argv = _without_launch_settings(argv)
-            argv = list(argv) + ["--settings", json.dumps(INNER_SETTINGS)]
+            argv = list(argv) + ["--settings", json.dumps(_inner_settings(places, env))]
         else:
             unix = "deny"
         # the session reaches the proxy through the relay on its own 127.0.0.1, which asks for

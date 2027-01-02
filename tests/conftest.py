@@ -265,6 +265,16 @@ def _no_broker_identities():
 
 
 @pytest.fixture(autouse=True)
+def _config_dir_as_before():
+    """A hook run in this process may set CLAUDE_CONFIG_DIR (pathid.config_dir_for_hook)."""
+    before = os.environ.get("CLAUDE_CONFIG_DIR")
+    yield
+    os.environ.pop("CLAUDE_CONFIG_DIR", None)
+    if before is not None:
+        os.environ["CLAUDE_CONFIG_DIR"] = before
+
+
+@pytest.fixture(autouse=True)
 def _broker_registry_open(monkeypatch):
     """`run.end_all` closes the broker's process registry for the rest of the process (the
     broker exits next): each test starts with it open and empty."""

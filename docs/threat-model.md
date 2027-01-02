@@ -40,8 +40,8 @@ This page says what is protected, against whom, and where the limits are.
 | An MCP server or a hook of the tool reads them | nothing, unless the server is wrapped in `phiward launch --` | the kernel | not wrapped, they run with your rights ([gaps of the hook alone](#gaps-of-the-hook-alone)) |
 | A gateway command prints protected data | masking of names and identifiers | the same | other content, and a command written to leak ([the gateway](#the-gateway-a-controlled-opening)) |
 | It asks the broker for more: a write place, the network, a host, a program | the broker: only what your user config grants | the same | what a grant you gave carries away ([grants](#grants-and-the-safe-setting)); with no `[broker] commands` list, any program runs, with masked output |
-| You type or paste an identifier the rules in your user config know, or a protected path, into a prompt | the prompt scan refuses the prompt | the same | a tripwire: a file name typed alone, an image, the IDE's selection and other tools pass ([the prompt scan](#known-prompt-scan)) |
-| Claude Code sends project files at the start (`CLAUDE.md`, file names) that hold a subject ID your rules know | nothing: the session note and `doctor` warn | the project scan refuses to start | what the scan does not read; with no rule for your subject IDs there is no scan ([the project scan](#known-project-scan)) |
+| You type or paste an identifier the built-in rules or those in your user config know into a prompt, or the name of a protected file that may be an ID | the prompt scan refuses the prompt | the same | a tripwire: a short or everyday file name typed alone, the IDE's selection and other tools pass, and a pasted picture or PDF passes with a warning ([the prompt scan](#known-prompt-scan)) |
+| Claude Code sends files at the start (`CLAUDE.md`, rules, the memory index) that hold an identifier the built-in rules or yours know | no prompt is sent until the file is mended and read again | refuses to start | what the scan does not read; with no rule for your subject IDs there is no scan ([the project scan](#known-project-scan)) |
 | It sends out what it can read (a shell command, WebFetch, an MCP server) | nothing by default; `[network] limit` for shell commands only | its proxy: public addresses only, not this machine's services; with `[network] limit`, only the listed hosts | each host that can be reached is itself a way out |
 | It uses credentials that are not files (the Keychain, tokens in the environment) | nothing: a file list does not hide them | Linux: the kernel keyrings are blocked; macOS: the Keychain stays reachable. Only a short list of environment variables is passed | [Mode A](#mode-a-a-claude-code-session), [Mode B](#mode-b-phiward-launch) |
 
@@ -54,7 +54,7 @@ This page says what is protected, against whom, and where the limits are.
 | Mode B: the real Claude Code under `phiward launch` | macOS | file tools and shell refused protected data; gateway output masked; skills and an MCP server carried over |
 | An MCP server wrapped in `phiward launch`: a small stdio server driven the way Claude Code drives one, and on Linux the published `@modelcontextprotocol/server-filesystem` 2.3.0 | macOS, Linux | works; refused protected data and credentials. Wrapped, the published server read ordinary files and could neither read nor list a protected folder; unwrapped, it read both |
 | HPC through the shared SSH connection | macOS to a real cluster | remote runs, push, pull, refused push of `~/.ssh`, refusal without the connection |
-| A typical session replayed through phiward's own entry points (the session note, the prompt scan, the hook, the gateway, `phiward mcp`), with made-up values planted under a root, in the project and in pasted prompts; Mode A with a full and a default config, and under `phiward launch` ([what it does not cover](#known-leak-test)) | macOS, Linux (launch: Linux) | under the root: refused or masked (only placeholders left; `--table` keeps numbers outside identifier columns); in prompts: your identifiers blocked, entry names, file and read names and positions sent; in the project: sent in Mode A (the session note warns), refused at the start under `phiward launch` (the project scan). A pack file weakened, a pattern edited or a root removed in the config is found |
+| A typical session replayed through phiward's own entry points (the session note, the prompt scan, the hook, the gateway, `phiward mcp`), with made-up values planted under a root, in the project and in pasted prompts; Mode A with a full and a default config, and under `phiward launch` ([what it does not cover](#known-leak-test)) | macOS, Linux (launch: Linux) | under the root: refused or masked (only placeholders left; `--table` keeps numbers outside identifier columns); in prompts: your identifiers and entry names blocked, other file names, read names and positions sent; in the project: sent in Mode A (the session note warns), refused at the start under `phiward launch` (the project scan). A pack file weakened, a pattern edited or a root removed in the config is found |
 | The maintainer's sandbox check with the real Claude Code (`scripts/sandbox-check/linux.sh`) | Linux, in Docker | passed, since 2026-11-22 (last on 2026-12-27, Claude Code 2.1.327) |
 | The same check (`scripts/sandbox-check/check.sh`) | macOS | every line passed except Mode B's wrapped MCP server, which cannot start in the check's own home folder; with the account's own home folder, in a macOS virtual machine, it started and could not read the protected file (since 2026-11-25; last on 2026-12-27, Claude Code 2.1.329; the virtual machine: 2026-11-25) |
 | The same check, Mode A only | Linux: a RHEL 8 compute node (kernel 4.18, x86_64), with the bubblewrap of `~/claude-env` | every Mode A line passed: the protected file hidden, writes to phiward's folder and the settings refused, a session with permission prompts off refused, new unix sockets refused; the gateway refused (no Landlock), as documented (2026-12-25, Claude Code 2.1.340). `install` refuses the node's own bubblewrap 0.4.0 (it cannot hide a socket) |
@@ -181,9 +181,11 @@ For the agent tool under `launch` on Linux, unix sockets are limited as
 [below](#open-unix-sockets) says.
 
 The sanitizer masks protected paths, entry names under the roots, and identifiers from the packs.
-Out of the box, only file names, read names and loci are masked inside file contents; `phiward
-doctor` warns until a pack or rule for subject identifiers is on, or `subjects = "none"` is
-recorded.
+Out of the box, file names, read names, loci, long numbers and the `clinical` rules (labelled
+MRNs, names and dates, phone numbers, e-mail addresses, accession numbers, SSNs:
+[configuration.md](configuration.md#sanitize)) are masked inside file contents. Your site's subject
+and sample IDs are not: `phiward doctor` warns until a pack or rule for them is on, or
+`subjects = "none"` is recorded.
 This stops **accidental** leaks from ordinary tools (`ls`, `find`, error messages, tracebacks). It
 also covers a name that a tool writes with escapes: git's octal quoting (`\303\274`), JSON's and
 Python's `\u00fc` and `\xfc`, and a URL's `%C3%BC`. A line whose decoded form holds a name is withheld.
@@ -217,8 +219,7 @@ add|accept|reset` refuse to run without a terminal, but a program can fake one. 
 agent from changing them is that Claude Code's sandbox (Mode A) or the kernel profile (Mode B)
 denies writes to the config, `~/.phiward` and the service file, and hides
 `~/.phiward/backups` (the pseudonymize keys) from every session and from every gateway command but
-the two kinds [named above](#the-gateway-a-controlled-opening). The hook
-also refuses a file tool's write into `~/.phiward` (setup's micromamba and its work folder are
+the two kinds [named above](#the-gateway-a-controlled-opening). The hook also refuses a file tool's write into `~/.phiward` (setup's micromamba and its work folder are
 there). setup downloads that micromamba itself, after the operator's yes: a file that is not the
 pinned one (by sha256) is never made runnable or moved into place, and nothing is written through
 a link. A plugin-only session, with no sandbox, has only the hook.
@@ -420,7 +421,8 @@ What phiward does with a project's `env`:
   names them too. The refusal comes after such a shell has run: it tells you, it does not undo.
   - `PHIWARD_*`, `KRB5*`, `USER`, `LOGNAME`, `CLAUDE_PROJECT_DIR`;
   - `PATH` (it chooses the `phiward` the plugin's and project hooks start);
-  - `CLAUDE_CODE_SHELL_PREFIX` and `CLAUDE_CODE_SHELL` (a project's would win over yours);
+  - `CLAUDE_CODE_SHELL_PREFIX` (but phiward's own file) and `CLAUDE_CODE_SHELL` (a project's would
+    win over yours);
   - `CLAUDE_ENV_FILE` (Claude Code sources the file it names before every Bash command). The
     refusal gives the safe way: put those variables in the project's `env` directly, or in a
     SessionStart hook in your user settings;
@@ -525,7 +527,7 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   deny rules judge. `doctor` reports a missing value and an older Claude Code. Not covered: the
   IDE's open file and selection, which Claude Code adds to the prompt (only its best-effort
   `Read` deny rules apply; set `claudeCode.attachSelection` and `claudeCode.attachOpenFile` to
-  false in VS Code); a session whose own launch environment sets the variable (the Desktop app,
+  false in VS Code: `doctor` warns when they are not); a session whose own launch environment sets the variable (the Desktop app,
   a runner); and any Claude Code older than v2.1.299. Under `phiward launch`, Claude Code reads
   a config folder of its own, so the setting that `install --user` writes does not reach it.
   `launch` passes the setting itself only on Linux before 7.1 (Landlock ABI below 9), with
@@ -538,13 +540,29 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   into Claude Code is checked by [the prompt scan](#known-prompt-scan); in another tool that
   runs the same hooks, it may not be.
 
+- <a id="known-pictures"></a>**Pictures and PDFs are not checked.** phiward has no rule for what stands inside one. By default
+  Claude Code asks you before Read opens one, in every permission mode, and does not open it where nobody can answer (measured with
+  2.1.327 on Linux). After your yes, the file is sent as it is. One that you paste into a prompt is sent with a warning; a Claude Code
+  older than 2.1.348 does not tell phiward about it, so there is no warning. `[sanitize] pictures = "block"` stops both
+  ([configuration.md](configuration.md#pictures)). A picture inside a notebook, one in the answer of an MCP tool, and one that you
+  name with `@` where mentions are on ([above](#known-file-mentions)) are sent, with `"block"` too.
 - <a id="known-prompt-scan"></a>**The prompt scan is a tripwire for honest pasting, not a
   boundary.** phiward's `UserPromptSubmit` hook (`phiward prompt-scan claude`, in both modes)
-  refuses a prompt that the sanitizer would change: a match of the user config's packs or
-  `[sanitize] patterns` (built-in `detail` rules left out), or a path below a protected root or
-  a `[remote] roots` entry ([configuration.md](configuration.md#sanitize)). The message names
+  refuses a prompt that holds an identifier: a match of the always-on `clinical` rules, of
+  the user config's packs or `[sanitize] patterns` (built-in `detail` rules left out), a number of
+  `[sanitize] mrn_digits` digits alone on a line or in a table cell, a name of a `names_from`
+  list or of an entry under a protected root (long enough, and not an everyday one), a name that may be an ID in a path
+  below a protected root or a `[remote] roots` entry, or `@` before a path below a protected root
+  ([configuration.md](configuration.md#sanitize)). The message names
   the kind, never the value. A config or pack file it cannot use, a prompt over 1 MiB, or an
   error refuses the prompt. What it does not stop:
+  - Without their path: names of entries that an ordinary prompt could hold (`PT7`, `1234`, `lymphoma_kappa`,
+    `jane_example`), of entries made after the session started, of those past the 3 seconds the
+    list may take on very large folders or under a root that cannot be read (the start says so),
+    and of entries on another machine.
+  - In a path below a root: names with no digit in small letters (`jane_example`) or of one word (`Example`, `ExampleJane`), a year (`2024`), and the
+    names in the path of the root itself.
+    A path with everyday names is sent as you typed it, so the model sees where your protected folder is.
   - It protects Claude Code only. Other tools that run the hooks of `.claude/settings.json` may
     ignore a prompt hook's answer (GitHub Copilot in VS Code does), so there the prompt is sent.
   - Other prompt hooks (`UserPromptSubmit`, `UserPromptExpansion`) run in parallel with
@@ -555,20 +573,28 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     prompt entry. A settings `env` that sets `PHIWARD_CONFIG` changes the config the scan reads
     (doctor names it in a project's settings; under launch, the session's own settings can set
     it).
-  - It does not see pasted images, the clipboard or other programs, the IDE's selection and
+  - It cannot look inside a pasted picture or PDF ([above](#known-pictures)), and does not see the
+    clipboard or other programs, the IDE's selection and
     open file (only the best-effort `Read` deny rules apply), or what a skill, a custom command,
     a `!` command or an MCP prompt expands to: it sees the prompt as typed.
-  - Entry names under the roots are not checked: `FAKE-PT-0001` typed alone is sent; a path
-    below a root is not. Nor are relative paths with no `/`, paths with spaces and no quotes, or
-    a link spelling of a root whose target does not exist. The derived protected folders (a
-    work tree's `.git`, the cache folder) do not count.
-  - What the packs do not catch is not caught: an ID glued to letters (`patientFAKE-PT-0001`;
-    the rules start at a word edge), and free text that is not an identifier. With `genomics`
-    alone, file names, read names, positions and numbers are details and are sent.
+  - <a id="known-typed-command"></a>A command that you type (`!COMMAND`, or a built-in one such as `/rename NAME`) runs before any check, and
+    Claude Code sends it as you typed it with the prompts after it. The hook finds it in the session's transcript, and holds the
+    prompts until it is out of the conversation ([daily-use.md](daily-use.md#a-command-that-you-type-with-an-identifier-in-it)). What sends it all the
+    same: `/compact` (or a compaction that Claude Code starts by itself), `/btw` and "Summarize from here" before then, and the first
+    prompt of a session that starts with `--fork-session`, which has no transcript yet. A bare number that no list of yours holds, an
+    e-mail address and a name in a path that is not on the list from the session's start are no reason to hold. Measured with 2.1.327 on Linux.
+  - A relative path with no `/` is not found. With a space in a name, put the path in quotes or write `\ `: else phiward can take the space
+    for the end of the path (always in a relative one). The derived protected folders (a work tree's `.git`, the cache folder) do not count.
+  - What the rules do not catch is not caught: a name in free text, a date or an MRN with no
+    label (an MRN alone on a line is stopped only with `mrn_digits`, one in a sentence never), an
+    ID glued to letters when its rule starts at a word edge (`patientFAKE-PT-0001`), and free text
+    that is not an identifier. File names, read names, positions and other numbers are details
+    and are sent.
   - The hook also runs on automatic turns (`/loop`, scheduled tasks, a background subagent's
     report, a message from another session); a blocked one stalls the loop, and the user sees
     the reason.
-  - A blocked prompt can stay in the local transcript, which is not a guarded path in Mode A.
+  - A blocked prompt can stay in the local transcript. In Mode A, sessions in the same project can open
+    that transcript, those of other projects cannot ([modes.md](modes.md#own-conversation)).
     Measured with a stand-in model on Claude Code 2.1.329 and 2.1.351: after a block, `--continue`
     and `--resume` sent 0 requests that held the blocked text (under `-p` the text stays in one
     `queue-operation` line of the transcript). Older versions, `/compact` and a real model were
@@ -595,17 +621,20 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   everything Claude Code sends.** The test (`tests/test_leak_typical.py`) captures what phiward's
   entry points let through. What it does not cover:
   - `CLAUDE.md` and other instruction files: Claude Code sends them at the start, and no hook
-    sees them (the [project scan](#known-project-scan) reads them);
-  - the git status and the file names in the system prompt (the project scan reads the file
-    names);
-  - your own `!` commands: their output is sent, and no PreToolUse hook runs;
+    sees that request ([their own check](#known-instruction-files) does, and has its own tests);
+  - what the system prompt says of the project. The wiring turns the git status and the commit
+    subjects off there (`includeGitInstructions`); a project's settings can turn them on again
+    (doctor warns), and with only the plugin installed they are sent;
+  - your own `!` commands: their output is sent with your next prompt, [masked](#known-shell-output). No PreToolUse
+    hook runs, so the shell wrapper itself refuses one that would make Claude Code keep a file with an identifier. The
+    command itself is checked before the next prompt ([above](#known-typed-command)), which the replay cannot show;
   - MCP servers that are not wrapped in `phiward launch --` (doctor warns);
   - compaction and summaries, which rephrase only what was already sent;
   - Claude Code's own sandbox in Mode A: the replay cannot run it (the launch leg and the
     sandbox check cover the kernel);
   - identifiers in project files outside the roots (a `notes.md` with a study ID) in Mode A: the
-    hook decides by path, so a Read, a Grep or a shell command in the project sends them; the
-    session note and doctor warn. Under `phiward launch` the project scan refuses the start (the
+    hook does not let Read or Edit open a file with one that a rule or a list knows (what a shell command
+    prints and what a Grep finds is masked); the session note and doctor warn. Under `phiward launch` the project scan refuses the start (the
     test's launch step checks it). Keep such files under a protected root, or pseudonymize them;
   - Claude Code's own Read, Grep and Glob: the replay uses models of them. A hook's ask is
     played as a yes, so the test sees what a yes would send.
@@ -623,12 +652,59 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
     64 KiB, and more than 10000 entries of one folder;
   - IDs known only as entry names under the roots, with no rule for their form, and positions,
     numbers, dates, file and read names (the rules are subject IDs only);
-  - the targets of links, files outside the project that Claude Code also sends at the start
-    (`~/.claude/CLAUDE.md`, the memory folder), and files that arrive during a session;
+  - the targets of links, and files that arrive during a session;
   - the folders of installed code and caches it skips by name, and the `[sanitize] scan_allow`
     paths (an allowed file that later gets a real ID is not seen);
   - under `launch`, a project larger than its 2 s budget is read only in part, and starts with a
     NOTE; in Mode A an ID is found only within the note's 2 s, or when someone runs doctor.
+
+- <a id="known-shell-output"></a>**What shell commands print is masked against accidents, not against intent.**
+  ([configuration.md](configuration.md#what-shell-commands-print)) What it does not hide:
+  - what a command encodes, or writes past the mask on purpose (`cat x | base64`, a write to the
+    parent's output); the sandbox and the hook, not this mask, keep a command from protected data;
+  - text of project files that reaches the model by another way: what your own hooks print, an image or
+    a PDF that Read opens, and a file that gets an identifier after Read, Edit or Write opened it
+    (Claude Code can send its changed lines). Read and Edit do not open a file that holds an
+    identifier already ([configuration.md](configuration.md#what-shell-commands-print));
+  - an identifier that no rule or list knows. A value printed with no label near it
+    (`df["dob"].tolist()`, an R vector) is masked only when your own table is a `names_from` list
+    ([what is found](configuration.md#own-table)) or the command names the table, and then not a first or a
+    last name that stands alone in a sentence. A row of a table printed without its header line, and the columns that
+    a command picks from it, are masked when the command names the file, and not in
+    [some cases](configuration.md#picked-columns) (a script that opens the table itself, picked columns on a cluster).
+    A sample's name in the header of a VCF or BAM file is masked when the command names the file; the file
+    names inside an archive (`tar tf`, `unzip -l`) are [not](configuration.md#sample-names).
+    Also not hidden: an ID broken across lines. A line over 1 MiB is left out;
+  - a session whose settings do not name phiward's file: only the plugin installed, a prefix of
+    your own, or a `--settings` file with another value (doctor warns about the first two).
+
+  What Grep, Glob and MCP tools give back is masked by a hook, with the same limits. Also not hidden: an
+  image, and a reply whose hook is killed or cannot start: Claude Code then sends the reply as it was. The hook
+  stops itself after 7 of its 10 seconds and withholds the reply.
+
+  Their errors are masked by a small plugin ([configuration.md](configuration.md#what-shell-commands-print)), which
+  withholds an error it cannot check. Not hidden: an error in a session that does not load this plugin. That is so with
+  only `install --json` (an Agent SDK app), in a project you have not trusted when only the project is wired, and where an
+  organization's managed settings keep users' plugins of this kind out (`allowManagedHooksOnly`, `disableAllHooks`,
+  `allowManagedModsOnly`, `strictPluginOnlyCustomization`, `strictKnownMarketplaces`, `blockedMarketplaces`). phiward's
+  own plugin, turned on in the managed settings, runs under the settings named `allowManaged...`. `doctor` names such a
+  setting when it is in a file on this machine; it does not see settings that the organization sends from its server.
+  A session under `launch` can
+  change its own copy of the plugin; phiward says so when the session ends.
+- <a id="known-instruction-files"></a>**Instruction files are checked when a session starts.** With an identifier in one, or with one in a
+  protected folder, no prompt is sent (Mode A) or `launch` does not start
+  ([daily-use.md](daily-use.md#an-instruction-file-that-holds-an-identifier)). What it does not see:
+  - an identifier written into such a file later in the session, until the next `/clear`,
+    compaction or start; a compaction goes on by itself before the next prompt is held. Under
+    `launch`, until the next `/clear` or start;
+  - a request that is not a prompt. In Mode A, Claude Code answers a `!` command that you type at once, with
+    the instruction files in the request, unless `respondToBashCommands` is false: the wiring and `launch` set it. A project's settings can turn
+    it on again (doctor warns), and with only the plugin installed it is on;
+  - your own skills, commands and agents in `~/.claude`, those of plugins, and an instruction file
+    that your organization manages; topic files in the memory folder (a Read of one is a tool
+    call); e-mail addresses, names without a label;
+  - the project's skills, commands and agents past the first 2 s, and files deeper in the project
+    that a walk of 1.5 s did not reach.
 
 - <a id="known-leftover-processes"></a>**A gateway command's leftover processes (macOS).** A request ends when its command ends, and the
   broker ends the command's process group; a stop of the broker ends every running request and
@@ -893,7 +969,8 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   the blanket refusal: an excluded command runs outside the sandbox, guarded by that text
   check only, with its limits ([gaps of the hook alone](#gaps-of-the-hook-alone)). A path built
   at run time that the guard can see is refused (`$(...)`, unknown variables); one a program
-  reads from its own config is not seen. Not seen at all: an entry from an MDM profile (macOS
+  reads from its own config is not seen. A program that submits a cluster job is refused by its
+  name ([gap 16](#gap-16)). Not seen at all: an entry from an MDM profile (macOS
   managed preferences), from server-managed settings (the claude.ai admin console) or from a
   `--settings` file or JSON. phiward reads only the managed file and its drop-ins, the user file
   and the project files, so such an entry gives no text check, and that command runs outside
@@ -950,6 +1027,9 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   it is the same file found at that name before the start (a link not followed), mounted at its
   name; anything it cannot confirm stops the request. So a write place must not be at or below
   a hidden path (credentials, traces): such a request stops.
+- <a id="known-short-ids"></a>**Short IDs** (`PT7`, `AB12`, `1234`) that are names under a protected root or in a `names_from` list
+  are shown in a session's own output and sent in a prompt, unless a rule in `[sanitize] patterns` has their form. `doctor` warns
+  when there are some ([configuration.md](configuration.md#short-ids)).
 - <a id="known-sanitizer-short-names"></a>**The sanitizer** does not mask entry names shorter than 4 characters (6 when only digits), both as written and
   without their invisible marks (a stem ends at the first dot, or at a character read as a dot,
   such as the full-width `．`, both ways), or
@@ -971,6 +1051,14 @@ refuses the call: phiward's hook entries set `onFailure: "block"`.
   (only rules catch those). The pack rules know only `-` as a separator: `P_9990002_T01_IM6` is
   not an `msk` ID.
 - <a id="known-names-from-files"></a>**`names_from` files** are themselves protected data. Keep them inside a protected root.
+- <a id="known-names-index"></a>**What a prompt is checked for** (names, and the MRNs and birth dates of a `names_from` list) is kept in
+  `~/.phiward/names` as salted digests. The masks of a session's shell output read them inside the
+  sandbox, so the agent can too: it can test whether a value it already has, or guesses, is a file
+  name under the roots or in a list. It can test a million guesses in a second: every MRN of eight
+  digits in about a minute, every birth date, short numbered IDs, or common first and last names. So
+  the digests keep these values from an accident, not from code written to find them. They do not
+  say which MRN, date and name belong together. The gateway's masked
+  output tells it the same, more slowly. A name that a rule knows (an `msk` ID, say) is left out.
 - <a id="known-git-work-tree-root"></a>**A git work tree that holds a root** is closed to the agent's git.
 - <a id="known-claude-settings-in-write-place"></a>**Claude Code and git files in a write place.** The gateway may not write a `.claude` folder,
   `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.mcp.json` (Claude Code reads them from a folder),
@@ -1246,8 +1334,13 @@ still work.
     startup files (see gap 4) (from reading the code).
 
 **On a cluster**
-16. <a id="gap-16"></a>**Job submission** (`sbatch`, `srun`) from the agent's shell runs jobs outside any profile, on
-    nodes that see the same data (from reading the design; not probed).
+16. <a id="gap-16"></a>**Job submission** (`sbatch`, `srun`). A job runs outside any profile, on nodes that see the
+    same data. The sandbox and `launch` block the scheduler's two routes, a unix socket and a TCP
+    connection (measured with a stand-in scheduler, not with SLURM itself). While
+    `sandbox.excludedCommands` is not empty, the hook refuses the job programs it knows by name
+    ([refusals.md](refusals.md#cluster-jobs)). Not seen: an excluded program that submits jobs
+    itself (`make`, `nextflow`, a script), and a shell with `[shell] best_effort` or in a
+    `[no_phi]` folder, where no such check runs unless there is an entry.
 16b. <a id="gap-16b"></a>**Protection follows the path** (confirmed on Linux, by design on macOS): a protected folder
      that the operator moves outside its protected path, into a folder a session can see, is
      readable there, during a session or after it.
@@ -1566,8 +1659,8 @@ outside `launch`.
   mode. A transcript holds what the session could read (masked output only under `launch`):
   its `tool-results/` keep whole outputs, more than was sent to the provider, and a resume
   can send them. A transcript a session wrote is an instruction carried
-  across sessions; phiward does not read it (its format is Claude Code's own), so unlike auto
-  memory it is not quarantined. Delete the store, or one project's folder in it, to forget
+  across sessions; phiward reads only the commands you typed in it ([known-typed-command](#known-typed-command)),
+  so unlike auto memory it is not quarantined. Delete the store, or one project's folder in it, to forget
   ([launch.md](launch.md#when-a-session-ends));
 - <a id="open-fresh-config"></a>a fresh config folder for the tool: your normal Claude Code memory, skills, plugins and MCP
   servers are not there until you add them (`phiward carryover add`), and a login token is needed
@@ -1607,10 +1700,10 @@ run later" or to the macOS process model:
 | <a id="l1"></a>L1 | Files that run later and are not in launch's list (`.husky/`, `.envrc`, `.devcontainer/`, `.tool-versions`, a `Makefile`) can be made or changed in the project; the exit report lists them. | The rule above. |
 | <a id="l2"></a>L2 | Linux: a name of the list that is missing at the start can be made and written in the session: `.cursor`, `.gemini`, `.codex`, `.gitmodules`, `.ripgreprc`, `.Rprofile` or `.Renviron` at the top, and any of them, `.claude`, `.vscode` and `.idea` too, in a subfolder; so can a nested one that is a link (where it leads is read-only, the link can be replaced) and one past the first 50,000 entries of the walk (launch says where it stopped, at the start and in the exit report). A bind needs a file that exists. The exit report lists them. On both systems, the trees of installed code (`node_modules`, `.venv`, `venv`, `site-packages`, `renv/library`, `.tox`, `target`, `.git`, `__pycache__`, `.mypy_cache`, `.pytest_cache`, `.ruff_cache`; `SKIP_TREES` in `wholetool.py`) are not walked, and the names of the list inside them stay writable; the links in `.claude/worktrees` are not followed. A `git pull`, `checkout` or `switch` that changes a tracked file in a `.claude`, `.vscode` or `.idea` folder fails partway inside `launch`: run it in your own terminal. | The rule above. |
 | <a id="l3"></a>L3 | `.claude/settings.local.json` is read-only, but a plain run outside `launch` still reads whatever was in it before the session. | Read it once before the first `launch`. |
-| <a id="l4"></a>L4 | macOS: the per-user temp folder is writable, and it is also your own TMPDIR. A file planted there can be used by a later plain run. A session can also **read** `/private/tmp` (except Kerberos caches) and the per-user temp folder, where your own tools leave files (R's `RtmpXXXX`, Python temp files, other Claude Code sessions' scratch). | Do not run tools that load code from TMPDIR; keep protected data out of temp folders. |
+| <a id="l4"></a>L4 | macOS: the per-user temp folder is writable, and it is also your own TMPDIR. A file planted there can be used by a later plain run. A session can also **read** `/private/tmp` (except Kerberos caches) and the per-user temp folder, where your own tools leave files (R's `RtmpXXXX`, Python temp files). It cannot read Claude Code's own temp folder there (background output and scratch files of your other sessions), unless the project lies in it. (On Linux the same; one outside `/tmp`, by `$TMPDIR`, is hidden only when it is there at the start.) | Do not run tools that load code from TMPDIR; keep protected data out of temp folders. |
 | <a id="l5"></a>L5 | macOS: a process that leaves the tool's process tree (a new session, a double fork) keeps running after the tool exits; `launch` never ends a process. Its session folder is moved to `trash/` and thrown away, and a later session's folder is new, so nothing it writes there reaches a later session. It can still write the project (after the report, not reported), the spool and the per-user temp folder, and can make a folder again at its old run path (never read). Its profile still allows its session's one proxy port on loopback, which the launcher no longer holds: a process that binds that port later (by chance or on purpose) can talk to it. The port is random for each launch, and a later session has its own port and token. | Close the terminal after a session; a separate macOS user for the agent (not part of this release). |
 | <a id="l6"></a>L6 | Carry-over (stateless): each session runs in a config folder built from a trusted copy that no session can read or write, and thrown away after it. Nothing in the tool folder is shared between sessions but this project's transcripts ([open-transcripts](#open-transcripts)): no login, no caches. On macOS two things outside it still are: the Keychain (Claude Code keeps its login there, so a session may add or change login items, including the one your plain `claude` uses) and the per-user temp folder, which your own tools also use. Instruction files a session changes, and the MCP and permission keys of `.claude.json`, go to quarantine; only what you accept (`phiward carryover accept`) or add yourself (`phiward carryover add PATH`) is trusted. A session cannot read another session's folder. Everything phiward keeps for this may be deleted at any time; you lose only what it costs to rebuild, and the changes of a session that did not finish ([launch.md](launch.md)). Login: a fresh folder means a new login each time, unless you set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`, which the agent can read. Project memory (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/rules/` in the project) is reported, not put back. | Read the quarantine and the project report before you accept or run anything. A launcher that is killed, or finds the disk full, while it ends a session can lose that session's changes and transcripts; the next start names the session once. |
-| <a id="l7"></a>L7 | Names that a gateway command makes while it runs are not in that run's inventory, so they are not masked in its own output. The next call sees them. | Print aggregates, not names (rule 3 of the agent rules in a project's `AGENTS.md`). |
+| <a id="l7"></a>L7 | Names that a gateway command makes while it runs are not in that run's inventory, so they are not masked in its own output. The next call sees them. On a remote host, the names are those of the last listing, 10 minutes old or more ([hpc.md](hpc.md#remote-names)). | Print aggregates, not names (rule 3 of the agent rules in a project's `AGENTS.md`). |
 | <a id="l9"></a>L9 | `claude --bare` and an Agent SDK app with `settingSources: []` load none of phiward's wiring (hook, sandbox block, deny rules), and nothing says so. | Do not use `--bare` on protected work; load the user settings in an SDK app or pass `phiward install claude --json` as its settings, or run it under `phiward launch` ([unattended.md](unattended.md)). |
 | <a id="l10"></a>L10 | Linux: a folder of thousands of entries above a protected folder makes `launch` show that folder whole, with its protected entries masked (the view must fit in bwrap's 9000 arguments). There, a protected entry made or replaced after the start is not hidden. `launch` says how many folders it shows whole, and refuses when the folder that holds a protected root would have to be shown whole (it would list the root's name). | Protect large data folders as roots, not one entry each among many; keep new protected data in folders that exist before the session. |
 | <a id="l8"></a>L8 | Two sessions in one project share its write places: one can plant files that the other runs. Not confirmed in a test. | Several sessions may run side by side; prefer one per project when one of them reads untrusted input. |

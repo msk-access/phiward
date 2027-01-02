@@ -53,10 +53,17 @@ ORDINARY = [
     "see pages 2–3 of the design doc",                      # an en dash (Review 3 H1)
     "why does Sample7.sorted.bam fail at chr1:1234567",     # details, positions (default packs)
     "the run printed 12345678 reads",
-    "FAKE-PT-0001",                                         # an entry name alone: not checked
+    "FAKE-PT-0007",                                         # looks like one, but names no entry
     "rename @src/main.py and fix @pytest.fixture usage; bump @types/node",
-    "mail a@b.org about https://x.org/a/b",
+    "push to git@x.org:a/b.git, see https://x.org/a/b",
     "git status shows src/main.py modified",
+    "use hg19-1000g and py39-2023 on node c01-1234", "the tensor is 512 512 1024",
+    "how many MRN in 100000 rows?", "last_name: VARCHAR", "patient: Patient = PATIENT_ONE",
+    "PATIENT: see the README", "df[df.dob < '1950-01-02']",
+    "review MR #12345 and MR# 1234", "clone mail:git@host.org:a/b.git", "ssn = row[3]", "pt_name: str",
+    "accession NM_000546.6 and GSE99-hg38", "TCGA-02-0001 is public", "CVE-2021-44228",
+    '{"full_name": "FAKEORG/made-up-repo", "private": false}',  # of a GitHub repository
+    '{"first": 1, "last": "10"}', '{"first": "step one"}', "first: Monday", 'fname = "Data"', "fname: Path",
 ]
 
 
@@ -77,12 +84,67 @@ def test_pack_ids_and_user_patterns_block(place):
     assert v.blocked and v.kinds == ("<BAMFILE>",)
 
 
+@pytest.mark.parametrize("text,kind", [
+    ("is MRN 99900012 in the table?", "<MRNID>"), ("Patient: Jane Example was seen", "<NAME>"),
+    ("DOB: 1950-01-02", "<DATE>"), ("call (212) 555-0143", "<PHONENO>"),
+    ("mail jane@example.org about it", "<EMAILADDR>"), ("block S99-00012", "<ACCESSIONID>"),
+    ("ssn 123-45-6789", "<SSNID>"),
+    *[(t, "<SSNID>") for t in ("SSN: 123 45 6789", "ssn=123456789", "Social Security Number 123 45 6789",
+                               '{"ssn": "123456789"}')],
+    *[(t, "<EMAILADDR>") for t in ("mailto:jane@example.org", "email:o.sampleton+x@example.org")],
+    *[(t, "<ACCESSIONID>") for t in ("Accession: S 98-54321", "acc# mfa98-12", "accession_number=S98-543",
+                                     "see SP-98-54321")],
+    # a label as code, notes and exports write it
+    *[(t, "<MRNID>") for t in (
+        'df[df["mrn"] == "99900012"]', "df.query('mrn == 99900012')", "WHERE mrn IN (99900012, 99900013)",
+        "**MRN:** 99900012", "MRN number: 99900012", "Medical Record Number (MRN): 99900012",
+        "patientMRN: 99900012", '{\\"mrn\\": \\"99900012\\"}', "<mrn>99900012</mrn>", "MRN: 12345",
+        "MRN: 999000123456", "MR# 99912345 was seen", "MR #: 99912345")],
+    *[(t, "<DATE>") for t in ("**DOB:** 1950-01-02", '{"dateOfBirth": "1950-01-02"}', "DOB: 02-JAN-50",
+                              'df["dob"] == "1950-01-02"')],
+    *[(t, "<PHONENO>") for t in ("phone_number: 2125550143", "phone: +12125550143", "tel 212 555 0143", "Tel. 2125550143", "Ph.: 2125550143",
+                                 "call +1 212 555 0143")],
+    *[(t, "<NAME>") for t in ("Patient: JANE EXAMPLE", "Patient Name: EXAMPLE, JANE", '{"last_name": "EXAMPLE"}',
+                              'df["last_name"] == "Example"', "**Patient:** Jane Example", "lastName: Example",
+                              "pt name: Omar Sampleton", "pt_name=SAMPLETON", '{"first": "Jane"}', '{\n  "last": "EXAMPLE"\n}',
+                              "{'fname': 'Jane'}", '{\\"first\\":\\"Jane\\"}')],
+    # a cell under a header that is such a label
+    ("why does this fail?\nmrn,assay\n99900012,IM6", "<MRNID>"),
+    ("n\tlast_name\n2\tExample", "<NAME>"),
+    ("why?\n0    99900012\nName: mrn, dtype: object", "<MRNID>"), ("| dob | n |\n|---|---|\n| 1/2/50 | 2 |", "<DATE>")])
+def test_a_labelled_identifier_blocks_whatever_the_packs(place, text, kind):
+    for user in ("", '[sanitize]\npacks = ["msk"]\n'):
+        v = place(text, user)
+        assert v.blocked and v.kinds == (kind,) and "99900012" not in v.why, v
+
+
 @pytest.mark.parametrize("mark", ["​", "⁠", "­", "\U000E0041", "️",
                                   "\U000E0100", "͏", "ㅤ", "ﾠ", "ᅟ"],
                          ids=lambda m: f"U+{ord(m):04X}")
 def test_a_pack_id_with_an_invisible_mark_blocks(place, mark):
     v = place(f"check P-999{mark}0001-T01-IM6 please", MSK)
     assert v.blocked and v.kinds == ("<SAMPLEID>",)
+
+
+MRN8 = "[sanitize]\nmrn_digits = 8\n"
+
+
+@pytest.mark.parametrize("text", [
+    "99900012", "check these:\n  00099917\n", "'99900012'", "99917.0",  # pandas drops the zeros
+    "rowA\t99900012\tIM6\t0.31", "12\t99900012\tIM6", "chr7\t55249071\tC\tT\t99900012",
+    "chr7\t55249071\t55249072\t99900012", "chr7\t99912345\t99900012"])
+def test_a_number_of_the_sites_mrn_length_alone_or_in_a_cell_blocks(place, text):
+    assert not place(text).blocked  # only with the setting
+    v = place(text, MRN8)
+    assert v.blocked and v.kinds == ("<MRNID>",) and "999" not in v.why
+
+
+@pytest.mark.parametrize("text", [
+    "chr7:55249071", "chr7\t55249071\tC\tT", "7\t55249071\t.\tC\tT", "X\t10000001\t10000301\tpeak",
+    "EGFR\t1956\tGRCh37\t7\t55249071\t55249071\t+", "the run printed 12345678 reads",
+    "KeyError: '99900012'", "9990001", "999000123", "rowA\t12345678.5"])
+def test_a_position_or_another_number_does_not_block(place, text):
+    assert not place(text, MRN8).blocked
 
 
 def test_dates_block_when_the_dates_pack_is_on(place):
@@ -100,25 +162,60 @@ def test_a_repo_pattern_does_not_block_and_a_repo_root_does(place):
     other.mkdir()
     v = place(f"open {other}/FAKE-PT-0009/x",
               repo_cfg=f'[protected_paths]\nroots = ["{other}"]\n')
-    assert v.blocked and v.kinds == ("<PROTECTED>",)
+    assert v.blocked and v.kinds == ("<ENTRY>",)
 
 
-def test_paths_block_in_every_spelling(place):
-    d = place.data
-    for text in (f"open {d}/FAKE-PT-0001/x", f"what is in {d}",          # the bare root too
-                 "open ~/data/FAKE-PT-0001/x", "open $HOME/data/FAKE-PT-0001/x",
-                 "open ${HOME}/data/FAKE-PT-0001/x", "../data/FAKE-PT-0001/x",
-                 f'look at @"{d}/x y"', "look at ./leak", "look at (./leak)."):
-        v = place(text)
-        assert v.blocked and v.kinds == ("<PROTECTED>",), text
-    for text in ("open data/FAKE-PT-0001/x", "@data/FAKE-PT-0001.txt", "@data/f.txt#L1-5",
-                 "see `data/FAKE-PT-0001/x`:"):
-        assert place(text, cwd=place.home).blocked, text
+REMOTE = '[remote]\nroots = ["/fake/hpc/phi"]\n'
 
 
-def test_remote_roots_count(place):
-    user = '[remote]\nroots = ["/fake/hpc/phi"]\n'
-    assert place("cat /fake/hpc/phi/FAKE-PT-0001.bam", user).kinds == ("<PROTECTED>",)
+@pytest.mark.parametrize("text", [
+    "Our tables are in ~/data. Say hello.", "what is in {d}", "wc -l ~/data/cohort.maf", "Run this: phiward run -- wc -l {d}/cohort.maf",
+    "open $HOME/data/run/raw_data.tsv", "../data/2024/README.md", "diff {d}/a {d}/b", "why is '{d}/my table.csv' empty",
+    "tail /fake/hpc/phi/logs/count.err on the cluster", "load ~/data/counts.h5ad", 'pd.read_csv("../data/cohort.maf", skiprows=12)',
+    "see ~/data/cohort.maf:12 and ../data/cohort.maf:120:4, or {d}/cohort.maf#L10", "cp ~/data/cohort.maf out/run1234.csv", "wc -l ~/data/cohort.maf 2>/dev/null",
+    "copy ~/data/cohort to results/run12.csv", "~/data/cohort 2.5 GB, 12 files", "ls ~/data out/run12", "`~/data/cohort.maf | head -12`",
+    "https://example.org/data/x1 and ../src/a1.py", "'@{d}/cohort.maf' and see:@{d}/cohort.maf"])
+def test_a_protected_path_with_everyday_names_is_sent(place, text):
+    v = place(text.replace("{d}", str(place.data)), REMOTE)
+    assert not v.blocked and v.why == "", v
+
+
+@pytest.mark.parametrize("path", [
+    "{d}/%s/x", "~/data/%s/x", "$HOME/data/sub/%s", "${HOME}/data/%s.txt", "../data/%s", "'{d}/%s'", "--in=~/data/%s.maf", "(see {d}/%s).",
+    "/fake/hpc/phi/%s.bam", "hpc:/fake/hpc/phi/%s", 'pd.read_csv("../data/%s.csv")', "--in=../data/%s/x", "[t](../data/%s/x)", "../data/part=%s/x",
+    "{d}/New Folder/%s/x.csv", 'read("{d}/new folder/%s.csv")', "../data/New\\ Folder/%s/x", 'read("../data/new folder/%s/x")', "~/data/a/%s/../b",
+    '"wc -l ../data/%s/x" for me'])
+def test_a_name_that_may_be_an_id_blocks_in_a_protected_path(place, path):
+    """Also one that is not among the names listed at the session's start: only FAKE-PT-0001 is there."""
+    for name in ("FAKE-PT-0001", "FAKE-PT-0099", "99900012", "p001", "PT7", "P1", "sub-01", "1950-01-02", "20011234", "Example_Jane", "EXAMPLE_JANE",
+                 "Example_Jane_notes", "McExample-Jane", "Example_J", "O'Example_Jane"):
+        v = place(f"open {path % name} please".replace("{d}", str(place.data)), REMOTE)
+        assert v.blocked and v.kinds == ("<ENTRY>",) and name not in v.why, (name, v)
+
+
+@pytest.mark.parametrize("path", ["{d}/%s/x", "~/data/%s.csv", "'{d}/%s'", 'pd.read_csv("../data/%s")', 'open("{d}/new folder/%s")', "/fake/hpc/phi/New Folder/%s.bam"])
+@pytest.mark.parametrize("name", ["Example Jane", "PT 7"])
+def test_a_name_with_a_space_blocks_in_a_protected_path(place, path, name):
+    v = place(f"open {path % name} please".replace("{d}", str(place.data)), REMOTE)
+    assert v.blocked and v.kinds == ("<ENTRY>",) and name not in v.why, v
+
+
+def test_a_relative_path_and_one_through_a_link_count(place):
+    os.symlink(place.data, place.repo / "tables")
+    for text, cwd in (("open data/FAKE-PT-0001/x", place.home), ("see `data/FAKE-PT-0099/x`:", place.home),
+                      ("open tables/99900012/x.csv", place.repo)):
+        assert place(text, cwd=cwd).kinds == ("<ENTRY>",), text
+    assert not place("look at ./leak, and at (./tables).").blocked  # the ID in the link's target is not in the prompt
+
+
+@pytest.mark.parametrize("text", [
+    "@{d}/cohort.maf", "@~/data/cohort.maf", "sum up @../data/cohort.maf, please", 'look at @"{d}/x y"', "@{d}/cohort.maf#L1-5", "look at\n@{d}\n",
+    "@{d}/", "look\u00a0@{d}/./cohort.maf", "@~/repo/../data/cohort.maf", "@./leak", "@leak", "what is in @leak?", "read @leak!", "(see @leak)", "@leak; go",
+    'explain "please check @~/data/cohort.maf and reply"', 'say "look at @leak"', "run `wc @../data/cohort.maf x`"])
+def test_an_at_sign_before_a_protected_path_blocks(place, text):
+    """Claude Code sends what such a file holds, or a folder's list, by itself (measured with 2.1.327)."""
+    v = place(text.replace("{d}", str(place.data)))
+    assert v.blocked and "<PROTECTED>" in v.kinds and "@" in v.why, v
 
 
 def test_derived_roots_do_not_count(place):
@@ -134,17 +231,12 @@ def test_derived_roots_do_not_count(place):
     assert place("see data/FAKE-PT-0001/x", roots=(place.data, inner)).blocked
 
 
-def test_no_names_and_no_inventory(place, monkeypatch, tmp_path):
+def test_names_of_a_list_and_of_entries_block(place, tmp_path):
     names = tmp_path / "names.tsv"
     names.write_text("1\t/x/FAKE-PT-0007/y\n")
-
-    def boom(*_a, **_k):
-        raise AssertionError("must not run")
-
-    monkeypatch.setattr(inventory, "build", boom)
-    monkeypatch.setattr(sanitize, "_read_names_file", boom)
-    v = place("FAKE-PT-0007 and FAKE-PT-0001", f'[sanitize]\nnames_from = ["{names}"]\n')
-    assert not v.blocked
+    user = f'[sanitize]\nnames_from = ["{names}"]\n'
+    assert place("see FAKE-PT-0007", user).kinds == ("<NAME>",)
+    assert place("see FAKE-PT-0001", user).kinds == ("<ENTRY>",)
 
 
 def test_fails_closed_with_a_reason(place, monkeypatch, tmp_path):
@@ -173,7 +265,7 @@ SECRETS = ("FAKE-PT", "9990001", "ZQX", "x y", "2026-11-22", "leak", "fake/hpc")
 
 @pytest.mark.parametrize("text,user", [
     ("check P-9990001-T01-IM6", MSK), ("see ZQX-FAKE42", "[sanitize]\npatterns = ['ZQX-FAKE\\d+ => <CODE>']\n"),
-    ("open ~/data/FAKE-PT-0001/x", ""), ('@"{d}/x y"', ""), ("look at ./leak", ""),
+    ("open ~/data/FAKE-PT-0001/x", ""), ('@"{d}/x y"', ""), ("look at @./leak", ""),
     ("the 2026-11-22 release", '[sanitize]\npacks = ["dates"]\n'),
     ("cat /fake/hpc/phi/FAKE-PT-0001.bam", '[remote]\nroots = ["/fake/hpc/phi"]\n'),
     ("see P%2D9990001%2DT01%2DIM6", MSK),
@@ -224,7 +316,7 @@ def test_made_up_identifiers_and_paths_all_block(place):
     d = place.data
     user = MSK[:-1] + "\npatterns = ['ZQX-FAKE\\d+ => <CODE>']\n"
     lines = [f"cat {d}/FAKE-PT-{n:04d}/calls.vcf" for n in range(1, 6)] + [
-        f"look at @{d}/FAKE-PT-0001.txt#L1-5", f"diff {d}/a {d}/b", f"ls '{d}/FAKE PT 7'",
+        f"look at @{d}/FAKE-PT-0001.txt#L1-5", f"ls '{d}/FAKE PT 7'",
         "head ~/data/FAKE-PT-0002/x.tsv", "wc -l $HOME/data/FAKE-PT-0003",
         "check P-9990001-T01-IM6 and P-9990002-N01-IM6", "is s_C_FAKE01_P001_d done?",
         "the code ZQX-FAKE7 failed", "see AB999999-T for the stem", "P%2D9990001%2DT01",
@@ -282,10 +374,11 @@ def test_the_prompt_scan_is_quick(in_a_work_tree, capsys):
 
 
 def test_the_prompt_scan_does_not_walk_the_root(in_a_work_tree, monkeypatch):
-    """No folder at or below a root is listed (os.walk lists through os.scandir), and the
-    inventory never runs: the size of a root cannot matter."""
+    """Once the names are listed (at the session's start), no folder at or below a root is
+    listed, and the inventory never runs: the size of a root cannot matter."""
     place = in_a_work_tree
     (place.data / "sub").mkdir()
+    place("the names are listed here", MSK)
     listed = []
     for name in ("scandir", "listdir"):
         real = getattr(os, name)
@@ -343,11 +436,87 @@ def test_prompt_scan_clears_with_silence(place):
     assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
 
 
+def _after(place, *said, last=None):
+    """The prompt hook's payload in a session whose transcript holds `said` (`!COMMAND` typed by the person, else a prompt), in the
+    form of Claude Code 2.1.327, and then the row `last` (`parent`: the number of a row)."""
+    rows = []
+    for text in said:
+        for content in ([f"<local-command-caveat>{text}", f"<bash-input>{text[1:]}</bash-input>", "<bash-stdout>9</bash-stdout><bash-stderr></bash-stderr>"]
+                        if text[0] == "!" else [text, [{"type": "tool_result", "content": "<bash-input>MRN: 99900012</bash-input>"}]]):
+            rows.append({"type": "user", "uuid": f"u{len(rows)}", "parentUuid": f"u{len(rows) - 1}" if rows else None, "message": {"content": content}})
+    f = place.home / "session.jsonl"
+    f.write_text("".join(json.dumps(r) + "\n{\"type\": \"mode\"}\n" for r in rows + ([{"type": "system", "uuid": "last", **last}] if last else [])))
+    return dict(_prompt(place, "and now?"), transcript_path=str(f))
+
+
+@pytest.mark.parametrize("command,held", [
+    ("echo 'MRN: 99900012' | wc -c", "<MRNID>"), ("grep -c P-9990001-T01-IM6 a.tsv", "<SAMPLEID>"), ("phiward run -- ls ../data/FAKE-PT-0001", "<ENTRY>"),
+    ("phiward run -- head -3 ../data/x.csv", ""), ("phiward run -- ls ~/data", ""), ("phiward run -- head ../data/FAKE-PT-0099.csv", ""), ("git status", ""), ("sort < a.txt", ""),
+    ("grep 55249071 calls.vcf", ""), ("sacct -j 12345678", ""), ("ssh me@login01.lab.org squeue --me", ""), ("git config user.email dev@lab.org", ""),
+    ("rsync ../data/x.csv me@login01.lab.org:", ""), ("ssh me@login01.lab.org grep P-9990001-T01-IM6 a.tsv", "<SAMPLEID>")])
+def test_a_typed_command_with_an_identifier_holds_the_next_prompt(place, command, held):
+    """No hook sees a `!` command when it is typed. Claude Code sends the line with the next prompt."""
+    r = _scan(place, _after(place, "go on", "!" + command, "!ls"), MSK)
+    if held:
+        reason = _blocked_json(r)["reason"]
+        assert held in reason and "/clear" in reason and "/rewind" in reason
+        assert not any(v in r.stdout + r.stderr for v in ("9990", "FAKE-PT", "IM6"))
+    else:
+        assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize("last,held", [
+    ({"parentUuid": "u4"}, True),  # the note of a held prompt
+    ({"parentUuid": "u1"}, False),  # the same after /rewind to the point before the command
+    ({"parentUuid": None, "subtype": "compact_boundary"}, False),
+    ({"parentUuid": None, "isSidechain": True}, True), ({"parentUuid": "gone"}, True),
+    ({"uuid": None, "lastPrompt": "<bash-input>"}, True),
+    # "Summarize up to here" in the menu of /rewind keeps the rows from there on as they are
+    ({"parentUuid": None, "compactMetadata": {"preservedSegment": {}, "preservedMessages": {"uuids": ["u2", "u3", "u4"]}}}, True),
+    ({"parentUuid": None, "compactMetadata": {"preservedSegment": {}, "preservedMessages": {"uuids": ["u4"]}}}, False),
+    ({"parentUuid": None, "compactMetadata": {"preservedSegment": {"headUuid": "u2"}}}, True)],
+    ids=["held", "rewind", "compact", "subagent", "gap", "no-uuid", "kept", "not-kept", "kept-segment"])
+def test_a_typed_command_holds_the_prompts_until_it_is_out_of_the_conversation(place, last, held):
+    r = _scan(place, _after(place, "go on", "!echo MRN: 99900012", last=last))
+    assert r.returncode == (2 if held else 0), r.stderr
+
+
+@pytest.mark.parametrize("command,keys", [
+    ("grep -c 99900012 notes.md", 'names_from = ["LIST"]'), ("mail 99900012@lab.org -s hi", 'names_from = ["LIST"]'),
+    ("mail jane.example@lab.org -s hi", 'names_from = ["LIST"]'), ("cat <<X\n99900012", "mrn_digits = 8")])
+def test_a_typed_command_with_a_name_or_a_number_of_the_users_own_holds_the_next_prompt(place, command, keys):
+    (place.home / "list.csv").write_text("mrn,last_name,first_name\n99900012,Example,Jane\n")
+    r = _scan(place, _after(place, "go on", "!" + command), "[sanitize]\n" + keys.replace("LIST", str(place.home / "list.csv")) + "\n")
+    assert "9990" not in _blocked_json(r)["reason"]
+
+
+@pytest.mark.parametrize("row,held", [
+    ({"message": {"content": [{"type": "image"}, {"type": "text", "text": "<bash-input>echo MRN: 99900012</bash-input>"}]}}, True),
+    ({"message": {"content": "<command-name>/add-dir</command-name>\n<command-args>/work/MRN_99900012</command-args>"}}, True),
+    ({"type": "system", "content": "<command-name>/rename</command-name>\n<command-args>MRN: 99900012</command-args>"}, True),
+    ({"type": "system", "content": "<command-name>/rename</command-name>\n<command-args>parser for v2.1</command-args>"}, False),
+    ({"message": {"content": "why is <bash-input>MRN: 99900012</bash-input> there"}}, False),  # it passed as a prompt
+    ({"type": "assistant", "message": {"content": [{"type": "text", "text": "<bash-input>MRN: 99900012</bash-input>"}]}}, False)],
+    ids=["picture", "add-dir", "rename", "clean", "prompt", "agent"])
+def test_what_else_a_person_types_that_no_hook_sees(place, row, held):
+    assert _scan(place, _after(place, "go on", last={"type": "user", "parentUuid": "u1", **row})).returncode == (2 if held else 0)
+
+
+def test_a_transcript_that_is_not_there_yet_holds_nothing_and_an_unreadable_one_does(place):
+    assert _scan(place, dict(_prompt(place, "hello"), transcript_path=str(place.home / "none.jsonl"))).returncode == 0
+    (place.home / "cut.jsonl").write_text('{"type": "user", "message": {"content": "<bash-input>ec')
+    (place.home / "folder.jsonl").mkdir()
+    for name in ("cut.jsonl", "folder.jsonl", "cut.jsonl/x"):
+        _blocked_json(_scan(place, dict(_prompt(place, "hello"), transcript_path=str(place.home / name))))
+
+
 @pytest.mark.parametrize("payload", [
     "not json", "[1, 2]", {"hook_event_name": "UserPromptSubmit", "cwd": "/"},
     {"hook_event_name": "UserPromptSubmit", "prompt": 7, "cwd": "/"},
     {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "/x"},
      "prompt": "hi", "cwd": "/"},
+    {"hook_event_name": "UserPromptSubmit", "prompt": "hi", "cwd": "/"},
+    {"hook_event_name": "UserPromptSubmit", "prompt": "hi", "cwd": "/", "transcript_path": "session.jsonl"},
 ])
 def test_prompt_scan_blocks_what_it_cannot_read(place, payload):
     _blocked_json(_scan(place, payload))
@@ -408,7 +577,8 @@ def test_the_plugin_hooks_match_the_project_wiring_for_every_event(tree):
     plugin = json.loads((root / "plugin" / "hooks" / "hooks.json").read_text())
     want = install.wiring(config.load(str(tree / "repo")), project=True,
                           project_dir=str(tree / "repo"))["hooks"]
-    what = {"PreToolUse": "hook", "SessionStart": "session-note", "UserPromptSubmit": "prompt-scan"}
+    what = {"PreToolUse": "hook", "PostToolUse": "hook", "SessionStart": "session-note",
+            "UserPromptSubmit": "prompt-scan"}
 
     def shape(hooks, words):
         return {ev: [dict(g, hooks=[dict({k: v for k, v in h.items() if k not in
@@ -485,7 +655,7 @@ s = json.load(open(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "settings.json"
 cmd = [[h["command"]] + h["args"] for g in s["hooks"]["UserPromptSubmit"] for h in g["hooks"]
        if h.get("args", [])[-2:] == ["prompt-scan", "claude"]]
 for text in TEXTS:
-    p = {"hook_event_name": "UserPromptSubmit", "prompt": text, "cwd": os.getcwd()}
+    p = {"hook_event_name": "UserPromptSubmit", "prompt": text, "cwd": os.getcwd(), "transcript_path": "/dev/null"}
     r = subprocess.run(cmd[0], input=json.dumps(p), capture_output=True, text=True)
     print("RESULT", json.dumps([r.returncode, r.stdout]))
 """
@@ -512,9 +682,12 @@ def _user_config(text):
 @needs_confine
 def test_the_launched_prompt_scan_works_with_the_roots_unreadable(tree):
     _user_config('[sanitize]\npacks = ["genomics", "msk"]\n')
-    clear, pack = _launched(tree, "fix the bug in src/app.py", "check P-9990001-T01-IM6")
+    (tree / "phi" / "PT99A0012").mkdir()
+    clear, pack, entry = _launched(tree, "fix the bug in src/app.py", "check P-9990001-T01-IM6",
+                                   "check PT99A0012")
     assert clear == [0, ""]
     assert pack[0] == 2 and "<SAMPLEID>" in json.loads(pack[1])["reason"]
+    assert entry[0] == 2 and "<ENTRY>" in json.loads(entry[1])["reason"]
 
 
 @needs_confine

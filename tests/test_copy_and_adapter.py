@@ -172,6 +172,24 @@ def test_hook_end_to_end(tree):
     assert r.returncode == 2 and "protected" in r.stderr
 
 
+@pytest.mark.parametrize("cmd,code", [
+    ("phiward check -- cat {phi}/x", 0), ("phiward check --cwd {phi} -- ls", 0), ("phiward copy --help", 0), ("phiward copy -h", 0),
+    ("phiward run --help", 0), ("phiward copy {phi}/x", 2), ("phiward check -- ls; cat {phi}/x", 2),
+    ("phiward check -- cat {phi}/x | wc -l", 2), ("phiward check -- $(cat {phi}/x)", 2)])
+@pytest.mark.parametrize("mode", ["A", "B"])
+def test_what_prints_a_decision_or_a_help_text_only_is_let_through(tree, monkeypatch, cmd, code, mode):
+    """`check` reads nothing; before, the hook refused it for the path in the command it is asked about."""
+    from phiward import fasthook
+    from phiward.adapters import claude
+    raw = json.dumps(bash(tree, cmd.replace("{phi}", f"{tree}/phi")))
+    if mode == "A":
+        assert claude.main(io.StringIO(raw), io.StringIO(), io.StringIO()) == code
+    elif "copy {phi}" not in cmd:  # the broker answers a copy with one path
+        monkeypatch.setattr(sys, "stdin", io.StringIO(raw))
+        monkeypatch.setenv("PHIWARD_HOOK_ROOTS", json.dumps([f"{tree}/phi"]))
+        assert fasthook.main() == code
+
+
 def test_check_command(tree):
     r = run_cli(["check", "--", f"cat {tree}/phi/x"], tree / "repo")
     assert r.returncode == 2 and r.stdout.startswith("deny")

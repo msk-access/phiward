@@ -1,4 +1,5 @@
-"""The receiving side of a pull: a tar stream on stdin, unpacked under argv[1].
+"""The receiving side of a pull: a tar stream on stdin, unpacked under argv[1]. One file that has the name of argv[1] is
+argv[1] itself, as with `cp`, when that is no folder yet and is not written with a `/` at its end.
 
 Run by path, in the gateway profile: `<python> -I <PKG>/phiward/tar_extract.py DEST` (`-I` keeps
 this file's folder off `sys.path`). It is not imported. Standard library only. What exists is
@@ -17,7 +18,6 @@ import stat
 import sys
 import tarfile
 dest = os.path.realpath(sys.argv[1])
-os.makedirs(dest, mode=0o755, exist_ok=True)
 NF = os.O_NOFOLLOW | os.O_CLOEXEC
 # confine.GATEWAY_READ_ONLY, written out (this file imports nothing of phiward; a test compares
 # them): Claude Code's settings, instructions and MCP servers, and git's folder or file
@@ -44,6 +44,10 @@ def folder(parts):
         raise
 kept = skipped = failed = 0
 with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as t:
+    first = t.next()
+    if first is not None and first.isreg() and first.name == os.path.basename(sys.argv[1]) and not os.path.isdir(dest):
+        dest = os.path.dirname(dest)
+    os.makedirs(dest, mode=0o755, exist_ok=True)
     try:
         for m in t:
             parts = [p for p in m.name.split("/") if p not in ("", ".")]

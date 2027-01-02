@@ -139,8 +139,8 @@ def test_a_line_dropped_after_a_repeat_note_at_the_cap_is_not_counted(tree, brok
 def test_withheld_lines_are_their_own_kind(tree, monkeypatch):
     real = sanitize.Sanitizer.clean
 
-    def clean(self, line, table=False):
-        return sanitize.WITHHELD if "HOLD" in line else real(self, line, table)
+    def clean(self, line, *more):
+        return sanitize.WITHHELD if "HOLD" in line else real(self, line, *more)
     monkeypatch.setattr(sanitize.Sanitizer, "clean", clean)
     lines = []
     for i in range(25):
@@ -166,6 +166,16 @@ def test_genomics_alone_over_sample_ids_warns(tree):
 
 
 @needs_confine
+def test_a_masked_contact_or_mrn_does_not_say_that_sample_ids_are_covered():
+    """The always-on rules know no site's sample IDs, so they do not silence the hint."""
+    from phiward import config
+    san = sanitize.Sanitizer.from_config(config.Config())
+    assert san.clean("mail jane@example.org, MRN: 99900012") == "mail <EMAILADDR>, MRN: <MRNID>"
+    assert san.identifier_placeholders() == {"<PROTECTED>", "<ENTRY>", "<NAME>"}
+    own = config.Config(sanitize_patterns=[r"CLINIC-\d+ => <MRNID>"])
+    assert "<MRNID>" in sanitize.Sanitizer.from_config(own).identifier_placeholders()
+
+
 def test_only_config_placeholders_are_counted(tree):
     subjects()
     rc, out = go(tree, [f"{i:02d} <NA> <HTML> <FAKEPLACE>" for i in range(25)])
@@ -179,7 +189,8 @@ def test_remote_run_reports_counts(tree, monkeypatch):
     user_cfg('[remote]\nhosts = ["hpc-test"]\ncommands = ["wc"]\nroots = ["/data/protected"]\n'
              "use_shared_connection = false\n")
     fake = tree / "pub" / "fake-ssh"
-    fake.write_text("#!/bin/sh\ncase \" $* \" in *\" -G \"*) echo hostname hpc-test; exit 0;; esac\n"
+    fake.write_text("#!/bin/sh\ncase \" $* \" in *\" -G \"*) echo hostname hpc-test; exit 0;; "
+                    "*phiward-names*) echo phiward-names; echo phiward-end; exit 0;; esac\n"
                     "echo '42 /data/protected/x.bam'\n")
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(copying, "system_program", lambda name: str(fake))

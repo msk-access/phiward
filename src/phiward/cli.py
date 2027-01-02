@@ -42,6 +42,7 @@ Called by tools (you rarely run these yourself):
   hook claude        read a hook payload on stdin and reply as Claude Code expects
   session-note claude  the start-of-session note (a SessionStart hook)
   prompt-scan claude   the check of each prompt before it is sent (a UserPromptSubmit hook)
+  shell-mask         run a session's shell command and mask what it prints
   mcp                an MCP server with the gateway as tools
   git-hook NAME      run a git hook (pre-commit, pre-push), or install them
 """
@@ -92,6 +93,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if cmd == "prompt-scan":
         from phiward import promptscan
         return promptscan.main(rest)
+    if cmd == "shell-mask":
+        from phiward import shellmask
+        return shellmask.main(rest)
     if cmd == "check":
         from phiward.adapters import run_check
         return run_check(rest)

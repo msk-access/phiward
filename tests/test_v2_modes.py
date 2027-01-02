@@ -127,8 +127,10 @@ def test_the_one_list_is_shared():
 
 def test_mode_a_keeps_claude_codes_own_folder_usable(tree, creds):
     claude = creds / ".claude"
-    (claude / "projects" / "p" / "memory").mkdir(parents=True)
-    for rel in ("projects/p/memory/MEMORY.md", "skills/s/SKILL.md", "plans/p.md"):
+    # its own project's memory; that of another project is refused (test_stored_conversations)
+    own = os.path.relpath(hidden.own_folder(str(tree / "repo"), str(claude)), claude)
+    (claude / own / "memory").mkdir(parents=True)
+    for rel in (f"{own}/memory/MEMORY.md", "skills/s/SKILL.md", "plans/p.md"):
         assert file_action(tree, FILE_READ, str(claude / rel)).verdict != DENY, rel
     assert file_action(tree, FILE_READ, str(claude / ".credentials.json")).verdict == DENY
     assert file_action(tree, FILE_READ, str(creds / ".claude.json")).verdict == DENY
@@ -191,7 +193,9 @@ def test_the_config_dirs_own_account_file_is_hidden(tree, creds, monkeypatch, se
     if session == "default":
         monkeypatch.delenv("CLAUDE_CONFIG_DIR")
     assert file_action(tree, FILE_READ, str(other / ".credentials.json")).verdict == DENY
-    assert file_action(tree, FILE_READ, str(other / "projects" / "p.md")).verdict != DENY
+    # so is what it keeps of its conversations; the rest of its folder stays readable
+    assert file_action(tree, FILE_READ, str(other / "projects" / "p.md")).verdict == DENY
+    assert file_action(tree, FILE_READ, str(other / "plans" / "p.md")).verdict != DENY
     # nor rewrite that profile's wiring (install writes the same wiring into each profile), nor
     # its code places (skills, hooks, plugins), which that profile's sessions run later
     assert file_action(tree, FILE_WRITE, str(other / "settings.json")).verdict == DENY

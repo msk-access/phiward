@@ -2,7 +2,8 @@
 are planted in. Every value is made up; they live in the tests only.
 
 Each value has a kind, from the label of the rule that masks it:
-- identifier: a rule of a pack that masks subjects (msk, dates), the user pattern, the pack file;
+- identifier: a rule of a pack that masks subjects (msk, dates, the always-on clinical), the user
+  pattern, the pack file;
 - detail: genomics `<BAMFILE>` and `<READ>` (masked in output, sent in a prompt);
 - position: genomics positions and numbers (text mode only);
 - entry: the name of an entry under the root (masked by the gateway's inventory only).
@@ -22,10 +23,11 @@ ROOT, PROJECT, PROMPT = "root", "project", "prompt"
 class Plant(NamedTuple):
     value: str
     kind: str  # identifier, detail, position
-    needs: str  # genomics, msk, dates, pattern, packfile
+    needs: str  # genomics, clinical, msk, dates, pattern, packfile
     places: Tuple[str, ...]  # root, project, prompt
     column: str = ""  # in cohort.csv: "id" (an identifier column) or "other"
     entry: bool = False  # also an entry name under the root
+    label: str = ""  # what stands before it, for a rule that keeps the label (`MRN: `)
 
     def kind_in(self, features: FrozenSet[str]) -> Optional[str]:
         """Its kind under a config with `features`, or None when nothing there masks it."""
@@ -34,8 +36,8 @@ class Plant(NamedTuple):
         return "entry" if self.entry else None
 
 
-def _p(value, kind, needs, *places, column="", entry=False):
-    return Plant(value, kind, needs, tuple(places), column, entry)
+def _p(value, kind, needs, *places, column="", entry=False, label=""):
+    return Plant(value, kind, needs, tuple(places), column, entry, label)
 
 
 PLANTS = [
@@ -60,6 +62,11 @@ PLANTS = [
     _p("12,345,678", "position", "genomics", ROOT),
     _p("9876543", "position", "genomics", ROOT),
     _p("chr12:25398284", "position", "genomics", PROJECT),
+    _p("99900022.0", "position", "genomics", ROOT),
+    _p("9.9900023e+07", "position", "genomics", ROOT),
+    _p("999-00024", "position", "genomics", ROOT),
+    _p("9990 0025", "position", "genomics", ROOT),
+    _p("99.900.026", "position", "genomics", ROOT),
     # numbers in cohort.csv: in an identifier column, and in other columns (kept by --table)
     _p("8899001", "position", "genomics", ROOT, column="id"),
     _p("4455667", "position", "genomics", ROOT, column="other"),
@@ -73,6 +80,22 @@ PLANTS = [
     _p("s_C_FAKE01_P001_d", "identifier", "msk", ROOT),
     _p("ZZ999999-T", "identifier", "msk", ROOT),
     _p("DonorFake-7", "identifier", "msk", ROOT),
+    _p("P_9990027_T01_IM6", "identifier", "msk", ROOT),
+    _p("C_FAKE28_L001_d", "identifier", "msk", ROOT),
+    # clinical: always on; a rule with a label keeps the label
+    _p("99900021", "identifier", "clinical", ROOT, label="MRN: "),
+    _p("99900022", "identifier", "clinical", ROOT, label="MR# "),
+    _p("Jane Example", "identifier", "clinical", ROOT, label="Patient: "),
+    _p("Sampleton", "identifier", "clinical", ROOT, label="last_name="),
+    _p("TESTPERSON^LENA", "identifier", "clinical", ROOT),
+    _p("1950-01-02", "identifier", "clinical", ROOT, label="DOB: "),
+    _p("(212) 555-0143", "identifier", "clinical", ROOT),
+    _p("9175550186", "identifier", "clinical", ROOT, label="phone: "),
+    _p("jane.sampler@mail.example.org", "identifier", "clinical", ROOT),
+    _p("S99-00012", "identifier", "clinical", ROOT),
+    _p("s98-12", "identifier", "clinical", ROOT, label="acc# "),
+    _p("123-45-6789", "identifier", "clinical", ROOT),
+    _p("987 65 4320", "identifier", "clinical", ROOT, label="ssn: "),
     # dates
     _p("2024-03-05", "identifier", "dates", ROOT),
     _p("2024-03-05T14:22:01Z", "identifier", "dates", ROOT),
@@ -102,6 +125,10 @@ BY_VALUE: Dict[str, Plant] = {p.value: p for p in PLANTS}
 
 def placeholder(p: Plant) -> str:
     """The placeholder that masks `p` under the full config."""
+    if p.needs == "clinical":
+        return {"M": "<MRNID>", "P": "<NAME>", "l": "<NAME>", "T": "<NAME>", "D": "<DATE>",
+                "(": "<PHONENO>", "p": "<PHONENO>", "j": "<EMAILADDR>", "S": "<ACCESSIONID>",
+                "a": "<ACCESSIONID>", "1": "<SSNID>", "s": "<SSNID>"}[(p.label + p.value)[0]]
     by_needs = {"dates": "<DATE>", "pattern": "<SUBJECT>", "packfile": "<STUDYID>"}
     if p.needs in by_needs:
         return by_needs[p.needs]
@@ -110,7 +137,7 @@ def placeholder(p: Plant) -> str:
                 "D": "<DONOR>"}[p.value[0]]
     if p.kind == "detail":
         return "<READ>" if ":" in p.value or p.value.startswith("m5") else "<BAMFILE>"
-    return "<NUM>" if re.fullmatch(r"[\d,]+", p.value) else "<LOCUS>"
+    return "<NUM>" if re.fullmatch(r"[\d,. \-]+(?:e\+07)?", p.value) else "<LOCUS>"
 
 # what stands in a value's place in the control project (no plant left): a CSV cell keeps its
 # kind, so the table still reads as one
@@ -149,6 +176,14 @@ more dates «05.03.2024» «5 March 2024» «Mar 5, 2024»
 listed «Mar  5 14:22»
 samples «s_C_FAKE01_P001_d» «ZZ999999-T» «DonorFake-7»
 study «ZQ-777003» and «ZQ-ABC12»
+floats «99900022.0» «9.9900023e+07»
+groups «999-00024» then «9990 0025» then «99.900.026»
+joined «P_9990027_T01_IM6» «C_FAKE28_L001_d»
+MRN: «99900021» Patient: «Jane Example»
+last_name=«Sampleton» DOB: «1950-01-02»
+hl7 «TESTPERSON^LENA» from «jane.sampler@mail.example.org»
+call «(212) 555-0143» or phone: «9175550186»
+block «S99-00012» ssn «123-45-6789»
 done for «FAKE-PT-0007»
 """
 CALLS = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\n"
@@ -168,5 +203,5 @@ PATTERN = r"FAKE-PT-\d{4} => <SUBJECT>"
 PACK_RULES = (r"ZQ-\d{6} => <STUDYID>", r"ZQ-[A-Z]{3}\d{2} => <STUDYID>")
 WEAK_RULES = (r"ZQ-\d{7} => <STUDYID>",)  # fault (a): it masks no ZQ- value
 EXAMPLES = ("FAKE-PT-0009", "ZQ-777009", "ZQ-XYZ09")
-FULL = frozenset({"genomics", "msk", "dates", "pattern", "packfile", "table"})
-DEFAULT = frozenset({"genomics"})  # the gateway's default pack; no table mode
+FULL = frozenset({"genomics", "clinical", "msk", "dates", "pattern", "packfile", "table"})
+DEFAULT = frozenset({"genomics", "clinical"})  # the gateway's default packs; no table mode

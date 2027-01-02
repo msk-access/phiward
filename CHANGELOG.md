@@ -3,6 +3,141 @@
 All notable changes to phiward. Dates are UTC. Versions follow semantic versioning; until
 1.0, a minor version may change behaviour.
 
+## [Unreleased]
+
+### Added
+
+- The `clinical` rules, always on in the gateway's output and in the prompt check: an MRN, a name
+  or a date after its label, phone numbers, e-mail addresses, pathology accession numbers and
+  SSNs. A name may be in any alphabet. The label stays (`MRN: <MRNID>`). **A prompt that holds one is now stopped.** The project
+  scan and the pre-commit hook do not use them.
+- The same rules read a table's column header as the label of the cells below it, in the gateway's
+  output without `--table`, in `phiward sanitize` and in the prompt check: a name under
+  `patient_name`, a date under `dob`. Tables with tabs, commas, `|` or runs of spaces are read, those
+  that pandas, polars, R, psql and sqlite3 print, HTML tables (a notebook file holds one for each table
+  it shows), one pandas column alone, several columns below one header (`agg`, `pivot`), a label
+  beside its values (`df.T`, `df.to_dict("list")`, R's `str()`), and a table written as lists
+  (`{"columns": [...], "rows": [[...]]}`, `df.to_json(orient="split")`), also with Python's `datetime.date(1950, 1, 2)` in it, as numpy prints it, and as a
+  loop over the columns does (`mrn -> [...]`).
+- A table row that a command prints without its header line (`tail cohort.csv`, `grep -n`, `sed -n`, the Grep
+  tool) is read under the header of its file, in the shell, the gateway (on a cluster too, for a file of any name) and the answers of
+  the Grep tool and of MCP tools whose call names the file.
+- When a shell command or `phiward run` names a table, the MRNs, names, birth dates, phone numbers and SSNs in its columns
+  are masked however the command prints them (`awk '{print $1, $4}'`, `cut`, `tr`, `echo "row: $line"`), also in a table
+  split by spaces ([what is not covered](docs/configuration.md#picked-columns)).
+- The sample names in the header of a VCF, BCF, SAM, BAM or CRAM file that a command names are masked in what the command
+  prints (`samtools view -H`, `bcftools query -l`), and so is a header line by its form
+  ([what is not covered](docs/configuration.md#sample-names)).
+- `[sanitize] mrn_digits` (user config): how many digits your site's MRNs have. A prompt with such
+  a number alone on a line or in a table cell is stopped; a genome position is not.
+- A pack rule may name a group `masked_part`: only that part is replaced.
+- `[sanitize] names_from` takes a plain list too: a person's name or an ID on each line, or in
+  the cells of a tab-separated or CSV file, with first, middle and last name in one cell or in three. A
+  person's name is masked in both orders and any separators.
+- **A prompt with a name of such a list, or with the name of a file or folder under a protected
+  root, is stopped** when the name is long enough and not an everyday one. The names are kept as
+  salted digests in `~/.phiward/names`, made when a session starts.
+- **With your own table of patients as a `names_from` list, its MRNs, birth dates and names are masked
+  with no label near them** (`df["mrn"].tolist()`, an R vector, the names that `table()` counts), and a prompt
+  with one is stopped. A first or a last name counts beside another one, or on three lines in a row
+  (docs/configuration.md). Numbers in a list were left out before. The table may be split by tabs, commas, `|` or
+  `;`; `doctor` warns when it can read no value of an MRN or birth date column.
+- **phiward asks before Claude opens a picture or a PDF**, which no rule can check: they were sent with no word. `phiward setup
+  --pictures warn` or `block` changes that, also for one pasted into a prompt, which is sent with a warning by default
+  ([pictures](docs/configuration.md#pictures)).
+- `doctor` warns when VS Code or Cursor adds the text you select to your prompts, and names the two settings that stop it.
+- `doctor` warns of short IDs (`PT7`, `AB12`, `1234`) under the protected paths and in a `names_from` list: a session's output
+  and prompts show them unless a rule in `[sanitize] patterns` has their form
+  ([short IDs](docs/configuration.md#short-ids)). A list with nothing that phiward can mask is refused, as before, now with what to do.
+- A name after the quoted keys `first`, `last` and `fname` (`{"first": "Jane"}`) is masked, and so are the
+  cells under the headers `fname`, and `first` and `last` in one table.
+
+### Changed
+
+- **A prompt may name your protected folder and the files there with everyday names** ("count the lines of
+  `~/data/patients/cohort.maf`"). Before, each such prompt was stopped. In such a path a name with a digit (`FAKE-PT-0001`)
+  or with two capitalised words still stops the prompt, also that of a new file or of one on a cluster ([what counts](docs/configuration.md#sanitize)).
+- **`@` before a protected path stops the prompt in each form that makes Claude Code send the file**, also through a link (`@table`), before `?`
+  or `!`, and inside a quoted sentence. Some of these were sent where mentions are on (`install --project`).
+- The agent may run `phiward check -- CMD` for a command with a protected path (it runs nothing), and `phiward copy --help`.
+  The hook refused both.
+- `phiward copy` of one file from a cluster, with a destination that ends in the file's name, writes that file. Before, it made
+  a folder of that name with the file in it. The same copy to a cluster is refused, with the form to use.
+- The note at the start of a session no longer tells the agent not to read a project file that holds an identifier, when the shell masks it:
+  the note and the refusal of the Read tool now name the same way. Some sessions stopped there.
+- The rules for agents say to look first for a program that the project already has, before they write a script that you must read and move.
+- The `genomics` pack no longer masks an exit code (`1:0`) or a time (`12:46`, `00:12:31`) as a position: with no `chr` before the
+  colon, three digits or more must follow (`7:123456`).
+- **The output of `phiward run --remote` is masked for names printed without their path** (`ls`, a
+  job's name in `squeue`), as `<ENTRY>`. The broker lists the names under the host's `[remote] roots`
+  over the shared connection, for 45 seconds at most, and keeps them in its memory. A run whose
+  names cannot be listed is refused; one whose listing was cut short, or that names a folder it cannot read, says
+  so (docs/hpc.md). A job's name that `squeue` or `sacct` cut to its column is masked too.
+- **What a session's shell commands print is masked**: an MRN, a name or an ID in a project file, a
+  job log or a traceback shows as `<MRNID>`, `<NAME>` and so on. `install` sets
+  `env.CLAUDE_CODE_SHELL_PREFIX` for it (docs/configuration.md). When a background program may still go on with the last
+  line, that line can wait for its end. Run `phiward install claude --user --write` again.
+- **The Read and Edit tools do not open a project file that holds an identifier**: Claude Code keeps a file it
+  opened, and can send it later as it is. The refusal names the line and the kind, and points to the
+  shell (`cat -n FILE | cat`), where the file is masked. The same goes for Write on such a file, and for a plain
+  `grep`, `head`, `tail`, `sed -n` or long `cat` of one (add `| cat`). `[sanitize] scan_allow` spares files of made-up
+  values.
+- **What the Grep and Glob tools and MCP servers give back is masked** by the same rules (a `PostToolUse`
+  hook; `install`, `launch` and the plugin have it). Their errors, which no hook of a settings file can
+  change, are masked by a small Claude Code plugin that `install` writes beside the settings
+  (`skills/phiward-errors`); `launch` and phiward's plugin have it too.
+- **The hook refuses programs that submit a cluster job (`sbatch`, `srun`, `qsub`, ...) while
+  `sandbox.excludedCommands` is not empty.** A job runs with no sandbox and its log lands in the
+  project. Submit it in your own terminal (docs/refusals.md).
+- **With an identifier in an instruction file that Claude Code sends by itself (`CLAUDE.md`,
+  `AGENTS.md`, rules, their imports, the memory index), no prompt is sent, and `launch` does not
+  start.** The same holds for such a file in a protected folder, which phiward does not open. The message
+  names the file, the line and the kind. Mend the file, then `/clear` (docs/daily-use.md).
+- **Claude Code no longer sends the git status and the last commit subjects when a session starts**
+  (`includeGitInstructions: false`, written by `install`; `launch` too). They hold file names and
+  commit messages, and no hook sees them. The agent runs `git status` when it needs it. Run
+  `phiward install claude --user --write` again.
+- **Claude no longer answers a `!` command by itself** (`respondToBashCommands: false`, written by `install`): that answer was a
+  request with your instruction files in it, also while phiward held your prompts because of an identifier in one of them. The
+  output now goes with your next prompt. Run `phiward install claude --user --write` again.
+- **After a command that you type with an identifier in it (`!grep -c "MRN: 99900012" notes.md`, `/rename ...`), no prompt is sent** until
+  the command is out of the conversation: Claude Code sends it as you typed it with each prompt after it. Type `/clear`, or go back
+  with `/rewind` (docs/daily-use.md). `/compact` and `/btw` still send it.
+- **A `!grep` that you type, or a `grep` in a custom command, is refused on a file that holds an identifier**, as the agent's own
+  is: its output was masked, but Claude Code kept the file and sent it later as it is. Add `| cat`. The same goes for a `head`, `tail`,
+  `sed -n` or long `cat` that prints nothing to mask from such a file.
+- **A session no longer reads the conversations of your other projects.** Claude Code keeps them as plain text in
+  `~/.claude` (`projects`, `history.jsonl`, `paste-cache`, `file-history`, `usage-data`, `image-cache`,
+  `feedback-bundles`), also those from before you had phiward, and a session with the hook could open them. Now its
+  sandbox and the hook hide them. A session opens its own transcripts, saved long output and memory with the Read tool;
+  a shell command (`jq`, `grep`) no longer opens them (docs/modes.md). **Run `phiward install claude --user --write`
+  again, and in each project where you used `--project` that form too: until then the hook refuses shell commands and
+  names this step.**
+- **Nor does it open their temporary files.** Claude Code keeps the output of background commands and scratch files of all
+  projects in one temp folder (`/tmp/claude-<your user ID>`). The hook refuses a call that names those of another project;
+  `phiward run -- CMD FILE` shows them masked. `launch` hides that folder. A script that builds the path can still open
+  them in Mode A (docs/modes.md).
+- Gateway output: a long number printed as `99900012.0` or `9.9900012e+07`, and eight digits in
+  groups (`999-00012`, `9990 0012`, `99.900.012`), are masked as `<NUM>`.
+- `[sanitize] patterns` are also tried with each `_` read as `-` (`FAKE_PT_0001`), and the `msk`
+  pack masks its sample IDs written with `_` or joined to other text. The project scan finds them
+  too, so `launch` can stop on a file it let through before.
+- `doctor --json` lists `clinical` under `packs`.
+
+### Fixed
+
+- A `names_from` file without a `/` in it (a plain list) made the gateway refuse every command.
+- Gateway output: a name right before a form feed or a NUL (`find -print0`) was shown.
+- The prompt check missed a protected path with a space in it when it was written from the home
+  folder (`~/my data/a.csv`) or from the session's folder.
+- `launch` no longer refuses to start on a project file with an escaped backslash before a space
+  (`"\\ "`, as in Python's own `tomllib`): the project scan reported it as `<WITHHELD>`.
+- Under `launch --tool claude` on Linux before 7.1, gateway commands (`phiward run`, `phiward
+  copy`) work again: Claude Code's own sandbox could not write the spool.
+- With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` the hooks took `~/.claude` for Claude Code's folder, also when
+  `CLAUDE_CONFIG_DIR` names another one: Claude Code does not give them that variable then. They now find the
+  folder by the session's own transcript.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added

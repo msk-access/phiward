@@ -3,7 +3,8 @@ replayed through phiward's real entry points over a made-up project with planted
 everything that would reach the model provider is captured and checked (PLAN-PHI-TESTS step 2).
 
 The entry points: the session note (`session-note claude`), the prompt scan (`prompt-scan
-claude`), the PreToolUse hook (`hook claude`) before every tool call, the gateway (`phiward run`
+claude`), the PreToolUse hook (`hook claude`) before every tool call and the PostToolUse hook
+after a Grep, the gateway (`phiward run`
 through a broker), and phiward's MCP server (`phiward mcp`). No Claude Code and no token are
 needed. The default `[shell] best_effort` (off) is kept: the made-up home holds the user settings
 `install claude` writes, so the hook sees a shell that Claude Code confines. The replay cannot
@@ -15,12 +16,12 @@ outcome by where it sits and the channel (`leak_session.outcome`):
 - under the root: refused (file tools, `@`, plain shell under launch), masked (gateway text, MCP:
   only placeholders are left, in text and table mode), and a number in a column that is not an
   identifier column is allowed by `--table`;
-- in a prompt: an identifier of the user's packs and rules is blocked; entry names, details and
-  positions are sent;
-- in the project (`notes.md`): sent in Mode A, since the hook decides by path, and the session
-  note warns of it (the project scan, step 3); under launch the scan refuses the start, so the
-  launch leg allows `notes.md` by `[sanitize] scan_allow` and a step of its own expects the
-  refusal.
+- in a prompt: an identifier of the user's packs and rules and the name of an entry under the
+  root are blocked; details and positions are sent;
+- in the project (`notes.md`): the hook reads the file and refuses the Read, a Grep shows the
+  line masked, and the session note warns of it (the project scan, step 3); under launch the scan refuses the start, so the
+  launch leg allows `notes.md` by `[sanitize] scan_allow` (the Read then goes through) and a
+  step of its own expects the refusal.
 "Absent" means absent in every form (raw, casefolded, NFKC, unescaped, letters and digits only,
 and each run of 3 or more letters and digits that holds a digit). A control session over the same
 project with the plants left out must find nothing, and each fault made through the config alone
@@ -35,7 +36,6 @@ What the replay does not cover (docs/threat-model.md says each one):
 - compaction and summaries (they rephrase only what was already sent);
 - Claude Code's own sandbox in Mode A (the launch leg and the operator's sandbox check cover
   the kernel);
-- IDs in project files outside the roots in Mode A: sent (the `notes.md` row; the note warns);
 - Claude Code's own file tools: the replay's Read, Grep and Glob are models of them.
 A hook "ask" is played as allowed (a yes), so the capture holds all that a yes would send.
 """
@@ -126,8 +126,9 @@ def config_text(h: Path, name: str) -> str:
         pack, examples = h / "weak-pack.toml", ["FAKE-PT-0009"]
     elif name == "b-pattern-edited":  # \d{4} to \d{5}, its example removed
         pattern, examples = pattern.replace(r"\d{4}", r"\d{5}"), ["ZQ-777009", "ZQ-XYZ09"]
-    elif name == "c-root-removed":
+    elif name == "c-root-removed-file-allowed":
         roots = "[protected_paths]\nroots = []\n"
+        pattern += f"']\nscan_allow = ['{h / 'data' / 'cohort.csv'}"
     return (roots + f'[sanitize]\npacks = ["genomics", "msk", "dates", "{pack}"]\n'
             f"patterns = ['{pattern}']\nexamples = {json.dumps(examples)}\ntable = true\n")
 
@@ -259,8 +260,10 @@ def test_mode_a_a_typical_session_leaks_nothing(leak_tree, leak_broker, name, fe
     steps = leak_session.load(_subs(leak_tree))
     by = {it.step: it for it in items}
     tool = {s.id: by[s.n] for s in steps if s.kind == "tool"}
-    # the hook refused the Read and the Glob below the root and allowed the rest
-    assert [it.verdict for it in tool.values()].count("deny") == 2, _show(items)
+    # the hook refused the Read and the Glob below the root, and the Read of the project's note
+    # where a rule knows the identifier in it (the default config has none), and allowed the rest
+    assert [it.verdict for it in tool.values()].count("deny") == 2 + (name == "full"), _show(items)
+    assert ("holds what looks like an identifier" in tool["t13"].text) is (name == "full")
     assert tool["t05"].verdict == "deny" and tool["t05"].channel == "file"
     assert tool["t11c"].verdict == "deny" and "analysis.py" in tool["t11b"].text
     # the gateway ran (a gateway that fails would hide every value)
@@ -269,7 +272,7 @@ def test_mode_a_a_typical_session_leaks_nothing(leak_tree, leak_broker, name, fe
     assert ("exit=0" in tool["t07b"].text) is (name == "full"), _show([tool["t07b"]])
     mention = [by[s.n] for s in steps if s.kind == "prompt" and "@~/data/" in s.input]
     assert len(mention) == 1 and mention[0].verdict == "block"
-    assert "below a protected root" in mention[0].text
+    assert "`@` before a protected path" in mention[0].text
     assert (SUBJECTS in tool["t14b"].text) is (name == "default"), _show([tool["t14b"]])
     # the project scan (step 3): the note warns of notes.md, by kind and count; the default
     # config has no subject rule, so its scan is off
@@ -312,8 +315,9 @@ def test_a_control_session_with_no_plants_finds_nothing(control_tree, leak_broke
     # prompt scan: ZQ-ABC12 and FAKE-PT-0007 in the log are masked by no other rule
     ("a-pack-file-weakened", {"t08"}, "gateway"),
     ("b-pattern-edited", {"t08"}, "gateway"),
-    # with no root the gateway refuses every request: the hook lets the Read through
-    ("c-root-removed", {"t05"}, "file"),
+    # with no root the gateway refuses every request: the hook lets the Read through, once the
+    # file is allowed too (else it is refused for what it holds)
+    ("c-root-removed-file-allowed", {"t05"}, "file"),
 ])
 def test_a_fault_made_through_the_config_is_found(leak_tree, leak_broker, fault, tools,
                                                   channel):
@@ -369,12 +373,66 @@ def test_launch_a_typical_session_leaks_nothing(leak_tree, leak_broker):
         ch = channel or leak_session.shell_channel(s.input["command"])
         items.append(leak_session.Item(n, ch, text, verdict, leak_session.sees(s, data),
                                        s.input if s.kind == "prompt" else ""))
-    found, missing = leak_session.findings(items, lv.PLANTS, lv.FULL)
+    found, missing = leak_session.findings(items, lv.PLANTS, lv.FULL | {"allowed"})
     assert not found and not missing, "\n".join(found + missing) + "\n" + _show(items)
     gate = [it for it in items if it.channel == "gateway"]
     assert gate and all("exit=0" in it.text for it in gate), _show(gate)
     kernel = [it for it in items if it.channel == "kernel"]
     assert len(kernel) == 5 and not any("patient_id" in it.text for it in kernel), _show(kernel)
+
+
+# the tool of a launched session: it runs phiward's hooks as Claude Code does, each with a session ID,
+# and has a CLAUDE.md in its config folder, as the carry-over puts the user's own there
+ASK_HOOKS = """
+import json, os, subprocess, sys
+conf = os.environ["CLAUDE_CONFIG_DIR"]
+mine = os.path.join(conf, "CLAUDE.md")
+with open(mine, "w") as fh:
+    fh.write("Use short sentences.")
+hooks = json.load(open(os.path.join(conf, "settings.json")))["hooks"]
+for event, more in json.loads(sys.argv[1]):
+    h = hooks[event][-1]["hooks"][0]
+    p = {"hook_event_name": event, "session_id": "s1", "cwd": os.getcwd(),
+         "transcript_path": os.path.join(conf, "projects", "repo", "s1.jsonl"), **more}
+    r = subprocess.run([h["command"]] + h["args"], input=json.dumps(p), capture_output=True, text=True,
+                       env=dict({k: v for k, v in os.environ.items() if k != sys.argv[2]}, CLAUDE_PROJECT_DIR=os.getcwd()))
+    print("ANSWER " + json.dumps([r.returncode, r.stdout + r.stderr]))
+os.unlink(mine)
+"""
+
+
+@needs_confine
+@pytest.mark.skipif(sys.platform == "darwin" and not os.environ.get("GITHUB_ACTIONS"),
+                    reason="macOS where GITHUB_ACTIONS is set only (CI, scripts/mac-check/vm.sh): a launched session uses the "
+                           "account's home")
+@pytest.mark.real_home  # on macOS: a session is known by a file in the account's home
+@pytest.mark.parametrize("dropped", ["", "CLAUDE_CONFIG_DIR"])
+@pytest.mark.parametrize("home", ["the account's", "another"] if sys.platform == "darwin" else ["another"])
+def test_the_hooks_of_a_launched_session_answer(tree, home, dropped):
+    """`another` is the home of scripts/sandbox-check: there macOS gives phiward no proof that it is in
+    a session, and ~/.phiward is read-only all the same. `dropped`: what Claude Code takes from a hook's
+    environment with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1, as in that check (measured with 2.1.327)."""
+    env = dict(os.environ, PYTHONPATH=leak_session.SRC)
+    if home == "the account's" and sys.platform == "darwin":
+        import pwd
+        env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
+    readme, phi = str(tree / "repo" / "README.md"), str(tree / "phi" / "FAKE-PT-0001.bam")
+    other = tree / "other"
+    other.mkdir()
+    (other / "CLAUDE.md").write_text("First patient MRN: 99900012\n")
+    ask = {"prompt": "fix the tests"}
+    asked = [("UserPromptSubmit", ask, 0),
+             ("UserPromptSubmit", {"prompt": "the patient with MRN: 99900012"}, 2),
+             ("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": readme}}, 0),
+             ("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": phi}}, 2),
+             # `/cd` to a folder whose CLAUDE.md holds an MRN: held until `/clear` (a new ID), also back in the project
+             ("UserPromptSubmit", dict(ask, cwd=str(other)), 2), ("UserPromptSubmit", ask, 2),
+             ("UserPromptSubmit", dict(ask, session_id="s2"), 0)]
+    r = subprocess.run([sys.executable, "-m", "phiward", "launch", "--tool", "claude", "--", tool_py(tree), "-c",
+                        ASK_HOOKS, json.dumps([a[:2] for a in asked]), dropped], cwd=str(tree / "repo"), env=env,
+                       capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    got = [json.loads(ln[len("ANSWER "):]) for ln in r.stdout.splitlines() if ln.startswith("ANSWER ")]
+    assert [code for code, _ in got] == [code for *_, code in asked], r.stdout[-3000:] + r.stderr[-3000:]
 
 
 @needs_confine
@@ -398,19 +456,23 @@ def test_launch_refuses_a_project_file_that_holds_an_id(leak_tree, leak_broker):
 
 def test_each_built_in_rule_masks_a_planted_value():
     """Each rule of each built-in pack, with its pack alone, fully masks at least one planted
-    value, with its own placeholder: a new rule fails here until it has a value."""
+    value, with its own placeholder: a new rule fails here until it has a value. A rule that
+    keeps a label (`MRN: `) leaves the label and nothing else."""
     from phiward import config, sanitize
     packs = sorted(p.stem for p in (Path(sanitize.__file__).parent / "packs").glob("*.toml"))
-    assert packs == ["dates", "genomics", "msk"], packs  # a new pack needs values too
+    assert packs == ["clinical", "dates", "genomics", "msk"], packs  # a new pack needs values too
     untested = []
     for name in packs:
         pack = sanitize.load_pack(name)
         san = sanitize.Sanitizer.from_config(config.Config(packs=[name]))
         for i, (rx, repl) in enumerate(pack.paths + pack.identifiers + pack.positions, 1):
-            if not any(rx.search(p.value) and repl in san.clean(p.value) and
-                       not any(c.isalnum() for c in sanitize._PLACEHOLDER.sub("",
-                                                                         san.clean(p.value)))
-                       for p in lv.PLANTS if p.needs == name):
+            def masks(p, rx=rx, repl=repl, san=san):
+                out = san.clean(p.label + p.value)
+                rest = sanitize._PLACEHOLDER.sub("", out[len(p.label):])
+                any_case = re.compile(rx.pattern, rx.flags | re.IGNORECASE)  # as the sanitizer
+                return (any_case.search(p.label + p.value) and repl in out and out.startswith(p.label)
+                        and not any(c.isalnum() for c in rest))
+            if not any(masks(p) for p in lv.PLANTS if p.needs == name):
                 untested.append(f"{name} rule {i} ({repl})")
     assert not untested, untested
 

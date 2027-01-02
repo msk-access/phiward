@@ -20,7 +20,7 @@ import stat
 import sys
 import threading
 import unicodedata
-from typing import Iterator, List, NamedTuple, Optional, Tuple
+from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 _F_GETPATH = 50  # <sys/fcntl.h>
 _O_EVTONLY = 0x8000  # macOS: open for event notification only (no read access needed)
@@ -329,13 +329,16 @@ def walk(path: str) -> Tuple[str, List[Tuple[int, int]]]:
     return w.canon, w.ids
 
 
-def canon(path: str) -> str:
+def canon(path: str, walks: Optional[Dict[str, Walk]] = None) -> str:
     """The canonical spelling of an absolute path (see `walk`). When the walk cannot finish,
-    the spelling it reached is a prefix of the path, not the path: use `realpath` then."""
+    the spelling it reached is a prefix of the path, not the path: use `realpath` then. `walks`
+    keeps the walk, for a caller that needs the identity too."""
     try:
         w = walk_full(path)
     except (OSError, ValueError):
         return os.path.realpath(path)
+    if walks is not None:
+        walks[path] = w
     return w.canon if w.complete else os.path.realpath(path)
 
 
@@ -359,24 +362,30 @@ _MEMO = threading.local()
 
 @contextlib.contextmanager
 def memo() -> Iterator[None]:
-    """Within the block, on this thread only, `spellings` answers each path once: for the
-    masking check, which asks the hook once per root and so would canonicalise the same
-    credential list each time. Off everywhere else: a guard always looks again. Not nested (an
-    inner block's end turns it off: slower, never less safe)."""
-    _MEMO.d = {}
+    """Within the block, on this thread only, `spellings` answers each path once and `walks` keeps
+    each walk: for the masking check, which asks the hook once per root and so would canonicalise
+    the same credential list each time. Off everywhere else: a guard always looks again. Not nested
+    (an inner block's end turns it off: slower, never less safe)."""
+    _MEMO.d, _MEMO.walks = {}, {}
     try:
         yield
     finally:
-        _MEMO.d = None
+        _MEMO.d = _MEMO.walks = None
 
 
-def spellings(path: str) -> List[str]:
-    """The path as written (normalized), resolved, and canonical, without duplicates."""
+def walks() -> Dict[str, Walk]:
+    """Where one caller keeps the walks of its paths (`canon`): new for each, but one within `memo`."""
+    kept = getattr(_MEMO, "walks", None)
+    return {} if kept is None else kept
+
+
+def spellings(path: str, walks: Optional[Dict[str, Walk]] = None) -> List[str]:
+    """The path as written (normalized), resolved, and canonical, without duplicates (`walks`: `canon`)."""
     d = getattr(_MEMO, "d", None)
     if d is not None and path in d:
         return list(d[path])
     out: List[str] = []
-    for v in (os.path.normpath(path), os.path.realpath(path), canon(path)):
+    for v in (os.path.normpath(path), os.path.realpath(path), canon(path, walks)):
         if v not in out:
             out.append(v)
     if d is not None:
@@ -446,6 +455,19 @@ def claude_config_dir(env=None) -> Optional[str]:
     if not os.path.isabs(conf) or ".." in conf.split("/"):
         raise RelativeConfigDir(CONFIG_DIR_REFUSAL)
     return conf
+
+
+def config_dir_for_hook(payload) -> None:
+    """Each hook calls this before it looks at anything. With CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 Claude
+    Code gives its hooks no CLAUDE_CONFIG_DIR. The transcript it names lies in that folder
+    (`<folder>/projects/<project>/<session>.jsonl`; both measured with Claude Code 2.1.327): the variable
+    is set again from there, unless that is the default folder."""
+    path = payload.get("transcript_path") if isinstance(payload, dict) else None
+    if os.environ.get("CLAUDE_CONFIG_DIR") or not isinstance(path, str):
+        return
+    conf, name = os.path.split(os.path.dirname(os.path.dirname(path)))
+    if name == "projects" and os.path.realpath(conf) != os.path.realpath(os.path.join(home(), ".claude")):
+        os.environ["CLAUDE_CONFIG_DIR"] = conf
 
 
 def account_home() -> str:

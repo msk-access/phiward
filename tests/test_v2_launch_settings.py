@@ -15,10 +15,42 @@ from phiward import config, doctor, install
 from helpers import confinement
 
 
-def test_the_file_sets_the_three_switches():
+def test_the_file_sets_these_switches():
     assert install.LAUNCH_SETTINGS == {"sandbox": {
         "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False},
-        "env": {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"}}
+        "env": {"CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"}, "includeGitInstructions": False, "respondToBashCommands": False}
+
+
+@pytest.mark.parametrize("key", ["includeGitInstructions", "respondToBashCommands"])
+def test_what_claude_code_sends_by_itself_is_turned_off(tree, capsys, key):
+    """The git status at the start (file names, commit messages), and the request that a typed `!` command makes at once (with
+    the instruction files, also while phiward holds the prompts). Every wiring turns them off, over a value of
+    the operator's, which is named; doctor says when a project's settings turn them on again."""
+    cfg = config.load(str(tree / "repo"))
+    assert install.wiring(cfg)[key] is False
+    assert install.wiring(cfg, project=True, project_dir=str(tree / "repo"))[key] is False
+    after = install.merge({key: True}, install.wiring(cfg))
+    assert after[key] is False and any(key in n for n in install._own_notes({key: True}, after))
+    assert any(key in ln for ln in install.summary({}, install.merge({}, install.wiring(cfg))))
+    from phiward import wholetool
+    assert wholetool.ADAPTERS["claude"].extra_env["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"] == "1"
+    from helpers import user_settings
+    project, home = str(tree / "repo"), str(tree / "home")
+    user_settings(tree, {key: False})
+    assert doctor.sent_report(project, home, key) == []
+    (tree / "repo" / ".claude").mkdir(exist_ok=True)
+    (tree / "repo" / ".claude" / "settings.json").write_text(json.dumps({key: True}))
+    assert "WARNING" in doctor.sent_report(project, home, key)[0] and key in doctor.sent_report(project, home, key)[0]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_launch_turns_the_answer_to_a_typed_command_off_itself(monkeypatch, platform):
+    """`--settings` is passed on some kernels only, and the prompts can be held under `launch` too (after a `/cd`)."""
+    from phiward import wholetool
+    monkeypatch.setattr(sys, "platform", platform)
+    data = {"respondToBashCommands": True}
+    wholetool.ADAPTERS["claude"].turn_own_sandbox_off(data)
+    assert data["respondToBashCommands"] is False
 
 
 def test_the_file_lives_with_the_user_config_and_is_guarded(tree):

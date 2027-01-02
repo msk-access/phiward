@@ -34,7 +34,7 @@ from typing import AbstractSet, Dict, List, Mapping, NamedTuple, Optional, Seque
 from phiward import gateway, paths, pathid, shell
 from phiward.config import Config
 from phiward.core import (ALLOW, ALLOWED, ASK, DENY, DOCTOR_STEP, FILE_READ, FILE_SEARCH,
-                           FILE_WRITE, SHELL, Action, Decision)
+                           FILE_WRITE, OTHER, SHELL, Action, Decision)
 
 NAME = "protected-paths"
 MAX_DEPTH = 8  # nesting of $( ) inside $( ) the guard follows before it gives up (fail closed)
@@ -52,12 +52,45 @@ def deny(why: str, step: str = RULE) -> Decision:
     return Decision(DENY, f"{why} {step}".strip(), NAME)
 
 
+# what Claude Code keeps of its conversations (`hidden.STORES`)
+STORED = ("This names what Claude Code keeps of its conversations (transcripts, saved output, typed "
+          "prompts), those of other projects too, which may hold patient data. Of these, a session "
+          "opens only its own saved output and its memory, with the Read tool (`offset` and `limit` "
+          "for a long file).")
+# and its temporary files (`hidden.others_temp`)
+TEMP = ("This names temporary files of another project or session (Claude Code's temp folder: output of "
+        "background commands, scratch files), which may hold patient data.")
+
+
+def _named(pset: paths.ProtectedSet, text: str, why: str, step: str = RULE) -> Decision:
+    """The refusal of a call whose `text` names a path in `pset`: `why`, or STORED or TEMP."""
+    if paths.ProtectedSet(pset.stored, []).text_search(text):
+        return deny(STORED, step="")
+    if paths.ProtectedSet(pset.temp, []).text_search(text):
+        return deny(TEMP, step)
+    return deny(why, step)
+
+
+# programs that start a job of a cluster's scheduler (SLURM, Grid Engine and PBS, LSF, HTCondor):
+# it runs on another node, with the operator's rights and no sandbox
+JOB_PROGRAMS = frozenset({"sbatch", "srun", "salloc", "qsub", "qrsh", "qlogin", "bsub",
+                          "condor_submit"})
+# programs that only read or print their words: from one of them on, such a name is text
+_ONLY_TEXT = frozenset({"echo", "printf", "grep", "egrep", "fgrep", "rg", "which", "type", "man",
+                        "ls", "cat", "head", "tail", "less", "wc", "stat", "file", "sed", "git",
+                        "test", "[", "[[", "for"})
+JOB = ("`{}` submits a job. A job runs on a cluster node outside Claude Code's sandbox, reads "
+       "everything the operator can, and writes its log where this session reads it. Write the job "
+       "script, and ask the operator to submit it in their own terminal.")
+
+
 class _Touch:
     """What one command (with its inner commands) does."""
 
     def __init__(self) -> None:
         self.relation: Optional[str] = None
         self.unresolved: List[str] = []  # names of unknown variables, or "syntax"
+        self.job = ""  # the job program it names (`JOB_PROGRAMS`)
 
     def add(self, rel: Optional[str]) -> None:
         self.relation = paths.worst(self.relation, rel)
@@ -121,11 +154,16 @@ def check(action: Action, cfg: Config) -> Decision:
     # the hidden list (credentials, tickets, histories) is refused like protected
     # data: a credential that reaches the model undoes every mask
     from phiward import hidden
-    pset = paths.ProtectedSet(cfg.all_roots + hidden.paths(None, cfg, session=True),
+    places, stores, folders, temp = _hidden_places(action, cfg)
+    pset = paths.ProtectedSet(cfg.all_roots + places,
                               list(cfg.patterns) + list(hidden.KRB5_NAME_PATTERNS))
-    pset.secret = paths.ProtectedSet(cfg.all_roots, cfg.patterns)
+    pset.stored, pset.temp = stores, temp
+    if action.kind == SHELL and (action.searches or paths._GLOB_CHARS.search(action.command)):
+        pset.secret = paths.ProtectedSet(cfg.all_roots + temp, cfg.patterns)
     home = pathid.home()
     try:
+        if action.kind != SHELL and _another_conversation(action, folders, home):
+            return deny(STORED, step="")
         if action.searches:
             # the paths a tool names by its path fields, as a search: only adds a refusal
             mode = pset.mode
@@ -190,6 +228,51 @@ def check(action: Action, cfg: Config) -> Decision:
         return deny(str(exc), step="")
 
 
+def _hidden_places(action: Action, cfg: Config) -> Tuple[List[str], List[str], List[str], List[str]]:
+    """The hidden list for this call, what of it Claude Code keeps of conversations, of that the
+    folders that hold this session's own part too (`projects`): those are left out of the list for
+    a tool that is not a shell (`_another_conversation` judges them), and what of it is temporary
+    files of other projects and sessions."""
+    from phiward import hidden
+    stores = hidden.stores()
+    folders = [s for s in stores if os.path.basename(s) == "projects"]
+    out = folders if action.kind != SHELL else []
+    temp = hidden.others_temp(os.environ.get("CLAUDE_PROJECT_DIR") or action.cwd or "/", action.transcript, action.scratchpad)
+    places = dict.fromkeys(hidden.paths(None, cfg, session=True) + stores + temp)
+    return [p for p in places if p not in out], stores, folders, temp
+
+
+def _another_conversation(action: Action, folders: List[str], home: str) -> bool:
+    """Whether a tool that is not a shell names a place in `folders` that is not this session's own."""
+    from urllib.parse import unquote, urlsplit
+    from phiward import hidden
+    cwd = action.cwd or "/"
+    own = hidden.own_folders(os.environ.get("CLAUDE_PROJECT_DIR") or cwd, action.transcript)
+    pset = paths.ProtectedSet(folders, [])
+    pset.mode = "file"
+    seen: dict = {}  # one walk per folder (a call may name thousands of paths)
+
+    def mine(p: str) -> bool:
+        return bool(own.match(os.path.realpath(p)))
+    for p in (*action.paths, *action.searches):
+        for v in paths.loose_variants(os.path.join(cwd, _expand_home(p, home))):
+            if not mine(v) and paths.word_relation(v, [cwd], pset, glob=True) == paths.INSIDE:
+                return True
+    # what a write puts into a file and what a search looks for open nothing
+    texts = () if action.kind in (FILE_WRITE, FILE_SEARCH) else action.text
+    for f in dict.fromkeys(x for t in texts for x in (t, unquote(t))):
+        f = _expand_home_in_text(f.strip(paths.SPACES), home)
+        if pset.text_search(own.sub("", f)):
+            return True
+        # a tool phiward does not otherwise read (an MCP server's): a whole string that is a path
+        # (relative, a link), by where it leads
+        if action.kind == OTHER and not action.remote and len(f) <= 4096 and not re.search(r"[\n\0]", f):
+            p = os.path.join(cwd, urlsplit(f).path if f.startswith("file:") else f)
+            if not mine(p) and _leads_inside(p, pset, seen):
+                return True
+    return False
+
+
 # why an unconfined shell call is refused (`[shell] best_effort` off, the default)
 UNCONFINED = ("This shell is not confined by Claude Code's sandbox, so every command is refused "
               "but a whole gateway call (`phiward run -- CMD`, `phiward copy SRC... DST`). The "
@@ -243,8 +326,11 @@ def _credentials_only(action: Action, cfg: Config) -> Decision:
 
 def _credentials_check(action: Action, cfg: Config) -> Decision:
     from phiward import hidden
-    pset = paths.ProtectedSet(hidden.paths(None, cfg, session=True), list(hidden.KRB5_NAME_PATTERNS))
-    pset.secret = paths.ProtectedSet([], [])  # no protected paths yet
+    places, stores, folders, temp = _hidden_places(action, cfg)
+    pset = paths.ProtectedSet(places, list(hidden.KRB5_NAME_PATTERNS))
+    pset.stored, pset.temp = stores, temp
+    if action.kind == SHELL and (action.searches or paths._GLOB_CHARS.search(action.command)):
+        pset.secret = paths.ProtectedSet(temp, [])  # no protected paths yet
     if action.kind != SHELL:
         pset.mode = "file"
     else:
@@ -252,10 +338,12 @@ def _credentials_check(action: Action, cfg: Config) -> Decision:
     home = pathid.home()
     why = ("This names a credential or a trace that no agent may read (phiward's hidden list): "
            "leave it out of the call.")
+    if action.kind != SHELL and _another_conversation(action, folders, home):
+        return deny(STORED, step="")
     if action.kind == SHELL:
         cmd = action.command
         if pset.text_search(_expand_home_in_text(cmd, home)):
-            return deny(why, step="")
+            return _named(pset, _expand_home_in_text(cmd, home), why, step="")
         touch = _Touch()
         try:
             _walk(shell.parse(cmd), [action.cwd or "/"], pset, home, touch, depth=0)
@@ -276,7 +364,7 @@ def _credentials_check(action: Action, cfg: Config) -> Decision:
         full = p if p.startswith("/") else os.path.join(action.cwd or "/", p)
         for variant in paths.loose_variants(full):
             if paths.word_relation(variant, [action.cwd or "/"], pset, glob=True) == paths.INSIDE:
-                return deny(why, step="")
+                return _named(pset, os.path.realpath(variant), why, step="")
     return ALLOWED
 
 
@@ -568,12 +656,18 @@ def _check_file(action: Action, pset: paths.ProtectedSet, home: str) -> Decision
                 return deny("This file is a credential or a trace (a login, a key, a history) "
                             "that no session may read, and the gateway cannot read it either. "
                             "If the work needs it, stop and ask the operator.", step="")
-            return deny("This file tool names a protected path.")
+            return _named(pset, absolute, "This file tool names a protected path.")
         if rel == paths.ABOVE and action.kind in (FILE_SEARCH, FILE_READ):
             return deny("This file tool starts above a folder that holds protected data, so it "
                         "would reach it: give `path` a folder that holds no protected folder "
                         "(or a pattern that stays out of it).", step="")
-    return _check_text(action.text, pset, home)
+    d = _check_text(action.text, pset, home)
+    if d.verdict == DENY and pset.temp and action.kind in (FILE_WRITE, FILE_SEARCH):
+        # what a write puts into a file and what a search looks for open nothing: a note may name the
+        # temporary files of another session
+        temp = paths.ProtectedSet(pset.temp, []).roots
+        d = _check_text(action.text, paths.ProtectedSet([r for r in pset.roots if r not in temp], pset.patterns), home)
+    return d
 
 
 _FILE_NAME = re.compile(r"[\w.-]+\.[A-Za-z0-9]{1,10}")
@@ -613,7 +707,8 @@ def _check_text(texts: Sequence[str], pset: paths.ProtectedSet, home: str,
             forms.append(unquote(t))
         for f in forms:
             if pset.text_search(_expand_home_in_text(f, home)):
-                return deny("This tool call names a protected path.")
+                return _named(pset, _expand_home_in_text(f, home),
+                              "This tool call names a protected path.")
         if cwd is None or len(t) > 4096 or not t.strip() or "\n" in t or "\0" in t:
             continue
         bases = list(dict.fromkeys(b for b in (cwd, os.environ.get("CLAUDE_PROJECT_DIR")) if b))
@@ -727,7 +822,10 @@ def _check_shell(action: Action, cfg: Config, pset: paths.ProtectedSet, home: st
         _walk(parsed, [action.cwd or "/"], pset, home, touch, depth=0)
 
     if touch.relation == paths.INSIDE:
-        return deny("This command names a protected path.")
+        return _named(pset, _expand_home_in_text(cmd, home), "This command names a protected path.")
+    if action.text_checked and touch.job:
+        # an excludedCommands entry may let it out of the sandbox, whose network rules stop it
+        return deny(JOB.format(touch.job), step="")
     if action.confined:
         return ALLOWED  # the kernel denies whatever the text missed
     if touch.relation == paths.ABOVE:
@@ -843,6 +941,8 @@ def _writes_claude_settings(cmd: str) -> bool:
 
 
 def _check_gateway(call: "gateway.Call") -> Decision:
+    if call.name == "check" or call.args[:1] in (["-h"], ["--help"]):
+        return ALLOWED  # prints a decision or the help text, and reads nothing
     if call.name == "copy":
         if len([a for a in call.args if a != "--dry-run"]) < 2:
             return deny("`phiward copy` needs a source and a destination.", step="")
@@ -888,6 +988,7 @@ def _walk(parsed: shell.Parsed, cwds: List[str], pset: paths.ProtectedSet, home:
         piped = cmd.sep in ("|", "|&") or (i + 1 < len(cmds) and cmds[i + 1].sep in ("|", "|&"))
         text_only = plain_text and not piped and bool(cmd.words) and \
             cmd.words[0].text() in ("echo", "printf")
+        runs, before = True, ""  # until a word names a program of _ONLY_TEXT, or `command -v`
         for w in cmd.all:
             bases = from_start if id(w) in where.option_values else in_folders
             if shell.ASSIGNMENT.match(w.text()) and w.text().startswith("IFS="):
@@ -896,6 +997,12 @@ def _walk(parsed: shell.Parsed, cwds: List[str], pset: paths.ProtectedSet, home:
                 w = _pwd_as_variable(w)
             values, unknown = shell.expand(w, env, bound, home)
             text = text_only and not w.redirect_target
+            names = [v.rsplit("/", 1)[-1] for v in values]
+            runs = runs and not _ONLY_TEXT.intersection(names) and not (
+                w.text() in ("-v", "-V") and before == "command")
+            before = w.text()
+            if runs:  # any word: `env`, `timeout`, `xargs` and more run what they are given
+                touch.job = touch.job or next((n for n in names if n in JOB_PROGRAMS), "")
             if unknown and not text:
                 touch.unresolved.extend([n for k, n, _ in w.segs if (k == "varx" or k == "var" and
                                          n not in env and n not in bound)] or ["moved"])

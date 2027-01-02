@@ -25,6 +25,7 @@ Guide: [Set up](quickstart.md#2-set-it-up). Detail: [setup.md](setup.md#3-the-us
 ```text
 usage: phiward setup [--from TEAM.toml]
        phiward setup --first-run --root PATH [--root PATH]... [--remote HOST:/PATH]...
+       phiward setup --pictures ask|warn|block
        phiward setup --bubblewrap-bundle FILE | --bubblewrap-from FILE
 ```
 
@@ -34,6 +35,7 @@ usage: phiward setup [--from TEAM.toml]
 | `--first-run` | Write the first user config without questions. Only when none exists. |
 | `--root PATH` | With `--first-run`: a protected root. |
 | `--remote HOST:/PATH` | With `--first-run`: a copy remote. |
+| `--pictures CHOICE` | `ask`, `warn` or `block`: what phiward does with a picture or a PDF, which it cannot check for names and IDs: it asks you before Claude opens one (the default), only warns, or lets none be opened or sent ([configuration.md](configuration.md#pictures)). It shows the change and writes it after a yes |
 | `--bubblewrap-bundle FILE` | On x86_64 Linux with internet: make `~/claude-env`'s bubblewrap and socat into a bundle file, and print its code ([hpc.md](hpc.md#no-internet-on-the-node-the-bundle)). |
 | `--bubblewrap-from FILE` | On a node with no internet: make `~/claude-env` from the bundle, after you type its code. |
 | `-h`, `--help` | Show the help. |
@@ -259,7 +261,7 @@ are `"unknown"` then (but `versions.phiward`).
 | `protected` | How many protected `roots` and `patterns`. |
 | `mode` | `"A"` (a Claude Code session wired by phiward), `"B"` (`phiward launch`), `"none"`, or `"problem"` (`hook` is `"problem"`). |
 | `layers` | Which layers are on: `hook`, `isolated_hook`, `plugin`, `shell_sandboxed`, `file_mentions_off` (yes or no); `confinement` (`"seatbelt"`, `"bwrap"` or `"none"`) and `confinement_works`; `broker` (`"running"` or `"not_running"`). `hook` is `"problem"` when phiward is wired but the hook may not run or may let a tool run: doctor reports a problem with the wiring (for example `disableAllHooks`, or a project's `env.PATH` with a hook that runs `phiward` by name), the phiward plugin is enabled with no installed copy, or Claude Code is older than 2.1.295 (no `onFailure`). It is `"unknown"` when doctor cannot read Claude Code's version. `isolated_hook` and `plugin` follow `hook` when they would be on. `plugin` is yes when the plugin is enabled and installed, also when its release is `"unknown"`. `file_mentions_off` is yes only with a Claude Code that knows the setting (2.1.299 on); `"unknown"` when doctor cannot read Claude Code's version. |
-| `packs` | The built-in packs in use (`builtin`), and how many others (`other`: pack files). |
+| `packs` | The built-in packs in use (`builtin`; `clinical` always is), and how many others (`other`: pack files). |
 | `pinned_programs` | `listed` (how many programs `[broker] commands` lists, or `"any"`), `not_approved`, `pins` (`"ok"`, `"none"` or `"unreadable"`), `found_not_pinned`, `pinned_not_found`; `approved` (how many of this node's approved programs carry a content hash) and `fingerprint` (`"sha256:"` and one hash over every approved record, each a program's content hash and path; `null` when the approved list is empty; both `"unknown"` when this node's approvals cannot be read). The same approved programs at the same paths give the same fingerprint, so a reviewer can tell that the stored approvals are the ones reviewed. Whether the broker enforces them is `listed` and `not_approved`: with `listed` `"any"` (no `[broker] commands`), approvals are not used. The hash confirms a list a reader already has; it does not reveal one. `pins` is `"none"` only when there is no pins file at all (no `pinned.toml`, and no node's file in `pinned/`); any pins file that cannot be looked at, read or followed (a link that leads nowhere), a node's file that is a link, and one with a key phiward does not write or a `[pinned] derived` that is not a list of folders (each starting with /) is `"unreadable"`. With protected paths, such a file makes the config unusable: `config` is then `"problem"` and this field `"unknown"`. |
 | `network_limit` | The shell's limit (Mode A): `shell` (`"allowlist"` or `"open"`), `hosts` (how many; `null` when open), `configured` (`[network] limit`). |
 | `grants` | `write_to` (how many `[broker] write_to` folders), `network` (the network grant, yes or no), `copy_remotes` (how many), `launch_write_to` (how many `[launch] write_to` folders). |
@@ -384,7 +386,7 @@ usage: phiward sanitize [--table] [--names-from FILE]...
 
 | Option | What it does |
 |---|---|
-| `--names-from FILE` | Also mask the names in FILE, an index file. |
+| `--names-from FILE` | Also mask the names in FILE, a list or an index file. |
 | `--table` | Mask each line as a table row (needs `[sanitize] table = true`). |
 | `--check FILE...` | Report what the files would leak. Exit 1 when something would. |
 | `--check-table FILE...` | The same, for files read as tables. |
@@ -425,8 +427,10 @@ usage: phiward session-note claude   (reads the hook payload on stdin)
 ### phiward prompt-scan claude
 
 The check of each prompt before Claude Code sends it, run as a UserPromptSubmit hook. A prompt
-that holds a match of the user config's packs or `[sanitize] patterns`, or a path below a
-protected root, is not sent; the reply names the kind, never the value.
+that holds a match of the built-in `clinical` rules, of the user config's packs or `[sanitize]`
+keys, or the name of a protected file that may be an ID, is not sent; the reply names the kind, never the value. After a
+command that you typed (`!...`, or a built-in one) with an identifier in it, no prompt is sent until it is out of the
+conversation.
 Detail: [threat-model.md](threat-model.md#known-prompt-scan).
 
 ```text
@@ -436,6 +440,21 @@ usage: phiward prompt-scan claude   (reads the hook payload on stdin)
 | Option | What it does |
 |---|---|
 | `-h`, `--help` | Show the help (`phiward prompt-scan --help`). |
+
+### phiward shell-mask
+
+Runs one shell command of a Claude Code session and masks the identifiers in what it prints. The file
+that `phiward install claude` writes starts it; you do not run it yourself.
+Detail: [configuration.md](configuration.md#what-shell-commands-print).
+
+```text
+usage: phiward shell-mask --locale LC_CTYPE -- COMMAND   (run by the file that `phiward install claude` writes)
+```
+
+| Option | What it does |
+|---|---|
+| `--locale` | The variable `LC_CTYPE` as the command must see it; empty when it is not set. |
+| `-h`, `--help` | Show the help. |
 
 ### phiward mcp
 

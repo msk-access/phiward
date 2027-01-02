@@ -299,9 +299,11 @@ def confining_folders(cwd: str, home: str) -> List[str]:
 def project_redirects(project: str, home: str) -> List[str]:
     """The `env` keys of the project's settings that are REDIRECTs, and "unreadable:<file>"
     for a settings file that exists but does not parse (its `env` cannot be seen)."""
+    from phiward import shellmask
+    mine = (shellmask.PREFIX, shellmask.launcher_path())  # `install --project` writes it
     return _project_env(project, home,
-                        lambda k: k.startswith(REDIRECT_PREFIXES) or k in REDIRECT_NAMES,
-                        unreadable=True)
+                        lambda k, v: (k.startswith(REDIRECT_PREFIXES) or k in REDIRECT_NAMES)
+                        and (k, v) != mine, unreadable=True)
 
 
 # cleared by the hooks, but read by sh and awk before they are cleared: the dynamic loader's and
@@ -315,11 +317,11 @@ def project_loader_keys(project: str, home: str) -> List[str]:
     """The `env` keys of the project's settings that the hook's shell reads before they are
     cleared."""
     return _project_env(project, home,
-                        lambda k: k.startswith(LOADER_PREFIXES) or k in LOADER_NAMES,
+                        lambda k, _v: k.startswith(LOADER_PREFIXES) or k in LOADER_NAMES,
                         unreadable=False)
 
 
-def _project_env(project: str, home: str, wanted: Callable[[str], bool], *,
+def _project_env(project: str, home: str, wanted: Callable[[str, Any], bool], *,
                  unreadable: bool) -> List[str]:
     found: List[str] = []
     for f in project_files(project, home):
@@ -330,7 +332,7 @@ def _project_env(project: str, home: str, wanted: Callable[[str], bool], *,
             continue
         env = data.get("env")
         if isinstance(env, dict):
-            found += [k for k in env if wanted(k) and k not in found]
+            found += [k for k, v in env.items() if wanted(k, v) and k not in found]
     return found
 
 
@@ -343,9 +345,10 @@ def _owned(path: str) -> bool:
         return False  # cannot be checked: not counted as this user's
 
 
-def _repo_root(dot: str, home: str) -> Optional[str]:
+def _repo_root(dot: str, home: str, bare: bool = False) -> Optional[str]:
     """The folder git takes as the repository's root for the `.git` entry `dot` (for a linked
-    worktree, the main checkout), or None when git would not accept it. A `.git` file counts
+    worktree, the main checkout, or with `bare` the bare repository's own folder), or None when
+    git would not accept it. A `.git` file counts
     only as git counts it: a worktree's `gitdir` names a folder directly under
     `<common>/worktrees/`, whose own `gitdir` file points back to `dot`, in a common git folder
     that is a real one (`config._sane_git_dir`); a submodule's names a real git folder."""
@@ -363,8 +366,10 @@ def _repo_root(dot: str, home: str) -> Optional[str]:
     back = _read_line(os.path.join(entry, "gitdir"))
     # git 2.48+ may write it relative to its own folder (`worktree.useRelativePaths`)
     if not back or os.path.realpath(os.path.join(entry, back)) != os.path.realpath(dot) \
-            or not config._sane_git_dir(common, home) or os.path.basename(common) != ".git":
+            or not config._sane_git_dir(common, home):
         return None
+    if os.path.basename(common) != ".git":
+        return common if bare else None
     return os.path.dirname(common)
 
 
@@ -618,7 +623,7 @@ def _reopened(root: str, deny: Sequence[str], allow: Sequence[str]) -> bool:
     not wider than the narrowest deny that covers the root. A glob entry re-opens it when it can
     match the root or a path inside it."""
     from phiward import pathid
-    for s in _spell(root):
+    for s in _spell(root) if allow else ():
         canon = pathid.canon(s)
         covering = [d for d in deny if _held(canon, d)]
         if not covering:
@@ -771,8 +776,12 @@ def _patterns_unconfined(lv, project: str, home: str, env, patterns: Sequence[st
         if miss:
             return Reason(f"sandbox.filesystem.{key} does not cover {len(miss)} protected "
                           "pattern(s)", _pattern_step(version))
+    # what install itself keeps readable: phiward's own files and its Python, no data of anyone's
+    from phiward import config, shellmask
+    own = shellmask.reads(config.load(project or home).packs)
+    own += [os.path.realpath(p) for p in own]
     for level in lv:
-        allow = _paths([level], project, home, env, "allowRead", deny=False)
+        allow = [a for a in _paths([level], project, home, env, "allowRead", deny=False) if a not in own]
         if any(_reaches_into(a, pathmatch.fold(pattern_entries(p)[0]))
                for a in map(pathmatch.fold, allow) for p in patterns):
             return Reason("sandbox.filesystem.allowRead re-opens part of a protected pattern's "

@@ -4,8 +4,9 @@ It builds two things from the phiward config:
 - the PreToolUse hooks (shell, file tools, MCP tools), each with `onFailure: "block"`. Each
   hook runs from a file in the package: `data/clean-exec.sh` is the command, and phiward's own
   Python with `-I -m phiward ...` are its arguments (exec form; no inline code);
+- the same hook on the replies of Grep, Glob and MCP tools (PostToolUse): identifiers are masked;
 - the UserPromptSubmit hook (`phiward prompt-scan claude`, `onFailure: "block"`): a prompt that
-  holds an identifier or a path below a protected root is not sent;
+  holds an identifier is not sent;
 - with --user, `env.CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1"`: an `@path` mention is then a Read
   the hook sees (Claude Code v2.1.299+ reads it; it ignores it in a project's settings);
 - the sandbox block: `enabled: true`, `allowUnsandboxedCommands: false`;
@@ -41,6 +42,8 @@ from phiward.claude_settings import OLD_EXCLUDES, install_removes  # noqa: F401
 # every tool: a tool Claude Code adds later, an MCP resource reader, a web fetch, reaches the hook
 # too (the adapter routes any tool name; the tools that only carry text are not text-checked)
 MATCHERS = ["*"]
+# the tools whose replies the hook masks (replymask); a shell command's output goes another way
+REPLIES = "Grep|Glob|ReadMcpResourceTool|ListMcpResourcesTool|mcp__.*"
 # what Claude Code reads as "every tool" (its docs): an older install's four groups are not
 ALL_TOOLS = ("*", "", ".*")
 
@@ -342,11 +345,14 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
     note["timeout"] = 10
     # the prompt scan: a prompt that holds an identifier or a protected path is not sent
     prompt = {"type": "command", **prompt_cmd, "timeout": 10, "onFailure": "block"}
+    # after a call `onFailure` stops nothing: Claude Code sends the reply as it was
+    reply = {k: v for k, v in entry.items() if k != "onFailure"}
     out = {
         "hooks": {"PreToolUse": [{"matcher": m, "hooks": [dict(entry)]} for m in MATCHERS],
+                  "PostToolUse": [{"matcher": REPLIES, "hooks": [reply]}],
                   "SessionStart": [{"hooks": [note]}],
                   "UserPromptSubmit": [{"hooks": [prompt]}]},
-        "permissions": {"deny": _once(roots_rules + permission_rules(secret_sb, home)
+        "permissions": {"deny": _once(roots_rules + permission_rules(hidden.for_rules(secret_sb), home)
                                       + edit_rules(guard + _sandbox_denied(project), home))},
         "sandbox": {
             "enabled": True,
@@ -371,6 +377,7 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                 "allowWrite": allow,
             },
         },
+        GIT_INFO: False, BANG_REPLY: False,
     }
     if block_reads and not project:
         # defence in depth around the project: the file tools read nothing outside the working
@@ -381,7 +388,14 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
         # and `@path` mentions off: a mention would put a file's text into the prompt with no
         # tool call the hook sees; with them off it is a Read. Claude Code ignores this in a
         # project's settings, so only the user form carries it
-        out["env"] = {"CLAUDE_CODE_SHELL": claude_settings.BASH, MENTIONS_OFF: "1"}
+        # and what a shell command prints is masked (shellmask)
+        from phiward import shellmask
+        out["env"] = {"CLAUDE_CODE_SHELL": claude_settings.BASH, MENTIONS_OFF: "1",
+                      shellmask.PREFIX: shellmask.launcher_path()}
+        # the settings may hide the home folder from shell commands (`block_reads`, or a deny of
+        # the operator's own): what masks their output stays readable
+        out["sandbox"]["filesystem"]["allowRead"] = [_home_short(p, home)
+                                                     for p in shellmask.reads(cfg.packs)]
     if cfg.network_limit and not project:
         # Claude Code honours strictAllowlist only from the user (or managed) settings, and
         # then ignores a repository's allowedDomains and WebFetch allow rules
@@ -389,6 +403,14 @@ def wiring(cfg: config.Config, project: bool = False, project_dir: str = "",
                                      "allowedDomains": list(cfg.allowed_domains)}
     return out
 
+
+# the git status (names of files) and the last commit subjects, which Claude Code sends at the start
+# of a session before any hook; its built-in commit instructions go with them
+GIT_INFO = "includeGitInstructions"
+
+# after a `!` command that you type, Claude Code makes a request at once, with the instruction files in it,
+# and no prompt hook sees it: not while phiward holds the prompts for what is in those files (startfiles.py)
+BANG_REPLY = "respondToBashCommands"
 
 # `@path` mentions off (Claude Code v2.1.299+; unknown before it, and ignored in project settings)
 MENTIONS_OFF = "CLAUDE_CODE_DISABLE_FILE_MENTIONS"
@@ -400,7 +422,7 @@ MENTIONS_OFF = "CLAUDE_CODE_DISABLE_FILE_MENTIONS"
 # The hook cannot see this file: it still checks the user and project settings itself
 LAUNCH_SETTINGS: Dict[str, Any] = {"sandbox": {
     "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False},
-    "env": {MENTIONS_OFF: "1"}}
+    "env": {MENTIONS_OFF: "1"}, GIT_INFO: False, BANG_REPLY: False}
 
 
 def _write_launch_settings() -> int:
@@ -656,7 +678,7 @@ def fix_own_modes() -> None:
 def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
     out = json.loads(json.dumps(current))
     hooks = out.setdefault("hooks", {}).setdefault("PreToolUse", [])
-    events = ("PreToolUse", "SessionStart", "UserPromptSubmit")
+    events = ("PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit")
     want_entries = [h for k in events for g in want["hooks"].get(k, []) for h in g["hooks"]]
     wanted = {_entry_key(h) for h in want_entries}
     if any(_is_phiward_user_entry(h) for h in want_entries):
@@ -686,7 +708,7 @@ def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
     for g in want["hooks"]["PreToolUse"]:
         if (g["matcher"], _entry_key(g["hooks"][0])) not in have:
             hooks.append(g)
-    for event in ("SessionStart", "UserPromptSubmit"):
+    for event in ("PostToolUse", "SessionStart", "UserPromptSubmit"):
         starts = want["hooks"].get(event, [])
         if starts:
             have_start = out["hooks"].setdefault(event, [])
@@ -724,13 +746,15 @@ def merge(current: Dict[str, Any], want: Dict[str, Any]) -> Dict[str, Any]:
         net = sb.setdefault("network", {})
         net["strictAllowlist"] = True
         net["allowedDomains"] = list(want["sandbox"]["network"]["allowedDomains"])
+    out.update({k: want[k] for k in (GIT_INFO, BANG_REPLY) if k in want})
     if want.get("env"):
         env = out.get("env") if isinstance(out.get("env"), dict) else {}
+        # a shell prefix the operator set is theirs and stays (doctor warns); an older phiward's goes
+        from phiward import shellmask
+        own = env.get(shellmask.PREFIX)
         env.update(want["env"])
-        # the shell prefix of an older phiward goes (it would wrap the hooks); a prefix the
-        # operator set is theirs and stays
-        if env.get("CLAUDE_CODE_SHELL_PREFIX") == config.shell_prefix_path():
-            del env["CLAUDE_CODE_SHELL_PREFIX"]
+        if own and own != config.shell_prefix_path():
+            env[shellmask.PREFIX] = own
         out["env"] = env
     perms = out.setdefault("permissions", {})
     for key, value in want.get("permissions", {}).items():
@@ -778,7 +802,7 @@ def _own_profiles(home: str) -> List[str]:
 
 def _own_logins(home: str) -> Set[str]:
     """What the hidden list names only for this writer's own profiles (`_own_profiles`): each
-    folder and the login files inside it. Not the standard entries that happen to be inside
+    folder, and the login files and stored conversations inside it. Not the standard entries that happen to be inside
     one (a CLAUDE_CONFIG_DIR of ~/.config holds ~/.config/gh): every writer has those."""
     from phiward import hidden
     out: Set[str] = set()
@@ -793,8 +817,8 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     everything the committed file leaves out: the user's own protected roots (and repo roots
     outside the project), phiward's own files (config, code, launcher), the hidden list entries
     of this machine outside the home folder, the ticket name globs, a spool that is not the
-    default."""
-    from phiward import claude_settings, hidden
+    default, the file that masks what shell commands print."""
+    from phiward import claude_settings, hidden, shellmask
     home = pathid.home()
     sp = (lambda xs: _sandbox_paths(list(xs), home))
     _rel, roots = _project_split(cfg, project_dir or os.getcwd())
@@ -813,12 +837,14 @@ def local_wiring(cfg: config.Config, project_dir: str = "") -> Dict[str, Any]:
     allow = [] if os.path.normpath(spool) == config.default_spool(home) else sp([spool])
     return {
         "hooks": {"PreToolUse": []},
-        "permissions": {"deny": permission_rules(roots + hidden.for_sandbox(machine, cfg), home)},
+        "permissions": {"deny": permission_rules(
+            roots + hidden.for_rules(hidden.for_sandbox(machine, cfg)), home)},
         "sandbox": {"filesystem": {"denyRead": sp(roots) + sp(hidden.for_sandbox(machine, cfg)) + globs,
                                    "denyWrite": _outermost(sp(roots) + sp(guard) + sp(hidden.for_sandbox(machine, cfg))
                                                            + _denied_paths(home)
                                                            + sp(claude_settings.shell_code_paths(home)), home),
                                    "allowWrite": allow}},
+        "env": {shellmask.PREFIX: shellmask.launcher_path()},  # a path of this home folder
     }
 
 
@@ -1116,7 +1142,7 @@ def claim(change: Tuple[Tuple[str, ...], str, Any]) -> str:
         return "sandbox"
     if len(path) == 2 and path[0] == "env" and op == "~":
         return "env"
-    return ""
+    return {(GIT_INFO,): "git", (BANG_REPLY,): "bang"}.get(path, "") if op == "~" else ""
 
 
 def _on(v: Any) -> str:
@@ -1160,6 +1186,10 @@ def summary(current: Dict[str, Any], after: Dict[str, Any]) -> Optional[List[str
     if got.get("permissions"):
         lines.append("~ permissions: " + ", ".join(f"{c[0][1]} {_on(c[2])}"
                                                    for c in got["permissions"]))
+    if got.get("git"):
+        lines.append(f"~ {GIT_INFO} off: Claude Code sends no git status at the start")
+    if got.get("bang"):
+        lines.append(f"~ {BANG_REPLY} off: after a `!` command of yours, Claude waits for your prompt")
     if got.get("env"):
         lines.append("~ env: " + ", ".join(c[0][1] + (" removed" if c[2] is _MISSING else " set")
                                            for c in got["env"]))
@@ -1265,6 +1295,8 @@ def write_others(pv: Preview) -> int:
             c = 3
         elif not c and after != current:
             c = _put(t, before_text, _text(after))
+        elif not c:
+            _write_files(t, after)
         if c:
             print(f"install: {t} was not written; run "
                   "`(cd ~ && phiward install claude --user --write)` to write it.")
@@ -1371,6 +1403,7 @@ def _put(target: str, before_text: str, after_text: str) -> int:
         # leaves the backup as it is
         if seen and (not before_text or safeio.snapshot(target) != seen):
             raise safeio.Changed(f"{target} changed since it was read")
+        _write_files(target, json.loads(after_text))  # first: a setting that names a missing file stops the shell
         said = _keep_original(target, before_text)
         # a private file stays private: its own bits, never more than 0644
         mode = stat.S_IMODE(os.lstat(target).st_mode) & 0o644 if seen is not None else 0o644
@@ -1386,6 +1419,20 @@ def _put(target: str, before_text: str, after_text: str) -> int:
     return 0
 
 
+def _write_files(target: str, settings: Dict[str, Any]) -> None:
+    """Write what these settings (the file `target`) need beside them: the file that masks what
+    shell commands print, when they name it, and the plugin that masks error replies. Without the
+    plugin all else works, so one that cannot be written is said and stops nothing."""
+    from phiward import replymod, shellmask
+    if (settings.get("env") or {}).get(shellmask.PREFIX) == shellmask.launcher_path():
+        shellmask.write_launcher()
+    try:
+        replymod.write(os.path.dirname(target), settings)
+    except OSError as exc:
+        print(f"install: the error replies of MCP servers are not masked: phiward's small plugin "
+              f"cannot be written ({exc})", file=sys.stderr)
+
+
 def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str]) -> int:
     """`install --write` by hand: the full diff and the notes, then the question (or --yes)."""
     code, before_text, current, _dup = _read(target)
@@ -1396,6 +1443,7 @@ def _write(target: str, want: Dict[str, Any], notes: List[str], argv: List[str])
         return 3
     after_text = _text(after)
     if after_text == before_text or after == current:
+        _write_files(target, after)
         print(f"{target} already has the phiward wiring.")
         return 0
     notes = notes + _env_notes(current, after) + _network_notes(current, after)
@@ -1492,7 +1540,9 @@ Options:
                wait on a prompt is refused). Defence in depth around the project
   --write      merge the wiring into the settings file, show the difference, and write it
                after a yes on a terminal. The file from before phiward is kept as
-               .phiward.bak; a later install does not replace it with a wired file.
+               .phiward.bak; a later install does not replace it with a wired file. It also
+               writes a small Claude Code plugin beside the settings file
+               (skills/phiward-errors), which masks the error replies of MCP servers
   --yes        with --write: write without the question
   --json       print the user wiring as one JSON object and change nothing: for an Agent SDK
                app (its `settings` option) or `claude -p --settings FILE`, so the session is
@@ -1649,6 +1699,7 @@ def prepare(argv: List[str]) -> "Prepared | int":
               f"{claude_settings.version_text(claude_settings.VERSION_BLOCK_READS)} or newer "
               "(`claude --version` gave none or older)", file=sys.stderr)
         return 2
+    from phiward import replymod
     want = wiring(cfg, project, cwd, version, block_reads)
     if block_reads and "denyInsteadOfPrompting" not in want["permissions"]:
         print("Note: permissions.denyInsteadOfPrompting needs Claude Code "
@@ -1657,11 +1708,13 @@ def prepare(argv: List[str]) -> "Prepared | int":
     notes = [
         "Claude Code 2.1.295 or newer is needed for onFailure.",
         "The UserPromptSubmit entry checks each prompt before it is sent: a prompt that holds a "
-        "match of your packs or [sanitize] patterns, or a path below a protected root, is not "
-        "sent. Other prompt hooks run beside it (doctor warns).",
+        "match of your packs or [sanitize] patterns, or the name of a protected file that may be an "
+        "ID, is not sent. Other prompt hooks run beside it (doctor warns).",
         "Strong form: put the same settings in managed settings. A repository can set "
         "\"disableAllHooks\": true, or add sandbox.excludedCommands, unless managed settings "
         "set allowUnsandboxedCommands to false.",
+        f"--write also puts a small plugin beside the settings file, skills/{replymod.NAME}: it masks the "
+        "error replies of MCP servers, which no hook of a settings file can change.",
     ]
     notes.append("sandbox.excludedCommands must be empty, and sandbox.network.allowAllUnixSockets "
                  "off and allowUnixSockets empty, for the shell to count as confined (with an "

@@ -142,9 +142,23 @@ runs later, it adds the step beside the error.
 
 A prompt goes through another hook, before Claude Code sends it: `phiward prompt-scan claude`
 (`promptscan.py`). It builds the sanitizer from the user config's packs and patterns, without
-the detail rules, positions, names and entries (`Sanitizer.from_config(identifiers_only=True)`),
-and refuses the prompt when the sanitizer would change a line of it, or the absolute form of a
-path-like word in it. `hook claude` and the fast hook refuse any event but `PreToolUse`; the `--failed` hook answers
+the detail rules, positions, names, entries and roots (`Sanitizer.from_config(identifiers_only=True)`),
+and refuses the prompt when the sanitizer would change a line of it. In the paths of the prompt that lead below a root it looks for a name
+that may be an ID and for an `@` before the path (`_in_paths`). The commands that the person typed (`!...`, `/...`) and that are still in the
+conversation go through the sanitizer too, without the look at paths: it reads them in the transcript (`_typed`), and follows each row's `parentUuid` back from the last one.
+
+Before Read, Edit, Write, NotebookEdit and a plain shell command that makes Claude Code keep its file (`grep`,
+`head`, `tail`, `sed -n`, a long `cat`), `hook claude` reads that file itself and refuses the call when a line of it
+holds an identifier (`filecheck.py`), under `launch` too. `tablefiles.py` reads the header line of the table files
+that a command names or makes, for the rows printed without it (for a shell command and `phiward run` also the values in
+its clinical columns, which join the name index of that command), and `samplenames.py` the sample names in the header of a
+VCF, BCF, SAM, BAM or CRAM file.
+
+After a call of Grep, Glob or an MCP tool, `hook claude` gets the reply (`PostToolUse`) and answers with
+the masked one (`replymask.py`), under `launch` too. It uses the masks of the shell's output
+(`sanitize.text_sanitizer`). For an error, Claude Code takes no answer of a hook: a hooks module
+(`data/mcp-errors.js`, a copy in `plugin/hooks/`) runs `hook claude` on it, in a plugin that `replymod.py` writes.
+`hook claude` and the fast hook refuse any other event; the `--failed` hook answers
 `PostToolUseFailure` only, and is silent for any other event.
 
 ## One gateway request

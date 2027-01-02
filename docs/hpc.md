@@ -30,7 +30,7 @@ sequenceDiagram
   S->>C: runs as you
   Note over C: Nothing confines the command on the cluster: keep to counts
   C-->>B: output
-  B-->>A: output, with protected paths masked (not bare names)
+  B-->>A: output, with protected paths and names masked
 ```
 
 ## One-time setup
@@ -201,7 +201,9 @@ resolves it once, opens it without following links, and sends what it reads as a
   pushed before you run git there;
 - the remote side cannot ask for anything: the stream goes one way;
 - `src` lands as `DEST/src`, `src/` and `src/.` land as its contents; the destination is a
-  folder. A login folder given as its contents (`sub/.ssh/`, `sub/.config/.`) is refused, since
+  folder. One file with a destination that ends in its own name (`copy results.tsv
+  cluster:/work/results.tsv`) is refused, since it would land in a new folder `results.tsv`: name the folder (`cluster:/work`).
+  A login folder given as its contents (`sub/.ssh/`, `sub/.config/.`) is refused, since
   its files would land without its name: push the files you need by name, or copy them into a
   folder with another name first. The rules above still apply to what you send that way: a file
   of the list (`.envrc`) is skipped at any depth, and one whose name starts with `.` is skipped
@@ -220,7 +222,8 @@ remote streams through the shared connection into phiward's own extractor, a fil
 installed package (`phiward/tar_extract.py`, run by path with phiward's Python), in the gateway
 profile. It writes only inside protected roots, reads no credential and has no network at all.
 Every pull sends everything named (no resume); files that exist in the protected folder are
-kept, never replaced. What the remote sends lands inside the protected
+kept, never replaced. The destination is a folder, but one file with a destination that ends in its own name (`copy cluster:/work/results.tsv
+~/data/patients/results.tsv`) lands under that name, unless a folder has it. Under another name (`count1.tsv`) it lands in a folder of that name. What the remote sends lands inside the protected
 folder: plain files and folders only; links and special files are skipped. A file or folder
 that cannot be made or written in full there (no permission, no space) fails the pull. A
 partly written file is removed, and the rest is still written. A stream that ends early (a
@@ -273,12 +276,39 @@ phiward run --remote cluster -- squeue -u yourname
   identifier patterns, names files and packs, plus every path under `[remote] roots`, in its
   absolute spellings (`//`, `/./`). A word with a `..` part is refused. After a remote root, the rest of the path up to a
   tab or the end of the line is masked, since a name may hold spaces: put counts before paths
-  (`wc`, `du` do). **Not covered:** a path relative to the remote folder (`../share/P1`), a
-  remote link to a protected folder, and bare names (below).
-- **Bare names are not masked.** phiward cannot list what is under a remote root, so a name
-  printed without its path (`ls /data/protected`, `find -printf %f`) passes unless a pack, a
-  pattern or a names file catches it. Do not list commands such as `ls` or `find` in
-  `[remote] commands` for protected folders.
+  (`wc`, `du` do).
+- <a id="remote-names"></a>**A name printed without its path is masked too**, as `<ENTRY>`: what
+  `ls /data/protected` prints, or a sample's name inside a job's name (`squeue`, `sacct`). For this
+  the broker lists the names of the files and folders under the host's `[remote] roots`, with
+  `find` over the same connection. It reads names only, never what a file holds. The names stay in
+  the broker's memory: they are in no file, and neither the agent nor the log gets them.
+  - The listing runs on the login node, for 45 seconds at most. The first remote run on a host
+    waits for it. A later run starts a new one beside it when the last is older than 10 minutes
+    (longer when the last one took more than 30 seconds).
+  - The upper four levels come first. When the listing is cut short, after 45 seconds or at
+    [`[sanitize] inventory_limit`](configuration.md#sanitize) names, each run says so: a name in a
+    deep folder may then be shown. A run says the same when a folder of `roots` is not there or cannot be
+    read: check its path.
+  - When the listing cannot start (the connection is down), the run is refused.
+  - `squeue` prints 8 characters of a job's name, and `sacct` 10. A word there of 8 characters or more that a
+    listed name starts with is masked as well. A shorter part (`align_Re` of `align_Reyes_Omar`) is not.
+  - **Not covered:** a file or folder made since the last listing, a name shorter than 4 characters
+    (6 when it is only digits), and what is in a folder you cannot list or behind a link that
+    leads out of the root.
+  - An everyday word that is also the name of a file or folder there is masked as well, as in local
+    output. So name the protected folder in `roots`, not a whole project with its code.
+- **A row of a table printed without its header line** (`tail cohort.tsv`, `grep`) is masked by its column too.
+  For this the broker first reads the first lines of the files that the command names, and with a `grep` those of the
+  files below its folders whose name holds `.csv`, `.tsv`, `.tab`, `.txt` or `.maf`, and then of those with no ending.
+  It reads 500 files and takes 10 seconds at most. When there are more, or it cannot read them, the run says so
+  ([what is not covered](configuration.md#rows-without-header)).
+  - **Not covered:** columns that a command picks without the header line, or prints with spaces between them
+    (`awk '{print $1, $4}'`), and a file that a shell command names from another folder
+    (`sh -c "cd /folder && tail c.csv"`, when `sh` is in `[remote] commands`). The names and dates in such rows are
+    shown, and the run does not say so. List the table in [`names_from`](configuration.md#own-table). Or give the
+    file's full path, and print whole rows.
+- **A sample's name in the header of a VCF or BAM file** is masked in the header's lines, and in what
+  `bcftools query -l` and `samtools samples` print ([configuration.md](configuration.md#sample-names)).
 - It uses the system `ssh` through the shared connection's socket with no ssh config
   (`-F /dev/null`: the socket is all it needs), or, with `use_shared_connection = false`, with
   `-F` your `[copy] ssh_config`. Either way with `BatchMode=yes`, no proxy or local command, no

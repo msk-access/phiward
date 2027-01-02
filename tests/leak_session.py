@@ -122,6 +122,17 @@ def _hook(tool: str, inp: Any, repo: str) -> Tuple[int, str]:
     return claude.main(io.StringIO(json.dumps(payload)), out, err), err.getvalue()
 
 
+def _reply(tool: str, text: str, repo: str) -> str:
+    """A tool's reply as Claude Code sends it: what the PostToolUse hook puts in its place."""
+    from phiward.adapters import claude
+    out = io.StringIO()
+    claude.main(io.StringIO(json.dumps({
+        "hook_event_name": "PostToolUse", "cwd": repo, "tool_name": tool, "tool_input": {},
+        "tool_response": {"content": text}, "session_id": "leak-test"})), out, io.StringIO())
+    said = json.loads(out.getvalue() or "{}").get("hookSpecificOutput", {})
+    return said.get("updatedToolOutput", {"content": text})["content"]
+
+
 def _grep(inp: Dict[str, Any]) -> str:
     rx = re.compile(inp["pattern"])
     lines = []
@@ -182,7 +193,7 @@ def replay(steps: List[Step], repo: str, data: str, env: Dict[str, str]) -> List
                 items.append(Item(s.n, "note", out.getvalue(), "sent", ()))
             elif s.kind == "prompt":
                 v = promptscan._claude_verdict(json.dumps({
-                    "hook_event_name": "UserPromptSubmit", "prompt": s.input, "cwd": repo}))
+                    "hook_event_name": "UserPromptSubmit", "prompt": s.input, "cwd": repo, "transcript_path": "/dev/null"}))
                 items.append(Item(s.n, "prompt", v.why if v.blocked else s.input,
                                   "block" if v.blocked else "sent", where, s.input))
             else:
@@ -193,7 +204,7 @@ def replay(steps: List[Step], repo: str, data: str, env: Dict[str, str]) -> List
                 if s.name == "Read":
                     text = open(s.input["file_path"], encoding="utf-8").read()
                 elif s.name == "Grep":
-                    text = _grep(s.input)
+                    text = _reply(s.name, _grep(s.input), repo)
                 elif s.name == "Glob":
                     import glob
                     text = "\n".join(sorted(glob.glob(os.path.join(
@@ -237,7 +248,8 @@ def launched(steps: List[List[Any]], extra: List[List[str]]) -> None:
     out: List[List[Any]] = []
     for n, kind, name, inp in steps:
         if kind == "prompt":
-            p = {"hook_event_name": "UserPromptSubmit", "prompt": inp, "cwd": os.getcwd()}
+            p = {"hook_event_name": "UserPromptSubmit", "prompt": inp, "cwd": os.getcwd(), "session_id": "leak-test",
+                 "transcript_path": "/dev/null"}
             r = subprocess.run(scan, input=json.dumps(p), capture_output=True, text=True)
             out.append([n, "prompt", json.loads(r.stdout)["reason"] if r.returncode == 2
                         else inp, "block" if r.returncode == 2 else "sent"])
@@ -313,10 +325,11 @@ def outcome(plant: Any, place: str, channel: str, features: FrozenSet[str]):
             return PRESENT  # a number in a column that is not an identifier column
         return ABSENT  # refused (hook, kernel) or masked (gateway, MCP), or blocked (prompt)
     if place == "prompt":
-        return ABSENT if kind == "identifier" else PRESENT  # entries, details, positions: sent
-    # the project: sent in Mode A (the hook decides by path; the note and doctor warn), and
-    # under launch when scan_allow allows the file (else the project scan refuses the start)
-    return PRESENT
+        return ABSENT if kind in ("identifier", "entry") else PRESENT  # details, positions: sent
+    # the project: an identifier is masked in a reply, and the file tools do not open a file that
+    # holds one (filecheck), unless scan_allow allows the file (as the launch leg does: else the
+    # project scan refuses the start). A position is no identifier: sent
+    return ABSENT if kind == "identifier" and "allowed" not in features else PRESENT
 
 
 def _forms(value: str, text: str) -> List[str]:

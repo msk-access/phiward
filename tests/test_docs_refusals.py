@@ -4,7 +4,8 @@ the docs and the messages stay in step. Backticks and line breaks are not compar
 import re
 from pathlib import Path
 
-from phiward import carryover, config, copying, doctor, fasthook, netproxy, session_note, wholetool
+from phiward import carryover, config, copying, doctor, fasthook, filecheck, netproxy, session_note, wholetool
+from phiward.guards import protected_paths
 
 PAGE = Path(__file__).resolve().parents[1] / "docs" / "refusals.md"
 
@@ -14,6 +15,11 @@ def _plain(text: str) -> str:
 
 
 MESSAGES = {
+    "hook, a file with an identifier": filecheck.NOT_OPENED.split(". ")[0],
+    "hook, a plain grep": filecheck.PIPE.split(". ")[1],
+    "hook, a stored conversation": protected_paths.STORED.split(". ")[0],
+    "hook, another session's temporary files": protected_paths.TEMP.split(". ")[0],
+    "hook, saved output with an identifier": filecheck.LESS.split(": ")[1],
     "launch, no protected paths": wholetool.NO_PATHS,
     "launch, a wrapper": wholetool.CLAUDE_STEP,
     "launch, `--` on Linux": wholetool.DASH_DASH,

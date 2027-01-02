@@ -127,7 +127,7 @@ def test_18_an_older_layout_is_moved_aside_and_never_trusted(tree):
 @needs_confine
 def test_17_5_a_link_cannot_be_accepted_and_show_names_it(tree):
     target = tree / "repo" / "myskills"
-    launch(tree, f"import os\nos.makedirs({str(target)!r})\nos.symlink({str(target)!r}, os.path.join({CFG}, 'skills'))")
+    launch(tree, f"import os\nos.makedirs({str(target)!r})\nos.symlink({str(target)!r}, os.path.join({CFG}, 'agents'))")
     _, out, _ = ag(tree, "carryover", "show", "--tool", "claude")
     assert "link" in out, out
     code, out, err = ag(tree, "carryover", "accept", out.split()[0], "--tool", "claude")
@@ -150,8 +150,8 @@ def test_17_6_a_locked_file_does_not_break_later_launches(tree):
 def test_17_7_a_deep_tree_does_not_break_the_end(tree):
     # 600 levels under a recursion limit of 300: a remover that recurses once per level fails, on
     # every Python version (macOS takes about 0.5 s for 600 levels and 15 s for 1500)
-    code, out, err = launch(tree, f"import os\nos.mkdir(os.path.join({CFG}, 'skills'))\n"
-                                  f"os.chdir(os.path.join({CFG}, 'skills'))\n"
+    code, out, err = launch(tree, f"import os\nos.mkdir(os.path.join({CFG}, 'agents'))\n"
+                                  f"os.chdir(os.path.join({CFG}, 'agents'))\n"
                                   "for i in range(600):\n    os.mkdir('d')\n    os.chdir('d')\nprint('MADE')",
                             recursion_limit=300)
     # the end of this session removes the tree, not only the next start

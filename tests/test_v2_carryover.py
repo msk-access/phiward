@@ -75,6 +75,22 @@ def sees(tree, rel, extra=()):
     return line[0][5:]
 
 
+@needs_confine
+def test_each_session_has_the_plugin_that_masks_errors_and_reports_no_change_of_it(tree):
+    """phiward's own file among the tool's skills: there with and without skills of the operator's."""
+    rel = "skills/phiward-errors/hooks/mcp-errors.js"
+    assert "entry.py" in sees(tree, rel)
+    skill = tree / "skills"
+    (skill / "mine").mkdir(parents=True)
+    (skill / "mine" / "SKILL.md").write_text("made-up")
+    assert ag(tree, "carryover", "add", str(skill), "--tool", "claude")[0] == 0
+    assert "made-up" in sees(tree, "skills/mine/SKILL.md") and "entry.py" in sees(tree, rel)
+    _, out, err = launch(tree, "pass")
+    assert "quarantine" not in out + err
+    _, out, err = launch(tree, f"import os\nopen(os.path.join({CFG}, {rel!r}), 'a').write('// changed')")
+    assert rel + " (changed)" in out + err, err
+
+
 # --- instructions: quarantined, never carried over ------------------------------------------------
 
 @needs_confine
@@ -545,7 +561,7 @@ def test_large_settings_hold_in_each_session_and_launch_never_rewrites_them(tree
     for _ in range(2):
         code, out, err = launch(tree, f"import os\ns = open(os.path.join({CFG}, 'settings.json')).read()\n"
                                       "print('SEES', 'FAKE-rule' in s, s.count('--launched\"'))")
-        assert "SEES True 2" in out, out + err  # the rule, and launch's two entries once each
+        assert "SEES True 3" in out, out + err  # the rule, and launch's three entries once each
     assert (store_dir(tree) / "trusted" / "settings.json").read_bytes() == mine.read_bytes()
 
 

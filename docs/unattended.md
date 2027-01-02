@@ -82,7 +82,8 @@ Run it in your own terminal (it prints every protected path, so it refuses witho
 the file next to your user config: that folder is protected from agent writes (with
 `PHIWARD_CONFIG` somewhere else, beside that file). Pass it as the `settings` option (Python
 `ClaudeAgentOptions(settings=...)`, TypeScript `options.settings`). Write it again after you
-change your phiward config.
+change your phiward config. An error that an MCP server gives back is not masked in such an app
+([threat-model.md](threat-model.md#known-shell-output)).
 
 **2. A PreToolUse callback.** It runs phiward's own hook on each tool call, so the decision is
 the same as in a Claude Code session. It judges the shell as not sandboxed (the hook is

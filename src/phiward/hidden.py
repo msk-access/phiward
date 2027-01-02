@@ -60,9 +60,15 @@ CREDENTIALS = (".ssh", ".aws", ".kube", ".config/gh", ".netrc", ".gnupg", ".dock
                ".config/Code", ".config/Slack")
 
 # what a Claude Code session itself needs from its own folder (memory, plans, skills, saved tool
-# output): in a session that is not launched (Mode A) only its login files are hidden, not the
-# whole folder
+# output): in a session that is not launched (Mode A) only its login files and the conversations
+# kept there (STORES) are hidden, not the whole folder
 OWN_CONFIG = (".claude", ".claude.json")
+
+# what Claude Code keeps of the conversations of every project, as plain text: transcripts, saved
+# tool output and memory (`projects`, a folder for each project), typed prompts, pasted text, copies
+# of changed files, reports. A session's file tools open its own part of `projects` (`own_folders`)
+STORES = ("projects", "history.jsonl", "paste-cache", "file-history", "usage-data", "image-cache",
+          "feedback-bundles")
 
 def credentials(env: Dict[str, str], cfg: Optional[config.Config] = None,
                 write_to: bool = True, own_config: bool = True,
@@ -73,7 +79,7 @@ def credentials(env: Dict[str, str], cfg: Optional[config.Config] = None,
     Claude Code's own folder is `$CLAUDE_CONFIG_DIR` when that is set, else `~/.claude`, and
     each folder in phiward's record of them (`recorded`): hidden whole, or only its login files
     when it is the home folder or above it. `own_config=False` (Mode A): of Claude Code's own
-    folder, only its login files; of each recorded folder, only its sign-in token file (a
+    folder, only its login files and `STORES`; of each recorded folder, only its sign-in token file (a
     temporary or a job's profile that signs in by a variable has none, so no session is refused
     for it); none when the record cannot be read (the hook refuses then, before any guard).
     Under each home folder (`pathid.homes`): `HOME`, and the account's own when `HOME` is another
@@ -115,9 +121,9 @@ def credentials(env: Dict[str, str], cfg: Optional[config.Config] = None,
 
 
 def profile_logins(env: Dict[str, str]) -> List[str]:
-    """The login files of every Claude Code profile phiward knows (~/.claude and each recorded
-    folder; none recorded when the record cannot be read): `install` writes the same wiring into
-    each profile's settings, so each profile's own session finds its own login files denied."""
+    """The login files and `STORES` of every Claude Code profile phiward knows (~/.claude and each
+    recorded folder; none recorded when the record cannot be read): `install` writes the same wiring
+    into each profile's settings, so each profile's own session finds its own login files denied."""
     home = pathid.home(env)
     try:
         confs = [os.path.join(home, ".claude")] + recorded(env)
@@ -135,10 +141,106 @@ def account_claude(env: Dict[str, str]) -> List[str]:
 
 
 def _logins(conf: str, home: str) -> List[str]:
-    """The login files of a Claude Code config folder, and the copies Claude Code keeps."""
+    """The login files of a Claude Code config folder, the copies Claude Code keeps, and its
+    `STORES` (without `projects` when it is the home folder or above it: `~/projects` is a common
+    place for code)."""
     return [os.path.join(conf, ".credentials.json"), os.path.join(conf, ".claude.json"),
             os.path.join(home, ".claude.json"), os.path.join(conf, "backups"),
-            os.path.join(home, ".claude.json.backup"), os.path.join(conf, ".claude.json.backup")]
+            os.path.join(home, ".claude.json.backup"), os.path.join(conf, ".claude.json.backup")
+            ] + [os.path.join(conf, n) for n in STORES if n != "projects" or _whole(conf, home)]
+
+
+def stores(env: Optional[Dict[str, str]] = None) -> List[str]:
+    """The `STORES` of every Claude Code profile phiward knows, this session's first. The hook refuses
+    them all; the confinement check asks only for this session's (`credentials`), so a profile that is
+    new since the last `install` stops no other profile's shell."""
+    env = dict(os.environ) if env is None else env
+    home = pathid.home(env)
+    conf = pathid.claude_config_dir(env) or os.path.join(home, ".claude")
+    return [p for p in dict.fromkeys(_logins(conf, home) + profile_logins(env))
+            if os.path.basename(p) in STORES]
+
+
+def for_rules(hidden_paths: List[str]) -> List[str]:
+    """`hidden_paths` for Claude Code's Read and Edit deny rules: without the `projects` folders,
+    where the file tools open the session's own memory and saved output (the hook refuses the rest)."""
+    folders = [p for p in stores() if os.path.basename(p) == "projects"]
+    return [p for p in hidden_paths if p not in folders]
+
+
+def own_folder(project: str, conf: str) -> str:
+    """Where Claude Code, with the config folder `conf`, keeps the conversations of `project`."""
+    return os.path.join(conf, "projects", re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(project)))
+
+
+def main_work_trees(project: str) -> List[str]:
+    """`project`, and the folder that names the memory its work trees share: the main work tree of the
+    nearest repository, or a bare repository itself (measured with Claude Code 2.1.327). A `.git` file
+    counts only as git counts it, since a session can write one."""
+    from phiward import claude_settings
+    top = os.path.realpath(project)
+    for dot in config.enclosing_git_dirs(project):
+        if not os.path.isdir(dot) or claude_settings._is_repository(dot):
+            return list(dict.fromkeys([top, claude_settings._repo_root(dot, pathid.home(), bare=True) or top]))
+    return [top]
+
+
+def own_folders(project: str, transcript: str = "") -> "re.Pattern[str]":
+    """Finds a path in this session's own part of `projects`: the folder of its transcript (else the
+    project's), the folder beside it for connector downloads (`<name>.<hash>`), and its memory. A path
+    in a text with a `..` after it is not found: it may lead out. Nor is one with a wildcard right after
+    the name: `<own>*` also names `<own>-2`."""
+    conf = pathid.claude_config_dir() or os.path.join(pathid.home(), ".claude")
+    folder = os.path.join(conf, "projects")
+    mine = own_folder(project, conf)
+    at = os.path.dirname(transcript)
+    if transcript and os.path.realpath(os.path.dirname(at)) == os.path.realpath(folder):
+        mine = at
+    names = [re.escape(os.path.basename(mine)) + r"(?:\.[A-Za-z0-9]+)?"]
+    names += [re.escape(os.path.basename(own_folder(t, conf))) + "/memory" for t in main_work_trees(project)]
+    places = "|".join(re.escape(p) for p in dict.fromkeys((folder, os.path.realpath(folder))))
+    return re.compile(rf"(?:{places})/(?:{'|'.join(names)})(?![\w*?\[{{-]|[@!+]\(|\.\w)(?![^\n]*/\.\.(?:\W|$))")
+
+
+def temp_roots(env: Optional[Dict[str, str]] = None) -> List[str]:
+    """Claude Code's temp folders, there or not: `claude-<uid>` in `$CLAUDE_CODE_TMPDIR`, else in `/tmp` (on
+    Linux in `$TMPDIR` when that is set). A program Claude Code starts may have that folder as `TMPDIR`. As
+    written (`/tmp/...`): a text names them so, and `paths.ProtectedSet` adds where a link leads."""
+    env = dict(os.environ) if env is None else env
+    name = f"claude-{os.getuid()}"
+    bases = [os.path.normpath(b) for b in (env.get("CLAUDE_CODE_TMPDIR", ""), env.get("TMPDIR", ""), "/tmp") if b.startswith("/")]
+    found = [b if os.path.basename(b) == name else os.path.join(b, name) for b in bases]
+    return list({os.path.realpath(p): p for p in found}.values())
+
+
+def others_temp(project: str, transcript: str = "", scratchpad: str = "") -> List[str]:
+    """What is there now, in Claude Code's temp folders, of other projects and sessions. A project's folder
+    (`<name>/<session>/`: output of background commands, scratch files) has the name it has in `projects`;
+    the desktop app's scratch folders (`s/<number>/`) name no project; `bash-edit-diff` holds copies of the
+    files that commands changed. A session keeps the folder it started in when it moves to another project,
+    and works in a project that lies in one of these."""
+    own = (os.path.basename(own_folder(project, "")), os.path.basename(os.path.dirname(transcript)))
+    session = (os.path.splitext(os.path.basename(transcript))[0], os.path.basename(os.path.dirname(scratchpad)))
+
+    def entries(folder: str) -> List[str]:
+        try:
+            return [os.path.join(folder, n) for n in os.listdir(folder)]
+        except OSError:
+            return []
+    out: List[str] = []
+    for root in temp_roots():
+        here, real = os.path.realpath(project), os.path.realpath(root)
+        if pathid.inside(here, real):  # the project lies in it: spelled as `root` is
+            here = root + here[len(real):]
+        for at in entries(root):
+            name = os.path.basename(at)
+            if name == "bash-edit-diff":
+                out.append(at)
+            elif name == "s" or name.startswith("-") and name not in own:
+                inside = entries(at)
+                others = [p for p in inside if os.path.basename(p) not in session and not pathid.inside(here, p)]
+                out += others if name == "s" or others != inside else [at]
+    return out
 
 
 def _whole(conf: str, home: str) -> str:

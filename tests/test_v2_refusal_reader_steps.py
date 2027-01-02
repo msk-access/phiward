@@ -87,7 +87,7 @@ def test_the_git_hook_names_the_operators_doctor_step(tree, broken):
 
 def test_the_prompt_scan_names_the_operators_doctor_step(tree, broken):
     payload = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "hello",
-                          "cwd": str(tree / "repo")})
+                          "cwd": str(tree / "repo"), "transcript_path": "/dev/null"})
     r = _cli(["prompt-scan", "claude"], tree / "repo", stdin=payload, env=broken)
     assert "not sent" in r.stdout + r.stderr and STEP in r.stdout + r.stderr, r
 
@@ -95,11 +95,11 @@ def test_the_prompt_scan_names_the_operators_doctor_step(tree, broken):
 # --- the hook itself cannot run: the operator's step ---------------------------------------------
 
 def test_a_wrong_event_names_the_operators_step(tree, monkeypatch):
-    code, err = _hook(_payload(tree, "Bash", {"command": "ls"}, event="PostToolUse"))
+    code, err = _hook(_payload(tree, "Bash", {"command": "ls"}, event="Stop"))
     assert code == 2 and OPERATOR in err and "ask the operator" in err, err
     from phiward import fasthook
     monkeypatch.setattr(sys, "stdin", io.StringIO(_payload(tree, "Bash", {"command": "ls"},
-                                                           event="PostToolUse")))
+                                                           event="Stop")))
     err = io.StringIO()
     monkeypatch.setattr(sys, "stderr", err)
     assert fasthook.main() == 2

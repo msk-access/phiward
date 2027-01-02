@@ -663,13 +663,15 @@ none, `setup` offers to tie them to the first one.
 
    ```
    ~/.claude/settings.json
-   + 3 hooks (PreToolUse, SessionStart, UserPromptSubmit)
+   + 4 hooks (PostToolUse, PreToolUse, SessionStart, UserPromptSubmit)
    + 14 deny rules
    + 22 sandbox paths (denyRead, denyWrite, allowWrite)
    ~ sandbox: enabled on, failIfUnavailable on, allowUnsandboxedCommands off
-   ~ env: CLAUDE_CODE_SHELL set, CLAUDE_CODE_DISABLE_FILE_MENTIONS set
+   ~ includeGitInstructions off: Claude Code sends no git status at the start
+   ~ respondToBashCommands off: after a `!` command of yours, Claude waits for your prompt
+   ~ env: CLAUDE_CODE_SHELL set, CLAUDE_CODE_DISABLE_FILE_MENTIONS set, CLAUDE_CODE_SHELL_PREFIX set
    ! env.CLAUDE_CODE_SHELL was 'zsh'; it becomes '/bin/bash' (the hook reads commands as bash)
-   It also writes the file for `claude --settings` and phiward's state folders.
+   It also writes the file for `claude --settings`, phiward's state folders, and a small plugin that masks the errors of MCP servers (skills/phiward-errors).
    Write these changes? (? shows the full diff) [y/N]
    ```
 
@@ -759,7 +761,7 @@ Notes:
   gives `--yes`, before your config exists. After that, do not give `--yes` to an agent: read
   the diff yourself.
 
-The block has five parts.
+The block has six parts.
 
 1. One `PreToolUse` hook entry with the matcher `*` (every tool). It sets `"onFailure": "block"`: without it, Claude
    Code lets a tool call go on when the hook fails. The hook runs from files in phiward's
@@ -789,15 +791,22 @@ The block has five parts.
    on the rules (the gateway is the intended route). It names no protected path.
 3. A `UserPromptSubmit` hook (`phiward prompt-scan claude`, `"onFailure": "block"`, the same
    command form as the first). It checks each prompt before Claude Code sends it. A prompt
-   that the sanitizer would change is not sent: a match of the user config's packs or
-   `[sanitize] patterns`, or a path below a protected root. The message names the kind, never
-   the value. What it does not see: [threat-model.md](threat-model.md#known-prompt-scan).
-4. `permissions.deny`: `Read(...)` and `Edit(...)` rules for every protected root and every entry
-   of the hidden list (credentials, tickets, histories), and `Edit(...)` rules for phiward's own
+   that holds an identifier is not sent: a match of the built-in `clinical` rules, of the
+   user config's packs or `[sanitize]` keys, or the name of a protected file that may be an ID. The message names the kind, never
+   the value. It also reads the commands that you typed (`!...`, `/...`), in the session's transcript
+   ([daily-use.md](daily-use.md#a-command-that-you-type-with-an-identifier-in-it)). What it does not see:
+   [threat-model.md](threat-model.md#known-prompt-scan).
+4. A `PostToolUse` hook (the first hook's command) for the Grep, Glob and MCP tools. It masks identifiers in
+   what they give back ([configuration.md](configuration.md#what-shell-commands-print)). No hook of a settings file can
+   change an error of these tools. So `--write` also puts a small plugin beside the settings file,
+   `skills/phiward-errors`, which runs the same command on errors.
+5. `permissions.deny`: `Read(...)` and `Edit(...)` rules for every protected root and every entry
+   of the hidden list (credentials, tickets, histories) but `~/.claude/projects`, where the file tools
+   open the project's own part and the hook refuses the rest; and `Edit(...)` rules for phiward's own
    files and folders (`~/.phiward`, `~/claude-env`) and for Claude Code's own install
    (`~/.local/share/claude`, `~/.local/bin/claude`). They are a second check on the file tools,
    inside Claude Code.
-5. The sandbox block (shortened here; the real one also lists the hidden list):
+6. The sandbox block (shortened here; the real one also lists the hidden list):
 
 ```json
 {
@@ -850,13 +859,13 @@ cannot tell whether a session was started with it, and the hook does not rely on
 checking the user and project settings itself.
 
 **After an upgrade, run `(cd ~ && phiward install claude --user --write)` again.** A new phiward can add
-guard files; until the sandbox's `denyWrite` covers them, the shell does not count as confined
+guard files and hidden paths; until the sandbox's lists cover them, the shell does not count as confined
 and the hook refuses shell commands (`doctor` says so).
 
 **The shell is pinned to bash.** `install --user` sets `env.CLAUDE_CODE_SHELL` to `/bin/bash`:
 the hook reads commands as bash does. A project's settings that
-set `CLAUDE_CODE_SHELL` or `CLAUDE_CODE_SHELL_PREFIX` make the hook refuse every call (a
-project's value wins over yours in Claude Code). So does a project's `CLAUDE_ENV_FILE`: Claude
+set `CLAUDE_CODE_SHELL` or `CLAUDE_CODE_SHELL_PREFIX` (to another file than phiward's) make the
+hook refuse every call (a project's value wins over yours in Claude Code). So does a project's `CLAUDE_ENV_FILE`: Claude
 Code runs the file it names as shell code before every command. Put those variables in the
 project's `env` directly, or in a SessionStart hook in your user settings.
 
@@ -870,12 +879,31 @@ them with one more tool call. Claude Code ignores the setting in a project's set
 do not know it). `doctor` reports a missing or different value, and a Claude Code older than
 v2.1.299. It does not cover what an IDE adds to the prompt (the open file and the selection): set
 `claudeCode.attachSelection` and `claudeCode.attachOpenFile` to false in the VS Code settings
-when protected files are open in the editor; `doctor` cannot see them. A session started by the
+when protected files are open in the editor. `doctor` warns when VS Code or Cursor on this computer has Claude Code's
+extension and these are not off; it does not see the settings of a remote window or of JetBrains. A session started by the
 Desktop app or a runner whose own environment sets the variable takes that value instead.
+
+**No git status at the start.** By default Claude Code sends the names of changed files and the
+last commit subjects to the model when a session starts, before any hook can check them. `install`
+(also `--project`, and in the `--settings` file) sets `includeGitInstructions` to false, and
+`launch` does the same. The cost: the agent does not know the branch or the changes until it runs
+`git status` itself, and Claude Code's built-in instructions for commits and pull requests are
+gone; put your own in `CLAUDE.md`. A project's settings can turn it on again: `doctor` then warns.
+
+<a id="no-answer-to-a-typed-command"></a>**Claude does not answer a `!` command by itself.** By default Claude Code makes a request as soon
+as a `!` command that you type ends, with your instruction files in it, and no hook sees that request: also when phiward holds
+your prompts because of an identifier in one of these files. `install` (also `--project`, and in the `--settings` file) sets
+`respondToBashCommands` to false. The cost: the output waits, and goes with your next prompt. A project's settings can turn it on
+again: `doctor` then warns, and a session started with the `--settings` file ignores it. `launch` sets it too.
+
+**What shell commands print is masked.** `install` sets `env.CLAUDE_CODE_SHELL_PREFIX` to a small file
+of phiward's, which masks identifiers in the output of each command
+([configuration.md](configuration.md#what-shell-commands-print)). A project's settings may name that
+file only.
 
 An older phiward offered `--shell-prefix`, which ran every shell command through its own kernel
 profile. It is gone: Claude Code's sandbox confines the shell. If you used it, run
-`(cd ~ && phiward install claude --user --write)` again; it removes the prefix setting (`doctor` warns
+`(cd ~ && phiward install claude --user --write)` again; it replaces the setting (`doctor` warns
 while it is there, because every shell command would fail).
 
 **`--block-outside-reads`** (optional, `--user`): sets
@@ -884,7 +912,9 @@ Glob refuse paths outside the working folders, in every permission mode) and
 `permissions.denyInsteadOfPrompting` (2.1.319 or newer: a call that would wait on a prompt is
 refused). Each is written only when `claude --version` is new enough. They are defence in depth
 around the project, not a protected-path rule: phiward's own checks are the same with or
-without them. `doctor` shows which are on.
+without them. `doctor` shows which are on. The first one also hides your home folder from shell
+commands, so `install` keeps phiward's own files readable for them (`sandbox.filesystem.allowRead`): do
+not set it by hand, or every shell command fails.
 
 **Bash stops asking.** With the sandbox on, Claude Code runs sandboxed Bash commands without a
 permission prompt (its `sandbox.autoAllowBashIfSandboxed`, true by default): the sandbox takes
@@ -900,7 +930,8 @@ The shell counts as confined only when all of these hold:
   by its own matcher which calls run outside the sandbox. A command that names protected data,
   or that builds a path the guard cannot see (`$(...)`, a variable it does not know), is
   refused, and the refusal names the file that holds the entry; the rest run. `ls`, `pytest`
-  and `git status` pass. `phiward doctor` says so;
+  and `git status` pass. `phiward doctor` says so. A command that submits a cluster job
+  (`sbatch`, `srun`, `qsub`, ...) is refused too: [submit it yourself](refusals.md#cluster-jobs);
 - `network.allowAllUnixSockets` is not true, and `network.allowUnixSockets` is empty (a socket
   such as Docker's reaches a process outside the sandbox);
 - no other project settings file that Claude Code may read turns part of the sandbox off;
@@ -1132,7 +1163,8 @@ This writes `pre-commit` and `pre-push` hooks in the current repository (it refu
 hook that is not its own, unless you add `--force`).
 
 - `pre-commit` refuses a staged file inside a protected path, and an added line or file name
-  that holds an identifier.
+  that holds an identifier of your packs or `[sanitize] patterns` (not of the built-in `clinical`
+  rules: source code is full of e-mail addresses).
 - `pre-push` refuses a push to a protected branch. It does nothing until you list branches in
   `[git] protected_branches` (by hand; `setup` does not ask).
 
@@ -1199,7 +1231,10 @@ and aliases, write `phiward`.
    Do this for each Claude Code config folder that you use: `~/.claude`, the one that
    `CLAUDE_CONFIG_DIR` names, and any other. `install` also wrote to each one it had recorded, and
    the backup, if there is one, is beside each `settings.json`. A hook left in one refuses every
-   tool call there once phiward is gone.
+   tool call there once phiward is gone, and with `env.CLAUDE_CODE_SHELL_PREFIX` left in one, every
+   shell command fails. With `includeGitInstructions: false` left in one, Claude Code sends no git
+   status when a session starts, and with `respondToBashCommands: false` Claude does not answer a `!` command. Delete the folder `skills/phiward-errors` beside each `settings.json` too: left
+   there, it hides the text of each error that an MCP server gives back.
 3. Stop the broker. If it runs as a login service: `launchctl bootout gui/$(id -u)
    ~/Library/LaunchAgents/org.phiward.broker.plist` and remove that file (macOS), or
    `systemctl --user disable --now phiward-broker.service` and remove the unit (Linux).
@@ -1207,8 +1242,8 @@ and aliases, write `phiward`.
    hooks (`pre-commit` and `pre-push` in the folder that `git rev-parse --git-path hooks` prints;
    while they are there without phiward, they refuse every commit and push). Delete only a file
    that holds the line `# phiward managed hook`: another one is your own. Remove also the
-   phiward section of `AGENTS.md`, and the phiward entries of `.claude/settings.json` and
-   `.claude/settings.local.json`.
+   phiward section of `AGENTS.md`, the phiward entries of `.claude/settings.json` and
+   `.claude/settings.local.json`, and the folder `.claude/skills/phiward-errors`.
 5. Uninstall: `uv tool uninstall phiward` (or `pipx uninstall phiward`), and the plugin if you
    added it (`/plugin uninstall phiward`).
 6. Remove `~/.config/phiward`, `~/.phiward`, `~/.cache/phiward`, `~/.phiward-spool` and the

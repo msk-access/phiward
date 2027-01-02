@@ -319,6 +319,41 @@ def test_a_pull_lands_in_a_protected_root_through_a_confined_tar(tree, hpc):
     assert (tree / "phi" / "pulled" / "res" / "summary.tsv").read_text() == "count\t3\n"
 
 
+@needs_confine
+@pytest.mark.parametrize("dst,lands", [("new/res", "new/res"), ("new/res/", "new/res/res"), ("new/other", "new/other/res"), ("there/res", "there/res/res")])
+def test_a_pulled_file_lands_under_its_own_name(tree, hpc, dst, lands):
+    """`copy HOST:/x/results.tsv ROOT/results.tsv` made a folder `results.tsv` with the file in it."""
+    import shutil
+    fake_visible(tree)
+    shutil.rmtree(tree / "pub" / "outbox" / "res")
+    (tree / "pub" / "outbox" / "res").write_text("count\t3\n")
+    (tree / "phi" / "there" / "res").mkdir(parents=True)
+    fake = tree / "pub" / "fake-ssh"  # else a Mac's tar sends a `._res` first
+    fake.write_text(fake.read_text().replace("exec tar", "export COPYFILE_DISABLE=1; exec tar"))
+    out = io.StringIO()
+    for _ in "ab":  # a second copy keeps the file
+        code = copying.execute(["hpc-test:/work/me/res", f"{tree}/phi/{dst}"], str(tree / "repo"), dict(os.environ), out)
+        assert code == 0 and (tree / "phi" / lands).read_text() == "count\t3\n", out.getvalue()
+
+
+def test_a_push_to_the_files_own_name_says_what_to_write(tree, hpc, monkeypatch):
+    """A push puts what it sends in a folder. `copy README.md HOST:/x/README.md` made a folder `README.md`."""
+    monkeypatch.setattr(run, "run_confined", lambda *a, **k: pytest.fail("a push started"))
+    code, out = push(tree, "README.md", "hpc-test:/work/me/proj/README.md")
+    assert code == 2 and "DST without its last part" in out, out
+
+
+@needs_confine
+@pytest.mark.parametrize("args", [["README.md", "proj/README.md/"], ["README.md", "proj/README.md/."], ["README.md", "proj"], ["src", "proj/src"],
+                                  ["README.md", "src", "proj/src"]])
+def test_a_push_lands_in_the_folder_it_names(tree, hpc, monkeypatch, args):
+    fake_visible(tree)
+    seen, real = [], remote.receive_script
+    monkeypatch.setattr(remote, "receive_script", lambda p: seen.append(p) or real(p))
+    code, out = push(tree, *args[:-1], "hpc-test:/work/me/" + args[-1])
+    assert code == 0 and [os.path.normpath(p) for p in seen] == [os.path.normpath(f"/work/me/{args[-1]}")], (out, seen)
+
+
 def test_copy_output_masks_remote_roots(tree, hpc):
     from phiward import config
     from phiward.sanitize import Sanitizer

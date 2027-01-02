@@ -2,9 +2,10 @@
 
 Under `launch` the kernel decides about every file the tool touches, so the hook only has to
 turn an attempt at a protected path into a helpful refusal (use the gateway) before the tool
-wastes a turn on a kernel error. It loads only `json`, `os` and the gateway's command parser
+wastes a turn on a kernel error. For that it loads only `json`, `os` and the gateway's command parser
 (to allow a whole `phiward run|copy` call): the protected paths come from
-`PHIWARD_HOOK_ROOTS`, which `launch` sets in the tool's environment. Allow is
+`PHIWARD_HOOK_ROOTS`, which `launch` sets in the tool's environment. Then `filecheck` looks for an
+identifier in a file that a tool is about to open, and `replymask` in what a call gave back. Allow is
 silence; deny is exit 2 with one short line. A payload it cannot read is allowed: the kernel is
 the boundary here, and this layer must never stop work by mistake.
 """
@@ -67,6 +68,9 @@ def main() -> int:
         return 0
     if not isinstance(payload, dict):
         return 0
+    if payload.get("hook_event_name") == "PostToolUse":
+        from phiward import replymask
+        return replymask.answer(payload, sys.stdout)
     if payload.get("hook_event_name", "PreToolUse") != "PreToolUse":
         # the words of core.REWIRE_STEP (this file loads no phiward code)
         sys.stderr.write("phiward: this hook is a PreToolUse hook; this event is refused: ask "
@@ -98,6 +102,16 @@ def main() -> int:
         if _protected(s, keys, cwd, fold):
             sys.stderr.write(REASON + "\n")
             return 2
+    # a project file that holds an identifier: no kernel rule keeps it from being sent
+    from phiward import filecheck
+    why = filecheck.refusal(payload)
+    what, said = ("", "") if why else filecheck.picture(payload)
+    if why or what == "block":
+        sys.stderr.write((why or said) + "\n")
+        return 2
+    if what:
+        sys.stdout.write(json.dumps({"systemMessage": said} if what == "warn" else {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": said}}) + "\n")
     return 0
 
 

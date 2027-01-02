@@ -43,7 +43,7 @@ def _timed(t, n):
     return time.perf_counter() - start
 
 
-def test_many_paths_in_one_call_stay_fast(t):
+def test_many_paths_in_one_call_stay_fast(t, monkeypatch):
     # the cost grows with the number of paths, not faster: 10 times the paths may take at most
     # 25 times as long (a cost that grows with the square would take about 100 times). Measured
     # against a smaller call in the same run, so a busy machine slows both; and well under the
@@ -53,6 +53,13 @@ def test_many_paths_in_one_call_stay_fast(t):
     took = _timed(t, 2000)
     assert took < max(25 * small, 0.5), f"{took:.2f}s for 2000 paths, {small:.3f}s for 200"
     assert took < 8.0, f"{took:.2f}s"
+    # counted, so a busy machine changes nothing: for each path, its folder is walked from `/`
+    # twice at most (a check that walks it again for every path made it four times)
+    opened, real = [], os.open
+    monkeypatch.setattr(os, "open", lambda *a, **k: (opened.append(1), real(*a, **k))[1])
+    _timed(t, 2000)
+    walk = len((t / "repo").resolve().parts) + 1
+    assert len(opened) < 3 * walk * 2000, f"{len(opened) / walk / 2000:.1f} walks for each path"
 
 
 @pytest.mark.parametrize("url", [

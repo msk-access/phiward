@@ -18,6 +18,12 @@ them through the gateway: for example "count the reads per sample in the protect
 1. The broker runs outside the agent: in a terminal of its own (`phiward broker`), or as a login
    service (`(cd ~ && phiward broker --service --write)`, once).
 2. `phiward doctor` in the project's top folder shows no PROBLEM or WARNING line.
+3. No protected data is in a temp folder. **Warning:** R, Python and other tools that you run yourself leave files there
+   (R's `RtmpXXXX`), and a session can read them: on a Mac in both modes, on Linux in Mode A
+   ([limit L4](threat-model.md#l4)). phiward masks them only as it masks a project file: a bare name, date or MRN with
+   no header or label stays readable. To keep such files apart, make a folder below a protected root and set `TMPDIR` to
+   it in the terminal where you run those tools (`export TMPDIR=~/data/patients/tmp`), not in the agent's terminal. R and
+   Python use it; the `mktemp` command of macOS does not.
 
 ## Work with protected data: `phiward run`
 
@@ -75,7 +81,7 @@ Options (before `--`):
 |---|---|
 | `--write-to DIR` | Also allow writes into DIR. DIR must resolve to a `[broker] write_to` folder of the user config, or a folder inside one. |
 | `--net` | Allow the network. Needs `[broker] net = true` in the user config. |
-| `--names-from FILE` | Also mask the names in FILE, an index file: tab-separated fields, where each field with a `/` is a path whose parts are masked (see [configuration.md](configuration.md#sanitize)). Not a link, and inside a protected path. |
+| `--names-from FILE` | Also mask the names in FILE: a list of people or IDs, or an index file, where each tab-separated field with a `/` is a path whose parts are masked (see [configuration.md](configuration.md#sanitize)). Not a link, and inside a protected path. |
 | `--table` | Read CSV/TSV output by column: cells under an identifier header are masked whole (`<IDCOL>`), numbers in other columns are kept; other lines are masked as text. Only when the operator set `[sanitize] table = true`. |
 
 Nothing asks the operator for a grant. A grant that is not in the user config is refused. The
@@ -120,7 +126,9 @@ listed, because it runs any code. To use a script that the agent writes:
    made-up data.
 2. You read it. It must print only aggregates (counts, summaries, tables), never records,
    sample names or identifiers. **Your reading is what keeps raw records out of the output**:
-   the sanitizer masks names and identifiers, not other content.
+   the sanitizer masks names and identifiers, not other content. Check small counts too: a count
+   of 7 or fewer is hidden, and the others are rounded ([Small counts](#small-counts)). phiward
+   does not check that.
 3. Add a shebang as its first line (for example `#!/usr/bin/env python3`), and make it
    executable: `chmod +x summarize.py`.
 4. Move it into your scripts folder, for example `mv summarize.py ~/pipelines/bin/`. The agent
@@ -149,7 +157,8 @@ delete it yourself first.
 phiward copy ~/data/patients/run1 ~/data/patients/run1-copy
 ```
 
-`copy SRC... DST` copies without printing names. The destination must be inside a protected path of
+`copy SRC... DST` copies without printing names. One file copied from a cluster lands under its name when DST ends in it (`copy
+cluster:/work/results.tsv ~/data/patients/results.tsv`); in a copy to a cluster, DST is always a folder. The destination must be inside a protected path of
 the user config, or under a `[copy] remotes` entry. Each local path is made absolute once, and every
 check and the copy itself use that path. One with a `..` part, or one that starts with `~` (quoted,
 so the shell left it), is refused: give the full path. A local copy first makes the destination
@@ -357,10 +366,11 @@ headers, stays in the terminal's scrollback. What the codes do not hide is in
 ## Check a command: `phiward check`
 
 ```bash
-phiward check -- cat ~/data/patients/file.txt
+phiward check -- git clean -n
 ```
 
-`check` prints the hook's decision for a shell command in the current folder (`allow`, `ask` or
+`check` runs nothing, so the agent may name a protected path in it too. It need not: a command on protected data goes straight
+to `phiward run`. `check` prints the hook's decision for a shell command in the current folder (`allow`, `ask` or
 `deny`) and the reason. The exit code is 0, 1 or 2. `--cwd DIR` before `--` checks from another
 folder. `check` answers as if the command ran in Claude Code's sandbox. Where the shell is not
 confined, the hook refuses every command but a whole gateway call, whatever `check` says. It joins its words with spaces, so quoting in the command is lost.
@@ -410,15 +420,86 @@ whole command, or `phiward copy`. Once a config exists, it also refuses `phiward
 
 ### A prompt that was not sent
 
-Before Claude Code sends a prompt, phiward checks it. A prompt that holds an identifier of
-your packs or `[sanitize] patterns`, or a path below a protected root, is not sent:
-`phiward: this prompt was not sent: it holds <SAMPLEID> (masked by your packs or [sanitize]
-patterns). ...`. The message names the kind, never the value, and the prompt does not reach
+Before Claude Code sends a prompt, phiward checks it. A prompt that holds an identifier the
+built-in rules know (a labelled MRN, name or date, a phone number, an e-mail address), one of your
+packs or `[sanitize] patterns`, or the name of a protected file that may be an ID, is not sent:
+`phiward: this prompt was not sent: it holds <SAMPLEID> (masked by the built-in rules, your
+packs or your [sanitize] keys). ...`. The message names the kind, never the value, and the prompt does not reach
 the model. To go on, send it again without that part: use the masked form (`<SAMPLEID>`), a
 pseudonymized ID (`phiward pseudonymize`), or let the agent reach the data through the gateway
-(`phiward run -- CMD`). A message that ends "run `phiward doctor`" means the check itself
+(`phiward run -- CMD`).
+
+You can name your protected folder and the files in it that have everyday names: "count the lines of
+`~/data/patients/cohort.maf`" is sent. A name there with a digit (`FAKE-PT-0001.bam`, `run2.tsv`) or with two capitalised words
+(`Example_Jane`) is not: write `*` for it, or name only the folder. Do not write `@` before such a path: Claude Code would send what the file holds, so phiward stops the prompt.
+
+A message that ends "run `phiward doctor`" means the check itself
 could not run (a config or pack file it cannot use): every prompt is refused until it is fixed.
 What the check does not see: [threat-model.md](threat-model.md#known-prompt-scan).
+
+### A command that you type with an identifier in it
+
+No hook sees a `!` command, or a built-in command such as `/rename` or `/add-dir`, when you type it, so it runs. Claude Code
+then sends the command, as you typed it, with your next prompt and each one after it. So phiward reads those commands in the
+session's transcript before each prompt. With an identifier in one, no prompt is sent:
+
+```text
+phiward: this prompt was not sent: a command that you typed (`!...` or `/...`) holds <MRNID> (masked by ...). ...
+```
+
+Take the command out of the conversation, in one of two ways:
+
+- `/clear`: the conversation is gone, and the next prompt goes.
+- `/rewind`: choose a point before the command (a `!` command is a point of its own), then "Restore conversation". What came
+  before stays. The first prompt after it is held once more, since the transcript does not show the step back before that.
+  Send it again.
+
+Until then, do not use `/compact`, `/btw` or "Summarize from here" in the menu of `/rewind`: each sends the conversation, with the
+command in it, and no prompt hook sees that. To work with an identifier, use your own terminal.
+
+The rules are those of a prompt, less one: an address (`!ssh me@host.org`) holds nothing. In a path, only a name on the list
+of names from the session's start counts. With the `dates` pack, a full date counts too
+(`!git log --since=2026-12-01`). The name of a protected file that has a digit and
+is long enough counts as an identifier here too (`!phiward run -- head /data/clinical_table_2024.csv`): run such a command
+in your own terminal, or ask the agent to. A bare number, as in `!grep 99900012 notes.md`, is known as an MRN only when one
+of your lists holds it ([`names_from`](configuration.md#sanitize)).
+
+### An instruction file that holds an identifier
+
+Claude Code sends some files with every request, and no hook can change them:
+
+- `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules` of the project and of the folders above it, and
+  `AGENTS.md` where there is no `CLAUDE.md`;
+- your own `~/.claude/CLAUDE.md`, rules and output styles;
+- the files they import with `@path`, and the memory folder's `MEMORY.md`.
+
+Files of these names deeper in the project, and the project's skills (each `SKILL.md`), commands and
+agents, follow when they are used. phiward checks them all when a session starts, and those of
+another folder when you move there with `/cd` (under `launch` too). It also reads an `AGENTS.md`
+beside a `CLAUDE.md`, and an `@path` in a code block or a comment, though Claude Code sends neither.
+With an identifier in one, no prompt is sent:
+
+`phiward: this prompt was not sent: Claude Code sends this file with each request, and it holds an
+identifier: ~/work/repo/CLAUDE.md, line 3 (<MRNID>). ...`
+
+**A file in a protected folder** holds the prompts too, whatever it holds: Claude Code would send it,
+through an `@path` or a link, and phiward does not open it. The message names the file and the line
+with the `@path`, or the link (not the file it leads to).
+
+1. Take the identifier out of that line, or the `@path` or the link away. For made-up data, list the
+   file in [`[sanitize] scan_allow`](configuration.md#sanitize) instead.
+2. Type `/clear`, or start a new session. Claude Code keeps the text it read until then, so
+   mending the file is not enough.
+
+A `!` command that you type still runs, and Claude does not answer it by itself: that answer would be a request
+with the file in it ([the setting](setup.md#no-answer-to-a-typed-command)).
+
+A file over 1 MiB is not checked, and holds the prompts too: make it smaller, or list it there.
+
+The rules are those for your subject and sample IDs, the names a prompt is checked for (your
+lists, the entries under the roots), and the built-in ones for MRNs, names and dates with a label,
+phone numbers, accession numbers and SSNs. An e-mail address is no reason to hold: ordinary
+instructions have one. Under `phiward launch` the session does not start.
 
 ### Messages from `run` and `copy`
 
@@ -457,6 +538,7 @@ anything: the broker's log has the reason.
 | `run refused: there is no system ssh (...) to say which account HOST reaches ...` | The broker's host has no ssh in `/usr/bin`, `/bin`, `/usr/sbin` or `/sbin` (phiward uses no other). | The operator installs the OpenSSH client and restarts the broker. |
 | `refused: N program(s) of [broker] commands differ from what the operator approved` | A listed program changed, is new, cannot be read or is a link. | The operator runs `phiward doctor`, checks the programs, runs `phiward pin` and restarts the broker. |
 | `run refused: the sanitizer cannot start` | A pack, a names file or the entry limit is wrong. | The operator runs `phiward doctor`. |
+| `run refused: phiward could not list the names under [remote] roots on HOST ...` | A name printed without its path would not be masked. Most often the shared connection is down. | The operator checks that `ssh HOST true` works, and starts the connection again if not. |
 | `run refused: [remote] roots of the user config is empty ...` | No remote path would be masked in the output of a remote run. | Ask the operator to add the protected folders on the host to `[remote] roots`. |
 | `copy refused: the destination is not under [remote] roots of the user config ...` | A push goes only under a remote root, where remote output is masked. | Ask the operator to add the folder to `[remote] roots` (`phiward setup` does it). |
 | `copy refused: the destination is not inside a protected path of the user config` | A copy may not leave the protected folders. | Copy into a protected folder, or to a configured remote. |

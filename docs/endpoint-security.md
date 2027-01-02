@@ -27,11 +27,15 @@ All of it is in the user's home folder, written by the user's own account:
 - **phiward's own state** in `~/.phiward/`: the sessions of `phiward launch`, the kernel profiles
   of running commands (`profiles/`, one file per command, removed when it ends), records of
   running launchers, the broker's status and backups.
+- **The file that masks shell output** `~/.phiward/bin/mask-output`: a short `sh` script. Claude
+  Code starts each shell command of a session through it (W1 to W3).
 - **The spool** `~/.phiward-spool/`: requests from the agent to the broker, and their output.
 - **Scratch folders** in `~/.cache/phiward/`: one per gateway command, removed when it ends,
   inside one folder per running broker, removed when the broker stops.
 - **The user config** `~/.config/phiward/config.toml`, and `~/.config/phiward/claude-settings.json`.
 - **Claude Code's settings** `~/.claude/settings.json`: the hook entries and the sandbox settings.
+  Beside it, `~/.claude/skills/phiward-errors/`: a small Claude Code plugin (one JavaScript file and two JSON
+  files). Claude Code loads it itself; it starts the first H1 command below for an error of an MCP server.
 - **The login service** `~/Library/LaunchAgents/org.phiward.broker.plist`, if the user sets it up,
   and its log `~/Library/Logs/phiward/broker.log`.
 - **The decision log** `~/Library/Logs/phiward/decisions.jsonl`: one line for each refusal
@@ -45,12 +49,13 @@ All of it is in the user's home folder, written by the user's own account:
 
 Each row is one kind of process. The ID points to its command lines and its regex in the
 [list below](#the-command-lines). phiward puts no code in a local command line: no
-`python -c`, no `sh -c` of its own, no `awk` program, no `sandbox-exec -p`. There are two
+`python -c`, no `sh -c` of its own, no `awk` program, no `sandbox-exec -p`. There are three
 exceptions:
 
 - the command that ssh carries to the remote host (C3, C7, C8), which runs there, not on the
   Mac. A push's (C7) is a fixed `sh -c` script with the destination path;
-- the project hook's fixed line (R1, R2), which a repository commits.
+- the project hook's fixed line (R1, R2), which a repository commits;
+- a session's shell command (W3): the same `bash -c` line that Claude Code starts without phiward.
 
 | ID | Parent | Image | How often | What it does |
 |---|---|---|---|---|
@@ -64,16 +69,19 @@ exceptions:
 | C4 | the broker | `/usr/bin/sandbox-exec` | each copy from a remote host | unpacks what ssh receives, with a file in the package |
 | C5 | the broker (`doctor` too, with `-v`) | `/usr/bin/sandbox-exec`, then `/usr/bin/ssh` | each request to a remote host | reads the ssh config, in the gateway (no network, no write) |
 | C6 | the broker | `/usr/bin/ssh` | each request to a remote host | checks that the shared connection is up (reads no ssh config) |
-| H1 | Claude Code | `/bin/sh` | each tool call, prompt and session start | the hook's script: clears the Python and loader variables, then runs phiward |
+| H1 | Claude Code | `/bin/sh` | each tool call, prompt, session start and Grep, Glob or MCP reply | the hook's script: clears the Python and loader variables, then runs phiward |
 | H2 | the H1 script | `/usr/bin/awk` | with each H1 | lists the variables to clear, from a file in the package |
 | H3 | the H1 script (exec) | the Python | with each H1 | the hook itself: decides the tool call, checks the prompt, or writes the session note |
-| P1 | Claude Code | `/bin/sh` | each tool call, prompt and session start, with the plugin | the plugin's copy of the H1 script |
+| W1 | Claude Code | `/bin/sh` | each shell command of a session, and each hook or MCP server that is started as a shell line | the script that starts the command with its output masked; it only runs a hook or a server (W3) |
+| W2 | the W1 script (exec) | the Python | with each W1 for a shell command | masks identifiers in what the command prints |
+| W3 | W2, or the W1 script (exec) | `/bin/bash` | with each W1 | the command, hook or server itself, as Claude Code wrote it |
+| P1 | Claude Code | `/bin/sh` | each tool call, prompt, session start and Grep, Glob or MCP reply, with the plugin | the plugin's copy of the H1 script |
 | P2 | the P1 script | `/usr/bin/awk` | with each P1 | the plugin's copy of H2 |
 | P3 | the P1 script or the R1 line (exec) | the Python | with each P1 or R1 | the hook, through the launcher |
 | P4 | Claude Code | the Python | once per session, with the plugin | phiward's MCP server (the gateway's tools) |
 | L1 | `phiward launch` | `/usr/bin/sandbox-exec` | once per launched session or wrapped MCP server | runs the agent tool, or the server, in the tool's profile |
 | L2 | `phiward launch` | `/usr/bin/getconf` | each launch | asks for the per-user temp folder |
-| L3 | Claude Code, under `launch` | the Python | each tool call and prompt, and each refused file write | the hook in a launched session |
+| L3 | Claude Code, under `launch` | the Python | each tool call, prompt and Grep, Glob or MCP reply, and each refused file write | the hook in a launched session |
 | L4 | `launch`, a wrapped server, `doctor`, the session note | the Python | each start | phiward checks its own installed files, in a separate Python |
 | L5 | `launch --tool claude`, `install`, `doctor` | Claude Code | each start | asks Claude Code its version (`--version`, from `/`) |
 | M1 | Claude Code | the Python | once per session, per wrapped MCP server | starts a wrapped MCP server under `phiward launch` |
@@ -101,6 +109,9 @@ DEST`; a dry run runs `/usr/bin/true`; a git hook that 0.2.0b3 or older wrote, w
 on `PATH`, runs `python3 -m phiward git-hook NAME`; `phiward run --remote` runs `/usr/bin/sandbox-exec -f <profile>
 /usr/bin/ssh ... HOST -- WORDS` (the C3 or C8 ssh words; without the shared connection, with
 `-o StdinNull=no` after `-T` on OpenSSH 8.7 and later), where WORDS are the agent's own, quoted for the remote shell.
+Before such a run, phiward's own reads on the host have the same form, with `sh -c SCRIPT sh PATHS` as the words:
+one lists the names below the `[remote]` roots (`SCRIPT` in `remotenames.py`), one reads the first lines of the
+files that the command names (`HEADS` there). Both are fixed code that writes nothing.
 
 G1 and L1 match any command under any file in `~/.phiward/profiles`. The account that runs
 phiward can write that folder, so a process of that account could start `sandbox-exec` there
@@ -124,6 +135,7 @@ Each entry gives the command line as the kernel shows it (`argv`), and a regex f
   `-C DIR .`); `<remote-push>`: on a push, `sh -c SCRIPT sh DIR`, where SCRIPT is the fixed text
   `_RECEIVE` in `remote.py`;
 - `<record>`: the package's install record; `<claude>`: Claude Code's program;
+- `<shell-line>`: a shell command as Claude Code writes it; `<locale>`: the value of `LC_CTYPE`;
 - `<command> ...`, `<tool> ...`, `<server> ...`, `<arguments>`: the user's or the agent's own
   words;
 - `<project-hook>`, `<project-prompt-hook>`, `<project-note>`: the project hook's fixed text
@@ -136,7 +148,8 @@ there if your users have such paths.
 
 These command lines can change from one release to the next: compare your matchers with this
 list when you upgrade. Since 0.2.0, a local copy's rsync (C2) has more
-`--exclude` arguments: update the C2 matcher when you upgrade, or local copies are blocked.
+`--exclude` arguments: update the C2 matcher when you upgrade, or local copies are blocked. Since
+0.2.1, W1 to W3 are new: when your tool blocks W1 or W2, every shell command of a session fails.
 
 <!-- argv-shapes: tests/test_docs_endpoint_security.py and tests/test_macos_processes.py read this block -->
 ```text
@@ -171,6 +184,12 @@ H3 argv  <python> -I -m phiward hook claude
 H3 argv  <python> -I -m phiward prompt-scan claude
 H3 argv  <python> -I -m phiward session-note claude
 H3 regex ^[^ ]+/bin/python[0-9.]* -I -m phiward (hook|prompt-scan|session-note) claude$
+W1 argv  /bin/sh <home>/.phiward/bin/mask-output <shell-line>
+W1 regex ^/bin/sh [^ ]+/\.phiward/bin/mask-output [^ ]
+W2 argv  <python> -I -m phiward shell-mask --locale <locale> -- <shell-line>
+W2 regex ^[^ ]+/bin/python[0-9.]* -I -m phiward shell-mask --locale [^ ]* -- [^ ]
+W3 argv  /bin/bash -c <shell-line>
+W3 regex -
 P1 argv  /bin/sh <plugin>/hooks/clean-exec.sh phiward hook claude
 P1 argv  /bin/sh <plugin>/hooks/clean-exec.sh phiward prompt-scan claude
 P1 argv  /bin/sh <plugin>/hooks/clean-exec.sh phiward session-note claude
@@ -275,7 +294,8 @@ If your policy needs an exception, scope it narrowly:
 - to the users who run phiward;
 - not for all of Python, and not for every program in phiward's Python folder.
 
-The rows that phiward starts most often are H1 to H3 (each tool call in a Claude Code session),
+The rows that phiward starts most often are H1 to H3 (each tool call in a Claude Code session), W1
+to W3 (each shell command),
 L3 (each tool call under `launch`) and G1 (each gateway request).
 
 ## How to check a Mac
@@ -302,6 +322,7 @@ gateway's profile, and says what is missing. It starts G2, D2, L4 and L5.
   An ssh older than OpenSSH 8.7 does not know the option, and there it is left out. A copy's ssh
   (C3, C7, C8) does not carry it. A push's stream starts with a fixed line, and its remote
   command (C7) fails when that line does not arrive.
+- W3 has no regex: its line is the agent's or the user's own, as without phiward.
 - R1, R2 and C7 have no regex. Their full text is longer than 256 characters, and a regex for
   its first part would also admit that text with any command after it. If you need an
   exception for them, match the exact command line instead: R1 and R2 are the same on every

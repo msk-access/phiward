@@ -29,7 +29,8 @@ Options:
 Copy protected data without printing it. DST must be inside a protected root of your user
 config, or under a configured remote (`[copy] remotes = ["host:/abs/prefix"]`). A source or
 destination on a remote is written HOST:/PATH; a push goes only under `[remote] roots` (where
-remote output is masked). A local path is made absolute once, and every
+remote output is masked). DST is a folder; a pull of one file may also end DST in
+the file's own name. A local path is made absolute once, and every
 check and the copy itself use that path; one with a `..` part, or one that starts with `~` (a
 quoted `~`, which the shell did not expand), is refused: give the full path.
 
@@ -493,6 +494,10 @@ def _push(srcs: Sequence[str], dst: str, cwd: str, cfg: config.Config, san: Sani
     # resolved once, here, and checked here: plan()'s check came earlier, and a link put on a
     # path since then must not change what is sent
     sources = rmt.resolve(srcs, cwd)
+    if [s.top for s in sources] == [os.path.basename(path)] and os.path.isfile(sources[0].path) and not dst.endswith(("/", "/.")):
+        out.write("copy refused: a push puts the file in a folder, and DST ends in the file's own name. Give the folder it goes in "
+                  "(DST without its last part), or end DST with `/` if a folder has that name\n")
+        return 2
     # judged on the path just resolved, which the push then opens without following a link: a
     # source that is or is inside what Claude Code or git reads is refused, as a local copy
     # refuses it; such names inside a folder are left out as it is sent (remote.never_sent)
@@ -574,6 +579,8 @@ def _pull(host: str, remote_srcs: Sequence[str], dst: str, cwd: str, cfg: config
         out.write(f"copy refused: {why}\n")
         return 2
     run.add_remote_roots(san, cfg)
+    if len(remote_srcs) > 1 or dst.endswith(("/", "/.")) or not _local_inside(os.path.dirname(dest), cwd, paths.ProtectedSet(cfg.user_roots, [])):
+        dest += "/"  # a folder, also for one file of that name
     code = 0
     for spec in remote_srcs:
         if cancelled():  # the client left: no next source is fetched

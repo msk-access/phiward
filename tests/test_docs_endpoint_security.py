@@ -87,6 +87,8 @@ SAMPLES = {
     "<command>": "/usr/bin/wc",
     "<server>": "/usr/local/bin/made-up-server",
     "<arguments>": "rev-parse --show-toplevel",
+    "<shell-line>": "ls results",
+    "<locale>": "UTF-8",
     "<repo>": "/Users/me/src/made-up-repo",
     "...": "--made-up words",
 }

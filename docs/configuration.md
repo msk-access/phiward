@@ -23,6 +23,10 @@ phiward also uses these places. You do not configure them in a file.
 | `~/.phiward-spool` (or `$PHIWARD_SPOOL`) | requests from clients to the broker | write requests (it must) |
 | `~/.phiward/status/` | the brokers' status files, one per spool and host: each broker's phiward version, and the config, cache folder, roots and patterns it uses. (`~/.phiward/broker.json` is an older broker's, read only while it runs) | not write it |
 | `~/.phiward/profiles` | macOS: the gateway's kernel profile for each request, one file (mode 0600) that `sandbox-exec -f` reads, removed when the request ends; files left for over a day are removed when the broker starts. The folder is made 0700; a request is refused when `~/.phiward` is a link, another account's, or writable by other accounts | not read or write it |
+| `~/.phiward/names` | what a prompt and a session's output are checked for (the names, MRNs and birth dates of `names_from`, and the names of the entries under the roots), as salted digests, never as text: one file for each set of roots and lists, made anew when a session starts | not write it |
+| `~/.phiward/bin/mask-output` | the file Claude Code starts each shell command through, so that [what it prints is masked](#what-shell-commands-print) | not write it |
+| `~/.claude/skills/phiward-errors` | the small Claude Code plugin that [masks the errors of MCP servers](#what-shell-commands-print); one beside each settings file that `install` writes | not write it without your yes |
+| `~/.phiward/held` | for each session, whether its prompts are held for an [instruction file](daily-use.md#an-instruction-file-that-holds-an-identifier); the file's path, the line and the kind, never the value. Under `phiward launch` it is in the session's own folder instead, and goes with it | not write it; under `launch` it can write the record of its own session |
 | `~/.phiward/backups/keys` | the keys of `phiward pseudonymize` (ID, a tab, the code), mode 0700; made on first use inside `~/.phiward/backups`, which install makes | not read or write it |
 
 ## Who may set what
@@ -40,15 +44,17 @@ what a repo config may do with it. Each key links to its section below.
 | [`[protected_paths] patterns`](#protected_paths) | list of globs | none | adds | Protected places that are spread out. Prefer roots. |
 | [`[protected_paths] unresolved`](#protected_paths) | one of `"allow"`, `"ask"`, `"deny"` | `"deny"` | only stricter | What the hook's text check does with a variable it cannot see. |
 | [`[protected_paths] snapshot_names`](#protected_paths) | list of folder names | none (the usual names are always found) | adds | More names of snapshot folders, which are protected too. |
-| [`[sanitize] packs`](#sanitize) | list | `["genomics"]` | adds built-in names to the user's list or to the default, never replacing it; pack files are ignored | The pattern packs that mask output. |
-| [`[sanitize] names_from`](#sanitize) | list of files | none | ignored | Index files whose path parts are masked as `<NAME>`. Keep them inside a protected root. |
+| [`[sanitize] packs`](#sanitize) | list | `["genomics"]` | adds built-in names to the user's list or to the default, never replacing it; pack files are ignored | The pattern packs that mask output, beside the `clinical` pack, which is always on. |
+| [`[sanitize] names_from`](#sanitize) | list of files | none | ignored | Your own table of patients, lists of names or IDs, or index files with paths: what they hold is masked, also with no label near it, and a prompt with it is not sent. Keep them inside a protected root. |
 | [`[sanitize] patterns`](#sanitize) | list | none | ignored | Extra rules, each `REGEX => <PLACEHOLDER>`. |
 | [`[sanitize] subjects`](#sanitize) | text: only `"none"` | not set | ignored | Your record that the data holds no subject or sample IDs beyond the names under the roots. |
+| [`[sanitize] pictures`](#pictures) | text: `"ask"`, `"warn"` or `"block"` | `"ask"` | ignored | What to do with a picture or a PDF, which no rule can check. |
 | [`[sanitize] inventory_limit`](#sanitize) | whole number | 200000 | only lower | The most entries under the roots. With more, the sanitizer stops (fails closed). |
 | [`[sanitize] table`](#sanitize) | true or false | false | ignored | Whether `phiward run --table` may be used (it lets numbers through). |
 | [`[sanitize] id_columns`](#sanitize) | list | none | ignored | More column headers whose cells `phiward run --table` masks whole. |
 | [`[sanitize] examples`](#sanitize) | list | none | ignored | Made-up values in the form of your own rules, for the masking check. Never a real value. |
-| [`[sanitize] scan_allow`](#sanitize) | list of absolute paths | none | ignored | Files and folders the project scan does not read. Only for made-up data. |
+| [`[sanitize] scan_allow`](#sanitize) | list of absolute paths | none | ignored | Files and folders the project scan and the check before Read and Edit skip. Only for made-up data. |
+| [`[sanitize] mrn_digits`](#sanitize) | whole number, 5 to 12 | none | ignored | How many digits your site's MRNs have: a prompt with such a number alone on a line or in a table cell is not sent. |
 | [`[copy] remotes`](#copy) | list of `host:/absolute/prefix` | none | ignored | Places on other machines that `phiward copy` may use. |
 | [`[copy] ssh_config`](#copy) | text: a file | none | ignored | The ssh config that every HPC request uses. |
 | [`[copy] push_limit_gib`](#copy) | whole number | 5 | ignored | A larger push is refused. |
@@ -140,9 +146,11 @@ In text mode (without `--table`) the `genomics` pack masks positions and long nu
 (`<LOCUS>`, `<NUM>`, for example any run of 5 or more digits, also next to a comma). A run
 joined to other digits by a dot keeps its digits, as in a decimal (`12345.678`, but also
 `1234567.7654321`). A number grouped by commas is masked from a million up (`12,345,678`),
-unless a comma touches either end (`1,234,567,`). A smaller one keeps its digits (`123,456`). So does a number grouped by a dot, a space, an
-apostrophe or an underscore (`1.234.567`, `1 234 567`, `1'234'567`, `1_234_567`). If your data
-writes numbers that way, add a `[sanitize] patterns` rule for them. `phiward run --table` reads
+unless a comma touches either end (`1,234,567,`). A smaller one keeps its digits (`123,456`). So
+does a number grouped by a dot, a space, an apostrophe or an underscore (`1.234.567`, `1 234 567`,
+`1'234'567`, `1_234_567`). Eight digits in the groups an MRN is written in are masked
+(`12.345.678`, `9990 0012`, `999-00012`), and so is `99900012.0`. If your data writes numbers in
+other groups, add a `[sanitize] patterns` rule for them. `phiward run --table` reads
 CSV or TSV output by column instead, one table per output. The header is the first non-empty
 line, when it has 2 or more fields split by tabs (else by commas), each with a letter or `_`
 first (after an optional `#`), no quote, no run of 3
@@ -189,8 +197,20 @@ it split or with `?`. What is not matched is
 listed in the
 [threat model](threat-model.md#known-sanitizer-short-names).
 
-- **`packs`** (list). Built-in packs are `genomics` (the default) and `msk` (one institution's
-  identifiers; an example, not a default). No pack masks a folder layout: list your clinical
+<a id="short-ids"></a>**A short ID (`PT7`, `AB12`, `HN_07`, `1234`) needs a rule of its own.** The gateway masks such an entry name
+from the lengths above on. The output of a session's own shell, what its tools give back and your prompts show it, also when a
+`names_from` list has it: there a name or an ID counts from 8 characters, or 6 with three digits, as shorter ones are often
+ordinary words (`TP53`, `run1`). `phiward doctor` warns when the protected paths or a list hold short IDs; it gives how many,
+not which. Run it in your own terminal: a session cannot read those folders. To mask them everywhere, write their form in your user config:
+
+```toml
+[sanitize]
+patterns = ['\bPT[0-9]{1,3}\b => <SUBJECTID>']
+```
+
+- **`packs`** (list). Built-in packs are `clinical` (always on, also when this list does not
+  name it), `genomics` (the default), `dates` and `msk` (one institution's identifiers; an
+  example, not a default). No pack masks a folder layout: list your clinical
   folders in `[protected_paths]`, or add a `[sanitize] patterns` rule for a custom path shape.
   A name with `/` is the path of a pack file of your own (user config only). A pack file has the lists `paths`, `identifiers`,
   `positions` and `keep_files`; the format is at the top of
@@ -198,11 +218,50 @@ listed in the
   file, not a link. A built-in pack may also list `detail`: placeholders of its own `paths` and
   `identifiers` rules that are details, not identifiers (`genomics`: `<BAMFILE>` and `<READ>`).
   The prompt scan leaves them out; output masking does not. In a pack file of your own the key
-  is checked and has no effect: every rule of your pack files counts as an identifier.
-- **`names_from`** (list of files). Index files: each line is tab-separated fields; in each field
-  that holds a `/`, every path part of 4 or more characters, the part before its first dot, and
-  its `-`/`_`/`.` pieces are masked as `<NAME>` (never a stop word or a bare number). A file
-  must be a regular file, not a link. Keep these files inside a protected root: elsewhere the
+  is checked and has no effect: every rule of your pack files counts as an identifier. A rule
+  with a group named `masked_part` replaces only that group:
+  `MRN: (?P<masked_part>\d+) => <MRNID>` shows `MRN: <MRNID>`.
+- **`mrn_digits`** (whole number, 5 to 12; user config only). How many digits your site's MRNs
+  have. A prompt with a number of that length alone on a line or in a cell of a table (cells
+  split by tabs), also between quotes or with `.0` behind it, is then not sent. A position in a
+  VCF, BED or MAF row (`chr7`, a tab, `55249071`) is no reason to stop. A bare number inside a
+  sentence, a log line or a traceback is still sent: put `MRN` before it and it is stopped. In
+  the gateway's output every number of five or more digits is masked with or without this key.
+- **`names_from`** (list of files). Two kinds of line, and one file may hold both:
+  - **A plain list:** a person or an ID on each line, or in the cells of a tab-separated or CSV
+    file, with no path on the line (`99900012`, a tab, `Jane Q. Example`). A person's name is masked as `<NAME>` in any letter
+    case, in both orders and with other separators or none: `Example, Jane`, `EXAMPLE^JANE`,
+    `jane_example`; as one word of fewer than 7 letters only in mixed case (`MaLe`, not `male`).
+    First, middle and last name may each have a cell (`first_name`, `firstname`, `fname`). A
+    single name of 4 or more letters alone on a line is masked in output, but does not stop a
+    prompt. An ID counts when it has a
+    letter and 8 characters, or 6 with three digits. When the first line is a header (`mrn`,
+    `patient_name`) with a column for people's names, only such columns and those of IDs are read.
+    Without a header every cell counts: the words of another column (`Kappa Clinic`) are masked too,
+    so keep the header.
+  - **An index file's line:** in each tab-separated field that holds a `/`, every path part of 4
+    or more characters, the part before its first dot, and its `-`/`_`/`.` pieces are masked as
+    `<NAME>` (never a stop word or a bare number).
+
+  <a id="own-table"></a>**The values of your own table are masked with no label near them**
+  (`df["mrn"].tolist()`, an R vector, the names that `table()` counts), in output, in what the tools
+  give back and in a file that Read opens; a prompt with one is not sent. The best list is the table itself, with
+  its header (`mrn,first_name,last_name,dob`), its columns split by tabs, commas, `|` or `;`, as Excel, R, pandas and
+  psql write them. `doctor` warns when it can read no value of an MRN or birth date column. Of it count:
+  - a number of 6 to 12 digits below a header such as `mrn` or `patient_id` (without a header, in any
+    column), as `<MRNID>`; not a genome position (`chr7:99900012`) or a part of a decimal number;
+  - a full birth date, below a header such as `dob` or without one, as `<DATE>`, also in another
+    form (`01/02/1950`, `2 Jan 1950`, `02-JAN-50`), and with a midnight after it; not the time of a log line;
+  - a first or a last name with a capital letter, beside another one (only marks, digits or a middle
+    initial between them), or at the same place on three lines in a row. A line with such a name
+    waits for the two lines after it, at most one second;
+  - the first and the last name of one person, on two lines in a row or with a key between them
+    (`first='Jane', last='Example'`).
+
+  One first or last name alone stays, as many are ordinary words (`Grace period`): so do two lines
+  of last names of two people, and a name alone in small letters.
+
+  A file must be a regular file, not a link. Keep these files inside a protected root: elsewhere the
   agent can read the list. `--names-from FILE` on `run` follows the same rules, and its file
   must be inside a protected path of the user config: the broker reads it outside the sandbox,
   and a file elsewhere would let the agent test what it holds.
@@ -224,7 +283,10 @@ listed in the
   `hn`, `kit`, `tube`, a lab's own codes) belong in `id_columns`.
 - **`patterns`** (list). Each entry is `REGEX => <PLACEHOLDER>`. Like every identifier rule of a
   pack, it matches in any letter case; write `(?-i:...)` around a part that must keep its case.
-  So a word in an ID's shape is masked too (with the `msk` pack, `C-STRING` or `donor_v2`), the
+  Your patterns are also tried with each `_` read as `-`, so a rule for `FAKE-PT-0001` masks
+  `FAKE_PT_0001` too, also with `_` on either side of it. An ID joined to a letter
+  (`xFAKE-PT-0001`) is masked only when your rule has no `\b` at that end.
+  A word in an ID's shape is masked too (with the `msk` pack, `C-STRING` or `donor_v2`), the
   git hook refuses a commit that holds it as it would an identifier, and `phiward sanitize
   --check` counts it. To check that your rules match your data, run a command over it: the
   note at the end of `phiward run` counts the placeholders shown and says when no identifier
@@ -254,11 +316,28 @@ listed in the
   the config is fixed and the broker restarted. phiward never makes examples from a regex:
   such a value only proves that the regex matches itself.
 - **`scan_allow`** (list of absolute paths, or starting with `~/`; user config only). Files and
-  folders the project scan does not read, name or content ([launch.md](launch.md#the-project-scan)).
-  A path is allowed when it, as resolved, is an entry or lies below one. No globs. Allow only
+  folders the project scan does not read, name or content ([launch.md](launch.md#the-project-scan)),
+  nor the [check of instruction files](daily-use.md#an-instruction-file-that-holds-an-identifier),
+  nor the check before Read and Edit ([below](#what-shell-commands-print)).
+  A path is allowed when it, as resolved, is an entry or lies below one. No globs. An instruction
+  file in a protected folder must be listed itself or by its folder. Allow only
   files of made-up IDs, such as a `tests/` or `fixtures/` folder: an allowed file that later
   gets a real ID is not seen. A relative entry is a bad config; a repo config's value is
   ignored. `phiward doctor` counts the allowed entries.
+- <a id="pictures"></a>**`pictures`** (user config only). phiward cannot look inside a picture or a PDF, so no rule finds a name in
+  a scanned report or a screenshot. Set it with `phiward setup --pictures VALUE` in your own terminal:
+
+  | Value | Claude opens a PNG, JPEG, GIF, WebP or PDF file | You paste one into a prompt (Claude Code 2.1.348 or newer) |
+  |---|---|---|
+  | `"ask"` (the default) | Claude Code asks you first, in every permission mode; where nobody can answer (`claude -p`), it is not opened | it is sent, with a warning: a prompt hook cannot ask |
+  | `"warn"` | it is opened, with a warning | it is sent, with a warning |
+  | `"block"` | it is not opened | the prompt is not sent |
+
+  A file or folder in `scan_allow` opens with no question. That turns off the identifier check of every file there too, so list
+  only a folder with nothing but such pictures (your figures, papers, manuals). The text of a PDF can be read in the shell, where it
+  is masked: `pdftotext report.pdf -` (a scan has no text). **Not covered:** a picture inside a notebook or in the answer of an MCP
+  tool (a browser's screenshot), one pasted with an older Claude Code, and one that you name with `@` where mentions are on
+  (`phiward launch` on macOS and on Linux 7.1 or newer, [why](threat-model.md#known-file-mentions)).
 - **`subjects`** (user config only). Only `"none"`: your record that the protected data holds no
   subject or sample identifiers beyond the names under the roots. Without it, and without a
   rule that masks them (the `msk` pack, a pack file of your own with an identifier rule whose
@@ -266,23 +345,143 @@ listed in the
   its default (Enter there leaves the key unset). A repo config or a team template cannot set it.
 - **`inventory_limit`** (whole number, default 200000). The sanitizer lists every entry under the
   roots each time a gateway command starts. With more entries than this, it stops (fails
-  closed). Raise it for a very large root, or narrow the root.
+  closed). Raise it for a very large root, or narrow the root. For the names under `[remote] roots`
+  it is where the listing stops; the run goes on and says so ([hpc.md](hpc.md#remote-names)).
 
 Built-in packs: `genomics` (the default), `msk`, and `dates` (v0.2, off by default: dates and
 times become `<DATE>`, for example the dates `ls -l` prints).
 
+**The `clinical` pack is always on.** No key turns it off. It masks what a label or the form
+itself gives away, in the gateway's output and in the prompt check:
+
+| It masks | Examples (made up) | Shown as |
+|---|---|---|
+| an MRN (5 to 12 digits; 7 or more after `MR#`) after its label | `MRN: 99900012`, `df["mrn"] == "99900012"`, `MR# 99900012` | `MRN: <MRNID>` |
+| a name in a name field, in any alphabet | `Patient: Jane Example`, `last_name=Łukasz`, `last_name=EXAMPLE`, `full_name: Jane Example`, `{"first": "Jane", "last": "Example"}`, `EXAMPLE^JANE` | `Patient: <NAME>` |
+| a date after what it is the date of (birth, death, visit, admission, discharge) | `DOB: 1950-01-02`, `admitted on 2 Jan 1950`, `'dob': datetime.date(1950, 1, 2)` | `DOB: <DATE>` |
+| a phone number | `(212) 555-0143`, `+1 212 555 0143`, `phone: 2125550143` | `<PHONENO>` |
+| an e-mail address | `jane@example.org` | `<EMAILADDR>` |
+| a pathology accession number | `S99-00012`, `SP-99-00012`, `acc# s99-12` | `<ACCESSIONID>` |
+| an SSN | `123-45-6789`, `SSN: 123 45 6789` | `<SSNID>` |
+
+A column header counts as the label of the cells below it: `1950-01-02` under `dob` is masked as
+`dob: 1950-01-02` is. It also holds without `--table`. It covers:
+- tables split by tabs, commas, `|` or runs of spaces, and those that pandas, polars, R, psql,
+  sqlite3 and `column -t` print, also with what `grep -n`, `cat -n`, a diff or a notebook file puts
+  before each line, or with other text before the header (`print("df:", df)`, `logging.info(df)`);
+- the other forms of a table in a notebook file: HTML, and for R also LaTeX and Markdown;
+- several columns below one header (`df.groupby("sex").agg({"dob": ["min", "max"]})`, `df.pivot()`);
+- a label and its values side by side: `df.iloc[0]`, `df.T`, `df.to_dict("list")`, JSON by column,
+  and in R `t()`, `str()`, `glimpse()`, `summary()` and `dput()`;
+- a table written as lists, one for the column names and one for each row, as database servers, `df.to_json(orient="split")`
+  and `csv.reader` give it: `{"columns": ["mrn", "dob"], "rows": [[99900012, "1950-01-02"]]}`. It may be on one line, or go
+  on over many lines with the column names first. numpy's form counts too (`print(df.columns.values); print(df.values)`).
+  In a call, or after ` = ` in a script, such lists count as rows once one of them holds an MRN, a date or a phone number
+  in its column: most lists there are not patients. In a JSON file, `"comparisons": [["Primary", "Metastasis"]]` next to
+  the names of as many columns looks like a table, and `Primary` under `patient_name` is masked;
+- a column's name at the start of a line with a list of its values, as `for c in df: print(c, df[c].unique())` prints it, and
+  the types of numpy and of databases beside a label (`'mrn': np.int64(99900012)`, `Decimal('99900012')`);
+- one pandas column (`print(df["dob"])`). Its name comes last, so lines that may be its values wait
+  for the line after them, at most one second (in `phiward sanitize`, for the next line);
+- the names that a merge, a repeated column and R's `read.csv()` give (`dob_x`, `dob.1`, `Date.of.Birth`);
+- the short headers `fname`, and `first` and `last` when a table has both.
+
+The same value again in the row, in a file name, is masked with it. A count such as `41` under
+`n_patients` stays. An empty line ends a table.
+
+<a id="rows-without-header"></a>**A row that a command prints without the header line** (`tail cohort.csv`,
+`grep TP53 cohort.csv`, `sed -n '81,160p' cohort.csv`) is masked too. phiward reads the first lines of each
+file that the command names (also one that the command itself makes), and of each file whose name stands before a
+line (`grep -rn`), and takes the header from there: one of the first ten lines. The tools of an MCP server are covered
+when the call names the file. A line of the same command with as many cells is read under that header too, so a word in
+another line can show as `<NAME>`. Files on a cluster are covered as well ([hpc.md](hpc.md#remote-names)).
+
+<a id="picked-columns"></a>**A command that picks columns or writes the row in another way** (`awk '{print $1, $4}'`, `cut`,
+`tr , ';'`, `echo "row: $line"`) is covered in a session's shell and in `phiward run`. phiward reads the MRNs, names, birth
+dates, phone numbers and SSNs in the columns of each table that the command names, and masks them wherever that command
+prints them. They stay in memory, and only until the command ends. A first or last name is masked beside another one,
+beside an MRN or a date of the table, on three lines in a row, and on a line that holds only words of the table. An
+everyday word that is also a name in the table can show as `<NAME>` there (`White` as a race). A large table makes a
+command that prints something up to two seconds slower.
+
+Not covered:
+- a file that a program opens without the command naming it, or that the command puts together (`{a,b}.csv`,
+  `$(cat list.txt)`, `for n in a b; do tail $n.csv; done`);
+- a table whose header line is not one of the first ten lines, a table split by `;`, and a file that is neither text nor
+  gzip (Excel, SQLite, Parquet, `.zip`, `.bz2`);
+- a first or last name alone in a sentence (`Miles has TP53`), or alone when it is also a value in another column of the
+  table (`White` as a race);
+- a number of fewer than five digits, and a value that the command changes (a part of it, a code made from it);
+- a name of one character (`王`), and one in a script with vowel signs, such as Hindi or Thai;
+- the picked columns of a table on a cluster, and in an answer of the Grep tool or of an MCP tool. The same goes for what
+  comes after the first 16 MB of a table (less when the command names several large ones), or after two seconds of
+  reading. Whole rows are masked there, single columns are not;
+- the files that phiward did not get to, when a pattern names thousands: it looks for at most two seconds.
+
+There, list the table in [`names_from`](#own-table), or print whole rows with the header line first:
+`(head -1 FILE; tail -5 FILE) | cat`.
+
+<a id="sample-names"></a>**A sample's name that stands only inside a VCF, BCF, SAM, BAM or CRAM file** is masked as
+`<SAMPLEID>`. phiward reads the header of each such file that the command names, and masks its sample names where the
+command prints them as a word: `samtools view -H`, `bcftools query -l`, the columns after `FORMAT`, the command lines that
+tools record in a header, a file name, an error message. A header line is known by its form too, also as pandas prints it
+or a notebook file keeps it. So a header line that you paste into a prompt stops the prompt, and Read and Edit do not open
+a text file with one. That can be source code too: for a test file with made-up names, use [`scan_allow`](#sanitize).
+- Shown: a role (`TUMOR`, `normal`, `sample_1`), and a name of one letter or of one or two digits. The names of public
+  samples (`NA12878`) are masked.
+- A number of three to five digits, and a name of the letters A, C, G, T and N alone (`AG`), could be a count or bases. They
+  are masked in a header and at the start of a line, as a list of samples prints them, and not elsewhere.
+- When a sample's name is an everyday word (`relapse`), that word is masked in all that such a command prints.
+- On a cluster: header lines, with the names in them also in the lines below, `bcftools query -l` and `samtools samples`.
+- **Not covered:** the file names inside an archive (`tar tf`, `unzip -l`), a file that the command does not name, and the
+  files that phiward did not get to when a pattern names thousands: it looks for at most two seconds.
+
+For those, write a rule for the form of your sample IDs in [`patterns`](#sanitize), or put the IDs in a
+[`names_from`](#sanitize) list. A list does not find a [short ID](#short-ids) (`PT7`).
+
+**A value with no label near it is masked only when it is in your own table, or in a table that the command
+[names](#picked-columns):** `df["dob"].unique()`, `.tolist()`, `df.values`, an R vector, and names that are row names or
+that `table()` counts. A script seldom names its table in the command, so name that table in
+[`names_from`](#own-table). Without it, only the gateway masks some of these: a
+number of five digits or more. A table split by `;` is not read.
+
+It does not mask a name in free text, a name written in small letters or of one character (`J`, `王`), a date
+with no such label (turn on `dates`), an accession number in small letters with no label, or, in a prompt, ten digits in a row or
+with spaces only (`212 555 0143`) that have no label. Your own `patterns` and the other packs are
+applied first, so what they mask shows their placeholder. It says nothing about your
+site's subject or sample IDs, so `doctor` still asks for a rule for those. The project scan and
+the pre-commit hook do not use it: source code is full of e-mail addresses and made-up rows.
+
 **These keys also block prompts.** Before Claude Code sends a prompt, the prompt scan asks
-whether the sanitizer would change it; if so, the prompt is not sent. Three groups count:
+whether it holds an identifier; if so, the prompt is not sent. Seven groups count:
+- every rule of the `clinical` pack (above);
+- a number of `mrn_digits` digits alone on a line or in a table cell, when that key is set;
 - every rule of `[sanitize] patterns`, and every rule of a pack file named in `packs`;
 - the rules of the built-in packs in the user config's `packs` (the default `genomics` when it
   names none), except those a pack lists as `detail`. So `msk` IDs block, and with the `dates`
   pack on, a date blocks too (`the 2026-11-22 release`). With `genomics` alone, file names,
   read names, positions and numbers do not block;
-- a path at or below a protected root or pattern (also `~/...`, `$HOME/...` and a relative path
-  with a `/`, read from the session's folder), and below a `[remote] roots` entry.
+- in a path below a protected root, a pattern or a `[remote] roots` entry, a name with a digit or with two words that start with a
+  capital letter (below). A path with everyday names is sent (`~/data/patients/cohort.maf`);
+- `@` before a path below a protected root or pattern: Claude Code would send what the file holds;
+- what a `names_from` list holds: a person's name, an ID with a digit, an MRN, a birth date;
+- the name of a file or folder under a protected root, when no ordinary prompt would hold it: 8
+  characters or more (6 with three digits) with a letter and a digit (`FAKE-PT-0001`,
+  `visit3_kappa.csv`), or two or more capitalised words (`Example_Jane`). `README.md`,
+  `raw_data`, `run2` and a name in small letters (`jane_example`) are sent. A digit of the file type
+  (`counts.h5ad`) does not count.
 
-What does not count: entry names under the roots (`FAKE-PT-0001` typed alone is sent),
-`names_from`, a repo config's packs (`patterns` and pack files are user config only anyway),
+The last two are looked up in a list made when the session starts, so a file that arrives later
+is not in it. The start of the session says when not all names could be read: a root that is not
+there or cannot be read, or folders that take more than 3 seconds to list.
+
+**In a path**, phiward sees that a name belongs to a protected folder, so it does not need the list. A new file and one on
+a cluster count too, and each digit counts: `PT7`, `sub-01`, `1950-01-02`, also `run2.tsv` and `slurm-12345678.out`. Only a year alone
+(`2024`), the file type (`counts.h5ad`) and a line number (`cohort.maf:12`) do not count. A name of two words that start with a capital
+letter counts as well (`EXAMPLE_JANE`, `Final_Report`). To send such a prompt, write `*` for the name, or name only the folder. One word (`Example`,
+`ExampleJane`) and a name in small letters (`jane_example`) are sent. The names in the path of the root itself do not count.
+
+What does not count: other names of files and folders under the roots, a repo config's packs (`patterns` and pack files are user config only anyway),
 and the derived protected folders. Details and limits:
 [threat-model.md](threat-model.md#known-prompt-scan).
 
@@ -312,7 +511,8 @@ For `phiward run --remote HOST -- CMD` ([hpc.md](hpc.md)). User config only.
 - **`roots`** (list of absolute paths on the remote host, each as `/path` for every host or
   `HOST:/path` for that host only; a `~/` or relative entry, or one that names no folder such
   as `/`, is refused when the config loads): masked in the output as `<PROTECTED>`, every root
-  on every host. A push (`phiward copy` to a remote) goes only under a root for that host, and
+  on every host, and the names of the files and folders under it as `<ENTRY>`
+  ([hpc.md](hpc.md#remote-names)). A push (`phiward copy` to a remote) goes only under a root for that host, and
   a remote run needs one for its host: with none, it is refused, as no remote path would be
   masked. `phiward setup` makes each new copy remote's folder one, as `HOST:/path`; add the
   other protected folders on the host yourself ([hpc.md](hpc.md#remote-roots-and-hosts)).
@@ -598,6 +798,55 @@ names no group and accepts none.
 `[shell] strict` and `[shell] commands` (strict mode, removed before release) still load and
 do nothing: the default refusal replaces strict mode. Remove them when you next edit the file.
 
+### What shell commands print
+
+A file in the project can hold an identifier: a cluster job's log, a notebook, a small table. phiward
+masks what a session's shell commands print, before Claude Code gets it: `cat run.log` shows
+`<MRNID>` where the file holds an MRN. This covers failed commands, commands in the background, the
+shell lines of a custom command, and a `!` command that you type.
+
+- **How:** `install` sets `env.CLAUDE_CODE_SHELL_PREFIX` to `~/.phiward/bin/mask-output`. Claude Code
+  starts each shell command through that file. Hooks and MCP servers go through it too, but only run.
+  `install --project` puts the setting in `.claude/settings.local.json`; `launch` sets it itself. A
+  plugin cannot set it: with only the plugin, run `(cd ~ && phiward install claude --user --write)`.
+- **The rules:** your subject and sample IDs (packs, `[sanitize] patterns`), the names of your lists and of
+  the entries under the roots, and the built-in rules for MRNs, names and dates with a label, phone
+  numbers, accession numbers and SSNs. Not e-mail addresses, positions, plain numbers, file names
+  or the paths of the roots: scripts must stay usable.
+- **What it does not change:** the exit status, the folder a `cd` leaves you in, pipes and redirects.
+  `cp a b` and `cmd > file` write the real text.
+- **A last line with no line end, while a program that the command started in the background still runs:** the program may write
+  the rest of that line later. So a line that can end with the start of an identifier (`case MRN: 999`) waits, and a note says
+  so. It comes, masked, when it ends. It does not come when the program stops before that. In a line of more than 20,000
+  characters, each number at its end counts as such a start. `; echo` after the command ends the line.
+- **When the masks cannot be built** (a broken config, or one the sandbox hides), the command does
+  not run and says so. `install` keeps the files it reads open to the sandbox
+  (`sandbox.filesystem.allowRead`).
+- **Your own prefix stays:** if you set `CLAUDE_CODE_SHELL_PREFIX` yourself, `install` leaves it and
+  `doctor` warns that nothing is masked.
+
+**What the Grep and Glob tools and MCP servers give back** is masked by the same rules, by phiward's hook
+(`PostToolUse`). It covers tables, JSON (a text inside it too) and resources of an MCP server. When the hook cannot check
+a reply, a note takes its place.
+
+**The Read and Edit tools do not open a file that holds an identifier**, by the same rules: Claude Code keeps
+a file it opened, and can send it again later as it is. phiward's hook refuses the call and names the
+line and the kind, never the text. The agent then reads the file in the shell (`cat -n FILE | cat`), masked, and changes
+it there ([refusals.md](refusals.md#files-that-hold-an-identifier)). The same goes for Write and
+NotebookEdit on a file that is there. Claude Code also keeps the file of some plain shell commands: a `grep` of one file,
+a `head`, `tail` or `sed -n` of a part with nothing to mask, and a `cat` of a long file. With an identifier anywhere in
+the file, such a command is refused too, and goes through with `| cat` at its end. That holds for a `!` command that you
+type as well, and for the shell lines of a custom command: a custom command with such a line does not run until you
+add `| cat` to it. The Monitor tool's commands are checked the same way. The check reads the whole file first, which takes a few
+seconds for each MB; `| cat` avoids that too. The files of [`[sanitize] scan_allow`](#sanitize) are not checked. Pictures and PDFs have [a setting
+of their own](#pictures). A file that takes more than 7 seconds to check is not opened.
+
+**An error that one of these tools gives back** is masked by a small Claude Code plugin, `phiward-errors`, since
+Claude Code lets no hook of a settings file change an error. `install` writes it beside the settings file
+(`~/.claude/skills/phiward-errors`), `launch` puts it into the session, and phiward's own plugin holds the same
+code. `/plugin` lists it. An organization's managed settings can keep it from loading: `doctor` says whether these errors are
+masked ([limits](threat-model.md#known-shell-output)).
+
 ### `[no_phi]`
 
 ```toml
@@ -786,7 +1035,7 @@ or set of roots.
 | `PHIWARD_BROKER_WAIT` | Seconds a client waits for the broker to claim its request (default 10). |
 | `PHIWARD_DEV` | `1`: `launch` and `install --user --write` work from a source checkout, without phiward's check of its own installed files. For development only. |
 | `CLAUDE_PROJECT_DIR` | Set by Claude Code for hooks. Without it, the hook cannot find the project settings, so it does not treat the shell as confined. |
-| `CLAUDE_CONFIG_DIR` | Claude Code's user settings folder (default `~/.claude`). When it is set, Claude Code reads `.claude.json` (its user and local MCP servers) from it in place of `~/.claude.json`, and so do `mcp list`, `wrap`, `doctor` and the hook. It must be an absolute path with no `..` part: Claude Code takes a relative one in the folder it starts in, and after a link `..` leads the file system to another folder than the path's spelling names, so phiward cannot tell which files it reads. With such a value every phiward command refuses (when Claude Code loads the phiward hooks, they refuse every tool call and every prompt; `launch --report` writes no report) and `doctor` reports a PROBLEM; set the absolute path of the folder you meant. An empty value counts as unset. `launch` and gateway commands hide the folder (only its login files when it is the home folder or above it), and `launch` refuses a project or a `[launch] write_to` folder inside it. phiward records each folder in `~/.phiward/claude-config-dirs` (the hook, `install claude --user --write` and `launch` add it; phiward never removes one), so gateway commands hide it whatever the broker's own environment (not a `--remote` request with [`[remote] use_shared_connection`](#remote) set to `false`: its ssh logs in itself and can read your credentials, so it hides nothing); `doctor` gives the number of recorded folders, and `doctor --show-paths` lists them. When `HOME` is not your account's home folder (a job that sets its own `HOME`), the hook and `install` record `$HOME/.claude` when `CLAUDE_CONFIG_DIR` is not set (when it is a link, both the link's place and its target), and they add each folder to the record in your account's home folder too, when its `~/.phiward` is there: a broker started there hides it. When that record cannot be written, the hook refuses; for `$HOME/.claude` its step is: set `HOME` to your account's home folder, or run Claude Code under `phiward launch` (install's refusal gives its own step). A session with such a `HOME` also hides the token file of your account's own `~/.claude`, and the login files of your account's home folder (`~/.ssh`, `~/.netrc` and the rest of the hidden list), in the hook, `launch`, gateway commands and install's `denyRead`; and phiward refuses your account's home folder and its dot-folders as a write place (a spool, a `write_to` folder, an `allowWrite` entry), as it does for `HOME`'s. When your account's home folder cannot be found (the password database has no entry), phiward uses `HOME` alone. Run `install claude --user --write` once with each `HOME` you use: each run adds that `HOME`'s files, and a session under a `HOME` install has not seen refuses its shell commands as not confined until it runs. A Claude Code session that is not launched hides the login files of its own folder, and the sign-in token file (`.credentials.json`) of `~/.claude` and of each recorded folder. Another profile's `.claude.json` is not counted, and it can hold an API key saved by `/login`, and MCP server env values: until `install` runs again, a session can read it. `install` denies the token file of every profile it knows, and the `.claude.json` inside each profile's folder; the `.claude.json` beside another home's `~/.claude` (that home's own) stays readable. `install claude --user --write` (and `phiward setup`, with the same yes) also writes the same wiring into the user settings of `~/.claude` and of each recorded folder that exists and that only you can write, with every profile's `settings.json`, `.claude.json`, shell snapshots and `session-env` folder in `denyWrite`. The hook refuses a file tool's write to another profile's `settings.json` and `.claude.json`, and asks before one to its skills, hooks or plugins, as for this profile's. It does not write one right inside a temporary folder (`mktemp -d`; it counts them), nor another folder named `.claude`: run install once with that `HOME`, or with `CLAUDE_CONFIG_DIR` set to that folder. For a profile in a folder named `.claude` (by its path or, for a link, by its target), the hook guards the `.claude.json` beside it too, as Claude Code keeps a home's own one there; a folder of yours that only has that name gets the same guard. It names a folder it skips (also one that became a link), and a profile's `settings.json` that is a link, not a JSON object, or has a part of another shape than Claude Code's (`"hooks": []`). After phiward records a new folder that holds a token file, run it once more (the hook's refusal names it), then start Claude Code again: until then the hook refuses the shell commands of the other profiles as not confined. It also refuses a shell command while a file install denies (a profile's `settings.json`, `.claude.json` or shell snapshots, a shell startup file) is in a folder the session may write (the project, an `allowWrite` entry, `additionalDirectories`) and `denyWrite` lacks it; run `install claude --user --write` again. `doctor` and the `[no_phi]` relaxing judge the shell the same way. A temporary folder is not counted there, though the sandbox may write it: keep no profile you use in one. With `CLAUDE_CONFIG_DIR` set to your home folder, `install --project` writes its login files as `~/.credentials.json` and `~/backups` entries, which hide the same files in each user's home. Each recorded folder adds a little to each tool call: with 256 a file write took about 0.3 s on a laptop. To stop hiding a folder you no longer use, write the record again without its line, as below: in `~/.phiward/claude-config-dirs`, and, when phiward added it there too (a job's own `HOME`), in the record in your account's home folder, which phiward reads as well. A job or app that sets a new `CLAUDE_CONFIG_DIR` or a new `HOME` for each run adds a line each time: drop those lines the same way when the runs are done, because at 256 lines phiward refuses (below) until you do. When the record changes, the wrapped MCP servers of sessions already running are not trusted until you restart Claude Code. When the record cannot be read or written (a line that is not an absolute folder or has a `..` part, more than 256 folders, a home folder without file locks, a file that is not a plain file, more than 1 MiB, a folder whose name holds a control character even through a link, a link whose target is gone, at the record, `~/.phiward` or the home folder), `launch`, gateway commands and the hook refuse, `install claude --user --write` writes no settings file when it cannot read the record (and fails after it wrote the settings when it cannot add the folder), the project scan and `doctor` report it, and a `[no_phi]` folder is not relaxed (nor one inside a recorded folder). To mend it, or to write it again: close every Claude Code session that uses this home folder (also on other machines that share it), and run no `launch` or `install` until `phiward doctor` passes, so nothing adds a folder that your new file would drop. Then, in your own terminal, write a new file next to the record with one absolute folder on each line, with no `..` part (at most 256): every Claude Code config folder you still use. Then `mv` that file over the record and run `phiward doctor`. When the record is a folder or a link to one, rename it first (`mv` onto a folder puts the file inside it): while it is renamed, gateway commands do not hide those folders, so first stop the phiward broker on every machine that shares this home folder (Ctrl-C in its terminal, or stop its login service), and start it again after `phiward doctor` passes. When `~/.phiward` or the home folder is a link whose target is gone, there is no place for a new file: bring back its target (mount the volume it is on), then run `phiward doctor`. Otherwise, do not remove the record or move it aside, and do not edit it in place: while it is missing or half written, gateway commands do not hide those folders. |
+| `CLAUDE_CONFIG_DIR` | Claude Code's user settings folder (default `~/.claude`). When it is set, Claude Code reads `.claude.json` (its user and local MCP servers) from it in place of `~/.claude.json`, and so do `mcp list`, `wrap`, `doctor` and the hook. It must be an absolute path with no `..` part: Claude Code takes a relative one in the folder it starts in, and after a link `..` leads the file system to another folder than the path's spelling names, so phiward cannot tell which files it reads. With such a value every phiward command refuses (when Claude Code loads the phiward hooks, they refuse every tool call and every prompt; `launch --report` writes no report) and `doctor` reports a PROBLEM; set the absolute path of the folder you meant. An empty value counts as unset. With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` Claude Code does not give its hooks this variable: they find the folder by the session's own transcript. `launch` and gateway commands hide the folder (only its login files when it is the home folder or above it), and `launch` refuses a project or a `[launch] write_to` folder inside it. phiward records each folder in `~/.phiward/claude-config-dirs` (the hook, `install claude --user --write` and `launch` add it; phiward never removes one), so gateway commands hide it whatever the broker's own environment (not a `--remote` request with [`[remote] use_shared_connection`](#remote) set to `false`: its ssh logs in itself and can read your credentials, so it hides nothing); `doctor` gives the number of recorded folders, and `doctor --show-paths` lists them. When `HOME` is not your account's home folder (a job that sets its own `HOME`), the hook and `install` record `$HOME/.claude` when `CLAUDE_CONFIG_DIR` is not set (when it is a link, both the link's place and its target), and they add each folder to the record in your account's home folder too, when its `~/.phiward` is there: a broker started there hides it. When that record cannot be written, the hook refuses; for `$HOME/.claude` its step is: set `HOME` to your account's home folder, or run Claude Code under `phiward launch` (install's refusal gives its own step). A session with such a `HOME` also hides the token file of your account's own `~/.claude`, and the login files of your account's home folder (`~/.ssh`, `~/.netrc` and the rest of the hidden list), in the hook, `launch`, gateway commands and install's `denyRead`; and phiward refuses your account's home folder and its dot-folders as a write place (a spool, a `write_to` folder, an `allowWrite` entry), as it does for `HOME`'s. When your account's home folder cannot be found (the password database has no entry), phiward uses `HOME` alone. Run `install claude --user --write` once with each `HOME` you use: each run adds that `HOME`'s files, and a session under a `HOME` install has not seen refuses its shell commands as not confined until it runs. A Claude Code session that is not launched hides the login files of its own folder, and the sign-in token file (`.credentials.json`) of `~/.claude` and of each recorded folder. Another profile's `.claude.json` is not counted, and it can hold an API key saved by `/login`, and MCP server env values: until `install` runs again, a session can read it. `install` denies the token file of every profile it knows, and the `.claude.json` inside each profile's folder; the `.claude.json` beside another home's `~/.claude` (that home's own) stays readable. `install claude --user --write` (and `phiward setup`, with the same yes) also writes the same wiring into the user settings of `~/.claude` and of each recorded folder that exists and that only you can write, with every profile's `settings.json`, `.claude.json`, shell snapshots and `session-env` folder in `denyWrite`. The hook refuses a file tool's write to another profile's `settings.json` and `.claude.json`, and asks before one to its skills, hooks or plugins, as for this profile's. It does not write one right inside a temporary folder (`mktemp -d`; it counts them), nor another folder named `.claude`: run install once with that `HOME`, or with `CLAUDE_CONFIG_DIR` set to that folder. For a profile in a folder named `.claude` (by its path or, for a link, by its target), the hook guards the `.claude.json` beside it too, as Claude Code keeps a home's own one there; a folder of yours that only has that name gets the same guard. It names a folder it skips (also one that became a link), and a profile's `settings.json` that is a link, not a JSON object, or has a part of another shape than Claude Code's (`"hooks": []`). After phiward records a new folder that holds a token file, run it once more (the hook's refusal names it), then start Claude Code again: until then the hook refuses the shell commands of the other profiles as not confined. It also refuses a shell command while a file install denies (a profile's `settings.json`, `.claude.json` or shell snapshots, a shell startup file) is in a folder the session may write (the project, an `allowWrite` entry, `additionalDirectories`) and `denyWrite` lacks it; run `install claude --user --write` again. `doctor` and the `[no_phi]` relaxing judge the shell the same way. A temporary folder is not counted there, though the sandbox may write it: keep no profile you use in one. With `CLAUDE_CONFIG_DIR` set to your home folder, `install --project` writes its login files as `~/.credentials.json` and `~/backups` entries, which hide the same files in each user's home. Each recorded folder adds a little to each tool call: with 256 a file write took about 0.3 s on a laptop. To stop hiding a folder you no longer use, write the record again without its line, as below: in `~/.phiward/claude-config-dirs`, and, when phiward added it there too (a job's own `HOME`), in the record in your account's home folder, which phiward reads as well. A job or app that sets a new `CLAUDE_CONFIG_DIR` or a new `HOME` for each run adds a line each time: drop those lines the same way when the runs are done, because at 256 lines phiward refuses (below) until you do. When the record changes, the wrapped MCP servers of sessions already running are not trusted until you restart Claude Code. When the record cannot be read or written (a line that is not an absolute folder or has a `..` part, more than 256 folders, a home folder without file locks, a file that is not a plain file, more than 1 MiB, a folder whose name holds a control character even through a link, a link whose target is gone, at the record, `~/.phiward` or the home folder), `launch`, gateway commands and the hook refuse, `install claude --user --write` writes no settings file when it cannot read the record (and fails after it wrote the settings when it cannot add the folder), the project scan and `doctor` report it, and a `[no_phi]` folder is not relaxed (nor one inside a recorded folder). To mend it, or to write it again: close every Claude Code session that uses this home folder (also on other machines that share it), and run no `launch` or `install` until `phiward doctor` passes, so nothing adds a folder that your new file would drop. Then, in your own terminal, write a new file next to the record with one absolute folder on each line, with no `..` part (at most 256): every Claude Code config folder you still use. Then `mv` that file over the record and run `phiward doctor`. When the record is a folder or a link to one, rename it first (`mv` onto a folder puts the file inside it): while it is renamed, gateway commands do not hide those folders, so first stop the phiward broker on every machine that shares this home folder (Ctrl-C in its terminal, or stop its login service), and start it again after `phiward doctor` passes. When `~/.phiward` or the home folder is a link whose target is gone, there is no place for a new file: bring back its target (mount the volume it is on), then run `phiward doctor`. Otherwise, do not remove the record or move it aside, and do not edit it in place: while it is missing or half written, gateway commands do not hide those folders. |
 
 The broker does not pass the agent's environment to gateway commands. A command gets only
 `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_*`, `TZ` and `TERM` from the broker's own

@@ -22,6 +22,7 @@ from phiward import _toml, config, hidden, pathid, safeio
 
 USAGE = ("usage: phiward setup [--from TEAM.toml]\n"
          "       phiward setup --first-run --root PATH [--root PATH]... [--remote HOST:/PATH]...\n"
+         "       phiward setup --pictures ask|warn|block\n"
          "       phiward setup --bubblewrap-bundle FILE | --bubblewrap-from FILE\n")
 HELP = USAGE + """
 Options:
@@ -31,6 +32,9 @@ Options:
   --first-run       write the first user config without questions (see below)
   --root PATH       with --first-run: a protected root (a folder with protected data)
   --remote HOST:/PATH  with --first-run: a copy remote (a host and an absolute path prefix)
+  --pictures ask|warn|block  what phiward does with a picture or a PDF, which it cannot check for
+                    names and IDs: it asks you before Claude opens one (the default), only warns,
+                    or lets none be opened or sent. It shows the change and writes it after a yes
   --bubblewrap-bundle FILE  on x86_64 Linux with internet: make ~/claude-env's bubblewrap and
                     socat into the file FILE (a bundle), for a node with no internet; it
                     prints the bundle's code
@@ -1128,7 +1132,11 @@ def wire(pv: Any) -> Optional[bool]:
     failed."""
     from phiward import install
     # a file that already has the wiring is not written again (no new backup)
-    code = 0 if pv.unchanged else install._write_shown(pv.target, pv.want, pv.before_text)
+    code = 0
+    if pv.unchanged:  # the file these settings name may be gone, or name a Python that moved
+        install._write_files(pv.target, install._read(pv.target)[2])
+    else:
+        code = install._write_shown(pv.target, pv.want, pv.before_text)
     if code == install.CHANGED:
         return None
     # another profile's file that cannot be written does not stop this one's wiring: it is
@@ -1156,7 +1164,8 @@ def _wiring_screen(ask: Ask, pv: Any, home: str) -> None:
     if pv.others:
         ask.say("  The same wiring goes into the settings of your other Claude Code profiles:")
         ask.items([f"  {o}" for o in pv.others], hang=4)
-    ask.say("  It also writes the file for `claude --settings` and phiward's state folders.")
+    ask.say("  It also writes the file for `claude --settings`, phiward's state folders, and a small "
+            "plugin that masks the errors of MCP servers (skills/phiward-errors).")
 
 
 def _ask_wiring(ask: Ask, pv: Any) -> bool:
@@ -2071,7 +2080,10 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
         return bundle.main(argv, fin, fout)
     team: Optional[Dict[str, Dict[str, Any]]] = None
     team_name = ""
-    if argv[:1] == ["--from"] and len(argv) == 2:
+    pictures = argv[1] if len(argv) == 2 and argv[0] == "--pictures" and argv[1] in config.PICTURES else ""
+    if pictures:
+        pass
+    elif argv[:1] == ["--from"] and len(argv) == 2:
         team_name = argv[1]
         try:
             raw, _ = _toml.load_file(os.path.expanduser(argv[1]))
@@ -2123,11 +2135,34 @@ def main(argv: List[str], fin: Optional[TextIO] = None, fout: Optional[TextIO] =
     home = pathid.home(env)
     del _WRITES[:]  # this run's writes only, whatever ran before in this process
     try:
+        if pictures:
+            return _set_pictures(Ask(fin, fout, style_for(fout, env)), config.user_config_path(env), env, pictures)
         return dialogue(Ask(fin, fout, style_for(fout, env)), config.user_config_path(env),
                         home, env, team, team_name)
     except (EOFError, KeyboardInterrupt):
         fout.write(stopped())
         return 1
+
+
+def _set_pictures(ask: Ask, path: str, env: Dict[str, str], what: str) -> int:
+    """`setup --pictures`: that one key of the user config, after its diff and a yes."""
+    try:
+        data = _read_existing(path)
+    except (OSError, UnicodeDecodeError, _toml.TomlError) as exc:
+        ask.say(f"Your user config cannot be read ({type(exc).__name__}). Nothing was written.")
+        return 2
+    if not data:
+        ask.say("There is no user config yet: run `(cd ~ && phiward setup)` first. Nothing was written.")
+        return 2
+    if data.get("sanitize", {}).get("pictures", "ask") == what:
+        ask.say(f'It is "{what}" already. Nothing was written.')
+        return 0
+    data.setdefault("sanitize", {})["pictures"] = what
+    if not _write_pending(ask, path, env, data):
+        return 1
+    ask.say("New Claude Code sessions use it. If a broker runs, restart it: until then it refuses "
+            "`phiward run`. The command: `(cd ~ && phiward broker --service --write)`.")
+    return 0
 
 
 def stopped() -> str:

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from phiward import cli, config, install
+from phiward import cli, config, install, shellmask
 from phiward.core import ALLOW, DENY
 from helpers import check_shell, protect
 
@@ -52,7 +52,7 @@ def test_check_answers_as_under_the_sandbox(tree):
     assert r.returncode == 2, r.stdout
 
 
-def test_a_reinstall_drops_the_old_prefix_and_exec_form_hooks(tree):
+def test_a_reinstall_replaces_the_old_prefix_and_exec_form_hooks(tree):
     cfg = config.load(str(tree / "repo"))
     py = sys.executable
     old_hook = {"type": "command", "command": "/bin/sh",
@@ -61,7 +61,8 @@ def test_a_reinstall_drops_the_old_prefix_and_exec_form_hooks(tree):
            "hooks": {"PreToolUse": [{"matcher": m, "hooks": [dict(old_hook)]}
                                     for m in install.MATCHERS]}}
     new = install.merge(old, install.wiring(cfg))
-    assert "CLAUDE_CODE_SHELL_PREFIX" not in new["env"] and new["env"]["FOO"] == "1"
+    assert new["env"]["CLAUDE_CODE_SHELL_PREFIX"] == shellmask.launcher_path()
+    assert new["env"]["FOO"] == "1"
     hooks = [h for g in new["hooks"]["PreToolUse"] for h in g["hooks"]]
     want = install.wiring(cfg)["hooks"]["PreToolUse"][0]["hooks"][0]
     assert hooks == [want] and all(h["command"] != "/bin/sh" for h in hooks), hooks

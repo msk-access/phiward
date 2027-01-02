@@ -718,7 +718,7 @@ def _read_json(path: str) -> object:
 
 SETTINGS = "settings.json"
 # the hook events launch adds its own entries to (wholetool.Adapter.turn_own_sandbox_off)
-LAUNCH_EVENTS = ("PreToolUse", "PostToolUseFailure", "UserPromptSubmit")
+LAUNCH_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit")
 
 
 # Python's own limit depends on its version, the stack and the caller; no real file comes near this
@@ -1182,6 +1182,9 @@ class Store:
             else:
                 settings.pop(self.spec.memory_setting, None)
             _write_json(os.path.join(config, SETTINGS), settings)
+            if edit is not None:  # the launcher's hook on replies: the plugin for error replies
+                from phiward import replymod
+                replymod.write(config, settings)
         main_json = _read_json(os.path.join(config, self.spec.json_main)) if self.spec.json_main else None
         built_json = {}
         for n in os.listdir(config):

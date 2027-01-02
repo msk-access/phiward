@@ -30,7 +30,8 @@ def decide(action: Action, claude_sandbox: bool = False, claude_code: bool = Fal
     unsafe = None
     if (claude_sandbox or (claude_code and action.tool in ("Bash", "Monitor"))) and \
             action.kind == SHELL and not cfg.problem:
-        from phiward import claude_settings
+        from phiward import claude_settings, nameindex
+        nameindex.ensure(cfg)
         unsafe = claude_settings.path_reason(
             os.environ.get("CLAUDE_PROJECT_DIR") or action.cwd, pathid.home(), cfg.write_to)
     bwrap_why = False  # the bwrap and socat check refused too: both are named
@@ -107,7 +108,10 @@ Options:
 
 Read a Claude Code hook payload on stdin and reply as Claude Code expects. Claude Code runs it
 before each tool call; `phiward install claude` writes the wiring. It refuses a tool call that
-would read protected data. claude is the only tool for now.
+would read protected data, and a Read or an Edit of a file that holds an identifier. It has Claude
+Code ask you before a Read of a picture or a PDF ([sanitize] pictures changes that). After a
+Grep, Glob or MCP call it masks identifiers in the reply.
+claude is the only tool for now.
 """
 
 CHECK_HELP = """usage: phiward check [--cwd DIR] -- COMMAND...

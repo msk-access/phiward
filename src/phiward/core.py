@@ -44,6 +44,10 @@ class Action:
     # (Claude Code's sandbox). The shell text guard then refuses less: the kernel is the
     # boundary. File tools are never covered by a shell sandbox.
     confined: bool = False
+    # Claude Code's own record of this session, which says what else of its kept files is the
+    # session's (`hidden.own_folders`)
+    transcript: str = ""
+    scratchpad: str = ""  # and its folder for scratch files (`hidden.others_temp`)
     # why the shell is not confined, as the confinement check says it (the refusal names it)
     unconfined_why: str = ""
     unconfined_step: str = ""

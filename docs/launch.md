@@ -99,7 +99,8 @@ phiward launch --tool claude
   run from a file in phiward's package, `<python> -I -S <package>/phiward/entry.py ...`, with
   `onFailure: "block"`. A third hook runs after a call the kernel refused
   (`PostToolUseFailure`): it only adds the step for a file that runs later, so it has no
-  `onFailure`. So `launch --tool claude` refuses, on macOS and Linux, a Claude Code
+  `onFailure`. A fourth masks what the Grep, Glob and MCP tools give back (`PostToolUse`); Claude Code
+  ignores `onFailure` there. A small plugin in the session's config folder does the same for their errors. So `launch --tool claude` refuses, on macOS and Linux, a Claude Code
   older than 2.1.295, which would not honour them. It never starts a program inside the
   project or the session's folders to learn the version. It asks the native binary
   `TOOL --version`, from `/`. It never starts a script (the npm build): the script's
@@ -117,7 +118,8 @@ Claude Code also sends `CLAUDE.md` and the list of file names at the start, with
 So, before the tool starts, `launch` reads the project for subject and sample IDs.
 
 - **The rules:** the subject rules only: your `[sanitize] patterns`, your pack files, and the
-  built-in packs in force (a repo's `.phiward.toml` may add one, such as `msk`). Not file
+  built-in packs in force (a repo's `.phiward.toml` may add one, such as `msk`). Not the
+  always-on `clinical` rules (source code is full of e-mail addresses and made-up rows), file
   names, read names, positions, numbers, dates, protected paths or the entry names under the
   roots: a project holds those everywhere. With no subject rule, there is no scan.
 - **What it reads:** one walk of the project folder, git-ignored files too: first the
@@ -153,9 +155,15 @@ So, before the tool starts, `launch` reads the project for subject and sample ID
   `[launch] write_to` folder, the line names the folder.
 - **`[launch] write_to` folders** are scanned too, in the same 2 s, the instruction files of
   every folder first ([More folders to write](#more-folders-to-write)).
+- **Instruction files** get a check of their own, in both modes: also those of the folders above
+  the project, their `@` imports and what the session gets from the trusted copy (`CLAUDE.md`,
+  `rules/`, the memory with `--memory`), and also by the built-in rules for MRNs, names and dates.
+  `launch` refuses and names the file and the line
+  ([daily-use.md](daily-use.md#an-instruction-file-that-holds-an-identifier)).
 - A wrapped MCP server (`--entry`) is not scanned: its folder is not the agent's project.
 - **Mode A** has no launch: the SessionStart note runs the same scan within 2 s and, on a
-  finding, tells the session the kinds and counts (it never stops the session), and
+  finding, tells the session the kinds and counts (it stops the session only for an instruction
+  file), and
   `phiward doctor` warns. When the scan cannot run, the note says so and asks the agent to have
   you run `phiward doctor`. Under `launch` the note does not scan again. `phiward doctor --headless` lists a finding as a reason.
 
@@ -356,8 +364,8 @@ What this breaks:
   `launch`. `launch` names the session's transcript folder (`CLAUDE_CODE_PROJECT_DIR_NAME`, the
   first 16 hex digits of the sha256 of the project's real path). At the end it copies that folder
   whole into `~/.phiward/carryover/claude/transcripts/<16 hex>/`, and at the next start back
-  into the new session's folder. phiward never reads a transcript: their format is Claude Code's
-  own.
+  into the new session's folder. Of a transcript, phiward reads only the commands that you typed
+  ([why](daily-use.md#a-command-that-you-type-with-an-identifier-in-it)): the format is Claude Code's own.
   - Only plain files and real folders are kept. Links are dropped with a NOTE. `memory/` (auto
     memory, an instruction) and `mcp-tasks/` are never kept, in any letter case.
   - Sessions that end one after the other are merged; a file is replaced only by a newer one.
@@ -530,13 +538,15 @@ when in doubt, reinstall: the step names the command for the tool that installed
   - Before 7.1, with `--tool claude`: Claude Code's own sandbox blocks unix sockets for Bash
     (its seccomp filter, which the native build carries). `launch` turns that sandbox on with
     `--settings` (`sandbox.enabled`, `sandbox.failIfUnavailable`,
-    `sandbox.allowUnsandboxedCommands` false, and `env.CLAUDE_CODE_DISABLE_FILE_MENTIONS`:
-    the file `install` writes for `claude --settings`), passed as the last arguments of whatever
-    `--tool claude` runs (`claude`, a versioned binary, a wrapper); a `--` among the arguments
+    `sandbox.allowUnsandboxedCommands` false, `includeGitInstructions` false, `respondToBashCommands` false, and
+    `env.CLAUDE_CODE_DISABLE_FILE_MENTIONS`:
+    the file `install` writes for `claude --settings`) and the spool in
+    `sandbox.filesystem.allowWrite`, so gateway commands work; passed as the last arguments of
+    whatever `--tool claude` runs (`claude`, a versioned binary, a wrapper); a `--` among the arguments
     stops the start (drop the `--` and put the prompt last). Claude Code keeps only one
     `--settings`, so your own stops the start too, unless its content is just the same (the file
-    `install` writes, as a shell alias adds it, or the one v0.2.0b1's `install` wrote, with no
-    `env`; launch reads the content, not the path). One more key, another value or a file that does
+    `install` writes, as a shell alias adds it, or the one that v0.2.0's or
+    v0.2.0b1's `install` wrote; launch reads the content, not the path). One more key, another value or a file that does
     not parse stops the start; if it is phiward's file, rerun `phiward install claude --user
     --write`.
     Under `launch`, Claude Code reads a config folder of its own, not `~/.claude`: put other
@@ -590,7 +600,9 @@ Read [threat-model.md](threat-model.md) (Mode B, [limits L1–L10](threat-model.
   (L5). It can no longer change what a later session reads, but it can write the project, and
   it keeps its session's one allowed port after the proxy is gone. Close the terminal after a
   session.
-- **macOS:** the Keychain and the per-user temp folder are shared with your own tools.
+- **macOS:** the Keychain and the per-user temp folder are shared with your own tools. A session can read what they left
+  there and in `/private/tmp`, but not Claude Code's own temp folder there: keep protected data out of temp folders
+  ([Before the agent starts](daily-use.md#before-the-agent-starts)).
 - **`@` mentions stay on** on macOS and on Linux 7.1 or newer: a mention sends a file outside
   the roots with no hook check. To turn them off, set `CLAUDE_CODE_DISABLE_FILE_MENTIONS` in
   managed settings or in a carry-over `settings.json`

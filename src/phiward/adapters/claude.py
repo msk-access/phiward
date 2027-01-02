@@ -9,11 +9,12 @@ Any fault in here denies (exit 2): a bug must not let an action through.
 import json
 import re
 import os
+from dataclasses import replace
 from typing import Any, Dict, Iterable, List, Optional, TextIO, Tuple
 
-from phiward import decisionlog, pathid
+from phiward import decisionlog, pathid, paths
 from phiward.core import (ASK, DENY, DOCTOR_STEP, FILE_READ, FILE_SEARCH, FILE_WRITE, OTHER,
-                           REWIRE_STEP, SHELL, Action)
+                           REWIRE_STEP, SHELL, Action, Decision)
 
 # phiward's own MCP tools, as a user server (`phiward`) or from the plugin
 PHIWARD_MCP = re.compile(r"mcp__(?:plugin_phiward_)?phiward__phiward_(?:run|copy|remote|check|doctor)")
@@ -258,6 +259,8 @@ def to_action(payload: Dict[str, Any]) -> Tuple[Action, bool]:
                       can_ask=can_ask), camel
     if tool in SEARCH_TOOLS:
         base = inp.get("path") or cwd
+        if isinstance(base, str):  # Claude Code takes the spaces around it off after the hook saw it
+            base = base.strip(paths.SPACES) or cwd
         # what the search reads: Grep, the folder it walks; Glob, only what its pattern lists
         # below the folder (a Glob limited to `src/**` never lists the rest of the folder)
         ps: List[str] = [base]
@@ -402,6 +405,10 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
         payload = json.load(fin)
         if not isinstance(payload, dict):
             raise ValueError("payload is not an object")
+        pathid.config_dir_for_hook(payload)
+        if payload.get("hook_event_name") == "PostToolUse":
+            from phiward import replymask
+            return replymask.answer(payload, fout)
         if payload.get("hook_event_name", "PreToolUse") != "PreToolUse":
             # a tool hook wired to another event: refuse, never judge it as a tool call
             ferr.write("phiward: `hook claude` is a PreToolUse hook; this event is refused: "
@@ -431,6 +438,9 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
         ti = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
         leaves = ti.get("dangerouslyDisableSandbox") not in (None, False)
         claude_code = not camel and "permission_mode" in payload
+        kept = {k: payload[f] for k, f in (("transcript", "transcript_path"), ("scratchpad", "scratchpad_dir"))
+                if isinstance(payload.get(f), str)}
+        action = replace(action, **kept)
         d = decide(action, claude_sandbox=claude_code and not leaves, claude_code=claude_code)
     except Exception as exc:  # noqa: BLE001 - fail closed
         ferr.write(f"phiward: the hook could not decide ({type(exc).__name__}), so the "
@@ -441,6 +451,22 @@ def main(fin: TextIO, fout: TextIO, ferr: TextIO) -> int:
         ferr.write(f"phiward [{d.guard}]: {d.reason}\n")
         decisionlog.record("hook", DENY, d.guard)
         return 2
+    # Claude Code only: Copilot's shell output is not masked, so there is no other way to point to
+    from phiward import filecheck
+    why = "" if camel else filecheck.refusal(payload)
+    if why:
+        ferr.write(why + "\n")
+        decisionlog.record("hook", DENY, "identifier")
+        return 2
+    what, said = ("", "") if camel else filecheck.picture(payload)
+    if what == "block":
+        ferr.write(said + "\n")
+        decisionlog.record("hook", DENY, "picture")
+        return 2
+    if what == "warn" and d.verdict != ASK:
+        fout.write(json.dumps({"systemMessage": said}) + "\n")
+    elif what:
+        d = Decision(ASK, said + (" " + d.reason if d.verdict == ASK else ""), "picture")
     if d.verdict == ASK:
         if camel:
             reply = {"permissionDecision": "ask", "permissionDecisionReason": d.reason}

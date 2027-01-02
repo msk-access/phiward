@@ -44,6 +44,15 @@ def note(cfg: config.Config, project: str = "", no_phi: bool = False,
         "3. Through the gateway, print counts and summaries, never records, names or "
         "identifiers: masking hides names and identifiers, not other content.",
     ]
+    from phiward import shellmask
+    masked = os.environ.get(shellmask.PREFIX) == shellmask.launcher_path()
+    if masked:
+        lines.append(f"{len(lines) - 1}. phiward masks identifiers in what shell commands print and in "
+                     "what Grep and MCP tools give back; Read and Edit do not open a file that holds "
+                     "one, so read it with `cat`. "
+                     "A mark such as `<MRNID>` stands for text the file really holds: never write "
+                     "a mark into a file, and change such a line with a command that does not "
+                     "need the text (`sed` by line number).")
     if no_phi:
         lines.append(f"{len(lines) - 1}. {NO_PHI_CONTEXT}")
     elif cfg.has_protected_paths and not cfg.shell_best_effort:
@@ -76,7 +85,10 @@ def note(cfg: config.Config, project: str = "", no_phi: bool = False,
                      "roots: " + config.DOCTOR_STEP + ".")
     elif found:
         lines.append(f"{len(lines) - 1}. phiward's project scan found {found} in this project, "
-                     "outside the protected roots: do not read, quote or copy those files; tell "
+                     "outside the protected roots: " + (
+                         # as the refusal of Read says (filecheck.SHELL)
+                         "read those files only in the shell, where they are masked (`cat -n FILE | cat`), and do not "
+                         "copy them; tell " if masked else "do not read, quote or copy those files; tell ") +
                      "the operator to run `phiward doctor --show-paths` in their own terminal.")
     return "\n".join(lines)
 
@@ -196,6 +208,33 @@ def _scan_found(cfg: config.Config, project: str) -> str:
     return projectscan.found_text(r) if r.hits else ""
 
 
+def _names_cut(cfg: config.Config) -> str:
+    """Make the names a prompt is checked for anew (nameindex), and the line for the person when
+    the folders are too large to list in time. `phiward launch` makes them before the session,
+    which cannot read the roots; an error here is the prompt check's to report."""
+    from phiward import nameindex, wholetool
+    try:
+        if wholetool.already_confined(dict(os.environ)):
+            return ""
+        return nameindex.CUT_NOTE if nameindex.refresh(cfg).cut else ""
+    except Exception:  # noqa: BLE001 - a note must never stop a session
+        return ""
+
+
+def _held(cfg: config.Config, payload: dict, project: str) -> str:
+    """The line that says this session's prompts are held for an identifier in an instruction
+    file (startfiles). `phiward launch` checked before the start; an error here is the prompt
+    check's to report, which then checks the files itself."""
+    from phiward import startfiles, wholetool
+    try:
+        if wholetool.already_confined(dict(os.environ)):
+            return ""
+        why = startfiles.at_start(cfg, dict(payload, cwd=project))
+        return why and "phiward: " + why
+    except Exception:  # noqa: BLE001 - a note must never stop a session
+        return ""
+
+
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -260,12 +299,14 @@ def main(argv: List[str]) -> int:
     except (ValueError, OSError):
         payload = {}
     try:
+        from phiward import pathid
+        pathid.config_dir_for_hook(payload)
         cwd = payload.get("cwd") if isinstance(payload, dict) else None
         project = cwd if isinstance(cwd, str) and cwd else os.getcwd()
         cfg = config.load(project)
         # what this machine can do, before the early return: a session with no roots yet must
         # not start into a wall of bwrap errors either
-        from phiward import machine, pathid
+        from phiward import machine
         try:
             machine_line = machine.note_line(machine.session_project(project), pathid.home())
         except Exception:  # noqa: BLE001 - a note must never stop a session
@@ -282,7 +323,9 @@ def main(argv: List[str]) -> int:
                 sys.stdout.write(json.dumps({"systemMessage": machine_line, "hookSpecificOutput": {
                     "hookEventName": "SessionStart", "additionalContext": machine_line}}))
             return 0
+        held = _held(cfg, payload, project)  # first: Claude Code ends this hook after 10 seconds
         found = _scan_found(cfg, project)
+        machine_line = "\n".join(filter(None, [machine_line, _names_cut(cfg), held]))
         # the hook's own test (adapters.decide): the named project is a listed folder
         from phiward import claude_settings
         home = pathid.home()

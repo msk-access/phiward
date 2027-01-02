@@ -141,6 +141,12 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   assignments, `:*`, backslash-newline, `*` inside a word. The guess was removed. Cost: while
   an entry is set, D8 refuses paths built from what the guard cannot see; entries from an MDM
   profile, server-managed settings or `--settings` are not seen.)
+- **While an entry is set, the job programs (`sbatch`, `srun`, ...) are refused by name**
+  (`JOB_PROGRAMS`): any word of a command counts, whichever entry it is, so this too predicts
+  nothing. From a program that only reads or prints its words (`_ONLY_TEXT`: `grep`, `git`), or
+  `command -v`, the rest is text. What that lets by (`git bisect run sbatch`) and a name built one
+  shell deeper (`echo 'sbatch x' | bash`) are rare; the hook is a first layer. A gateway command that submits jobs was turned down: RHEL 8 has no gateway, and the
+  operator can submit in a terminal of their own.
 - **`sandbox.network.allowLocalBinding` opens the sandbox on macOS only,** decided when the
   check runs (`sys.platform`), not at import. (Why: Claude Code's docs say it reaches every
   local service on macOS and has no effect on Linux. Cost: if a Linux release gives it an
@@ -169,6 +175,47 @@ decision, newest at the top of its section. Public text: no names, hosts or path
   the cost (about 0.4 us per 40-character line per rule), so a line no rule matches as written
   skips the sanitizer's other steps only when it is plain (ASCII, no control character, `\` or
   `%`), where that skip is exact (a test checks it).
+- **The `clinical` rules are always on, and the project scan and the pre-commit hook leave them
+  out.** They need a label
+  or a form that ordinary text does not have (measured on made-up text: 0 of 400 ordinary
+  prompts, 1 of 100 near misses). `[sanitize] packs` cannot turn them off, as a list written before
+  0.2.1 would. They do not count as a rule for the site's sample IDs (doctor's warning, the
+  note of `run`). A bare MRN in a prompt is stopped only with the site's length and only alone on
+  a line or in a table cell: anywhere in the text it stopped 12 of 100 near misses. (Why not in the
+  project scan: `launch` stops on a finding, and an e-mail address is in 1 of 6 source files.)
+- **In text mode a column header is read as the label before each cell** (`sanitize.TextTable`):
+  `dob` over `1950-01-02` is masked as `dob: 1950-01-02` is, by the `clinical` rules alone. So
+  there is no second list of headers, and a count (`n_patients`, `41`) stays. The wide list of
+  `--table` is not used here: it hid ordinary counts. A CSV cell in quotes is read with the `csv`
+  module (names are written `"Last, First"`); `--table` itself still turns such a row into text.
+- **A prompt is stopped for the name of an entry under a root, but not for an everyday one**
+  (`nameindex`): 8 characters or more (6 with three digits) with a letter and a digit, or two or
+  more capitalised words. With every name that has a separator or a capital letter, `README.md`,
+  `Makefile`, `Dockerfile`, `environment.yml` and `requirements.txt` stopped 5 of 400 ordinary
+  prompts; with this rule, none. In a path below a root or a `[remote]` root each name with a digit
+  counts, and each with two words that start with a capital letter (`may_be_id`); the path itself is no reason to stop. Before 0.2.1 it was, and the prompts that people type
+  to start work ("count the lines of ~/data/patients/cohort.maf") were stopped. `@` before such a path
+  stops the prompt: Claude Code sends the file by itself (measured with 2.1.327, 41 spellings: no
+  path without `@` does). Turned down: letting `run2.tsv`, `chr7.vcf.gz` or a date through in such a path. Each rule that did so
+  also let IDs through (`P1`, `pt7`, a folder named after a birth date). The names are salted digests in `~/.phiward/names`, made at the
+  start of a session: a prompt check has 10 seconds, and under `launch` it cannot read the roots.
+  A session can read that folder: the masks of its shell output need it in the sandbox.
+- **A line of `names_from` with no `/` is a plain list** (a person or an ID): before, it gave no
+  name and the gateway refused every command. A person's name counts in both orders; one name
+  alone (`Example`) is masked in output only, as many are ordinary words.
+- **Shell output is masked by wrapping the command, not by a hook** (`shellmask`): a PostToolUse hook
+  does not run for a failed command, and Claude Code sends the original when such a hook crashes or is late.
+  The wrapper masks everything but what Claude Code gives `CLAUDE_PROJECT_DIR` to (hooks, servers): the
+  other way round, a command without the expected text around it was shown raw. A `[no_phi]` folder is
+  masked too: a command there can print another project's file.
+- **The replies of Grep, Glob and MCP tools are masked by a hook** (`replymask`), as nothing can wrap them.
+  Claude Code sends the original when the hook dies, so it has a time limit of its own below Claude Code's.
+- **An identifier in an instruction file holds the session, it does not warn** (`startfiles`):
+  Claude Code sends these files with each request and no hook can change them. The answer is made
+  when Claude Code reads the files (SessionStart) and kept until it reads them again: a check of
+  the file at each prompt would let the old text go out once the file is mended. The `clinical`
+  rules count here, unlike in the project scan, but not e-mail addresses (in 38 of 488 public
+  READMEs; the other rules together in 3).
 - **The masking check tests the user's own rules by their own examples.** `[sanitize]
   examples` is user config only and holds made-up values; phiward never makes examples from a
   regex (such a value only proves the regex matches itself), and the built-in packs' values live

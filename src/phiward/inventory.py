@@ -21,7 +21,10 @@ InventoryError, and the caller fails closed (a cut-off list would leave names un
 import bisect
 import os
 import re
+import time
 import unicodedata
+from collections import deque
+from itertools import chain
 from typing import Callable, Dict, Iterable, Iterator, List, Optional, Pattern, Sequence, Set, Tuple
 
 from phiward import pathmatch
@@ -34,6 +37,10 @@ class InventoryError(Exception):
 # Terminal escape sequences (CSI, OSC, other ESC forms) and the other control characters except TAB.
 _ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-_]?"
                       r"|\x9b[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+# those that end a word: a line drawn again, a new page, the NUL after each name of `find -print0`
+# (not the NUL beside each letter of UTF-16 text)
+_WORD_ENDS = re.compile(r"[\r\f\v]|(?<=[^\0]{2})\0(?=[^\0]{2})")
 
 
 # every dash (Unicode category Pd, as of Unicode 16) and the look-alikes outside it, as `-`.
@@ -105,7 +112,7 @@ def unfolded(text: str) -> str:
     does not keep them apart, and a second call changes nothing (NFKC makes no mark from a
     character that is kept: a test checks). The escaped space goes last, after NFKC has made
     any full-width `\\` or space a plain one."""
-    text = _ESCAPES.sub("", text)
+    text = _ESCAPES.sub("", _WORD_ENDS.sub(" ", text))
     if not text.isascii():  # NFKC leaves ASCII text as it is
         text = unicodedata.normalize("NFKC", drop_invisible(text))
     return text.replace("\\ ", " ")  # `ls -b`, `printf %q`: an escaped space is a space
@@ -180,13 +187,18 @@ def _strings_cached(name: str, stop: Set[str], skey: int) -> List[str]:
     return got
 
 
-def build(roots: Sequence[str], patterns: Sequence[str], limit: int, stop: Set[str]) -> Set[str]:
-    found: Set[str] = set()
+def names(roots: Sequence[str], patterns: Sequence[str], limit: int,
+          until: Optional[float] = None, missed: Optional[List[str]] = None) -> Iterator[str]:
+    """The name of every entry under the protected roots (and of what a pattern names), the upper
+    folders first. More than `limit` raises InventoryError; past the time `until`
+    (`time.monotonic`), TimeoutError. `missed` gets each root that is not there and each folder
+    that cannot be read."""
     count = 0
-    skey = hash(frozenset(stop))
+    missed = [] if missed is None else missed
+    missed += [r for r in roots if not os.path.exists(r)]
     # start folders resolved: a root or pattern match written through a link is listed as the
     # folder it names
-    starts = [os.path.realpath(r) for r in roots if os.path.isdir(r)]
+    todo = deque(os.path.realpath(r) for r in roots if os.path.isdir(r))
     for p in patterns:
         # a name the pattern's last part leaves open is protected too (`phi_*` matches
         # `phi_Doe Jane`); a literal last part (`runs/*/panel`) is pattern text, not a name
@@ -194,29 +206,41 @@ def build(roots: Sequence[str], patterns: Sequence[str], limit: int, stop: Set[s
         named = bool(last and pathmatch.WILD.search(last[0]))
         for m in pathmatch.matches(p):
             if named:
-                found.update(_strings_cached(os.path.basename(m), stop, skey))
+                yield os.path.basename(m)
             if os.path.isdir(m):
-                starts.append(os.path.realpath(m))
+                todo.append(os.path.realpath(m))
     for r in roots:
         if os.path.isfile(r):
-            found.update(_strings_cached(os.path.basename(r), stop, skey))
-    for start in starts:
-        todo = [start]
-        while todo:
-            d = todo.pop()
-            try:
-                entries = list(os.scandir(d))
-            except OSError:
-                continue
-            count += len(entries)
-            if count > limit:
-                raise InventoryError(
-                    f"more than {limit} entries under the protected roots; raise "
-                    "[sanitize] inventory_limit in the user config, or protect a narrower root")
-            for e in entries:
-                found.update(_strings_cached(e.name, stop, skey))
-                if e.is_dir(follow_symlinks=False):
-                    todo.append(e.path)
+            yield os.path.basename(r)
+    while todo:
+        if until is not None and time.monotonic() > until:
+            raise TimeoutError
+        folder = todo.popleft()
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            missed.append(folder)
+            continue
+        count += len(entries)
+        if count > limit:
+            raise InventoryError(
+                f"more than {limit} entries under the protected roots; raise "
+                "[sanitize] inventory_limit in the user config, or protect a narrower root")
+        for e in entries:
+            if until is not None and time.monotonic() > until:
+                raise TimeoutError
+            yield e.name
+            if e.is_dir(follow_symlinks=False):
+                todo.append(e.path)
+
+
+def build(roots: Sequence[str], patterns: Sequence[str], limit: int, stop: Set[str],
+          also: Iterable[str] = ()) -> Set[str]:
+    """The mask strings of every entry name; `also`: names listed elsewhere (remotenames)."""
+    found: Set[str] = set()
+    skey = hash(frozenset(stop))
+    for name in chain(names(roots, patterns, limit), also):
+        found.update(_strings_cached(name, stop, skey))
     return found
 
 
@@ -406,6 +430,9 @@ def matcher(strings: Iterable[str], stop: Iterable[str] = (),
     got = Matcher(re.compile(_trie_regex(words), re.IGNORECASE),
                   re.compile(_trie_regex(other), re.IGNORECASE) if other else None,
                   re.compile(_trie_regex(sorted(glued)), re.IGNORECASE) if glued else None)
-    _MATCHER.clear()  # keep only the latest set: memory stays one matcher's worth
+    # keep the two latest sets (this machine's names, and those with a remote host's): memory
+    # stays two matchers' worth
+    for old in list(_MATCHER)[:-1]:
+        _MATCHER.pop(old, None)
     _MATCHER[key] = got
     return got

@@ -39,7 +39,7 @@ from pathlib import Path
 import pytest
 
 from phiward import (broker, claude_settings, cli, confine, copying, doctor, githooks,
-                     install, mcp_config, remote, selfcheck, service, wholetool)
+                     install, mcp_config, remote, selfcheck, service, shellmask, wholetool)
 from test_docs_endpoint_security import PAGE, SAMPLES, all_shapes, shapes
 from test_macos_inline_code import _argv_kinds, _kind
 from test_v2_push import hpc  # noqa: F401 - the fixture: a fake shared connection and ssh
@@ -50,6 +50,7 @@ PLUGIN = str(ROOT / "plugin")
 PROFILE = re.compile(r".*/\.phiward/profiles/[0-9a-f]{32}\.sb")
 SYSTEM_DIRS = copying.SYSTEM_DIRS
 ENTRY = "0123456789abcdef"
+SHELL_LINE = "echo made-up-line"
 # the real `claude --version` question (the suite replaces it in every test: conftest.py)
 REAL_CLAUDE_VERSION = claude_settings.claude_version
 
@@ -203,7 +204,7 @@ def _record(tree, hpc_home, monkeypatch):  # noqa: C901 - one scenario after ano
     command = ["/bin/echo", "FAKE-PT-0001"]
     src, dst = str(tree / "phi" / "FAKE-PT-0001.bam"), str(tree / "phi" / "copies" / "new") + "/"
     tails = [(command, "<command> ..."), ([src, dst], "<source> ... <dest>"),
-             ([str(tool)], "<tool> ..."), (server, "<server> ...")]
+             ([str(tool)], "<tool> ..."), (server, "<server> ..."), ([SHELL_LINE], "<shell-line>")]
     from helpers import Tty
 
     # install: the user wiring (and its check that the isolated Python sees the package)
@@ -223,10 +224,14 @@ def _record(tree, hpc_home, monkeypatch):  # noqa: C901 - one scenario after ano
                               "tool_input": {"file_path": str(tree / "repo" / "README.md")}},
                "SessionStart": {"cwd": str(tree / "repo"), "hook_event_name": "SessionStart"},
                "UserPromptSubmit": {"cwd": str(tree / "repo"), "session_id": "fake",
-                                    "hook_event_name": "UserPromptSubmit",
+                                    "hook_event_name": "UserPromptSubmit", "transcript_path": "/dev/null",
                                     "prompt": "count the made-up lines"}}
     for argv in wiring:
         written += _trace(argv, dict(os.environ), json.dumps(payload["PreToolUse"]))
+    # a shell command of the session: the file that masks its output, and what that starts
+    mask = [settings["env"][shellmask.PREFIX], SHELL_LINE]
+    written += [mask, ["/bin/bash", "-c", SHELL_LINE]]
+    written += _trace(mask, dict(os.environ, LC_CTYPE="C.UTF-8"))
     # the Mode A hook, the session note and the prompt check, in this process
     for what, ev in (("hook", "PreToolUse"), ("session-note", "SessionStart"),
                      ("prompt-scan", "UserPromptSubmit")):
@@ -409,7 +414,7 @@ def _tail(words, tails):
 
 # --- the rule -----------------------------------------------------------------------------------
 
-_N = {"<command> ...": 2, "<source> ... <dest>": 2, "<tool> ...": 1, "<server> ...": 3}
+_N = {"<shell-line>": 1, "<command> ...": 2, "<source> ... <dest>": 2, "<tool> ...": 1, "<server> ...": 3}
 
 
 def _as_real(words, ctx):
@@ -457,6 +462,8 @@ def _segment_breaks(words, ctx):
         pass  # a script of the package (its interpreter is its #! line)
     elif w0 in ("phiward", ctx["launcher"]):
         pass  # phiward's launcher, by name (the plugin) or by its path
+    elif w0 == shellmask.launcher_path():
+        pass  # the file that masks what shell commands print (install writes it)
     elif w0.startswith(ctx["repo"] + "/.git/hooks/"):
         pass  # a git hook file phiward writes (git starts it)
     elif w0 == "git" or os.path.realpath(w0) == os.path.realpath(ctx["claude"]):
@@ -484,8 +491,8 @@ def breaks(words, label, ctx):
         words = words[:-_N[label]]
         if not words:
             return ["user's"]
-    if _project_exception(words):
-        return []
+    if _project_exception(words) or (label == "<shell-line>" and words == ["/bin/bash", "-c"]):
+        return []  # a session's shell command is started as Claude Code itself starts it
     out = []
     if os.path.basename(words[0]) == "sandbox-exec":
         if words[0] != "/usr/bin/sandbox-exec" or words[1:2] != ["-f"] or \
@@ -584,6 +591,8 @@ def shape(words, label, ctx):
             out.append("<host>")
         elif ssh and after_dashes and remote_kind(w):
             out.append(remote_kind(w))
+        elif prev == "--locale":
+            out.append("<locale>")
         elif prev == "--entry":
             out.append("<entry>")
         elif w == ctx["record"]:

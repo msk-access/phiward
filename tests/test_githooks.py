@@ -95,6 +95,15 @@ def test_clean_commit_passes(ctx: Env) -> None:
     assert out(r) == ""
 
 
+def test_a_contact_in_source_code_does_not_refuse_the_commit(ctx: Env) -> None:
+    """The commit check leaves the `clinical` rules out: a package's author line has an e-mail
+    address."""
+    ctx.write("pyproject.toml", 'authors = [{name = "A", email = "a@example.org"}]\n')
+    ctx.stage("pyproject.toml")
+    r = ctx.hook("pre-commit")
+    assert r.returncode == 0, out(r)
+
+
 def test_added_line_with_sample_id_refused_without_leaking(ctx: Env) -> None:
     use_msk_pack(ctx)
     ctx.write("report.txt", "fine line\nsample %s was run\n" % FAKE_ID)

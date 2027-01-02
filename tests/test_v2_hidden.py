@@ -15,12 +15,12 @@ from helpers import needs_confine
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 
 
-def launch_reads(tree, path):
+def launch_reads(tree, path, project=None):
     code = (f"try:\n    print('READ', open({str(path)!r}).read())\n"
             "except OSError as e:\n    print('REFUSED', e.errno)\n")
     env = dict(os.environ, PYTHONPATH=SRC)
     r = subprocess.run([sys.executable, "-m", "phiward", "launch", "--", sys.executable, "-c", code],
-                       cwd=str(tree / "repo"), capture_output=True, text=True, env=env, timeout=60)
+                       cwd=str(project or tree / "repo"), capture_output=True, text=True, env=env, timeout=60)
     return r.stdout + r.stderr
 
 
@@ -52,6 +52,39 @@ def test_a_write_to_folder_is_not_readable(tree):
     cfg.write_text(cfg.read_text() + f'\n[broker]\nwrite_to = ["{w}"]\n')
     out = launch_reads(tree, w / "out.tsv")
     assert "SECRET-RESULT" not in out, out
+
+
+@needs_confine
+def test_the_temporary_files_of_other_claude_code_sessions_are_not_readable(tree, monkeypatch):
+    out_of_tmp(tree)
+    monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(tree / "tmp"))
+    f = tree / "tmp" / f"claude-{os.getuid()}" / "-data-other" / "s2" / "scratchpad" / "clone" / "out.txt"
+    f.parent.mkdir(parents=True)
+    f.write_text("SECRET-OUTPUT\n")
+    out = launch_reads(tree, f)
+    assert "REFUSED" in out and "SECRET-OUTPUT" not in out, out
+    # a project that lies in it is worked on as before
+    assert "READ SECRET-OUTPUT" in launch_reads(tree, f, project=f.parent)
+
+
+@needs_confine
+@pytest.mark.skipif(sys.platform != "darwin", reason="Linux: hidden when it is there at the start (docs/threat-model.md, L4)")
+def test_the_temp_folder_is_hidden_also_when_it_is_made_after_the_start(tree, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(tree / "tmp"))
+    f = tree / "tmp" / f"claude-{os.getuid()}" / "-data-other" / "s2" / "tasks" / "b.output"
+    code = (f"import sys\nprint('ready', flush=True)\nsys.stdin.readline()\n"
+            f"try:\n    print('READ', open({str(f)!r}).read())\nexcept OSError as e:\n    print('REFUSED', e.errno)\n")
+    p = subprocess.Popen([sys.executable, "-m", "phiward", "launch", "--", sys.executable, "-c", code], cwd=str(tree / "repo"), text=True,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, PYTHONPATH=SRC))
+    try:
+        while "ready" not in (line := p.stdout.readline()):
+            assert line, "launch ended before the program ran"
+        f.parent.mkdir(parents=True)
+        f.write_text("SECRET-OUTPUT\n")
+        out = p.communicate("go\n", timeout=40)[0]
+    finally:
+        p.kill()
+    assert "REFUSED" in out and "SECRET-OUTPUT" not in out, out
 
 
 def test_an_identity_file_named_in_the_ssh_config_is_hidden(tree):

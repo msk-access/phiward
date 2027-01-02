@@ -38,11 +38,12 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import (TYPE_CHECKING, BinaryIO, Callable, Dict, Iterator, List, Optional, Sequence,
-                    TextIO, Tuple)
+                    TextIO, Tuple, Union)
 
-from phiward import config, confine, paths, safeio
-from phiward.sanitize import (IDCOL, NO_HEADER_NOTE, WITHHELD, _PLACEHOLDER, Columns,
-                              Sanitizer, SanitizerError, fmt_n, placeholder_note)
+from phiward import config, confine, paths, safeio, tablefiles
+from phiward.sanitize import (IDCOL, NO_HEADER_NOTE, WITHHELD, _PLACEHOLDER, Columns, Lines,
+                              Sanitizer, SanitizerError, TextTable, fmt_n, has_names,
+                              placeholder_note)
 
 if TYPE_CHECKING:
     from phiward import broker
@@ -616,12 +617,30 @@ def left_scratch(cache: str) -> List[Tuple[str, str]]:
     return out
 
 
-def _raw_lines(proc: "subprocess.Popen[bytes]", stop: Callable[[], bool]
-               ) -> "Iterator[Tuple[bytes, bool]]":
-    """The command's output as (line, too_long): read without blocking, ended when the command
+def _shown_lines(raws: "Iterator[Tuple[bytes, Optional[bool]]]", shows: "Union[TextTable, Columns]"
+                 ) -> "Iterator[Tuple[Optional[str], str]]":
+    """(line, line as shown) for each line of `_raw_lines`; (None, "") for one too long to hold."""
+    lines = Lines(shows)
+    for raw, too_long in raws:
+        if too_long is None:
+            ready = lines.rest() if lines.left() == 0 else []
+        else:
+            ready = lines.rest() if too_long else lines.feed(raw.decode("utf-8", "replace").rstrip("\r\n"))
+        yield from ((text, clean) for _t, text, clean in ready)
+        if too_long:
+            if isinstance(shows, Columns):
+                shows.reset()  # its cells are unknown: text until an empty line
+            yield None, ""
+    yield from ((text, clean) for _t, text, clean in lines.rest())
+
+
+def _raw_lines(proc: "subprocess.Popen[bytes]", stop: Callable[[], bool],
+               files: "Optional[tablefiles.Files]" = None) -> "Iterator[Tuple[bytes, Optional[bool]]]":
+    """The command's output as (line, too_long), and (b"", None) when nothing more is there to
+    read: read without blocking, ended when the command
     ends (after DRAIN_SECONDS of what is left), at the end of the pipe, or when `stop()` says so
     (a cancel). A line longer than MAX_LINE is given once as (b"", True) and the rest of it
-    dropped."""
+    dropped. `files` are looked at again after each read."""
     import select
     assert proc.stdout is not None
     fd = proc.stdout.fileno()
@@ -640,6 +659,8 @@ def _raw_lines(proc: "subprocess.Popen[bytes]", stop: Callable[[], bool]
                 eof = data == b""
             except BlockingIOError:
                 pass
+            if files and data:
+                files.again()
         if ended and (not r or time.monotonic() - ended > DRAIN_SECONDS):
             eof = True
         buf += data
@@ -663,6 +684,8 @@ def _raw_lines(proc: "subprocess.Popen[bytes]", stop: Callable[[], bool]
             if buf and not skipping:
                 yield buf, False
             return
+        if not select.select([fd], [], [], 0)[0]:
+            yield b"", None
 
 
 def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_to: Sequence[str],
@@ -675,13 +698,15 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
                  in_scratch: bool = False,
                  report_placeholders: bool = False,
                  hold_stdin: bool = False,
-                 stdin: Optional[BinaryIO] = None) -> int:
+                 stdin: Optional[BinaryIO] = None,
+                 files: "Optional[tablefiles.Files]" = None) -> int:
     """Run `cmd` in the gateway profile and write its masked output to `out`. `stdin_feed`, when
     given, writes the command's input from the broker (a push's tar stream) in a thread.
     `stdin`, when given, is the command's input itself (a pull's ssh output, read by the
     command with no thread of the broker in between).
     `hold_stdin` gives the command a stdin that stays open, with nothing in it, until the command
-    ends (a remote run: its ssh's stdin closing stops the command on the host, REMOTE_WATCH)."""
+    ends (a remote run: its ssh's stdin closing stops the command on the host, REMOTE_WATCH).
+    `files`: the headers of the tables the command names (tablefiles)."""
     try:
         scratch = tempfile.mkdtemp(prefix="run-", dir=scratch_root())
     except OSError:  # no broker's scratch folder: nothing starts
@@ -734,18 +759,16 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
         lines = changed = 0
         last, repeats, shown, withheld = None, 0, 0, 0
         # `--table`: the output read by column, with state for this call only
-        cols = Columns(san, cfg.sanitize_id_columns) if table else None
+        cols = Columns(san, cfg.sanitize_id_columns, files) if table else None
         # the placeholders in the lines the agent is shown, counted where a line is written
         known = san.placeholders() | ({IDCOL} if cols else set())
         counts: Dict[str, int] = {}
         content = held = 0
         cap = max(1, cfg.max_output_lines)
         try:
-            for raw, too_long in _raw_lines(proc, cancelled):
-                if too_long:
+            for text, clean in _shown_lines(_raw_lines(proc, cancelled, files), cols or TextTable(san, files=files)):
+                if text is None:
                     # a line too long to hold: the rest of it is dropped, a fixed notice shown
-                    if cols:
-                        cols.reset()  # its cells are unknown: text until an empty line
                     lines += 1
                     changed += 1
                     if shown >= cap:  # the notice counts as a line too
@@ -757,8 +780,6 @@ def run_confined(cmd: Sequence[str], cfg: config.Config, san: Sanitizer, write_t
                     last = None
                     out.flush()
                     continue
-                text = raw.decode("utf-8", "replace").rstrip("\r\n")
-                clean = cols.line(text) if cols else san.clean(text)
                 lines += 1
                 changed += clean != text
                 if quiet:
@@ -1033,7 +1054,9 @@ def execute(argv: Sequence[str], cwd: str, env: Dict[str, str], out: TextIO,
         listed = bool(cfg.command_lists)
         code = run_confined(cmd, cfg, san, write_to, a.net, watch, a.table, env=env, cwd=cwd,
                             cancelled=cancelled, deny_read=gateway_hidden(cfg),
-                            in_scratch=listed, report_placeholders=True)
+                            in_scratch=listed, report_placeholders=True, files=tablefiles.Files(
+                                [w for arg in cmd for w in (arg, *tablefiles.words(arg))], cwd, env,
+                                gateway_hidden(cfg), values=True))
         if listed and any(w and not w.startswith(("/", "-")) for w in a.cmd[1:]):
             # said whatever exists there (no file name is looked up for the agent)
             out.write("run: with [broker] commands set, a command starts in a private folder "
@@ -1145,8 +1168,7 @@ def _sanitizer_options(a: "RunArgs", cwd: str, cfg: config.Config) -> Tuple[str,
             text = _read_by_parts(full)
         except (OSError, UnicodeDecodeError):
             return NAMES_OUTSIDE, []
-        from phiward.sanitize import STOP_WORDS, name_tokens
-        if not name_tokens(text.splitlines(), set(STOP_WORDS)):
+        if not has_names(text.splitlines()):
             return "a --names-from file yields no name to mask", []
         lines += text.splitlines()
     return "", lines
@@ -1224,6 +1246,16 @@ def _remote_argv(rt, host: str, cmd: Sequence[str]) -> List[str]:
                      + " ".join(shlex.quote(w) for w in cmd) + " </dev/null"]
 
 
+NAMES_UNKNOWN = ("run refused: phiward could not list the names under [remote] roots on {host}, so "
+                 "a name printed without its path would not be masked. Check that `ssh {host} true` "
+                 "works, then try again")
+NAMES_CUT = ("phiward: not all names under [remote] roots on {host} are listed (a root is not there or "
+             "cannot be read, there are too many, or it took too long), so a name may be shown when it is "
+             "printed without its path")
+HEADS_UNKNOWN = ("phiward: the header lines of the files that this command names on {host} could not all be read, so a "
+                 "name, an MRN or a date may be shown in a table row that is printed without its header line")
+
+
 def _execute_remote(a: RunArgs, cwd: str, env: Dict[str, str], out: TextIO, cfg: config.Config,
                     cancelled: Callable[[], bool]) -> int:
     if a.has_grants:
@@ -1265,11 +1297,26 @@ def _execute_remote(a: RunArgs, cwd: str, env: Dict[str, str], out: TextIO, cfg:
         out.write(f"run refused: {why}\n")
         return 2
     ssh = _remote_argv(rt, a.remote, a.cmd)
+    from phiward import remotenames
+    names = remotenames.of(cfg, a.remote, env, cancelled)
+    if names is None:
+        out.write(NAMES_UNKNOWN.format(host=a.remote) + "\n")
+        return 130 if cancelled() else 2
+    if names.cut:
+        out.write(NAMES_CUT.format(host=a.remote) + "\n")
     try:
-        san = Sanitizer.from_config(cfg, entries=True, names_lines=lines)
+        san = Sanitizer.from_config(cfg, entries=True, names_lines=lines,
+                                    remote_names=names.names)
     except SanitizerError:
         out.write(f"run refused: the sanitizer cannot start ({config.DOCTOR_STEP})\n")
         return 3
+    if a.cmd[0] in ("squeue", "sacct"):
+        san.cut_entries(names.names)
+    heads, whole = remotenames.heads(cfg, a.remote, a.cmd, env, cancelled)
+    if cancelled():
+        return 130
+    if not whole:
+        out.write(HEADS_UNKNOWN.format(host=a.remote) + "\n")
     # the remote protected paths, masked first (longest first, so a root inside another one
     # does not leave a tail)
     add_remote_roots(san, cfg)
@@ -1278,7 +1325,8 @@ def _execute_remote(a: RunArgs, cwd: str, env: Dict[str, str], out: TextIO, cfg:
         return run_confined(ssh, cfg, san, [], rt.net, out, a.table, label="remote run",
                             env=env, cwd=cwd, cancelled=cancelled, deny_read=rt.deny_read,
                             socket=rt.socket, allow_read=rt.allow_read,
-                            report_placeholders=True, hold_stdin=True)
+                            report_placeholders=True, hold_stdin=True, files=tablefiles.Read(
+                                heads, [w for arg in a.cmd for w in tablefiles.words(arg)]))
     except confine.ConfineError as exc:
         out.write(f"run refused: {exc}\n")
         return 3

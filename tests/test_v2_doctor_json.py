@@ -41,7 +41,7 @@ def test_one_object_with_every_field_and_the_text_exit(tree, home, monkeypatch, 
     assert data["config"] == "ok" and data["protected"] == {"roots": 1, "patterns": 0}
     assert data["versions"]["phiward"] == __version__
     assert data["mode"] == "none" and data["layers"]["hook"] is False
-    assert data["packs"] == {"builtin": ["genomics"], "other": 0}
+    assert data["packs"] == {"builtin": ["clinical", "genomics"], "other": 0}
     assert all(isinstance(s, str) and "\n" not in s for s in data["steps"]), data["steps"]
     assert "phiward install claude --user --write" in data["steps"][0], data["steps"]
     assert data["pinned_programs"]["listed"] == "any"

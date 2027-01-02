@@ -269,7 +269,7 @@ would not hold. Launch refuses to start instead. The same goes for a file that i
 starts with a byte-order mark, is not an object, is larger than 64 MiB or is nested more than 100
 levels deep. It also goes for a
 `sandbox`, a `hooks`, or one of the hook events launch adds its own entry to (`PreToolUse`,
-`PostToolUseFailure`, `UserPromptSubmit`) of another shape than Claude Code's. The message names
+`PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`) of another shape than Claude Code's. The message names
 the file and the line, never its content. Doctor warns about it before you start. For
 `settings.json` the step is:
 In your own terminal, put a corrected copy in its place: `phiward carryover add FILE --as settings.json --tool claude` (FILE is outside ~/.phiward)
@@ -358,6 +358,21 @@ editable install has no install record: install with `uv tool` or `pipx`, or set
 
 ## Mode A: Claude Code with the hook and its sandbox
 
+**The conversations that Claude Code keeps** (`~/.claude/projects`, `~/.claude/history.jsonl` and the
+like). They hold what was said and shown in every project, also before you had phiward. The hook says:
+This names what Claude Code keeps of its conversations (transcripts, saved output, typed prompts), those of
+other projects too, which may hold patient data.
+The agent reads its own saved output and memory with the Read tool; shell commands (`jq`, `grep`) do not
+open them ([modes.md](modes.md#own-conversation)). When saved output holds an identifier, the Read tool does
+not open it either, and the message says: ask the tool for less (a filter, fewer rows), so that its answer is
+shown, masked, and not saved. To read an older conversation yourself, use `claude --resume` or your own terminal.
+
+**Temporary files of another project or session** (Claude Code's temp folder, `/tmp/claude-<your user ID>`). The hook says:
+This names temporary files of another project or session (Claude Code's temp folder: output of background commands, scratch
+files), which may hold patient data.
+The agent reads such a file through the gateway, masked, as the message says. Or copy it into the project yourself. A
+session's own background output and scratch files open as usual ([modes.md](modes.md#temporary-files)).
+
 **A sandbox opener stops the whole shell.** One of `network.allowLocalBinding` (macOS),
 `allowUnixSockets`, `allowAllUnixSockets`, `allowMachLookup`, `filesystem.disabled`,
 `enableWeakerNestedSandbox`, `allowAppleEvents` or `allowNestedUserNamespaces` in any settings level
@@ -373,6 +388,15 @@ Docker, use a `sandbox.excludedCommands` entry (`docker *`) instead of the socke
 `sandbox.excludedCommands` does not stop the shell: the hook checks the text of every command, and
 refuses a path it cannot see ([setup.md](setup.md)).
 
+<a id="cluster-jobs"></a>**Cluster jobs are yours to submit.** A job runs on another node with no sandbox, reads
+everything you can, and writes its log where the session reads it. In Claude Code's sandbox and
+under `phiward launch`, `sbatch` cannot reach the scheduler, so it fails. With an entry in
+`sandbox.excludedCommands`, it could leave the sandbox: the hook then refuses `sbatch`, `srun`,
+`salloc`, `qsub`, `qrsh`, `qlogin`, `bsub` and `condor_submit`. Let the agent write the job script,
+then submit it in your own terminal. `squeue` and `sacct` pass. From a Mac,
+`phiward run --remote HOST -- sbatch job.sh` works once you list `sbatch` in `[remote] commands`
+([hpc.md](hpc.md)).
+
 **Package caches are read-only.** Claude Code's sandbox writes only the project and the temp
 folder. phiward adds no `allowWrite` for the caches, because a cache a session writes is code a
 later run executes. Doctor says:
@@ -386,6 +410,17 @@ git push, pull and fetch that need the operator's SSH key or keychain run in the
 
 **`@file` mentions.** `phiward install` turns them off: a mention would put a file's text into
 the prompt without a tool call the hook sees. Ask the agent to read the file with the Read tool.
+
+<a id="files-that-hold-an-identifier"></a>**Files that hold an identifier.** Read, Edit, Write and
+NotebookEdit do not open a project file with an MRN, a labelled name or date, a sample ID or a name of your
+lists in it. The message names the line and the kind: Claude Code's own file tools would send it as it is, so
+they do not open it. The agent reads the file in the shell instead (`cat -n FILE | cat`), where it is masked, and changes
+it there (`sed` by line number, a short script). Claude Code also keeps the file that a plain `grep`, `head`, `tail`,
+`sed -n` or long `cat` reads. When such a command is refused, the step is: Run it with `| cat` at its end. This includes a `!`
+command that you type, and the shell lines of a custom command.
+A file with a line of over 1 MiB that is not a notebook's figure could not be checked, and is not opened either.
+When the values are made up (test fixtures), add the file or its folder to `[sanitize] scan_allow` in your
+user config ([configuration.md](configuration.md#sanitize)).
 
 **Grep and Glob above a protected root.** When a root sits inside the project (`./data`), a Grep
 or Glob from the project folder would list it, so it is refused. Give it a subfolder that holds

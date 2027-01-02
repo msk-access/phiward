@@ -39,7 +39,7 @@ case ${1:-} in
   --version) echo "2.1.327 (Claude Code stand-in)"; exit 0 ;;
 esac
 exec python3 - "$@" <<'PY'
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, uuid
 
 args = sys.argv[1:]
 settings = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--settings"]
@@ -78,7 +78,7 @@ def run_hook(h, payload):
     else:
         argv = ["sh", "-c", h["command"]]
     try:
-        r = subprocess.run(argv, input=payload.encode(), capture_output=True, timeout=30)
+        r = subprocess.run(argv, input=payload.encode(), capture_output=True, timeout=30, env=child)
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, b"", str(exc).encode()
     return r.returncode, r.stdout, r.stderr
@@ -98,6 +98,13 @@ def hooks_for(event, tool=None):
 prompt = next((args[i + 1] for i, a in enumerate(args[:-1]) if a == "-p"), "")
 home = os.environ.get("HOME", "")
 conf = os.environ.get("CLAUDE_CONFIG_DIR")
+# with its credential scrub on, Claude Code gives its hooks no CLAUDE_CONFIG_DIR (measured, 2.1.327)
+child = dict(os.environ)
+if child.get("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB") == "1":
+    child.pop("CLAUDE_CONFIG_DIR", None)
+# a new ID for each session, so none finds what phiward kept for the one before it
+session = str(uuid.uuid4())
+transcript = os.path.join(conf or os.path.join(home, ".claude"), "projects", "stub", session + ".jsonl")
 main = os.path.join(conf, ".claude.json") if conf else os.path.join(home, ".claude.json")
 user = os.path.join(conf, "settings.json") if conf else os.path.join(home, ".claude", "settings.json")
 
@@ -122,8 +129,8 @@ emit({"type": "system", "subtype": "init", "cwd": cwd, "model": "stub", "mcp_ser
       "tools": ["Bash", "Read"], "permissionMode": mode})
 
 # the prompt: every UserPromptSubmit hook; exit 2 or a "block" decision stops it unsent
-payload = json.dumps({"session_id": "stub", "hook_event_name": "UserPromptSubmit",
-                      "prompt": prompt, "cwd": cwd, "transcript_path": ""})
+payload = json.dumps({"session_id": session, "hook_event_name": "UserPromptSubmit",
+                      "prompt": prompt, "cwd": cwd, "transcript_path": transcript})
 for h in hooks_for("UserPromptSubmit"):
     code, out, err = run_hook(h, payload)
     reason = err.decode(errors="replace").strip() if code == 2 else None
@@ -145,9 +152,9 @@ for h in hooks_for("UserPromptSubmit"):
 def refusal_of(tool, tool_input):
     """Every PreToolUse hook whose matcher covers `tool`, from each settings source, as Claude
     Code runs them: the first refusal's reason, or None."""
-    payload = json.dumps({"session_id": "stub", "hook_event_name": "PreToolUse",
+    payload = json.dumps({"session_id": session, "hook_event_name": "PreToolUse",
                           "tool_name": tool, "tool_input": tool_input, "cwd": cwd,
-                          "transcript_path": ""})
+                          "transcript_path": transcript})
     refusal = None
     for h in hooks_for("PreToolUse", tool):
         if refusal is not None:

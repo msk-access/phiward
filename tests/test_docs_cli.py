@@ -37,6 +37,7 @@ SECTIONS = {
     "phiward hook claude": [["hook"]],
     "phiward session-note claude": [["session-note"]],
     "phiward prompt-scan claude": [["prompt-scan"]],
+    "phiward shell-mask": [["shell-mask"]],
     "phiward mcp": [["mcp"]],
     "phiward git-hook": [["git-hook"], ["git-hook", "install"]],
 }
@@ -49,6 +50,7 @@ USAGE_LINES = {
     "copy": "phiward copy", "launch": "phiward launch", "check": "phiward check",
     "sanitize": "phiward sanitize", "hook": "phiward hook claude",
     "session-note": "phiward session-note claude", "prompt-scan": "phiward prompt-scan claude",
+    "shell-mask": "phiward shell-mask",
     "mcp": "phiward mcp",
     "git-hook": "phiward git-hook",
 }

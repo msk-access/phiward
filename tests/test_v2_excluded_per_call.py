@@ -83,6 +83,44 @@ def test_typical_calls_pass_with_an_entry(tree, monkeypatch, docker, command):
     assert code == 0, text
 
 
+# --- job programs ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("command", [
+    "sbatch job.sh", "/opt/slurm/bin/sbatch job.sh", "srun --pty hostname", "salloc -n 1",
+    "qsub job.sh", "bsub -q short ./job.sh", "cd sub && sbatch job.sh", "ls | xargs -n1 sbatch",
+    "FOO=1 sbatch job.sh", "env sbatch job.sh", "timeout 60 srun ./step.sh",
+    "bash -lc 'sbatch job.sh'", "id=$(sbatch --parsable job.sh)", "sb''atch job.sh",
+    "command sbatch job.sh", "command -v sbatch && sbatch job.sh", "git add job.sh; sbatch job.sh",
+    "sbatch --wrap 'grep x y'", "if true; then sbatch job.sh; fi", "for f in *.sh; do sbatch $f; done"])
+def test_a_job_program_is_refused_with_an_entry(tree, monkeypatch, docker, command):
+    """A job runs on a node with no sandbox, as the operator; its log lands in the project."""
+    (tree / "repo" / "sub").mkdir()
+    for tool in ("Bash", "Monitor"):
+        code, text = _hook(tree, monkeypatch, command, tool=tool)
+        assert code == 2 and "submits a job" in text and "own terminal" in text, text
+
+
+@pytest.mark.parametrize("command", [
+    "squeue --me", "sacct -j 12", "scancel 12", "cat sbatch.log", "grep -n sbatch README.md",
+    "which sbatch", "echo sbatch", 'git commit -m "sbatch: more memory"', "bash -n job.sh",
+    "git grep -n sbatch", "git commit -m sbatch", "command -v sbatch", "head -20 scripts/srun",
+    "timeout 5 grep -r sbatch .", "find . -name '*.sh' | xargs grep -l sbatch",
+    "[ -x /opt/slurm/bin/sbatch ]", "command -v sbatch && squeue --me",
+    "if command -v sbatch >/dev/null 2>&1; then echo slurm; fi",
+    "for p in sbatch srun qsub; do command -v $p; done",
+    "phiward run --remote node1 -- sbatch job.sh"])
+def test_a_command_that_submits_nothing_passes_with_an_entry(tree, monkeypatch, docker, command):
+    code, text = _hook(tree, monkeypatch, command)
+    assert code == 0, text
+
+
+def test_without_an_entry_a_job_program_is_the_sandboxs_to_stop(tree, monkeypatch):
+    protect(tree, [], best_effort=False)
+    _wired(tree)
+    code, text = _hook(tree, monkeypatch, "sbatch job.sh")
+    assert code == 0, text
+
+
 def test_monitor_gets_the_same_text_check(tree, monkeypatch, docker):
     code, text = _hook(tree, monkeypatch, "ls *.py", tool="Monitor")
     assert code == 0, text
