@@ -38,6 +38,11 @@ REPLIES = [  # (tool, its reply, the reply as sent)
      '{"result": "last_name,n\\n<NAME>,2\\n","n": 1.50}'),
     ("mcp__notes__list", '[{"by": "bot"}, {"by": "Jos\\u00e9 Mu\\u00f1oz"}, {"by": "Zo\\u00eb"}]',
      '[{"by": "bot"}, {"by": "<NAME>"}, {"by": "Zo\\u00eb"}]'),
+    # an answer with fields (`structuredContent`) comes as its JSON text, on one line: records, and a table as lists
+    ("mcp__db__query", '{"patients":[{"mrn":99900012,"patient_name":"Jane Example","dob":"1950-01-02"}],"n":1}',
+     '{"patients":[{"mrn":<MRNID>,"patient_name":"<NAME>","dob":"<DATE>"}],"n":1}'),
+    ("mcp__db__query", '{"columns":["mrn","patient_name","n"],"rows":[[99900012,"Jane Example",3],[99912345,"Omar Sampleton",4]]}',
+     '{"columns":["mrn","patient_name","n"],"rows":[[<MRNID>,"<NAME>",3],[<MRNID>,"<NAME>",4]]}'),
     ("Grep", {"mode": "content", "content": "v.csv:1:last_name,n\nv.csv:2:Example,2"},
      {"mode": "content", "content": "v.csv:1:last_name,n\nv.csv:2:<NAME>,2"}),
 ]
@@ -115,6 +120,16 @@ def test_a_reply_that_cannot_be_checked_is_not_shown(reply, monkeypatch, why):
         assert "99900012" not in json.dumps(got) and replymask.NOT_SHOWN in json.dumps(got)
         assert type(got) is type(value) and (not isinstance(value, dict) or set(got) == set(value))
         assert not isinstance(value, dict) or got.get("mode") == value.get("mode")
+
+
+def test_an_answer_that_comes_as_an_object_is_read_with_its_keys(reply, monkeypatch):
+    """Claude Code 2.1.327 gives its JSON text; were it the object, no value may be read without its key."""
+    value = {"mrn": 99900012, "by_mrn": {"99900013": [{"patient_name": "Jane Example", "dob": "1950-01-02"}]}, "n": 3}
+    bad = ("9990001", "Jane", "Example", "1950")
+    got = reply("mcp__db__query", value)
+    assert not [b for b in bad if b in json.dumps(got)] and '"n": 3' in got
+    monkeypatch.setattr(replymask, "SECONDS", 1e-6)
+    assert reply("mcp__db__query", value) == replymask.NOT_SHOWN
 
 
 def test_the_time_limit_holds_inside_one_long_line(reply, monkeypatch):

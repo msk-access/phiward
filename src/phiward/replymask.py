@@ -94,6 +94,10 @@ def in_time(step: Callable[[], Any], failed: Callable[[str], Any]) -> Any:
 def answer(payload: Dict[str, Any], fout: TextIO) -> int:
     """The PostToolUse hook: write the masked reply, or nothing when there is nothing to mask."""
     reply = payload.get("tool_response")
+    if isinstance(reply, dict) and str(payload.get("tool_name")).startswith("mcp__"):
+        # Claude Code 2.1.327 gives an answer with fields as its JSON text. Were it the object, each value would be
+        # read without its key
+        reply = payload["tool_response"] = json.dumps(reply, ensure_ascii=False)
     new = in_time(lambda: _masked(payload), lambda _why: _each(reply, lambda _text: NOT_SHOWN))
     if new != reply:
         fout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",

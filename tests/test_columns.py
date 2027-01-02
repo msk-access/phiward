@@ -861,6 +861,21 @@ LISTED = [  # a label and the values of its column beside it: as printed; the va
     ('{\n  "mrn": [\n    99900012,\n    99912345\n  ],\n  "last_name": [\n    "Example",\n    "Sampleton"\n  ],\n  "gene": [\n    "EGFR"\n  ]\n}',
      ["99900012", "99912345", "Example", "Sampleton"]),
     ("dob = [\n    '1950-01-02',\n    '1951-02-03']\ngene = ['EGFR']\nseen 1960-05-06", ["1950", "1951"]),
+    # a table as lists: `to_json(orient="split")`, `to_dict("split")`, a database server's answer (its columns as names,
+    # as objects, after the rows), the rows of `csv.reader`, a row on a line, one column
+    *((text, ["99900012", "99912345", "Jane", "Omar", "1950", "1951"]) for text in (
+        '{"columns":["mrn","patient_name","dob","gene"],"index":[0,1],"data":[[99900012,"Jane Example","1950-01-02","EGFR"],'
+        '[99912345,"Omar Sampleton","1951-02-03",null]]}',
+        "{'index': [0, 1], 'columns': ['mrn', 'patient_name', 'dob', 'gene'], 'data': [[99900012, 'Jane Example', "
+        "Timestamp('1950-01-02 00:00:00'), 'EGFR'], [99912345, 'Omar Sampleton', datetime.date(1951, 2, 3), 'TP53']]}",
+        '{"columns": [{"name": "mrn", "type": "text"}, {"name": "patient_name", "type": "text"}, {"name": "dob", "type": "date"}], '
+        '"rows": [["99900012", "Jane \\"JJ\\" Example", "1950-01-02"], ["99912345", "Omar Sampleton", "1951-02-03"]]}',
+        '{"rows": [[99900012, "Jane Example", "1950-01-02"], [99912345, "Omar Sampleton", "1951-02-03"]], "columns": ["mrn", "patient_name", "dob"]}',
+        "[['mrn', 'patient_name', 'dob', 'gene'], ['99900012', 'Jane Example', '1950-01-02', 'EGFR'], ['99912345', 'Omar Sampleton', '1951-02-03', '']]",
+        "cols = ('mrn', 'patient_name', 'dob')\nrows = [(99900012, 'Jane Example', datetime.date(1950, 1, 2)), (99912345, 'Omar Sampleton', None), (1, 'x', datetime.date(1951, 2, 3))]",
+        '{\n  "columns": ["mrn", "patient_name", "dob", "gene"],\n  "rows": [\n    [99900012, "Jane Example", "1950-01-02", "EGFR"],\n'
+        '    [99912345, "Omar Sampleton", "1951-02-03", "TP53"]\n  ]\n}')),
+    ('{"columns": ["patient_name"], "rows": [["Jane Example"], ["Omar Sampleton"]]}', ["Jane", "Omar"]),
     # pyarrow
     ("mrn: string\nlast_name: string\n----\nmrn: [[\"99900012\",\"99912345\"]]\nlast_name: [[\"Example\",\"Sampleton\"]]\ngene: [[\"EGFR\"]]",
      ["99900012", "99912345", "Example", "Sampleton"]),

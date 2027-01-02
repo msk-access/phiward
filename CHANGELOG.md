@@ -15,8 +15,9 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   output without `--table`, in `phiward sanitize` and in the prompt check: a name under
   `patient_name`, a date under `dob`. Tables with tabs, commas, `|` or runs of spaces are read, those
   that pandas, polars, R, psql and sqlite3 print, HTML tables (a notebook file holds one for each table
-  it shows), one pandas column alone, several columns below one header (`agg`, `pivot`), and a label
-  beside its values (`df.T`, `df.to_dict("list")`, R's `str()`).
+  it shows), one pandas column alone, several columns below one header (`agg`, `pivot`), a label
+  beside its values (`df.T`, `df.to_dict("list")`, R's `str()`), and a table written as lists
+  (`{"columns": [...], "rows": [[...]]}`, `df.to_json(orient="split")`).
 - A table row that a command prints without its header line (`tail cohort.csv`, `grep -n`, `sed -n`, the Grep
   tool) is read under the header of its file, in the shell, the gateway (on a cluster too) and the answers of
   the Grep tool and of MCP tools whose call names the file.

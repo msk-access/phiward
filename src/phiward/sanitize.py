@@ -842,6 +842,15 @@ _BESIDE = re.compile(r"""\$\ `?([^:<`$]{1,64}?)`?\s*(?::|<\w+>)
 _KEYED = re.compile(r"""\s*(?:\\?["']?\d+\\?["']?\s*:|\})""")
 # of such a list: a value in quotes, one that starts with a digit, a bracket
 _VALUE = re.compile(r"""\\?(["'])((?:(?!\1)[^\\])*)\\?\1|(?<![\w.])(\d[\d./+\-]*(?:e\+\d+)?)|([\[\](){}])""")
+# a value in a list: in quotes, a call (`datetime.date(1950, 1, 2)`), a number or a word
+_ITEM = r"""\s*(?:(\\?["'])([^\\"']*(?:(?!\1\s*[,\])])(?:\\.|["'])[^\\"']*){0,5000})\1\s*|([\w.]+\([^()\[\]{}]*\))\s*|([^\s\[\](){}"',\\][^\[\](){}"',\\]*))(?:,|(?=[\])]))"""
+_ITEMS = re.compile(_ITEM)
+# a list of values alone, and no subscript or call: a row of a table; and one of names, which may be its columns
+_LIST = re.compile(r"(?<![\w\])])[\[(](?:" + _ITEM + r")+\s*[\])]")
+_NAMES = re.compile(r"""(?<![\w\])])[\[(]\s*(?:(\\?["'])(?:(?!\1)[^\\]){0,64}\1\s*(?:,\s*|(?=[\])])))+[\])]""")
+# the columns of a table as objects, each with its name: `[{"name": "mrn", "type": "text"}, ...]`
+_OBJECTS = re.compile(r"\[\s*\{[^{}\[\]]*\}(?:\s*,\s*\{[^{}\[\]]*\})*\s*\]")
+_NAMED = re.compile(r"""[{,]\s*\\?["']name\\?["']\s*:\s*\\?["']([^"'\\]{1,64})""")
 # a cell of R's `summary()`, and its words that are no value
 _STAT = re.compile(r"(\S[^:]*?) *: *([\w.+\-/]+)")
 _STATS = {"Min.", "1st Qu.", "Median", "Mean", "3rd Qu.", "Max.", "Length", "Class", "Mode", "NA's", "(Other)"}
@@ -958,6 +967,7 @@ class TextTable:
         # the line; a line break: with an empty line), and how many are open
         self.open = ("", "", 0)
         self.quoted = False  # its first line stood in a notebook's quotes
+        self.listed: List[Dict[int, str]] = []  # the labels of a table written as lists, by column (`_rows`)
         # an HTML table: its labels by column, the next cell's column, the columns that a cell
         # above still spans (for how many rows), and the last label of the row
         self.web: Dict[int, Dict[int, str]] = {}
@@ -992,7 +1002,8 @@ class TextTable:
             quoted = whole[at - 1:at] == '"'
             self.quoted = quoted and (self.quoted or not self.open[0])
             start, part = (at, whole[at:at + len(norm)]) if self.quoted else (0, whole)
-            cells += [(s + start, e + start, r, k) for s, e, r, k in self._spans(part, self._beside(part))]
+            cells += [(s + start, e + start, r, k)
+                      for s, e, r, k in self._spans(part, itertools.chain(self._beside(part), self._rows(part)))]
             width, norm = len(norm), norm.rstrip(" ")
             if norm:
                 had = self.names, self.places
@@ -1002,7 +1013,7 @@ class TextTable:
                 if had != (self.names, self.places):
                     self.inner = at > 0
             elif self.inner or not whole.strip(" "):
-                self.names, self.places, self.records = [], {}, False
+                self.names, self.places, self.records, self.listed = [], {}, False, []
             self.last, self.width, self.at = norm, width, at
             samples = self._samples(whole, at, norm)
         except Exception:  # noqa: BLE001 - fail closed on anything
@@ -1186,6 +1197,16 @@ class TextTable:
         # a row with tabs may lack the empty cells at its end
         return row if len(row) == n or 1 < len(row) < n and "\t" in norm else []
 
+    def half_row(self, text: str) -> bool:
+        """Whether the last line read, `text`, may be the start of a row below a clinical header (its end is not there
+        yet): with too few cells it was not read as one."""
+        norm, files = self.parts(text)[2].rstrip(" "), self.files
+        tables = [(self.cells, len(self.names))] if self.names else []
+        tables += [(cells, n) for cells, n, _exact in files.known] if files else []
+        if len(norm) < 4 or norm[-1] in "}]" or any(self._cells(cells, n, norm) for cells, n in tables):
+            return False  # an answer such as `200`, JSON that is whole, or all cells
+        return bool(tables or self.places or self.listed or files and (files.alone or files.columns))
+
     def _by_place(self, norm: str, left: str) -> None:
         """Read the header `norm` by place; `left`: how its cells count that start with it. Those
         that end with it count too, but not for "index"."""
@@ -1234,7 +1255,7 @@ class TextTable:
                     if m.start():
                         new[_Place(p.label, start, end, end, "right", len(norm))] = None
                     start = end
-        self.places.update(new)
+        self.places = {**self.places, **new}
 
     def _whole(self, name: str, cell: str) -> bool:
         """Whether all of `cell` is what the clinical rules mask after the label `name`."""
@@ -1338,6 +1359,24 @@ class TextTable:
                     self.open = ("", "", 0)
                 return
             self.open = ("", "", 0)
+
+    def _rows(self, line: str) -> Iterator[Tuple[str, int, int]]:
+        """(label, start, end) for each value of a table written as lists, one for the names of its columns and one for
+        each row: `{"columns": ["mrn", "dob"], "rows": [[99900012, "1950-01-02"]]}`, `[["mrn", "dob"], ["99900012", ...`."""
+        heads = [(m.start(), _NAMED.findall(m.group())) for m in _OBJECTS.finditer(line)]
+        heads += [(m.start(), [i.group(2) for i in _ITEMS.finditer(line, m.start() + 1, m.end())])
+                  for m in _NAMES.finditer(line)]
+        labels = [(at, [dict.fromkeys(self._kinds(n), n) for n in names]) for at, names in sorted(heads)
+                  if all(map(_HEAD_CELL.fullmatch, names))]
+        labels = [(at, names) for at, names in labels if any(names)]
+        now = self.listed or (labels[0][1] if labels else [])  # the rows may come first
+        for m in _LIST.finditer(line) if now else ():
+            if labels and labels[0][0] <= m.start():
+                now = labels.pop(0)[1]
+            cells = [i.span(i.lastindex or 0) for i in _ITEMS.finditer(line, m.start() + 1, m.end())]
+            if len(cells) == len(now):
+                yield from ((name, s, e) for names, (s, e) in zip(now, cells) for name in names.values())
+        self.listed = labels[-1][1] if labels else now
 
     def _web(self, line: str) -> Iterator[Tuple[str, int, int]]:
         """(label, start, end) for each cell in `line` of an HTML table, with the label of its
