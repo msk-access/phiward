@@ -113,8 +113,7 @@ def heads(cfg: "config.Config", host: str, cmd: Sequence[str], env: Dict[str, st
           cancelled: Callable[[], bool]) -> Tuple[List[List[str]], bool]:
     """The first lines of each file that `cmd` names on `host`, and with a grep in it, of the table
     files below the folders it names; and whether that is all of them."""
-    words = [w for arg in cmd[1:] for w in dict.fromkeys((arg, *tablefiles.words(arg)))
-             if ("/" in w or "." in w) and w[:1] != "-"]
+    words = [w for arg in cmd[1:] for w in dict.fromkeys((arg, *tablefiles.words(arg))) if w[:1] != "-"]
     if not words:
         return [], True
     found: List[List[str]] = []

@@ -597,8 +597,9 @@ def test_a_new_listing_makes_its_masks_before_a_run_needs_them(cluster, monkeypa
 @needs_confine
 @pytest.mark.parametrize("words", [
     ["tail", "-n", "2", "{root}/c.csv"], ["grep", "-n", "TP53", "{root}/old/c.tsv"], ["grep", "-rhn", "TP53", "{root}"],
-    ["grep", "-rn", "TP53", "{work}"], ["grep", "-rn", "TP53", "{work}/deep"], ["zgrep", "TP53", "{work}/x y.csv.gz"], ["--table", "tail", "-n", "2", "{root}/c.csv"]])
-def test_a_row_of_a_file_on_a_host_is_read_under_its_header(cluster, tree, words):
+    ["grep", "-rn", "TP53", "{work}"], ["grep", "-rn", "TP53", "{work}/deep"], ["zgrep", "TP53", "{work}/x y.csv.gz"], ["--table", "tail", "-n", "2", "{root}/c.csv"],
+    ["tail", "-n", "2", "cohort"], ["grep", "-rhn", "TP53", "deep"]])  # in the home folder, where a login starts
+def test_a_row_of_a_file_on_a_host_is_read_under_its_header(cluster, tree, monkeypatch, words):
     import gzip
     root, _ask = cluster
     user_cfg("[sanitize]\ntable = true\n")
@@ -606,10 +607,11 @@ def test_a_row_of_a_file_on_a_host_is_read_under_its_header(cluster, tree, words
     work = tree / "cluster" / "work"
     deep = work / "deep" / "2024" / "site1" / "batch2" / "run"
     for p, body in ((root / "c.csv", text), (root / "old" / "c.tsv", text.replace(",", "\t")), (work / "runs" / "c.csv", text),
-                    (deep / "c.tab", text.replace(",", "\t")), (work / "deep" / "C.CSV", text), (work / "deep" / "cohort", text)):
+                    (deep / "c.tab", text.replace(",", "\t")), (work / "deep" / "C.CSV", text), (work / "deep" / "cohort", text), (work / "cohort", text)):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(body)
     (work / "x y.csv.gz").write_bytes(gzip.compress(text.encode()))
+    _fake_sshd(tree, monkeypatch, ["/bin/bash", "-c", f'cd {work}; eval "$0"'])
     table = words[:1] == ["--table"]
     out = io.StringIO()
     code = run.execute(["--remote", "hpc-test", *["--table"][:table], "--",
