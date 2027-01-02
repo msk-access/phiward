@@ -17,7 +17,8 @@ All notable changes to phiward. Dates are UTC. Versions follow semantic versioni
   that pandas, polars, R, psql and sqlite3 print, HTML tables (a notebook file holds one for each table
   it shows), one pandas column alone, several columns below one header (`agg`, `pivot`), a label
   beside its values (`df.T`, `df.to_dict("list")`, R's `str()`), and a table written as lists
-  (`{"columns": [...], "rows": [[...]]}`, `df.to_json(orient="split")`), also with Python's `datetime.date(1950, 1, 2)` in it.
+  (`{"columns": [...], "rows": [[...]]}`, `df.to_json(orient="split")`), also with Python's `datetime.date(1950, 1, 2)` in it, as numpy prints it, and as a
+  loop over the columns does (`mrn -> [...]`).
 - A table row that a command prints without its header line (`tail cohort.csv`, `grep -n`, `sed -n`, the Grep
   tool) is read under the header of its file, in the shell, the gateway (on a cluster too, for a file of any name) and the answers of
   the Grep tool and of MCP tools whose call names the file.

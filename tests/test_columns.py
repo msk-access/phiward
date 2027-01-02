@@ -787,6 +787,13 @@ CLINICAL_TABLES = [  # (as printed, as shown)
     ("a/v.csv:1:last_name,dob\na/v.csv:2:Example,1950-01-02\na/v.csv-3-Sampleton,1951-02-03\n",
      "a/v.csv:1:last_name,dob\na/v.csv:2:<NAME>,<DATE>\na/v.csv-3-<NAME>,<DATE>\n"),
     ("dob,n\n1950-01-02,3\n", "dob,n\n<DATE>,3\n"),  # no line number is taken from a date
+    # nor is a file's name from a row that holds a time or a variant
+    ("     1\tlast_name,seen,n\n     2\tExample,2024-01-02 10:30:00,3\n", "     1\tlast_name,seen,n\n     2\t<NAME>,2024-01-02 10:30:00,3\n"),
+    ("> last_name\tvariant\n> Example\t7:55249071:T:G\n", "> last_name\tvariant\n> <NAME>\t<LOCUS>:T:G\n"),
+    ("1:last_name,seen\n2-Example,2024-01-02 10:30:00\n", "1:last_name,seen\n2-<NAME>,2024-01-02 10:30:00\n"),
+    ("     1\t   last_name                seen\n     2\t0    Example 2024-01-02 10:30:00\n",
+     "     1\t   last_name                seen\n     2\t0    <NAME> 2024-01-02 10:30:00\n"),
+    ("a, b.csv:1:last_name,n\na, b.csv:2:Example,3\n", "a, b.csv:1:last_name,n\na, b.csv:2:<NAME>,3\n"),
     # an age or a count beside a date, and one date twice, withhold nothing
     ("mrn\tage\tdob\n99900012\t70\t1950-01-02\n", "mrn\tage\tdob\n<NUM>\t70\t<DATE>\n"),
     ("gene\tn\tvisit_date\nEGFR\t12\t2024-01-02\n", "gene\tn\tvisit_date\nEGFR\t12\t<DATE>\n"),
@@ -887,6 +894,30 @@ LISTED = [  # a label and the values of its column beside it: as printed; the va
         f"Index({NAMES}, dtype='object')\n[[99900012 'Jane Example' '1950-01-02' 'EGFR']\n [99912345 'Omar Sampleton' '1951-02-03' 'TP53']]",
         f"{NAMES}\n(Decimal('99900012'), 'Jane Example', datetime.date(1950, 1, 2), 'EGFR')\n[np.int64(99912345), 'Omar Sampleton', "
         "datetime.datetime(1951, 2, 3, 10, 0, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=68400))), 'TP53']",
+        # numpy: with dates, rows over two lines, `...` for the columns in the middle, the names with no commas
+        f"{NAMES}\n[[99900012 'Jane Example' Timestamp('1950-01-02 00:00:00') 'EGFR']\n [99912345 'Omar Sampleton' datetime.date(1951, 2, 3) 'TP53']]",
+        "['sample_id' 'site' 'stage' 'histology' 'mrn' 'patient_name' 'dob'\n 'purity']\n[['s_0001-T' 'Memorial West' 'Stage IIIB' 'Adenocarcinoma, mixed'\n"
+        "  99900012 'Jane Example' '1950-01-02' 0.4]\n ['s_0002-T' 'Memorial West' 'Stage IIIB' 'Adenocarcinoma, mixed'\n  99912345 'Omar Sampleton' '1951-02-03' 0.5]]",
+        *(f"{n}\n[[{a} ... {b}]\n ...\n [{a.replace('99900012', '99912345').replace('Jane Example', 'Omar Sampleton').replace('1950-01-02', '1951-02-03')} ... {b}]]" for n, a, b in (
+            ([*NAMES, *"abcef"], "99900012 'Jane Example' '1950-01-02'", "'z' 'w' 0.5"),)),
+        "['gene', 'a', 'b', 'c', 'mrn', 'patient_name', 'dob']\n[['EGFR' 'x' 'y' ... 99900012 'Jane Example' '1950-01-02']\n ['TP53' 'x' 'y' ... 99912345 'Omar Sampleton' '1951-02-03']]",
+        "[['mrn' 'patient_name' 'dob' 'gene']\n ['99900012' 'Jane Example' '1950-01-02' 'EGFR']\n ['99912345' 'Omar Sampleton' '1951-02-03' 'TP53']]",
+        # a row in a log line, after a word with an apostrophe, after ` = `, after f"{rows[0]=}"
+        *(f"{w}{NAMES}\n{w}{TWO[0]}\n{w}{TWO[1]}" for w in ("[2026-01-01 10:00:00] INFO ", "INFO [1234] (MainThread) row ", "Here's the row: ", "x = ", "df.values[0].tolist()=")),
+        # `csv.reader` on a file that Excel wrote; `git diff` of a table in a JSON file
+        "['\\ufeffmrn', 'patient_name', 'dob']\n['99900012', 'Jane Example', '1950-01-02']\n['99912345', 'Omar Sampleton', '1951-02-03']",
+        "\n".join("+" + line for line in json.dumps({"columns": NAMES, "data": TWO}, indent=2).split("\n")),
+        # numpy's and a database's types beside their labels: `dict(df.iloc[0])`; `print(c, df[c].unique())`
+        "{'mrn': np.int64(99900012), 'patient_name': np.str_('Jane Example'), 'dob': np.datetime64('1950-01-02')}\n"
+        "{'mrn': Decimal('99912345'), 'patient_name': array(['Omar Sampleton'], dtype=object), 'dob': datetime.date(1951, 2, 3)}",
+        "mrn=np.int64(99900012)\nmrn [99900012 99912345]\npatient_name ['Jane Example' 'Omar Sampleton']\ndob ['1950-01-02', '1951-02-03']\ngene ['EGFR' 'TP53']",
+        # a line, or two, for each column
+        *("\n".join(how.format(c=c, v=v) for c, v in (("mrn", "[99900012, 99912345]"), ("patient_name", "{'Jane Example', 'Omar Sampleton'}"), (
+            "dob", "[Timestamp('1950-01-02 00:00:00'), Timestamp('1951-02-03 00:00:00')]"), ("gene", "{'EGFR': 1, 'TP53': 1}"))) for how in (
+                "{c} {v}", "{c} -> {v}", "  {c:<15} n=    2  e.g. {v}", "{c} (object): 2 values, {v}", "== {c} ==\n{v}", "{c} <StringArray>\n{v}\nLength: 2, dtype: str",
+                "run.log:12:{c} -> {v}", "    12\t{c}\n    13\t{v}")),
+        "RealDictRow([('patient_name', 'Jane Example'), ('mrn', 99900012), ('dob', datetime.date(1950, 1, 2))])\n"
+        "OrderedDict([('patient_name', 'Omar Sampleton'), ('mrn', 99912345), ('dob', datetime.date(1951, 2, 3))])",
         # two tables with their names last; a cell that is a list, or an object
         '{"rows":[["Jane Example",3]],"columns":["patient_name","n"]}\n{"rows":[[99900012,"1950-01-02","Omar Sampleton"]],"columns":["mrn","dob","patient_name"]}',
         *(json.dumps({"columns": [*NAMES, None, 2024], "rows": [[*r, cell, 3] for r in TWO]}) for cell in (["a", "b"], {"a": 1}, [], "")))),
@@ -970,9 +1001,10 @@ LISTED = [  # a label and the values of its column beside it: as printed; the va
 ]
 
 
-# (in a notebook file the escaped quotes move a matrix's columns; a notebook of R shows one as HTML)
+# (in a notebook file the escaped quotes move a matrix's columns; a notebook of R shows one as HTML. What `grep` and
+# `cat -n` write before a line stands before the quote there)
 @pytest.mark.parametrize("text,gone,printed", [
-    (*case, how) for case in LISTED for how in ("text", "a notebook file") if how == "text" or "\n[1,]" not in case[0]])
+    (*case, how) for case in LISTED for how in ("text", "a notebook file") if how == "text" or not re.search(r"\n\[1,\]|^run\.log:|^ +12\t", case[0])])
 def test_each_value_beside_its_label_is_masked_in_text(shell, text, gone, printed):
     kept = [w for w in ("EGFR", "TP53", "1960-05-06") if w in text and w[:4] not in gone]
     if printed == "a notebook file":
@@ -1139,7 +1171,8 @@ def test_a_table_on_one_long_line_is_read_in_time(genomics, head, cell, tail):
 
 @pytest.mark.parametrize("line", [
     "Patient: Jane Example " * 47_000, "mrn " * 250_000, '{"gene": "β-globin", "seq": "' + "ACGT" * 250_000 + '"}', "李伟" * 300_000,
-    "<table><tr>" + '<td rowspan="999" colspan="999">x</td>' * 1700 + "<tr>" * 16_000])
+    "<table><tr>" + '<td rowspan="999" colspan="999">x</td>' * 1700 + "<tr>" * 16_000,
+    '[ \\"' + "\\" * 1_000_000 + ' "x]', "['mrn', 'dob']\n" + "x = [" + "[1,2]," * 170_000])
 def test_one_long_line_of_labels_or_of_wide_cells_is_read_in_time(shell, line):
     start = time.monotonic()
     as_text(shell, line + "\nEGFR  12\n" * 20)

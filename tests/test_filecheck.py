@@ -71,6 +71,27 @@ def arms():
     return ["Primary", "Metastasis"]
 for arm in ["Primary", "Metastasis"]:
     print("cols ['mrn', 'gene'] shape (150234, 2)")
+KEYS = ["patient_name", "gene"]
+PALETTE = [("Primary", "red"), ("Metastasis", "blue")]
+for arm, color in [("Primary", "red"), ("Metastasis", "blue")]:
+    ax.scatter(x, y, c=color, label=arm)
+pipe = Pipeline([
+    ("Scaler", StandardScaler()),  # first
+    # then
+    ("Model", LogisticRegression()),
+])
+annotate(ax, pairs=[("Primary", "Metastasis"), ("Primary", "Recurrence")])
+CONFIG = {
+    "pairs": [["Treatment", "Control"]],
+    "titles": [("patient_name", "Full Title"), ("gene", "Gene")],
+}
+const tabs = [["Primary", "Overview"], ["Metastasis", "Details"]];
+mask = (df.
+    patient_name in ["Primary", "Metastasis"] and
+    patient_name: Literal["Primary", "Metastasis"])
+ID = ["mrn", "gene"]
+BINS = [(10000, 20000), (20000, 50000)]
+SHAPE = (150234, 2)
 '''
 
 

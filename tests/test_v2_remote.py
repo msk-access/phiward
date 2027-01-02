@@ -643,7 +643,7 @@ def test_a_run_that_names_more_files_than_are_read_says_so(cluster, tree):
     for n in names:
         n.write_text("gene,n\nTP53,1\n")
     for words, said_so in ((["tail", "-n", "1", *names[:3]], False), (["tail", "-n", "1", *names], True),
-                           (["grep", "-n", names[0].parent, names[0]], False)):  # the word a grep looks for is no folder
+                           (["grep", "-n", names[0].parent, names[0]], False), (["grep"], False)):  # the word a grep looks for is no folder
         _code, said = ask(*map(str, words))
         assert ("header lines" in said) == said_so, said[-400:]
 

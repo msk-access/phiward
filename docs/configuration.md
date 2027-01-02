@@ -375,7 +375,12 @@ A column header counts as the label of the cells below it: `1950-01-02` under `d
   and in R `t()`, `str()`, `glimpse()`, `summary()` and `dput()`;
 - a table written as lists, one for the column names and one for each row, as database servers, `df.to_json(orient="split")`
   and `csv.reader` give it: `{"columns": ["mrn", "dob"], "rows": [[99900012, "1950-01-02"]]}`. It may be on one line, or go
-  on over many lines with the column names first. Lists in a call or after ` = ` in a script are not read as rows;
+  on over many lines with the column names first. numpy's form counts too (`print(df.columns.values); print(df.values)`).
+  In a call, or after ` = ` in a script, such lists count as rows once one of them holds an MRN, a date or a phone number
+  in its column: most lists there are not patients. In a JSON file, `"comparisons": [["Primary", "Metastasis"]]` next to
+  the names of as many columns looks like a table, and `Primary` under `patient_name` is masked;
+- a column's name at the start of a line with a list of its values, as `for c in df: print(c, df[c].unique())` prints it, and
+  the types of numpy and of databases beside a label (`'mrn': np.int64(99900012)`, `Decimal('99900012')`);
 - one pandas column (`print(df["dob"])`). Its name comes last, so lines that may be its values wait
   for the line after them, at most one second (in `phiward sanitize`, for the next line);
 - the names that a merge, a repeated column and R's `read.csv()` give (`dob_x`, `dob.1`, `Date.of.Birth`);

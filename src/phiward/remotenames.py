@@ -115,7 +115,7 @@ def heads(cfg: "config.Config", host: str, cmd: Sequence[str], env: Dict[str, st
     """The first lines of each file that `cmd` names on `host`, and with a grep in it, of the table
     files below the folders it names; and whether that is all of them."""
     args = list(cmd[1:])
-    if "grep" in os.path.basename(cmd[0]) and not any(re.match(r"-[a-zA-Z]*[ef]|--(?:regexp|file)\b", a) for a in args):
+    if args and "grep" in os.path.basename(cmd[0]) and not any(re.match(r"-[a-zA-Z]*[ef]|--(?:regexp|file)\b", a) for a in args):
         args.remove(next((a for a in args if a[:1] != "-"), args[0]))  # what it looks for is no file
     words = [w for arg in args for w in dict.fromkeys((arg, *tablefiles.words(arg))) if w[:1] != "-"]
     if not words or cmd[0] in ("squeue", "sacct"):  # those read no file

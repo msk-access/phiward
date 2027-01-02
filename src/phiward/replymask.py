@@ -13,7 +13,7 @@ import json
 import os
 import re
 import signal
-from typing import Any, Callable, Dict, List, TextIO
+from typing import Any, Callable, Dict, List, Optional, TextIO
 
 SECONDS = 7.0  # of the hook's 10
 NOT_SHOWN = ("[phiward: this reply could not be checked for identifiers, so it is not shown. The operator runs "
@@ -65,15 +65,14 @@ def _masked(payload: Dict[str, Any]) -> Any:
             except ValueError:
                 pass
             else:
-                new = by_line(_JSON_TEXT.sub(inside, text))
-                # the names of a table's columns may stand below its rows: read it once more, as one line
-                flat = re.sub(r"\s*\n\s*", " ", new) if "\n" in new.strip() else ""
-                one = by_line(flat)
-                return new if one == flat else one
+                table = sanitize.TextTable(san, files=files)
+                new = by_line(_JSON_TEXT.sub(inside, text), table)
+                # the names of a table's columns stand below its rows: read it once more, as one line
+                return by_line(re.sub(r"\s*\n\s*", " ", new)) if table.late else new
         return by_line(text)
 
-    def by_line(text: str) -> str:
-        lines, out = sanitize.Lines(sanitize.TextTable(san, files=files)), []
+    def by_line(text: str, table: Optional[sanitize.TextTable] = None) -> str:
+        lines, out = sanitize.Lines(table or sanitize.TextTable(san, files=files)), []
         for line in re.split(r"(?<=\n)", text):
             body = line.rstrip("\r\n")
             out += lines.feed(body, line) if len(body) <= shellmask.MAX_LINE else \
